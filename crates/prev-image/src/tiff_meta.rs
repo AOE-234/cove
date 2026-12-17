@@ -76,7 +76,22 @@ pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
     write(encoded, source.fields(), source.little_endian())
 }
 
-/// Native RAW development outputs RGB, not the sensor layout or its tags.
+/// Read both BYTE and UNDEFINED profiles without copying the whole TIFF.
+pub fn profile(file: &[u8]) -> Option<Vec<u8>> {
+    use tiff::tags::{Type, ValueBuffer};
+    if !is_tiff(file) {
+        return None;
+    }
+    let mut reader = tiff::decoder::Decoder::new(std::io::Cursor::new(file)).ok()?;
+    let mut profile = ValueBuffer::empty(Type::UNDEFINED);
+    reader
+        .image_ifd()
+        .find_tag_buf(tiff::tags::Tag::IccProfile, &mut profile)
+        .ok()??;
+    Some(profile.as_bytes().to_vec())
+}
+
+/// Carry an RGB profile across formats without copying layout or sensor tags.
 pub fn with_profile(encoded: &[u8], profile: Vec<u8>) -> Option<Vec<u8>> {
     let field = Field {
         tag: Tag(Context::Tiff, 34675), // InterColorProfile

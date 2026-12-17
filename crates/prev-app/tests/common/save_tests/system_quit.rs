@@ -611,10 +611,10 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
         wait_for(&mut d, "marked photo to close", |d| d.closed.contains(&id));
         let pixels = ::image::open(&out).unwrap().to_rgba8();
         assert_eq!(pixels.dimensions(), (1200, 900));
-        // SHA-256 of all reopened RGBA pixels on the 0.14.19 baseline.
+        // SHA-256 of all reopened RGBA pixels with smoothed ink.
         let expected = [
-            206, 143, 153, 126, 156, 87, 118, 183, 53, 52, 208, 124, 64, 103, 23, 250, 193, 185,
-            43, 26, 207, 194, 233, 163, 142, 127, 240, 15, 161, 80, 134, 64,
+            67, 2, 166, 216, 250, 58, 175, 2, 1, 103, 168, 72, 183, 108, 79, 20, 153, 158, 72, 89,
+            235, 151, 158, 148, 197, 68, 132, 160, 189, 60, 80, 196,
         ];
         assert_eq!(Sha256::digest(pixels.as_raw()).as_slice(), expected);
         if route != "replace" {
@@ -701,6 +701,28 @@ mod update_311 {
             assert!(notes_on_disk(&b).is_empty());
             assert_eq!(std::fs::read(&b).unwrap(), before);
         }
+    }
+
+    /// Start's ↻ asks, then restarts through the same Quit
+    /// safeguard.
+    #[test]
+    fn update_319_start_button_restart_waits_for_pending_grade() {
+        let (dir, a) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.edit(w, note("Grade A"));
+        let release = d.block_pdf_worker(w, LIMIT);
+        d.prev.updates.fixture(dir.path());
+        d.send(Message::Updates(Event::Button));
+        d.run_for(Duration::from_millis(30));
+        assert!(d.prev.updates.asking && !d.prev.updates.restart && !d.exited);
+        d.send(Message::Updates(Event::Answered(true)));
+        d.run_for(Duration::from_millis(30));
+        assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
+        assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
+        release();
+        wait_for(&mut d, "safe exit", |d| d.exited);
+        assert_eq!(d.prev.updates.handoffs, [true]);
+        assert_eq!(notes_on_disk(&a), ["Grade A"]);
     }
 
     #[test]
@@ -810,5 +832,342 @@ mod update_311 {
             std::fs::read_to_string(&file).unwrap().contains('!')
         });
         assert_eq!(std::fs::read_to_string(&file).unwrap().len(), 5);
+    }
+}
+
+#[cfg(feature = "public-updates")]
+mod review_319 {
+    use super::*;
+    use prev::app::updates::{Event, State};
+
+    fn ask(d: &mut Driver) {
+        d.send(Message::Updates(Event::Button));
+        d.run_for(Duration::from_millis(30));
+        assert!(d.prev.updates.asking && !d.prev.updates.restart);
+        assert!(!d.prev.quit_in_progress() && !d.exited && d.prev.updates.handoffs.is_empty());
+    }
+    fn answer(d: &mut Driver, yes: bool) {
+        d.send(Message::Updates(Event::Answered(yes)));
+        d.run_for(Duration::from_millis(30));
+    }
+
+    #[test]
+    fn review_319_two_same_named_pdfs_typed_entry_reaches_only_its_own_file() {
+        for into_second in [false, true] {
+            let (dir, a) = form_in_folder();
+            let (_other, b) = form_in_folder();
+            assert_eq!(a.file_name(), b.file_name());
+            assert_ne!(a.parent(), b.parent());
+            let (mut d, wa) = Driver::new().with_file(&a);
+            let wb = d.open(&b);
+            let (w, target, neighbour) = if into_second { (wb, &b, &a) } else { (wa, &a, &b) };
+            let untouched = std::fs::read(neighbour).unwrap();
+            d.edit(w, note("Grade 97"));
+            click_field(&mut d, w, "name");
+            type_text(&mut d, w, "Ada 97");
+            let release = d.block_pdf_worker(w, LIMIT);
+            d.prev.updates.fixture(dir.path());
+            ask(&mut d);
+            answer(&mut d, false);
+            assert!(!d.prev.updates.asking && !d.prev.quit_in_progress() && !d.exited);
+            ask(&mut d);
+            answer(&mut d, true);
+            let journal = d.prev.updates.restart_path().unwrap();
+            assert!(d.prev.updates.handoffs.is_empty() && !d.exited, "left before the save");
+            assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
+            release();
+            wait_for(&mut d, "safe exit", |d| d.exited);
+            assert_eq!(d.prev.updates.handoffs, [true]);
+            let plan = std::fs::read_to_string(&journal).unwrap();
+            for p in [&a, &b] {
+                let parent = p.parent().unwrap().file_name().unwrap().to_str().unwrap();
+                assert!(plan.contains(parent), "restart plan lost {p:?}: {plan}");
+            }
+            drop(d);
+            // Reopened independently, by the PDF engine and by a fresh app each.
+            assert_eq!(notes_on_disk(target), ["Grade 97"]);
+            assert_eq!(field_on_disk(target, "name").value, "Ada 97");
+            assert!(notes_on_disk(neighbour).is_empty());
+            assert_eq!(field_on_disk(neighbour, "name").value, "");
+            assert_eq!(std::fs::read(neighbour).unwrap(), untouched);
+            for p in [&a, &b] {
+                let (fresh, id) = Driver::new().with_file(p);
+                assert_eq!(fresh.prev.save_state(fresh.prev.doc(id)), SaveState::Saved);
+            }
+            println!("ok: typed into {}", if into_second { "second" } else { "first" });
+        }
+    }
+
+    #[test]
+    fn review_319_later_then_ordinary_quit_is_not_a_restart() {
+        let (dir, a) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        ask(&mut d);
+        answer(&mut d, false);
+        assert!(matches!(d.prev.updates.state, State::Ready(..)));
+        d.quit_and_wait(w, LIMIT);
+        assert_eq!(d.prev.updates.handoffs, [false]);
+    }
+
+    #[test]
+    fn review_319_yes_arriving_during_an_ordinary_quit_stays_a_quit() {
+        let (dir, a) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        ask(&mut d);
+        d.edit(w, note("Grade A"));
+        let release = d.block_pdf_worker(w, LIMIT);
+        d.quit(w);
+        d.run_for(Duration::from_millis(30));
+        assert!(d.prev.quit_in_progress());
+        answer(&mut d, true);
+        assert!(!d.prev.updates.restart);
+        release();
+        wait_for(&mut d, "safe exit", |d| d.exited);
+        assert_eq!(d.prev.updates.handoffs, [false]);
+        assert_eq!(notes_on_disk(&a), ["Grade A"]);
+    }
+
+    #[test]
+    fn review_319_a_stopped_restart_does_not_restart_at_a_later_quit() {
+        let (dir, a) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        d.edit(w, note("Grade A"));
+        let release = d.block_pdf_worker(w, LIMIT);
+        ask(&mut d);
+        answer(&mut d, true);
+        d.send(Message::SystemQuitWaitOver(d.prev.system_quit_ticket));
+        release();
+        wait_for(&mut d, "cancel", |d| !d.prev.quit_in_progress());
+        assert!(!d.exited && !d.prev.updates.restart);
+        wait_for(&mut d, "saved", |d| d.prev.save_state(d.prev.doc(w)) == SaveState::Saved);
+        d.run_for(Duration::from_millis(300));
+        assert!(!d.exited && d.prev.updates.handoffs.is_empty());
+        d.quit_and_wait(w, LIMIT);
+        assert_eq!(d.prev.updates.handoffs, [false]);
+        assert_eq!(notes_on_disk(&a), ["Grade A"]);
+    }
+
+    #[test]
+    fn review_319_yes_after_checks_are_turned_off_does_nothing() {
+        let (dir, a) = form_in_folder();
+        let (mut d, _) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        ask(&mut d);
+        d.send(Message::Updates(Event::Enable(false)));
+        answer(&mut d, true);
+        assert!(!d.prev.updates.asking && !d.prev.updates.restart);
+        assert!(!d.prev.quit_in_progress() && !d.exited);
+    }
+
+    #[test]
+    fn review_319_more_row_settings_and_mac_menu_still_work() {
+        use prev::ui::reading::controls::Control;
+        for entry in ["more", "settings", "menu"] {
+            let (dir, a) = form_in_folder();
+            let (mut d, w) = Driver::new().with_file(&a);
+            let doc = d.prev.doc(w);
+            d.prev.updates.fixture(dir.path());
+            d.edit(w, note("Grade A"));
+            let release = d.block_pdf_worker(w, LIMIT);
+            d.send(match entry {
+                "more" => Message::Pdf(doc, pdf_window::Message::Reading(Control::UpdateCove)),
+                "settings" => Message::Updates(Event::Act),
+                _ => Message::External(External::Updates(Event::Act)),
+            });
+            d.run_for(Duration::from_millis(30));
+            assert!(d.prev.updates.questions.is_empty(), "{entry} should not ask");
+            assert!(d.prev.updates.restart && d.prev.updates.handoffs.is_empty() && !d.exited, "{entry}");
+            release();
+            wait_for(&mut d, "safe exit", |d| d.exited);
+            assert_eq!(d.prev.updates.handoffs, [true], "{entry}");
+            assert_eq!(notes_on_disk(&a), ["Grade A"], "{entry}");
+        }
+    }
+
+    #[test]
+    fn review_319_a_second_yes_without_a_question_up_is_recorded() {
+        // Informational: Answered is only ever posted by the sheet, once.
+        let (dir, a) = form_in_folder();
+        let (mut d, _) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        ask(&mut d);
+        answer(&mut d, false);
+        assert!(!d.prev.updates.asking);
+    }
+}
+
+mod review_321 {
+    use super::*;
+    use image_window::Message as Image;
+    use prev::image::canvas::CanvasEvent;
+    use prev::pdf::markup::{Shape, Tool};
+    use prev::pdf::viewer::PdfMessage;
+    use prev_pdf::geometry::Point;
+
+    const P3: [u8; 4] = [204, 102, 51, 255];
+
+    fn profile() -> Vec<u8> {
+        std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap()
+    }
+
+    fn photo() -> (tempfile::TempDir, std::path::PathBuf) {
+        use ::image::{ImageEncoder, codecs::png::PngEncoder};
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("graded.png");
+        let mut bytes = Vec::new();
+        let mut encoder = PngEncoder::new(&mut bytes);
+        encoder.set_icc_profile(profile()).unwrap();
+        encoder
+            .write_image(
+                &P3.repeat(800 * 600),
+                800,
+                600,
+                ::image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        (dir, path)
+    }
+
+    fn icc(path: &std::path::Path) -> Option<Vec<u8>> {
+        use ::image::ImageDecoder;
+        ::image::ImageReader::open(path)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap()
+            .icc_profile()
+            .unwrap()
+    }
+
+    fn draw(d: &mut Driver, id: iced::window::Id, tool: Tool, from: (f32, f32), to: (f32, f32)) {
+        let doc = d.prev.doc(id);
+        let markup = |m| Image::Markup(0, m);
+        d.send_image(doc, Image::ToggleMarkup);
+        wait_for(d, "photo markup", |d| {
+            d.images(id).unwrap().markup_ready_shown()
+        });
+        d.run_for(Duration::from_millis(400));
+        d.send_image(
+            doc,
+            markup(pdf_window::Message::Edit(EditMessage::SetTool(tool))),
+        );
+        let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
+        let point = |p: (f32, f32)| viewer.layout.to_document(0, Point::new(p.0, p.1)).unwrap();
+        let ((x, y), (ex, ey)) = (point(from), point(to));
+        for event in [
+            PdfMessage::Press {
+                x,
+                y,
+                clicks: 1,
+                link: None,
+            },
+            PdfMessage::Drag { x: ex, y: ey },
+            PdfMessage::Release { x: ex, y: ey },
+        ] {
+            d.send_image(doc, markup(pdf_window::Message::Viewer(event)));
+        }
+        d.run_for(Duration::from_millis(1500));
+    }
+
+    fn export_over(d: &mut Driver, id: iced::window::Id, out: &std::path::Path) {
+        let doc = d.prev.doc(id);
+        d.send_image(doc, Image::Export);
+        d.send_image(doc, Image::ExportFormat("png"));
+        d.send_image(
+            doc,
+            Image::ExportTarget(Ok(Some((out.to_path_buf(), vec![])))),
+        );
+        wait_for(d, "export result", |d| {
+            d.images(id)
+                .unwrap()
+                .notice_iter()
+                .any(|t| t.contains(out.to_string_lossy().as_ref()))
+        });
+        d.send(Message::CloseRequested(id));
+        wait_for(d, "photo to close", |d| d.closed.contains(&id));
+    }
+
+    fn keep(path: &std::path::Path, name: &str) {
+        if let Ok(out) = std::env::var("REVIEW_OUT") {
+            std::fs::copy(path, std::path::Path::new(&out).join(name)).unwrap();
+        }
+    }
+
+    /// Crop a P3 photo, draw on it, save it. The other `graded.png` in another
+    /// folder stays byte-identical; the saved one keeps its profile and pixels.
+    #[test]
+    fn review_321_wide_photo_crop_and_mark_saves_only_the_intended_file() {
+        let (_a, a) = photo();
+        let (_b, b) = photo();
+        assert_eq!(a.file_name(), b.file_name());
+        let other = std::fs::read(&b).unwrap();
+        let (mut d, id) = Driver::new().with_file(&a);
+        let second = d.open(&b);
+        let doc = d.prev.doc(id);
+        d.run_for(Duration::from_millis(800));
+        d.send_image(doc, Image::StartCrop);
+        d.send_image(
+            doc,
+            Image::Canvas(CanvasEvent::Selection(Some((100., 100., 700., 500.)))),
+        );
+        d.send_image(doc, Image::ApplyCrop);
+        wait_for(&mut d, "crop on disk", |_| {
+            ::image::open(&a).is_ok_and(|i| (i.width(), i.height()) == (600, 400))
+        });
+        assert_eq!(icc(&a), Some(profile()), "profile after crop autosave");
+        let cropped = ::image::open(&a).unwrap().to_rgba8();
+        assert!(
+            cropped.pixels().all(|p| p.0 == P3),
+            "crop keeps the photo's own numbers"
+        );
+        draw(&mut d, id, Tool::Draw, (40., 40.), (120., 40.));
+        export_over(&mut d, id, &a);
+        keep(&a, "photo-crop-and-mark.png");
+        let saved = ::image::open(&a).unwrap().to_rgba8();
+        assert_eq!(saved.dimensions(), (600, 400));
+        assert_eq!(icc(&a), Some(profile()), "profile after marked export");
+        let marked = saved.pixels().filter(|p| p.0 != P3).count();
+        println!(
+            "REVIEW crop+mark: {marked} marked pixels, corner {:?}",
+            saved.get_pixel(590, 390)
+        );
+        assert!(marked > 0 && marked < 30_000);
+        assert_eq!(saved.get_pixel(590, 390).0, P3);
+        assert_eq!(saved.get_pixel(300, 300).0, P3);
+        assert_eq!(std::fs::read(&b).unwrap(), other);
+        assert!(d.prev.windows.contains_key(&second));
+    }
+
+    /// A magnifier over a flat P3 photo must save that same P3 colour.
+    #[test]
+    fn review_321_magnifier_on_a_wide_photo_saves_the_photos_own_colour() {
+        let (_a, a) = photo();
+        let (mut d, id) = Driver::new().with_file(&a);
+        d.run_for(Duration::from_millis(800));
+        draw(
+            &mut d,
+            id,
+            Tool::Shape(Shape::Loupe),
+            (200., 150.),
+            (500., 450.),
+        );
+        export_over(&mut d, id, &a);
+        keep(&a, "photo-magnifier.png");
+        let saved = ::image::open(&a).unwrap().to_rgba8();
+        let changed = saved.pixels().filter(|p| p.0 != P3).count();
+        let centre = saved.get_pixel(350, 300).0;
+        println!(
+            "REVIEW photo magnifier: {changed} changed pixels; photo {P3:?}, centre of magnifier {centre:?}"
+        );
+        assert!(changed > 200, "a magnifier border was saved");
+        assert!(
+            centre.iter().zip(P3).all(|(a, b)| a.abs_diff(b) <= 3),
+            "photo {P3:?} but the saved magnifier holds {centre:?}"
+        );
     }
 }

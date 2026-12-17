@@ -162,18 +162,8 @@ impl PdfWindow {
             Action::BookmarksSidebar => self.update(Message::ShowSidebar(Some(Sidebar::Bookmarks))),
             Action::NotesSidebar => self.update(Message::ShowSidebar(Some(Sidebar::Notes))),
             Action::ShowMarkup => self.update(Message::ToggleMarkupBar),
-            // The editor owns history while its grade or form value is still a draft.
-            Action::Undo | Action::Redo
-                if viewer.edit.text.is_some() || viewer.edit.field.is_some() =>
-            {
-                Task::none()
-            }
-            Action::Undo if viewer.edit.history.can_undo() => {
-                self.update(Message::Edit(EditMessage::Undo))
-            }
-            Action::Redo if viewer.edit.history.can_redo() => {
-                self.update(Message::Edit(EditMessage::Redo))
-            }
+            Action::Undo => self.update(Message::Edit(EditMessage::Undo)),
+            Action::Redo => self.update(Message::Edit(EditMessage::Redo)),
             Action::ToggleBookmark => {
                 let page = viewer.current;
                 self.update(Message::ToggleBookmark(page))

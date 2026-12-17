@@ -1351,3 +1351,46 @@ fn step5_photo_mark_export_and_close() {
         );
     }
 }
+
+#[test]
+fn wide_colour_pdf_matches_the_photo_and_leaves_device_rgb_alone() {
+    use ::image::{ImageEncoder, codecs::png::PngEncoder};
+    use prev_pdf::geometry::PixelRect;
+    for name in ["Display P3", "AdobeRGB1998"] {
+        let profile =
+            std::fs::read(format!("/System/Library/ColorSync/Profiles/{name}.icc")).unwrap();
+        let pdf = fixture::assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 4 2] /Contents 4 0 R /Resources << /ColorSpace << /Wide [/ICCBased 5 0 R] >> >> >>".to_vec(),
+            fixture::stream_object("", b"/Wide cs 0.8 0.4 0.2 scn 0 0 2 2 re f 0.8 0.4 0.2 rg 2 0 2 2 re f"),
+            fixture::stream_object("/N 3", &profile),
+        ]);
+        let doc = MupdfEngine.open_bytes(&pdf).unwrap();
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 4,
+        };
+        let display = doc.display(0).unwrap();
+        let portable = display.render(2., area).unwrap();
+        let page = display.render_for_display(2., area).unwrap();
+        assert_eq!(display.render(2., area).unwrap(), portable);
+        let rgb = [204, 102, 51];
+        let mut bytes = Vec::new();
+        let mut encoder = PngEncoder::new(&mut bytes);
+        encoder.set_icc_profile(profile).unwrap();
+        encoder
+            .write_image(&rgb.repeat(16), 4, 4, ::image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let reference = prev_image::apple::display_copy(&Arc::new(bytes), |_| 4).unwrap();
+        assert!(
+            page.pixels[..3]
+                .iter()
+                .zip(&reference.frame.pixels)
+                .all(|(a, b)| a.abs_diff(*b) <= 3)
+        );
+        assert_eq!(page.pixels[20..23], rgb);
+    }
+}

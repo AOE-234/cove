@@ -103,6 +103,7 @@ impl PdfViewer {
         let ink = paper::moving_ink(annotation, mode);
         let images = self.image_edits(page).to_vec();
         self.picture(
+            None,
             async move {
                 let lifted = receiver.await.ok()?.ok()?;
                 let background = paper::screen_images(Arc::clone(&lifted.without), mode, &images);
@@ -335,6 +336,7 @@ impl PdfViewer {
         let images = self.image_edits(page).to_vec();
         let opaque = matches!(shaped.kind, Kind::Markup { .. });
         self.picture(
+            None,
             async move {
                 let display = receiver.await.ok()?.ok()?;
                 let display = if opaque {
@@ -464,7 +466,10 @@ impl PdfViewer {
             width: (width * scale).round().max(1.0) as u32,
             height: (height * scale).round().max(1.0) as u32,
         };
-        let receiver = self.pool.render(display, scale, area, 2, Ticket::new());
+        // The magnified pixels are saved into the file: the page's own colours.
+        let receiver = self
+            .pool
+            .render_portable(display, scale, area, 2, Ticket::new());
         self.current(receiver, move |result| {
             PdfMessage::Editing(EditMessage::LoupeRendered(Box::new(LoupeRender {
                 page,

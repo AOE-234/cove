@@ -38,6 +38,7 @@ use prev_store::bookmarks::{self, Bookmark, BookmarkStore};
 
 use super::bench::{self, Bench, Step};
 use super::canvas::PageCanvas;
+use super::PaperMode;
 use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
 use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
@@ -85,6 +86,7 @@ pub use reading_bar::customize::{
 #[cfg(test)]
 mod save_tests;
 mod tips;
+pub use tips::sheet as tips_sheet;
 use crate::bg::spawn;
 use crate::i18n::Describe;
 use crate::portal;
@@ -378,6 +380,7 @@ pub enum Message {
     FoldFindField,
     ClearSearch,
     Tips(bool),
+    MoreTips(bool),
     ModeSelected(ModeChoice),
     ToggleBookmark(usize),
     ClearBookmarks,
@@ -655,6 +658,10 @@ enum SidebarPlace {
 pub struct PdfWindow {
     shell: crate::ui::reading::shell::ReaderShell<Option<Bar>>,
     restore_place: Option<prev_store::places::Place>,
+    /// Settings → Reading's Default Paper and PDF Page Layout, for a file
+    /// opened fresh.
+    fresh_paper: PaperMode,
+    fresh_layout: ViewMode,
     sidebar_place: SidebarPlace,
     pub path: PathBuf,
     state: State,

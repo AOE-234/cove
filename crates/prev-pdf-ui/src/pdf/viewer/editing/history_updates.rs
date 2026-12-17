@@ -1,4 +1,6 @@
 use super::*;
+use prev_chrome::undo::Label;
+use crate::pdf::history::mark;
 
 struct StampPixels(Arc<Bitmap>);
 
@@ -75,7 +77,7 @@ impl PdfViewer {
         before: Annotation,
         after: Annotation,
     ) -> Task<PdfMessage> {
-        let entry = self.edit.history.record(Change::Updated {
+        let entry = self.edit.history.record_as(Label::Step("erase"), Change::Updated {
             page,
             before: Box::new(before),
             after: Box::new(after.clone()),
@@ -93,12 +95,13 @@ impl PdfViewer {
     }
 
     pub(super) fn remove(&mut self, page: usize, annotation: Annotation) -> Task<PdfMessage> {
-        self.remove_id(page, annotation.id)
+        let label = Label::Delete(mark(&annotation));
+        self.remove_id(page, annotation.id, label)
     }
 
-    pub(super) fn remove_id(&mut self, page: usize, id: String) -> Task<PdfMessage> {
+    pub(super) fn remove_id(&mut self, page: usize, id: String, label: Label) -> Task<PdfMessage> {
         let removed = prev_pdf::worker::RemovalToken::default();
-        let entry = self.edit.history.record(Change::Removed {
+        let entry = self.edit.history.record_as(label, Change::Removed {
             page,
             id: id.clone(),
             removed: removed.clone(),
@@ -146,6 +149,8 @@ impl PdfViewer {
                 .insert(sent.order, (page, id.clone()));
         }
         self.preview_change(page, &edit, &sent);
+        #[cfg(test)]
+        crate::pdf::window::tests::trace_step(|| crate::pdf::history::Step::Annotation(page, Box::new(edit.clone())));
         let receiver = self.handle.edit(page, edit);
         Task::perform(receiver, move |result| {
             let result = match result {
@@ -330,14 +335,62 @@ impl PdfViewer {
         self.edit.preview_tiles.take_if(|p| p.order == order);
     }
 
+    /// Another widget (or pane) shows this edit. Keep its old tiles and
+    /// preview drawable while the worker reparses just this page.
+    pub(in crate::pdf::viewer) fn invalidate_page(&mut self, page: usize, order: u64) {
+        if self.edits_shown.get(&page).is_some_and(|&old| old >= order) {
+            return;
+        }
+        self.edits_shown.insert(page, order);
+        if self.displays_requested.contains(&page) || self.thumbnail_pages.contains(&page) {
+            self.thumbnails_waiting.insert(page);
+        }
+        self.displays.remove(&page);
+        self.markup.remove(&page);
+        self.advance_page(page, false);
+    }
+
+    fn advance_page(&mut self, page: usize, keep_words: bool) -> u32 {
+        self.displays_requested.remove(&page);
+        self.markup_requested.remove(&page);
+        // A jump can leave only the overview on screen.
+        if let Some((_, image)) = self.overviews.pages.remove(&page) {
+            self.overviews.visited = 0..0;
+            if self.drawn_pictures.borrow().contains(&image.id()) {
+                self.previews.entry(page).or_insert(image);
+            }
+        }
+        self.previews_stale.insert(page);
+        self.cancel_text(page);
+        if !keep_words {
+            // A filled field or typed note must be copied as it now reads.
+            self.texts.remove(&page);
+            self.native_texts.remove(&page);
+            self.ocr_pages.remove(&page);
+            self.ocr_patches.remove(&page);
+            self.ocr_attempted.remove(&page);
+            self.ocr_in_flight.remove(&page);
+            self.ocr_manual_waiting.remove(&page);
+        }
+        let generation = self.generations.entry(page).or_default();
+        *generation += 1;
+        *generation
+    }
+
     fn apply_snapshot(&mut self, sent: Sent, edited: Edited) -> Task<PdfMessage> {
         let page = edited.page;
-        let shown = self.edits_shown.get(&page).copied().unwrap_or(0);
+        if sent.epoch == self.epoch && !edited.other_pages.is_empty() {
+            for other in edited.other_pages {
+                self.invalidate_page(other, sent.order);
+            }
+            // Even a superseded snapshot can change another page.
+            self.edit.deferred_refresh_pages.insert(page);
+        }
+        let shown = self.edits_shown.get(&page).copied().unwrap_or_default();
         if sent.epoch != self.epoch || (sent.order != 0 && sent.order < shown) {
             self.cancel_tile_preview(sent.order);
             return self.flush_deferred_refresh(page);
         }
-        self.edits_shown.insert(page, sent.order);
         let snapshot = match edited.snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -353,9 +406,11 @@ impl PdfViewer {
                     "markup-change-failed",
                     error = error.describe()
                 )));
-                return self.flush_deferred_refresh(page);
+                self.invalidate_page(page, sent.order);
+                return self.schedule();
             }
         };
+        self.edits_shown.insert(page, sent.order);
         let damage = self.markup_damage(page, &snapshot.markup, sent.moved);
         let display = snapshot.display;
         let single = sent.from_generation == Some(self.generation(page));
@@ -370,15 +425,11 @@ impl PdfViewer {
         {
             self.reuse_outside(page, bounds);
         }
-        self.displays.insert(page, Arc::clone(&display));
+        self.thumbnails_waiting.remove(&page);
+        self.displays.insert(page, display);
         self.touch_display(page);
         self.trim_page_caches();
-        let next_gen = {
-            let entry = self.generations.entry(page).or_insert(0);
-            *entry += 1;
-            *entry
-        };
-        let keep_words = damage.is_some_and(|(_, keep)| keep);
+        let next_gen = self.advance_page(page, damage.is_some_and(|(_, keep)| keep));
         self.edit.last_paint = sent
             .entry
             .filter(|_| single && damage.is_some() && sent.order == self.edits_sent)
@@ -416,17 +467,6 @@ impl PdfViewer {
             }
             true
         });
-        self.cancel_text(page);
-        if !keep_words {
-            // A filled field or typed note must be copied as it now reads.
-            self.texts.remove(&page);
-            self.native_texts.remove(&page);
-            self.ocr_pages.remove(&page);
-            self.ocr_patches.remove(&page);
-            self.ocr_attempted.remove(&page);
-            self.ocr_in_flight.remove(&page);
-            self.ocr_manual_waiting.remove(&page);
-        }
         self.markup.insert(page, snapshot.markup.into());
         if let Some(id) = sent.select {
             self.edit.selected = Some((page, id.clone()));
@@ -444,64 +484,21 @@ impl PdfViewer {
         {
             self.edit.selected = None;
         }
-        // When a rapid multi-stroke erase burst still has newer edits queued
-        // for this exact page, wait for the final one before kicking off
-        // thumbnail + full 2x Retina tile re-renders so swiping across many
-        // marks renders once instead of freezing behind redundant re-renders.
-        // Record the deferred page so even if the later edit fails or arrives
-        // stale, `flush_deferred_refresh` still redraws the accepted change.
-        if self
-            .edit
-            .pending_annotations
-            .values()
-            .any(|(p, _)| *p == page)
-        {
-            self.edit.deferred_refresh_pages.insert(page);
-            return Task::none();
-        }
-        self.settle_lift();
-        self.edit.deferred_refresh_pages.remove(&page);
-        let preview = self.refresh_preview(page, &display);
-        Task::batch([preview, self.schedule()])
+        // A burst of strokes needs one redraw, even if its last edit fails.
+        self.edit.deferred_refresh_pages.insert(page);
+        self.flush_deferred_refresh(page)
     }
 
-    /// Runs a deferred thumbnail + tile refresh for `page` once no further
-    /// edits remain pending for it, guaranteeing an earlier accepted edit
-    /// never stays visually stale if a trailing edit errors or arrives stale.
     fn flush_deferred_refresh(&mut self, page: usize) -> Task<PdfMessage> {
-        if self
-            .edit
-            .pending_annotations
-            .values()
-            .any(|(p, _)| *p == page)
+        if self.edit.pending_annotations.values().any(|(p, _)| *p == page)
+            || !self.edit.deferred_refresh_pages.remove(&page)
         {
             return Task::none();
         }
-        if !self.edit.deferred_refresh_pages.remove(&page) {
-            return Task::none();
-        }
-        let Some(display) = self.displays.get(&page).cloned() else {
-            return Task::none();
-        };
         self.settle_lift();
-        let preview = self.refresh_preview(page, &display);
-        Task::batch([preview, self.schedule()])
-    }
-
-    /// Renders a new thumbnail for a changed page, keeping the old one
-    /// until it arrives.
-    pub(in crate::pdf::viewer) fn refresh_preview(
-        &mut self,
-        page: usize,
-        display: &Arc<dyn prev_pdf::engine::PageDisplay>,
-    ) -> Task<PdfMessage> {
-        // A scroll can already have queued this exact revision. Let
-        // request_preview reuse it and replace only an older revision.
-        let kept = self.previews.remove(&page);
-        let task = self.request_preview(page, display, 2);
-        if let Some(kept) = kept {
-            self.previews.insert(page, kept);
-        }
-        task
+        let Some(display) = self.displays.get(&page).cloned() else {
+            return self.schedule();
+        };
+        Task::batch([self.request_preview(page, &display, 2), self.schedule()])
     }
 }

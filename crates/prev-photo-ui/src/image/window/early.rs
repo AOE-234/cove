@@ -246,7 +246,7 @@ fn make(
     only_thumbnail: bool,
     screen: (f32, f32),
 ) -> Option<EarlyImage> {
-    let copy = prev_image::apple::copy(bytes, |size| {
+    let copy = prev_image::apple::display_copy(bytes, |size| {
         if only_thumbnail {
             super::THUMBNAIL_SIZE
         } else {

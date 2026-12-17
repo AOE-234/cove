@@ -363,6 +363,10 @@ pub struct Prev {
     /// then clear away.
     #[cfg(headless)]
     pub trash_landed: Vec<PathBuf>,
+    /// The folders Show in Finder would have shown, for tests, which must
+    /// not open Finder.
+    #[cfg(headless)]
+    pub revealed: Vec<PathBuf>,
     /// Whether the system allows animations (its reduced motion setting).
     pub system_animations: bool,
     /// Whether the keyboard layout in use types right to left, if the
@@ -378,7 +382,9 @@ pub struct Prev {
     /// The Settings tab shown, kept for the next time Settings opens.
     pub settings_tab: settings_view::SettingsTab,
     pub shortcut_editor: shortcut_editor::Editor,
-    /// Settings ▸ Reading shows its less common options.
+    /// Settings ▸ General shows its rarely needed options.
+    pub more_general_options: bool,
+    /// Settings ▸ Reading shows its rarely needed options.
     pub more_reading_options: bool,
     accent_picker: Option<ui::color_picker::State>,
     /// The model being added in Settings' Assistant tab.

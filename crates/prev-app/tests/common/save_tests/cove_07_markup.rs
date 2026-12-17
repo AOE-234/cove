@@ -457,3 +457,5 @@ fn share_customizer_opens_inline_and_persists_order_and_hidden() {
 }
 
 mod favorite_safety;
+
+mod pen_sweep;

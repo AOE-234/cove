@@ -787,8 +787,8 @@ fn ui_invariant_every_right_click_menu_fits_keeps_commands_and_shows_no_ellipsis
     ] {
         let inside = |app: &mut App, first: &str, last: &str, what: &str| {
             let (f, l) = (
-                label_bounds(app, first).unwrap(),
-                label_bounds(app, last).unwrap(),
+                label_bounds(app, first).unwrap_or_else(|| panic!("{what}: no {first}")),
+                label_bounds(app, last).unwrap_or_else(|| panic!("{what}: no {last}")),
             );
             assert!(
                 f.y >= 4.
@@ -827,14 +827,15 @@ fn ui_invariant_every_right_click_menu_fits_keeps_commands_and_shows_no_ellipsis
 
         let mut app = pdf();
         let (bounds, _, _) = app.scroller();
+        // Near the page's own corners: its side gaps grow with the pane
+        //.
+        let page = app.viewer().layout.page_area(0).unwrap();
+        let (left, right) = (bounds.x + page.x + 26., bounds.x + page.right() - 36.);
         for (x, y) in [
-            (bounds.x + 30., bounds.y + 16.),
-            (bounds.x + bounds.width - 40., bounds.y + 16.),
-            (bounds.x + 30., bounds.y + bounds.height - 16.),
-            (
-                bounds.x + bounds.width - 40.,
-                bounds.y + bounds.height - 16.,
-            ),
+            (left, bounds.y + 16.),
+            (right, bounds.y + 16.),
+            (left, bounds.y + bounds.height - 16.),
+            (right, bounds.y + bounds.height - 16.),
         ] {
             right_click(&mut app, iced::Point::new(x, y));
             inside(&mut app, "Add Note", MORE, "corner");
@@ -1643,4 +1644,90 @@ fn ui_invariant_right_click_page_targeting_repeats_one_shots_and_photo_markup_zo
             .fit,
         prev::pdf::layout::Fit::Page
     );
+}
+
+#[test]
+fn ui_invariant_310_switching_submenus_paints_only_the_new_commands() {
+    use super::motion::Stage;
+    load_ui_fonts();
+    let mut stage = Stage::new(handout_app(900., 700.), true);
+    right_click(&mut stage.app, iced::Point::new(55., 110.));
+    stage.rest();
+    let page = label_bounds(&mut stage.app, PAGE_TOOLS).unwrap().center();
+    let view = label_bounds(&mut stage.app, MORE).unwrap().center();
+    let page = iced::Point::new(view.x, page.y);
+    move_pointer(&mut stage.app, page);
+    stage.rest();
+    for at in [view, page] {
+        stage.app.pointer = mouse::Cursor::Available(at);
+        stage.frame(vec![Event::Mouse(mouse::Event::CursorMoved {
+            position: at,
+        })]);
+        let first = stage.picture();
+        stage.rest();
+        let settled = stage.picture();
+        let changed = first
+            .as_chunks::<{ 900 * 4 }>()
+            .0
+            .iter()
+            .zip(settled.as_chunks::<{ 900 * 4 }>().0)
+            .filter(|(a, b)| a[280 * 4..490 * 4] != b[280 * 4..490 * 4])
+            .count();
+        assert_eq!(changed, 0, "submenu at {at:?} still sliding or fading");
+    }
+}
+
+#[test]
+fn ui_invariant_310_diagonal_aim_keeps_the_menu_pointer_off_the_document() {
+    // Ordinary pointer speeds land a sample in the menu's padding rim.
+    for steps in [10, 12, 20] {
+        let (mut app, [_, view]) = sibling_rows(900., false);
+        move_pointer(&mut app, view);
+        let print = label_bounds(&mut app, "Print").unwrap().center();
+        for i in 1..=steps {
+            move_pointer(&mut app, view + (print - view) * (i as f32 / steps as f32));
+            assert_submenu(&mut app, "Zoom In");
+        }
+    }
+}
+
+#[test]
+fn ui_invariant_310_returning_diagonally_keeps_the_same_submenu() {
+    for upward in [false, true] {
+        for steps in [5, 10, 20] {
+            let (mut app, [_, view]) = sibling_rows(900., upward);
+            move_pointer(&mut app, view);
+            let print = hover_row(&mut app, "Print").center();
+            for i in 1..=steps {
+                move_pointer(&mut app, print + (view - print) * (i as f32 / steps as f32));
+                assert_submenu(&mut app, "Zoom In");
+            }
+        }
+    }
+    for mut app in [markdown_app(900.), photo_app(900.), svg_app(900.)] {
+        right_click(&mut app, iced::Point::new(55., 110.));
+        let view = hover_row(&mut app, MORE).center();
+        let print = hover_row(&mut app, "Print").center();
+        for i in 1..=20 {
+            move_pointer(&mut app, print + (view - print) * (i as f32 / 20.));
+            assert!(shown(&mut app, "Print"), "step {i}");
+        }
+    }
+}
+
+#[test]
+fn ui_invariant_310_narrow_markdown_can_reach_print_diagonally() {
+    for steps in [10, 12, 20] {
+        let mut app = markdown_app(420.);
+        right_click(&mut app, iced::Point::new(18., 110.));
+        let view = hover_row(&mut app, MORE).center();
+        let print = label_bounds(&mut app, "Print").unwrap().center();
+        for i in (0..=steps).chain((0..steps).rev()) {
+            move_pointer(&mut app, view + (print - view) * (i as f32 / steps as f32));
+            assert!(
+                shown(&mut app, "Print") && is_arrow(reading_cursor(&mut app)),
+                "{steps} steps, step {i}"
+            );
+        }
+    }
 }

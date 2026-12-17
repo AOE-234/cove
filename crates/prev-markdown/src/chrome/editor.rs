@@ -496,9 +496,54 @@ impl MarkdownWindow {
 
     pub(crate) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {
         if self.tips {
-            bar::modal::tips(base, bar::modal::Tips::Text(crate::fl!("reading-markdown-tips")), Message::Tips(false))
+            let tips = bar::modal::Tips {
+                sheet: tips_sheet(),
+                more: self.tips_more,
+                toggle_more: Message::MoreTips(!self.tips_more),
+                body_height: None,
+            };
+            bar::modal::tips(base, tips, Message::Tips(false))
         } else {
             base
         }
+    }
+}
+
+/// Markdown's tips: four everyday ones first, the rest behind More Tips.
+pub fn tips_sheet() -> bar::modal::TipSheet {
+    use crate::shortcuts::Action;
+    use bar::modal::{Tip, TipIcon, TipSheet};
+    use bar::Glyph;
+    macro_rules! tip {
+        ($icon:expr, $title:literal, $line:literal) => {
+            Tip::new($icon, crate::fl!($title), crate::fl!($line))
+        };
+    }
+    let (glyph, icon) = (TipIcon::Glyph, TipIcon::Icon);
+    TipSheet {
+        everyday: vec![
+            tip!(icon(Icon::TextFields), "tips-text-size", "tips-text-size-line").keys(&[Action::ZoomIn, Action::ZoomOut]),
+            tip!(glyph(Glyph::Search), "tips-find", "tips-find-line").keys(&[Action::Find]),
+            tip!(glyph(Glyph::Sidebar), "tips-outline", "tips-outline-line"),
+            tip!(glyph(Glyph::Pen), "tips-edit-markdown", "tips-edit-markdown-line").keys(&[Action::EditMarkdown]),
+        ],
+        groups: vec![
+            (crate::fl!("tips-group-reading"), vec![
+                tip!(icon(Icon::AutoStories), "tips-width", "tips-width-line"),
+                tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
+                tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
+                tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line"),
+                tip!(glyph(Glyph::Assistant), "tips-ask", "tips-ask-line"),
+                tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line").keys(&[Action::LaserPointer]),
+            ]),
+            (crate::fl!("tips-group-moving"), vec![
+                tip!(glyph(Glyph::Back), "tips-back", "tips-back-line").keys(&[Action::Back, Action::Forward]),
+                tip!(glyph(Glyph::Split), "tips-split", "tips-split-line").keys(&[Action::ToggleSplitView]),
+            ]),
+            (crate::fl!("tips-group-files"), vec![
+                tip!(icon(Icon::ContentCopy), "tips-copy-markdown", "tips-copy-markdown-line"),
+                tip!(icon(Icon::FileExport), "tips-export-image", "tips-export-image-line"),
+            ]),
+        ],
     }
 }

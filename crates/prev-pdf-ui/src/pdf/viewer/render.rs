@@ -103,6 +103,7 @@ impl PdfViewer {
         let mut tasks = Vec::new();
         let visible = self.layout.visible_pages(&self.view);
         let mut wanted_pages: Vec<usize> = visible.clone();
+        wanted_pages.extend(self.thumbnails_waiting.difference(&self.displays_requested));
         // Prefetch the pages around the visible ones.
         if let (Some(&first), Some(&last)) = (visible.iter().min(), visible.iter().max()) {
             wanted_pages.extend(first.checked_sub(1));
@@ -237,7 +238,7 @@ impl PdfViewer {
                 } else {
                     self.pool.render(drawing, scale, tile, priority, ticket)
                 };
-                tasks.push(self.picture(receiver, move |result| {
+                tasks.push(self.picture(None, receiver, move |result| {
                     PdfMessage::TileReady(
                         key,
                         reply,
@@ -248,6 +249,9 @@ impl PdfViewer {
         }
         if !moving {
             self.draw_ahead(scale, &mut wanted_tiles, &mut tasks);
+            if let Some(task) = self.prepare_overviews() {
+                tasks.push(task);
+            }
         }
         self.tiles_in_flight.retain(|key, (ticket, _)| {
             let keep = wanted_tiles.contains(key);
@@ -533,7 +537,7 @@ impl PdfViewer {
                 self.pool
                     .render(display, scale, tile, AHEAD_PRIORITY, ticket)
             };
-            tasks.push(self.picture(receiver, move |result| {
+            tasks.push(self.picture(None, receiver, move |result| {
                 PdfMessage::TileReady(key, reply, result.ok().and_then(Result::ok).map(to_handle))
             }));
         }
@@ -583,7 +587,7 @@ impl PdfViewer {
             pending.ticket.clone(),
         );
         self.previews_requested.insert(page, pending);
-        self.picture(receiver, move |result| {
+        self.picture(None, receiver, move |result| {
             PdfMessage::PreviewReady(
                 page,
                 generation,

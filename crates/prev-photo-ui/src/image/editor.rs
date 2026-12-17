@@ -15,6 +15,8 @@ const PREVIEW_SIDE: u32 = 1600;
 
 pub struct Editor {
     pub stack: EditStack,
+    // Sharpen and a slider adjustment both render as Operation::Color.
+    pub(super) labels: Vec<prev_chrome::undo::Label>,
     /// The decoded original, orientation applied.
     source: Arc<Frame>,
     /// A small copy of the original, for quick previews.
@@ -59,6 +61,7 @@ impl Editor {
         let preview_source = scaled_copy(&source, PREVIEW_SIDE);
         Self {
             stack: EditStack::default(),
+            labels: Vec::new(),
             source,
             preview_source,
             generation: 0,
@@ -371,7 +374,9 @@ mod tests {
                 ];
             }
             let page = markup_document(&frame).unwrap();
-            let mut now = prev_pdf::mupdf_engine::PhotoEngine.open(&page).unwrap();
+            let mut now = prev_pdf::mupdf_engine::PhotoEngine::default()
+                .open(&page)
+                .unwrap();
             let old = prev_pdf::image_document(
                 &Bitmap {
                     width: frame.width,

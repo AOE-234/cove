@@ -30,6 +30,63 @@
 
 #if FZ_ENABLE_ICC
 
+#include <CoreGraphics/CoreGraphics.h>
+#include <Accelerate/Accelerate.h>
+
+/* The viewer's Metal layer is untagged. Only embedded wide RGB needs a
+ * display transform. vImage uses ColorSync with vectorized pixel conversion.
+ * Its converters are reusable across concurrent tile draws. */
+static void init_display_transforms(fz_colorspace *cs, const unsigned char *data, size_t size)
+{
+	CFDataRef bytes = CFDataCreate(NULL, data, size);
+	CGColorSpaceRef space = bytes ? CGColorSpaceCreateWithICCData(bytes) : NULL;
+	if (space && CGColorSpaceIsWideGamutRGB(space))
+	{
+		CGColorSpaceRef screen = CGDisplayCopyColorSpace(CGMainDisplayID());
+		if (screen && CGColorSpaceGetModel(screen) == kCGColorSpaceModelRGB)
+		{
+			for (int alpha = 0; alpha <= 1; ++alpha)
+			{
+				vImage_CGImageFormat from = { 8, alpha ? 32 : 24, space,
+					alpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNone,
+					0, NULL, kCGRenderingIntentRelativeColorimetric };
+				vImage_CGImageFormat to = from;
+				to.colorSpace = screen;
+				cs->u.icc.display_transform[alpha] = vImageConverter_CreateWithCGImageFormat(
+					&from, &to, NULL, kvImageNoFlags, NULL);
+			}
+		}
+		CGColorSpaceRelease(screen);
+	}
+	CGColorSpaceRelease(space);
+	if (bytes) CFRelease(bytes);
+}
+
+static void display_color(fz_context *ctx, fz_color_converter *cc, const float *src, float *dst)
+{
+	unsigned char in[3], out[3];
+	vImage_Buffer a = { in, 1, 1, 3 }, b = { out, 1, 1, 3 };
+	for (int i = 0; i < 3; ++i)
+		in[i] = fz_clamp(src[i], 0, 1) * 255 + 0.5f;
+	if (vImageConvert_AnyToAny(cc->ss->u.icc.display_transform[0], &a, &b, NULL, kvImageDoNotTile) == kvImageNoError)
+		for (int i = 0; i < 3; ++i)
+			dst[i] = out[i] / 255.0f;
+	else
+		fz_icc_transform_color(ctx, cc, src, dst);
+}
+
+static int display_pixels(fz_colorspace *ss, const fz_pixmap *src, fz_pixmap *dst)
+{
+	if (src->s || dst->s || src->alpha != dst->alpha ||
+		src->n != 3 + src->alpha || src->n != dst->n || src->w != dst->w || src->h != dst->h ||
+		src->stride <= 0 || dst->stride <= 0)
+		return 0;
+	vImageConverterRef transform = ss->u.icc.display_transform[!!src->alpha];
+	vImage_Buffer a = { src->samples, src->h, src->w, src->stride };
+	vImage_Buffer b = { dst->samples, dst->h, dst->w, dst->stride };
+	return transform && vImageConvert_AnyToAny(transform, &a, &b, NULL, kvImageNoFlags) == kvImageNoError;
+}
+
 #include "icc/gray.icc.h"
 #include "icc/rgb.icc.h"
 #include "icc/cmyk.icc.h"
@@ -367,6 +424,8 @@ fz_drop_colorspace_imp(fz_context *ctx, fz_storable *cs_)
 #if FZ_ENABLE_ICC
 	if (cs->flags & FZ_COLORSPACE_IS_ICC)
 	{
+		for (int i = 0; i < 2; ++i)
+			if (cs->u.icc.display_transform[i]) vImageConverter_Release(cs->u.icc.display_transform[i]);
 		fz_drop_icc_profile(ctx, cs->u.icc.profile);
 		fz_drop_buffer(ctx, cs->u.icc.buffer);
 	}
@@ -480,6 +539,7 @@ fz_new_icc_colorspace(fz_context *ctx, enum fz_colorspace_type type, int flags, 
 			break;
 		}
 
+		int embedded_rgb = !name && type == FZ_COLORSPACE_RGB;
 		if (!name)
 		{
 			char cmm_name[100];
@@ -497,6 +557,8 @@ fz_new_icc_colorspace(fz_context *ctx, enum fz_colorspace_type type, int flags, 
 		}
 
 		cs = fz_new_colorspace(ctx, type, flags | FZ_COLORSPACE_IS_ICC, n, name);
+		if (embedded_rgb)
+			init_display_transforms(cs, data, size);
 		cs->u.icc.buffer = fz_keep_buffer(ctx, buf);
 		cs->u.icc.profile = profile;
 		fz_md5_buffer(ctx, buf, cs->u.icc.md5);
@@ -999,7 +1061,8 @@ fz_init_process_color_converter(fz_context *ctx, fz_color_converter *cc, fz_colo
 		fz_try(ctx)
 		{
 			cc->link = fz_find_icc_link(ctx, ss, 0, ds, 0, is, params, 1, 0, 0);
-			cc->convert = fz_icc_transform_color;
+			cc->convert = ctx->cove_display && ds == fz_device_rgb(ctx) && !is && ss->u.icc.display_transform[0]
+				? display_color : fz_icc_transform_color;
 		}
 		fz_catch(ctx)
 		{
@@ -1973,8 +2036,11 @@ fz_convert_pixmap_samples(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst,
 				 * we get lcms2 to do the premultiplication handling for us. If not,
 				 * fz_icc_transform_pixmap will have to do it by steam. */
 				int premult = src->alpha && (sx == dx) && effectively_copying_spots;
-				link = fz_find_icc_link(ctx, ss, sx, ds, dx, prf, params, 0, effectively_copying_spots, premult);
-				fz_icc_transform_pixmap(ctx, link, src, dst, effectively_copying_spots);
+				if (!ctx->cove_display || ds != fz_device_rgb(ctx) || prf || !display_pixels(ss, src, dst))
+				{
+					link = fz_find_icc_link(ctx, ss, sx, ds, dx, prf, params, 0, effectively_copying_spots, premult);
+					fz_icc_transform_pixmap(ctx, link, src, dst, effectively_copying_spots);
+				}
 			}
 			fz_catch(ctx)
 			{

@@ -92,8 +92,6 @@ struct Harness {
 
 impl Harness {
     fn new(size: Size) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("five pages.pdf");
         let pixel = Bitmap {
             width: 1,
             height: 1,
@@ -108,7 +106,13 @@ impl Harness {
             )
             .unwrap();
         }
-        std::fs::write(&path, doc.finish().unwrap()).unwrap();
+        Self::with_document(size, doc.finish().unwrap())
+    }
+
+    fn with_document(size: Size, bytes: Vec<u8>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.pdf");
+        std::fs::write(&path, bytes).unwrap();
         let (mut pdf, open) = PdfWindow::open(path);
         let _ = pdf.update(test_output(open));
         let renderer = iced::futures::executor::block_on(iced::Renderer::new(
@@ -459,7 +463,7 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
 }
 
 #[test]
-fn zoomed_out_and_fit_width_pages_keep_equal_margins_to_edge_and_scroll_track() {
+fn zoomed_out_and_fit_width_pages_keep_equal_margins_to_sidebar_and_scroll_track() {
     const TRACK: f32 = 8.0;
     for fit_width in [false, true] {
         for (screen, title_bar, height) in
@@ -500,8 +504,8 @@ fn zoomed_out_and_fit_width_pages_keep_equal_margins_to_edge_and_scroll_track() 
                         assert!((left - right).abs() <= 0.5, "{case}: {left} vs {right}");
                         if fit_width {
                             assert!(
-                                (4.0..=4.5).contains(&left)
-                                    && (4.0..=4.5).contains(&right)
+                                (left - ((v.view.width - TRACK) * 0.025 + 0.25)).abs() < 0.01
+                                    && (right - left).abs() < 0.01
                                     && v.layout.content.width <= v.view.width + 0.01,
                                 "{case}"
                             );
@@ -859,3 +863,6 @@ fn drop_cards_layout_targeting_and_single_card_overlays_fit_every_window_size() 
         }
     });
 }
+
+mod jumps;
+mod repeated_field;

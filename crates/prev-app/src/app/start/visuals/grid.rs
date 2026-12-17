@@ -24,10 +24,10 @@ pub(super) fn cover_tile<'a>(
     picture: Option<(&preview::Key, &preview::Picture)>,
     layout: Layout,
     (selected, returns): (bool, bool),
-    hover: bool,
-    pressed: bool,
+    (hover, pressed): (bool, bool),
+    circle: Option<Circle>,
     open: Message,
-) -> (Element<'a, Message>, bool) {
+) -> Element<'a, Message> {
     let width = layout.width;
     let kind = Kind::of(&file.path);
     let tray = container(cover_object(
@@ -73,6 +73,12 @@ pub(super) fn cover_tile<'a>(
         .height(Fill)
         .align_x(iced::alignment::Horizontal::Right)
         .padding(10),
+        // The selection circle takes the corner opposite the Return key,
+        // clear of the name below and of the picture's middle.
+        container(circle.map_or_else(|| space().into(), |c| selection_circle(c, 22.0)))
+            .width(Fill)
+            .height(Fill)
+            .padding(10),
     ];
     let tray = container(tray).padding(RING_INSET).style(move |theme| {
         container::Style::default().border(edge(
@@ -85,7 +91,7 @@ pub(super) fn cover_tile<'a>(
             },
         ))
     });
-    let (name, hidden_name) = fitted(
+    let (name, _) = fitted(
         file.name(),
         (width - 4.0).max(0.),
         Type::TitleSmall,
@@ -93,7 +99,7 @@ pub(super) fn cover_tile<'a>(
     );
     let date = file.date();
     let date_width = ui::font::measure(&date, Type::BodySmall);
-    let (folder, hidden_folder) = fitted(
+    let (folder, _) = fitted(
         file.folder(),
         (width - 18.0 - date_width).max(0.0),
         Type::BodySmall,
@@ -134,7 +140,7 @@ pub(super) fn cover_tile<'a>(
             .clip(true),
     ]
     .align_x(Center);
-    let tile = button(content)
+    button(content)
         .width(width + 2.0 * RING_INSET)
         .height(layout.height + RING_INSET)
         .padding(0)
@@ -143,6 +149,5 @@ pub(super) fn cover_tile<'a>(
             text_color: bar::title(theme),
             ..Default::default()
         })
-        .into();
-    (tile, hidden_name || hidden_folder)
+        .into()
 }

@@ -43,6 +43,7 @@ fn commands_moved_from_the_pdf_toolbar_keep_their_mac_menu_bindings() {
         ("go-to-page", Action::GoToPage),
         ("first-page", Action::FirstPage),
         ("last-page", Action::LastPage),
+        ("margins-medium", Action::Layout(Layout::Margins(WidthMargins::Medium))),
         ("margins-extra-wide", Action::Layout(Layout::Margins(WidthMargins::ExtraWide))),
         ("customize-toolbar", Action::CustomizeToolbar),
         ("tips", Action::Tips),

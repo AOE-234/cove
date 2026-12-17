@@ -202,7 +202,14 @@ fn two_pages_targets_visible_paper_across_full_screen() {
                 wanted,
                 "{what}: saved"
             );
-            assert_eq!(offsets, [Vector::new(4.0, 0.0)], "{what}");
+            // Scrolled to the pair's left edge, past its gap.
+            // The gap is a share of the pane, so the edge can fall between
+            // whole pixels; the scroll lands on one of the two.
+            let edge = app.viewer().layout.page_area(0).unwrap().x;
+            assert!(
+                offsets.len() == 1 && offsets[0].y == 0.0 && (offsets[0].x - edge).abs() <= 1.0,
+                "{what}: {offsets:?} vs {edge}"
+            );
             assert_eq!(shown, [0, 1], "{what}");
         }
     }
@@ -952,7 +959,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
         }),
     ]);
     assert_eq!(app.viewer().layout.zoom, 2.0);
-    assert_eq!(app.offset(), Vector::new(361.0, 3916.0));
+    assert_eq!(app.offset(), Vector::new(380.0, 3916.0));
     assert_eq!(copied(&mut app), [2]);
 
     // Clamped Page Down keeps choice for zoom
@@ -971,7 +978,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
             anchor: (450.0, 600.0),
         },
     );
-    assert_eq!(app.offset(), Vector::new(159.0, 1768.0));
+    assert_eq!(app.offset(), Vector::new(178.0, 1768.0));
     assert_eq!(copied(&mut app), [2]);
 }
 

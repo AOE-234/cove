@@ -19,8 +19,7 @@ pub struct MenuState {
     pub trash: bool,
     pub export: bool,
     pub print: bool,
-    pub undo: bool,
-    pub redo: bool,
+    pub edits: prev_chrome::undo::UndoState,
     pub find: bool,
     pub find_steps: bool,
     pub show_all_results: bool,
@@ -131,8 +130,8 @@ impl MenuState {
             "move-to-trash" => self.trash,
             "export" => self.export,
             "print" => self.print,
-            "undo" => self.undo,
-            "redo" => self.redo,
+            "undo" => self.edits.undo.is_some(),
+            "redo" => self.edits.redo.is_some(),
             "find" => self.find,
             "show-all-results" => self.show_all_results,
             "find-next" | "find-previous" => self.find_steps,
@@ -151,7 +150,8 @@ impl MenuState {
             "split-view" => self.split_view,
             "paper-original" | "paper-night" | "paper-hearth" => self.paper.is_some(),
             "one-page" | "two-pages" => self.two_pages.is_some(),
-            "margins-edge" | "margins-small" | "margins-wide" | "margins-extra-wide" => {
+            "margins-edge" | "margins-small" | "margins-medium" | "margins-wide"
+            | "margins-extra-wide" => {
                 self.margins.is_some()
             }
             "compare-tabs" => self.compare_tabs,
@@ -317,17 +317,16 @@ pub fn sync_menu_state(state: MenuState) {
         }
     });
     ITEMS.with_borrow(|items| {
-        if let Some(item) = items.get("bookmark") {
-            let label = if state.bookmarked {
-                crate::fl!("menu-remove-bookmark")
-            } else {
-                crate::fl!("menu-bookmark")
-            };
-            if item.text() != label {
-                item.set_text(label);
-            }
-        }
         for (&id, item) in items {
+            let title = match id {
+                "undo" | "redo" => Some(state.edits.title(id == "redo")),
+                "bookmark" if state.bookmarked => Some(crate::fl!("menu-remove-bookmark")),
+                "bookmark" => Some(crate::fl!("menu-bookmark")),
+                _ => None,
+            };
+            if let Some(title) = title && item.text() != title {
+                item.set_text(title);
+            }
             #[cfg(feature = "public-updates")]
             if id == "updates" { continue; }
             let enabled = state.enabled_for(id);

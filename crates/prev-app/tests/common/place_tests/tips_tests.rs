@@ -37,8 +37,8 @@ fn tips_open_dismiss_zoom_copy_and_escape_order() {
     toolbar_click(&mut app, iced::Point::new(868., 27.));
     toolbar_click_label(&mut app, "Cove Tips");
     assert!(tips_are_open(&mut app) && label_bounds(&mut app, "Page Layout").is_none());
-    assert!(label_bounds(&mut app, "Zoom smoothly").is_some());
-    assert!(label_bounds(&mut app, "Pinch on the trackpad, hold ⌘ and scroll with your mouse, or press ⌘+ and ⌘− to zoom. Press ⌘0 for actual size.").is_some());
+    assert!(label_bounds(&mut app, &prev::fl!("tips-zoom")).is_some());
+    assert!(label_bounds(&mut app, &prev::fl!("tips-zoom-pinch")).is_some());
     let subtitle = label_bounds(&mut app, &prev::fl!("tips-subtitle")).unwrap();
     toolbar_click(&mut app, subtitle.center());
     assert!(tips_are_open(&mut app));
@@ -74,6 +74,7 @@ fn tips_fit_and_scroll_to_the_last_row() {
     for (width, height) in [(889., 700.), (420., 320.)] {
         app.frame(TITLE_BAR, Size::new(width, height), false);
         show_tips(&mut app);
+        toolbar_click_label(&mut app, &prev::fl!("tips-more"));
         let expected_w = (width - 48.).clamp(300., 560.);
         let list = |app: &mut App| {
             app.scrollers()
@@ -97,7 +98,7 @@ fn tips_fit_and_scroll_to_the_last_row() {
         key(&mut app, keyboard::key::Named::End, Modifiers::empty());
         let end = list(&mut app).2.y;
         assert!((end - (content.height - bounds.height).max(0.)).abs() <= 0.5);
-        let last = label_bounds(&mut app, &prev::fl!("tips-replaced-file-body")).unwrap();
+        let last = label_bounds(&mut app, &prev::fl!("tips-replaced-file-line")).unwrap();
         assert!(last.y - end >= bounds.y && last.y + last.height - end <= bounds.y + bounds.height);
         assert_eq!(app.offset(), before);
         let paper = iced::Point::new(bounds.center_x() + bounds.width / 3., bounds.y - 20.);
@@ -109,29 +110,38 @@ fn tips_fit_and_scroll_to_the_last_row() {
     }
 }
 
+/// The keys shown on the row whose title is `title`, left to right.
+fn row_caps(app: &mut App, title: &str) -> Vec<String> {
+    let title = label_bounds(app, title).unwrap_or_else(|| panic!("no {title} row"));
+    let mut caps: Vec<_> = laid_out_labels(app)
+        .into_iter()
+        .filter(|(_, b)| b.x > title.x + 180. && (b.center_y() - title.center_y()).abs() < 24.)
+        .collect();
+    caps.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    caps.into_iter().map(|(text, _)| text).collect()
+}
+
+/// Each key is its own cap, Zoom In reads ⌘ + (never ⌘=), and the caps
+/// follow shortcuts changed in Settings → Shortcuts.
 #[test]
 fn tips_keys_follow_live_bindings() {
     const PROBE: &str = "COVE_TIPS_BINDING_PROBE";
     let mut app = fixture(889.);
     if std::env::var_os(PROBE).is_some() {
-        let keys = toml::from_str("go-to-page = \"\"").unwrap();
+        let keys = toml::from_str("zoom-in = \"Ctrl+Alt+Z\"\ngo-to-page = \"\"").unwrap();
         assert!(shortcuts::configure(&keys).is_empty());
         show_tips(&mut app);
-        assert!(shortcuts::label(Action::GoToPage).is_none());
-        assert!(label_bounds(&mut app, "⌥⌘G").is_none());
-        assert!(label_bounds(&mut app, "Jump to a page").is_some());
+        assert_eq!(row_caps(&mut app, &prev::fl!("tips-zoom")), ["⌥", "⌘", "Z", "⌘", "−"]);
+        toolbar_click_label(&mut app, &prev::fl!("tips-more"));
+        assert!(row_caps(&mut app, &prev::fl!("tips-go-to-page")).is_empty());
         return;
     }
     show_tips(&mut app);
-    for action in [
-        Action::GoToPage,
-        Action::Back,
-        Action::Forward,
-        Action::ToggleBookmark,
-        Action::Thumbnails,
-    ] {
-        assert!(label_bounds(&mut app, &shortcuts::label(action).unwrap()).is_some());
-    }
+    assert_eq!(row_caps(&mut app, &prev::fl!("tips-zoom")), ["⌘", "+", "⌘", "−"]);
+    assert_eq!(row_caps(&mut app, &prev::fl!("tips-markup")), ["⇧", "⌘", "A"]);
+    toolbar_click_label(&mut app, &prev::fl!("tips-more"));
+    assert_eq!(row_caps(&mut app, &prev::fl!("tips-go-to-page")), ["⌥", "⌘", "G"]);
+    assert_eq!(row_caps(&mut app, &prev::fl!("tips-back")), ["⌘", "[", "⌘", "]"]);
     run_isolated_probe("tips_keys_follow_live_bindings", PROBE);
 }
 
@@ -157,8 +167,8 @@ fn page_commands_do_nothing_under_tips() {
             v.current,
             v.info.page_sizes.clone(),
             v.page_count(),
-            v.edit.history.can_undo(),
-            v.edit.history.can_redo(),
+            v.edit.history.labels().undo.is_some(),
+            v.edit.history.labels().redo.is_some(),
         )
     };
     let bookmarks = || {

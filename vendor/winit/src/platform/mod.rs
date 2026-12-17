@@ -21,6 +21,8 @@ pub mod termination;
 #[cfg(any(macos_platform, docsrs))]
 pub mod pinch;
 #[cfg(any(macos_platform, docsrs))]
+pub mod scroll_touch;
+#[cfg(any(macos_platform, docsrs))]
 pub mod force_click;
 #[cfg(any(x11_platform, wayland_platform, docsrs))]
 pub mod startup_notify;

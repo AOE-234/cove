@@ -23,7 +23,7 @@ pub use prev_chrome::*;
 pub use prev_markdown as markdown;
 #[expect(
     unsafe_code,
-    reason = "Present the native macOS confirmation sheet before trashing files"
+    reason = "Present the native macOS confirmation sheet before trashing files or restarting to update"
 )]
 pub mod trash_macos;
 // scramble-ui's layout macros, which follow the interface's direction,

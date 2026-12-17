@@ -190,6 +190,18 @@ impl RenderPool {
         priority: u32,
         ticket: Ticket,
     ) -> oneshot::Receiver<Result<Bitmap>> {
+        self.submit(priority, ticket, move || display.render_for_display(scale, area))
+    }
+
+    /// A transfer leaves this screen and must use portable colour values.
+    pub fn render_portable(
+        &self,
+        display: Arc<dyn PageDisplay>,
+        scale: f32,
+        area: PixelRect,
+        priority: u32,
+        ticket: Ticket,
+    ) -> oneshot::Receiver<Result<Bitmap>> {
         self.submit(priority, ticket, move || display.render(scale, area))
     }
 

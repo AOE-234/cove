@@ -205,14 +205,6 @@ impl EditStack {
         self.applied == 0
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.applied > 0
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.applied < self.operations.len()
-    }
-
     pub fn push(&mut self, operation: Operation) {
         self.operations.truncate(self.applied);
         self.operations.push(operation);
@@ -250,13 +242,13 @@ impl EditStack {
     }
 
     pub fn undo(&mut self) -> bool {
-        let undone = self.can_undo();
+        let undone = self.applied > 0;
         self.applied -= usize::from(undone);
         undone
     }
 
     pub fn redo(&mut self) -> bool {
-        let redone = self.can_redo();
+        let redone = self.applied < self.operations.len();
         self.applied += usize::from(redone);
         redone
     }
@@ -500,7 +492,7 @@ mod tests {
         assert!(!stack.redo());
         stack.undo();
         stack.push(Operation::FlipHorizontal);
-        assert!(!stack.can_redo(), "a new edit drops the undone ones");
+        assert!(!stack.redo(), "a new edit drops the undone ones");
         assert_eq!(
             stack.operations(),
             &[Operation::Rotate(1), Operation::FlipHorizontal]

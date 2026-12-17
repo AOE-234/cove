@@ -210,6 +210,9 @@ pub struct WidgetInput {
     /// Whether this scroll sample originated from a native macOS trackpad pinch
     /// gesture (which always bypasses plain-scroll zoom cooldowns).
     pub is_pinch: bool,
+    /// Fingers, their glide or a wheel; a document stretches at its ends
+    /// only under the first two.
+    pub touch: crate::platform::scroll_touch::Touch,
 }
 
 pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
@@ -217,6 +220,7 @@ pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
     let mut events = Vec::new();
     let mut anchor = None;
     let mut group_allows_zoom: Option<bool> = None;
+    let mut group_touch = None;
     for sample in samples {
         let position = sample.events.iter().find_map(|event| match event {
             WindowEvent::CursorMoved { position, .. } => Some(*position),
@@ -225,13 +229,18 @@ pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
         let sample_is_pinch = sample.magnification.is_some();
         let sample_allows_zoom =
             sample_is_pinch || (sample.allows_command_zoom && sample.momentum_phase == 0);
+        let touch =
+            crate::platform::scroll_touch::from_phases(sample.touch_phase, sample.momentum_phase);
         if !events.is_empty()
-            && (position != anchor || group_allows_zoom != Some(sample_allows_zoom))
+            && (position != anchor
+                || group_allows_zoom != Some(sample_allows_zoom)
+                || group_touch != Some(touch))
         {
             result.push(std::mem::take(&mut events));
         }
         anchor = position;
         group_allows_zoom = Some(sample_allows_zoom);
+        group_touch = Some(touch);
         let mut compatibility = false;
         for event in sample.events {
             compatibility |= matches!(event, WindowEvent::PinchGesture { .. });
@@ -241,6 +250,7 @@ pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
                 broadcast,
                 allows_command_zoom: sample_allows_zoom,
                 is_pinch: sample_is_pinch,
+                touch,
             });
         }
     }

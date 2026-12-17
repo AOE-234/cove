@@ -1,42 +1,135 @@
 use super::{column, *};
 
-fn bottom_open_capsule(id: window::Id) -> Element<'static, Message> {
-    let height = 40.0;
-    let control = button(
+const OPEN_HEIGHT: f32 = 40.0;
+/// The ▾ part of Open Both (Open 3, …), and the whole button's width.
+const CHOICES_WIDTH: f32 = 38.0;
+const SEVERAL_WIDTH: f32 = 196.0;
+
+/// Where the ▾'s menu opens, in window points, for a Start page `size`
+/// (the whole window): its bottom 6 points above the button, its left
+/// edge at the button's.
+pub fn choices_at(size: Size) -> iced::Point {
+    iced::Point::new(
+        (size.width - SEVERAL_WIDTH) / 2.0,
+        size.height - (72.0 + OPEN_HEIGHT) / 2.0 - 6.0,
+    )
+}
+
+fn cta_style(
+    theme: &Theme,
+    status: button::Status,
+    radius: border::Radius,
+    lifted: bool,
+) -> button::Style {
+    let s = ui::Scheme::of(theme);
+    button::Style {
+        background: Some(bar::cta_fill(theme, status).into()),
+        text_color: bar::cta_ink(theme),
+        border: Border {
+            radius,
+            ..Border::default()
+        },
+        shadow: if lifted {
+            shadow(
+                Color::BLACK.scale_alpha(if s.dark { 0.30 } else { 0.16 }),
+                1.0,
+                2.0,
+            )
+        } else {
+            Shadow::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// Open…, or with `several` recent files picked, Open Both (Open 3, …):
+/// one button that opens them the saved way, and a ▾ beside it with the
+/// three ways.
+fn bottom_open_capsule(
+    id: window::Id,
+    several: usize,
+    choices: iced::Point,
+) -> Element<'static, Message> {
+    let height = OPEN_HEIGHT;
+    let round = height / 2.0;
+    let face = |name: String| {
         container(
             row![
                 icon::icon(Icon::FolderOpen, 17.0),
-                label(prev::fl!("app-start-open"), 15.0, Weight::Semibold),
+                label(name, 15.0, Weight::Semibold),
             ]
             .spacing(8.0)
             .align_y(Center),
         )
         .center_x(Fill)
-        .center_y(height),
-    )
-    .width(iced::Length::Fixed(164.0))
-    .height(height)
-    .padding(Padding {
-        left: 16.0,
-        right: 20.0,
-        ..Padding::ZERO
-    })
-    .on_press(Message::Perform(id, Action::Open))
-    .style(move |theme, status| {
-        let s = ui::Scheme::of(theme);
-        let fill = bar::cta_fill(theme, status);
-        button::Style {
-            background: Some(fill.into()),
-            text_color: bar::cta_ink(theme),
-            border: border::rounded(height / 2.0),
-            shadow: shadow(
-                Color::BLACK.scale_alpha(if s.dark { 0.30 } else { 0.16 }),
-                1.0,
-                2.0,
-            ),
-            ..Default::default()
-        }
-    });
+        .center_y(height)
+    };
+    let control: Element<'static, Message> = if several > 1 {
+        let name = if several == 2 {
+            prev::fl!("app-start-open-both")
+        } else {
+            prev::fl!("app-start-open-count", count = several)
+        };
+        let main = button(face(name))
+            .width(Fill)
+            .height(height)
+            .padding(Padding {
+                left: 16.0,
+                right: 8.0,
+                ..Padding::ZERO
+            })
+            .on_press(Message::StartOpenSeveral(id, None))
+            .style(move |theme, status| {
+                cta_style(theme, status, border::Radius::default().left(round), false)
+            });
+        let more = button(
+            container(icon::icon(Icon::ExpandMore, 18.0))
+                .center_x(Fill)
+                .center_y(height),
+        )
+        .width(CHOICES_WIDTH)
+        .height(height)
+        .padding(Padding {
+            right: 4.0,
+            ..Padding::ZERO
+        })
+        .on_press(Message::StartOpenChoices(id, choices))
+        .style(move |theme, status| {
+            cta_style(theme, status, border::Radius::default().right(round), false)
+        });
+        let more = bar::hover(more, prev::fl!("app-start-open-choices"));
+        let seam = container(space().width(1).height(22)).style(|theme| {
+            container::Style::default().background(bar::cta_ink(theme).scale_alpha(0.28))
+        });
+        let parts = row![main, container(seam).center_y(height), more].align_y(Center);
+        container(parts)
+            .width(SEVERAL_WIDTH)
+            .height(height)
+            .style(move |theme| {
+                let s = ui::Scheme::of(theme);
+                container::Style::default()
+                    .background(bar::cta_fill(theme, button::Status::Active))
+                    .border(border::rounded(round))
+                    .shadow(shadow(
+                        Color::BLACK.scale_alpha(if s.dark { 0.30 } else { 0.16 }),
+                        1.0,
+                        2.0,
+                    ))
+            })
+            .into()
+    } else {
+        button(face(prev::fl!("app-start-open")))
+            .width(iced::Length::Fixed(164.0))
+            .height(height)
+            .padding(Padding {
+                left: 16.0,
+                right: 20.0,
+                ..Padding::ZERO
+            })
+            .on_press(Message::Perform(id, Action::Open))
+            .style(move |theme, status| cta_style(theme, status, round.into(), true))
+            .into()
+    };
     let wrapped = container(control).style(move |theme| {
         let s = ui::Scheme::of(theme);
         container::Style::default()
@@ -47,7 +140,11 @@ fn bottom_open_capsule(id: window::Id) -> Element<'static, Message> {
                 16.0,
             ))
     });
-    bar::hover(wrapped, action_tip(Action::Open))
+    if several > 1 {
+        wrapped.into()
+    } else {
+        bar::hover(wrapped, action_tip(Action::Open))
+    }
 }
 
 pub(super) fn toolbar<'a>(
@@ -81,6 +178,10 @@ pub(super) fn toolbar<'a>(
     let mut right = row![].align_y(Center).spacing(8);
     if show_recents {
         right = right.push(view_switch(id, view));
+    }
+    #[cfg(feature = "public-updates")]
+    if let Some(update) = super::update_button::button_view() {
+        right = right.push(update);
     }
     right = right.push(settings);
 
@@ -130,6 +231,8 @@ pub(super) fn toolbar<'a>(
             + 7.0
             + bar::text_ink("Cove", 15.0, bar::name_font()).map_or(36.0, |(_, right)| right);
         let controls = width - 10.0 - 30.0 - 8.0 - 60.0;
+        #[cfg(feature = "public-updates")]
+        let controls = controls - if super::update_button::shown() { 38.0 } else { 0.0 };
         let shift = (mark_end + controls) / 2.0 - width / 2.0;
         let centered_search = container(ui::drag_region::no_drag(iced::widget::opaque(search(
             id,
@@ -455,6 +558,8 @@ pub(super) fn bottom_open_bar(
     empty: bool,
     width: f32,
     scrolled: bool,
+    several: usize,
+    choices: iced::Point,
 ) -> Element<'static, Message> {
     let cue = prev::fl!("app-start-drop-cue");
     let left: Element<'_, Message> = if empty {
@@ -481,7 +586,7 @@ pub(super) fn bottom_open_bar(
         .width(Fill)
         .height(Fill)
         .align_y(Center);
-    let centered = container(bottom_open_capsule(id))
+    let centered = container(bottom_open_capsule(id, several, choices))
         .width(Fill)
         .height(Fill)
         .center_x(Fill)

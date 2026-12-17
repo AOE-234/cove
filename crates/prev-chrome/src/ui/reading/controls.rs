@@ -551,7 +551,7 @@ impl Commands {
     pub fn help<'a, M: 'a>(
         self,
         control: impl Into<Element<'a, M>>,
-        description: &'static str,
+        description: &str,
     ) -> Element<'a, M> {
         if self.child_open || description.is_empty() {
             control.into()
@@ -594,6 +594,7 @@ impl Commands {
         self,
         first: (Icon, String, crate::shortcuts::Action, Option<M>),
         second: (Icon, String, crate::shortcuts::Action, Option<M>),
+        edits: crate::undo::UndoState,
     ) -> Element<'a, M> {
         let command =
             |(icon, name, action, message): (Icon, String, crate::shortcuts::Action, Option<M>)| {
@@ -603,8 +604,7 @@ impl Commands {
                     + document::measure(&key, bar::MENU_SHORTCUT_SIZE, ui::font::TEXT);
                 use crate::shortcuts::Action;
                 let help = match action {
-                    Action::Undo => "Undo the last change in this document.",
-                    Action::Redo => "Bring back the change you just undid.",
+                    Action::Undo | Action::Redo => &edits.title(action == Action::Redo),
                     Action::Export => "Choose where to save a separate copy.",
                     Action::Print => "Choose a printer and review the print settings.",
                     Action::Tips => "See how to use Cove’s reading and editing tools.",
@@ -651,6 +651,7 @@ impl Commands {
                 Action::Settings,
                 Some(settings),
             ),
+            Default::default(),
         )
     }
 }
@@ -967,14 +968,16 @@ pub fn split_layout_help(
     }
 }
 
+/// Each choice says the share of the width the page fills.
 pub fn margin_help(value: prev_store::settings::WidthMargins) -> &'static str {
     use prev_store::settings::WidthMargins;
     match value {
-        WidthMargins::Edge => "Fill the window from edge to edge when fitting a PDF to its width.",
-        WidthMargins::Small => "Leave a narrow gap beside PDF pages when you fit their width.",
-        WidthMargins::Wide => "Leave up to 48 points on each side of the PDF page in Fit Width.",
+        WidthMargins::Edge => "In Fit Width, the PDF page fills the whole width, edge to edge.",
+        WidthMargins::Small => "In Fit Width, the PDF page fills 97.5% of the width, with a slim gap on each side.",
+        WidthMargins::Medium => "In Fit Width, the PDF page fills 95% of the width, with an even gap on each side.",
+        WidthMargins::Wide => "In Fit Width, the PDF page fills 92.5% of the width, with a wider gap on each side.",
         WidthMargins::ExtraWide => {
-            "Leave up to 96 points on each side of the PDF page in Fit Width."
+            "In Fit Width, the PDF page fills 90% of the width, with the widest gap on each side."
         }
     }
 }

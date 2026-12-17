@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod chrome;
+pub use chrome::tips_sheet;
 mod code;
 mod commands;
 mod diagram;
@@ -168,6 +169,7 @@ pub enum Message {
     LookUpSelected,
     LookUpWord(String),
     Tips(bool),
+    MoreTips(bool),
     /// Lets the text fill the window instead of keeping to its reading
     /// width, or back.
     ToggleFullWidth,
@@ -830,14 +832,15 @@ impl MarkdownWindow {
         self.edit.active
     }
 
-    /// Whether Undo would take back an edit now, as `Action::Undo` does.
-    pub fn can_undo(&self) -> bool {
-        self.edit.active && self.edit.can_undo()
-    }
-
-    /// Whether Redo would put back an undone edit now.
-    pub fn can_redo(&self) -> bool {
-        self.edit.active && self.edit.can_redo()
+    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
+        use prev_chrome::undo::{Label, UndoState};
+        if !self.edit.active || self.edit_sheet_id().is_some() || self.file_edits.another_writer() {
+            return UndoState::default();
+        }
+        UndoState {
+            undo: self.edit.undo_stack.last().map(|_| Label::Step("typing")),
+            redo: self.edit.redo_stack.last().map(|_| Label::Step("typing")),
+        }
     }
 
     /// Called by `app.rs` on Close/Quit: returns `true` if the document can

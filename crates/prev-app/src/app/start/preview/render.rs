@@ -99,7 +99,7 @@ fn raster(bytes: Vec<u8>, format: prev_image::ImageFormat) -> Option<Frame> {
     }
     {
         let bytes = Arc::new(bytes);
-        if let Some(copy) = prev_image::apple::copy(&bytes, |(w, h)| {
+        if let Some(copy) = prev_image::apple::display_copy(&bytes, |(w, h)| {
             fitted(w as f32, h as f32).map_or(1, |(w, h, _)| w.max(h))
         }) {
             return (u64::from(copy.size.0) * u64::from(copy.size.1) <= MOST_PIXELS)

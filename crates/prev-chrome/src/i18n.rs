@@ -499,19 +499,18 @@ mod tests {
 
     #[test]
     fn updated_wording_matches_current_menus_and_formats() {
-        let split_tip = crate::fl!("tips-split-controls-body");
-        assert!(!split_tip.contains("Click Split View again to close it"), "{split_tip}");
-        assert!(split_tip.contains("Split View Options"), "{split_tip}");
+        let split_tip = crate::fl!("tips-split-line");
+        assert!(split_tip.contains("⋯ → Split View"), "{split_tip}");
 
-        let context_tip = crate::fl!("tips-context-sections-body");
+        let context_tip = crate::fl!("tips-search-line");
         assert!(!context_tip.contains("Context Search"), "{context_tip}");
         assert!(context_tip.contains("Show All Results"), "{context_tip}");
 
         let clear_recents = crate::fl!("app-start-clear-body");
         assert!(!clear_recents.contains("Open Recent"), "{clear_recents}");
 
-        let svg_tip = crate::fl!("reading-svg-tips");
-        assert!(svg_tip.contains("Canvas Backdrop"), "{svg_tip}");
+        let svg_tip = crate::fl!("tips-copy-svg-line");
+        assert!(svg_tip.contains("Copy SVG Source"), "{svg_tip}");
 
         let drop_kinds = crate::fl!("app-start-drop-kinds");
         assert!(drop_kinds.contains("SVGs"), "{drop_kinds}");

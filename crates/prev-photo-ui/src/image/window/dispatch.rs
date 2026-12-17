@@ -338,16 +338,12 @@ impl ImageWindow {
             }
             Message::Undo | Message::Redo => {
                 let redo = matches!(message, Message::Redo);
-                match self.with_markup(|window, _| {
-                    window.update(pdf_window::Message::Edit(if redo {
-                        EditMessage::Redo
-                    } else {
-                        EditMessage::Undo
-                    }))
-                }) {
-                    Some(task) => task,
-                    None => self.edit(if redo { Edit::Redo } else { Edit::Undo }),
+                if !self.undo_state().available(redo) {
+                    return Task::none();
                 }
+                self.with_markup(|pdf, _| {
+                    pdf.shortcut(if redo { Action::Redo } else { Action::Undo }).unwrap_or_else(Task::none)
+                }).unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
             }
             Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
             Message::MarkupSlow(index) => {
@@ -493,28 +489,30 @@ impl ImageWindow {
                 }
                 Task::none()
             }
-            Message::FullRendered(index, load, generation, frame, thumbnail) => {
+            Message::FullRendered(index, load, generation, frame, thumbnail, handle) => {
                 if self.items.get(index).is_none_or(|item| item.load != load) {
                     return Task::none();
                 }
                 // Kept and saved at once; shown once on the GPU, which a
                 // window out of sight may not get to soon.
                 let saving = self.full_kept(index, generation, &frame, thumbnail);
-                let handle = rgba_handle(
-                    frame.width,
-                    frame.height,
-                    Bytes::from_owner(SharedPixels(frame.clone())),
-                );
-                let shown = allocate(handle, move |allocation| {
-                    Message::FullAllocated(index, load, generation, frame.clone(), allocation)
+                let shown = allocate(handle.clone(), move |allocation| {
+                    Message::FullAllocated(
+                        index,
+                        load,
+                        generation,
+                        frame.clone(),
+                        handle.clone(),
+                        allocation,
+                    )
                 });
                 Task::batch([saving, shown])
             }
-            Message::FullAllocated(index, load, generation, frame, allocation) => {
+            Message::FullAllocated(index, load, generation, frame, handle, allocation) => {
                 if self.items.get(index).is_none_or(|item| item.load != load) {
                     return Task::none();
                 }
-                self.full_rendered(index, generation, frame, allocation)
+                self.full_rendered(index, generation, frame, handle, allocation)
             }
             Message::AutosaveDue(index, generation) => self.autosave(index, generation),
             Message::Saved(index, generation, result) => self.on_saved(index, generation, result),
@@ -526,6 +524,7 @@ impl ImageWindow {
             | Message::Backdrop(_)
             | Message::Named(_)
             | Message::Tips(_)
+            | Message::MoreTips(_)
             | Message::CopyImage
             | Message::Copied(_, _)
             | Message::CopySvg

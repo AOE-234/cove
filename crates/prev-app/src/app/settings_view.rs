@@ -178,28 +178,35 @@ impl Prev {
             SettingsTab::Shortcuts => self.shortcut_rows(id),
             SettingsTab::Appearance => self.appearance_settings(),
             SettingsTab::Assistant | SettingsTab::AssistantAgents => {
-                let agents = self.settings_tab == SettingsTab::AssistantAgents;
+                let agents = cfg!(feature = "mcp") && self.settings_tab == SettingsTab::AssistantAgents;
                 let section = if agents {
                     self.agent_settings()
                 } else {
                     self.assistant_settings(id)
                 };
-                column![
-                    choice_row([
-                        choice(
-                            "Setup",
-                            !agents,
-                            Message::SettingsTab(SettingsTab::Assistant)
-                        ),
-                        choice(
-                            SettingsTab::AssistantAgents.label(),
-                            agents,
-                            Message::SettingsTab(SettingsTab::AssistantAgents)
-                        ),
-                    ]),
-                    section,
-                ]
-                .spacing(12)
+                // Outside control is only in builds with the `mcp`
+                // feature; without it the Agents switches do nothing
+                //.
+                if cfg!(feature = "mcp") {
+                    column![
+                        choice_row([
+                            choice(
+                                "Setup",
+                                !agents,
+                                Message::SettingsTab(SettingsTab::Assistant)
+                            ),
+                            choice(
+                                SettingsTab::AssistantAgents.label(),
+                                agents,
+                                Message::SettingsTab(SettingsTab::AssistantAgents)
+                            ),
+                        ]),
+                        section,
+                    ]
+                    .spacing(12)
+                } else {
+                    section
+                }
             }
             SettingsTab::Storage => self.storage_settings(),
         };
@@ -240,6 +247,7 @@ impl Prev {
             left: inset,
         }))
         .height(Fill)
+        .stretch(true)
         .id(settings_scroll_id(id));
         let card = container(column![
             container(header).padding(iced::Padding {

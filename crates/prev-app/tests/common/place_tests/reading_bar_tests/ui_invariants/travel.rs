@@ -448,6 +448,15 @@ fn ui_invariant_a_link_save_question_keeps_its_destination_and_the_original_grad
         assert_eq!(std::fs::read_to_string(&original).unwrap(), before);
         app.deliver(vec![Message::Markdown(id, M::LeaveDecision(choice))]);
         finish(&mut app);
+        // The link opens only after the save has finished writing; a quiet
+        // moment under load can come first.
+        let started = std::time::Instant::now();
+        while choice == LeaveChoice::Save
+            && (md_path(&mut app, id) != copy || app.prev.markdown_mut(id).unwrap().is_saving())
+        {
+            assert!(started.elapsed().as_secs() < 30, "the save never finished");
+            finish(&mut app);
+        }
         if choice == LeaveChoice::Cancel {
             assert!(
                 app.prev.markdown_mut(id).unwrap().has_unsaved_edits()

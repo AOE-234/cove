@@ -189,3 +189,30 @@ pub fn form_fixture() -> Vec<u8> {
         stream_object("/BBox [0 0 18 18]", b""),
     ])
 }
+
+/// A 300-page worksheet with a numbered blue band at both ends of each page.
+pub fn jump_packet() -> Vec<u8> {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        Vec::new(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec(),
+    ];
+    let mut kids = String::new();
+    for n in 1..=300 {
+        let id = objects.len() + 1;
+        kids.push_str(&format!("{id} 0 R "));
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+            id + 1
+        ).into_bytes());
+        let blue = (100 + n * 37 % 150) as f32 / 255.;
+        let ink = format!(
+            "0 0.25 {blue} rg 0 740 612 44 re f 0 8 612 44 re f
+             1 g BT /F1 18 Tf 255 756 Td (Page {n}) Tj 0 -732 Td (Page {n}) Tj ET
+             0 g BT /F1 10 Tf 255 720 Td (Sample worksheet) Tj ET"
+        );
+        objects.push(stream_object("", ink.as_bytes()));
+    }
+    objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count 300 >>").into_bytes();
+    assemble_pdf(&objects)
+}

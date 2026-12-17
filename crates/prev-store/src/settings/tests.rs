@@ -151,10 +151,22 @@ fn defaults_migrations_and_upgrades() {
 
     let path = dir.path().join("margins.toml");
     std::fs::write(&path, "open-in-tabs = false\n").unwrap();
+    let s = Settings::load_from(&path).unwrap();
+    assert_eq!(s.width_margins, WidthMargins::Medium);
+    for (name, choice) in [
+        ("edge", WidthMargins::Edge),
+        ("small", WidthMargins::Small),
+        ("wide", WidthMargins::Wide),
+        ("extra-wide", WidthMargins::ExtraWide),
+    ] {
+        std::fs::write(&path, format!("width-margins = \"{name}\"\n")).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap().width_margins, choice);
+    }
+    std::fs::write(&path, "open-in-tabs = false\n").unwrap();
     let mut s = Settings::load_from(&path).unwrap();
-    assert_eq!(s.width_margins, WidthMargins::Small);
     for choice in [
         WidthMargins::Edge,
+        WidthMargins::Medium,
         WidthMargins::Wide,
         WidthMargins::ExtraWide,
         WidthMargins::Small,
@@ -382,4 +394,80 @@ fn settings_round_trips_paths_languages_and_errors() {
         default_toml.contains("language = \"system\"")
             && default_toml.contains("input-language = \"system\"")
     );
+}
+
+/// Where Start opens several picked files survives a reload; an
+/// older file without it, or with a way this build does not know, keeps
+/// today's tabs.
+#[test]
+fn open_several_survives_a_reload_and_older_files_open_in_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prev.toml");
+    std::fs::write(&path, "open-in-tabs = false\n").unwrap();
+    let mut s = Settings::load_from(&path).unwrap();
+    assert_eq!(s.open_several, OpenSeveral::Tabs);
+    for (choice, word) in [
+        (OpenSeveral::SplitView, Some("split-view")),
+        (OpenSeveral::SeparateWindows, Some("separate-windows")),
+        (OpenSeveral::Tabs, None),
+    ] {
+        s.open_several = choice;
+        s.save_to(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        match word {
+            Some(word) => assert!(saved.contains(&format!("open-several = \"{word}\""))),
+            None => assert!(!saved.contains("open-several"), "the default stays unwritten"),
+        }
+        let read = Settings::load_from(&path).unwrap();
+        assert!(read.open_several == choice && !read.open_in_tabs);
+    }
+    for unknown in ["\"in-a-grid\"", "3"] {
+        std::fs::write(&path, format!("open-several = {unknown}\nopen-in-tabs = false\n")).unwrap();
+        let read = Settings::load_from(&path).unwrap();
+        assert!(read.open_several == OpenSeveral::Tabs && !read.open_in_tabs);
+    }
+}
+
+/// Default Paper and PDF Page Layout survive a reload. An older
+/// file without them, or with a value this build does not know, keeps
+/// today's Original paper and One Page.
+#[test]
+fn default_paper_and_pdf_layout_survive_a_reload_and_older_files_keep_today() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prev.toml");
+    std::fs::write(&path, "open-in-tabs = false\n").unwrap();
+    let mut s = Settings::load_from(&path).unwrap();
+    assert_eq!((s.default_paper, s.pdf_layout), (DefaultPaper::Original, PdfLayout::OnePage));
+    for (paper, layout, words) in [
+        (DefaultPaper::Night, PdfLayout::TwoPages, Some(("night", "two-pages"))),
+        (DefaultPaper::Hearth, PdfLayout::TwoPages, Some(("hearth", "two-pages"))),
+        (DefaultPaper::Original, PdfLayout::OnePage, None),
+    ] {
+        s.default_paper = paper;
+        s.pdf_layout = layout;
+        s.save_to(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        match words {
+            Some((paper, layout)) => assert!(
+                saved.contains(&format!("default-paper = \"{paper}\""))
+                    && saved.contains(&format!("pdf-layout = \"{layout}\""))
+            ),
+            None => assert!(
+                !saved.contains("default-paper") && !saved.contains("pdf-layout"),
+                "the defaults stay unwritten"
+            ),
+        }
+        let read = Settings::load_from(&path).unwrap();
+        assert!(read.default_paper == paper && read.pdf_layout == layout && !read.open_in_tabs);
+    }
+    for unknown in ["\"sepia\"", "3"] {
+        std::fs::write(
+            &path,
+            format!("default-paper = {unknown}\npdf-layout = {unknown}\nopen-in-tabs = false\n"),
+        )
+        .unwrap();
+        let read = Settings::load_from(&path).unwrap();
+        assert_eq!((read.default_paper, read.pdf_layout), (DefaultPaper::Original, PdfLayout::OnePage));
+        assert!(!read.open_in_tabs);
+    }
 }

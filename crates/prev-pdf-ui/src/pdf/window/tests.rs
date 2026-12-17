@@ -502,7 +502,7 @@ fn sidebar_search_page_move_hidden_thumbnails_and_note_filters() {
     );
 }
 
-fn markup_bar_button(pdf: &PdfWindow, action: Action) -> Message {
+fn markup_bar_button(pdf: &PdfWindow, action: Action) -> Option<Message> {
     use iced::{
         Event, Point, Size,
         advanced::{clipboard, renderer::Headless},
@@ -539,10 +539,10 @@ fn markup_bar_button(pdf: &PdfWindow, action: Action) -> Message {
             &mut msgs,
         );
         if matches!(msgs.as_slice(), [Message::ReadingShortcut(found)] if *found == action) {
-            return msgs.pop().unwrap();
+            return msgs.pop();
         }
     }
-    panic!("no markup overflow button produced {action:?}");
+    None
 }
 
 #[test]
@@ -576,6 +576,11 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
         }
         let undo = pdf.shortcut(Action::Undo).unwrap();
         deliver(&mut pdf, all_outputs(undo));
+        pdf.image_mode = true;
+        for action in [Action::Undo, Action::Redo] {
+            assert!(markup_bar_button(&pdf, action).is_some());
+        }
+        pdf.image_mode = false;
         let get_markup = |h: &DocumentHandle| flatten(block_on(h.markup(0))).unwrap();
         let typing = if form {
             let field = get_markup(pdf.document().unwrap())
@@ -605,6 +610,7 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
         };
         let _ = pdf.update(Message::Edit(typing));
         assert!(pdf.blocks_shortcut_input());
+        assert_eq!(pdf.undo_state(), Default::default());
         let before = pdf.viewer().unwrap().edit.tool;
         let _ = pdf.shortcut(Action::Tool(ToolKey::Pen)).unwrap();
         assert_eq!(pdf.viewer().unwrap().edit.tool, before);
@@ -618,8 +624,7 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
             assert_eq!(kb, action);
             let _ = pdf.shortcut(kb).unwrap();
             pdf.image_mode = true;
-            let btn = markup_bar_button(&pdf, action);
-            let _ = pdf.update(btn);
+            assert!(markup_bar_button(&pdf, action).is_none());
             pdf.image_mode = false;
             assert!(
                 pdf.viewer().unwrap().edit.field.is_some() == form
@@ -1126,4 +1131,244 @@ fn sequential_mark_changes_patch_only_their_pages_in_the_redaction_count() {
         .unwrap();
     let _ = pdf.update(reload);
     assert_eq!(pdf.redaction_count(), 1);
+}
+
+thread_local! {
+    static TRACE: std::cell::RefCell<Option<Vec<crate::pdf::history::Step>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(in crate::pdf) fn trace_step(step: impl FnOnce() -> crate::pdf::history::Step) {
+    TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            trace.push(step());
+        }
+    });
+}
+
+#[test]
+fn undo_pin_pdf_edit_script() {
+    use crate::pdf::history::{PageChange, Step};
+    use crate::pdf::viewer::editing::AgentEdit;
+    use mupdf::pdf::PdfDocument;
+    use prev_pdf::annotation::{Annotation, Kind, new_id};
+    use prev_pdf::worker::{Edit, PageEdit};
+
+    super::save_tests::isolate_stores();
+    let bytes = fixture::assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 700 300 724] /DA (/Helv 12 Tf 0 g) /P 3 0 R /F 4 >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 640] /CropBox [10 10 410 630] /Resources << >> >>".to_vec(),
+    ]);
+    let (_dir, mut pdf) = open_fixture(bytes);
+    let path = pdf.path.clone();
+    let field = MupdfEngine
+        .open(&path)
+        .unwrap()
+        .fields(0)
+        .unwrap()
+        .remove(0);
+    let id = field.id;
+    let mut annotation = Annotation::new(
+        new_id(),
+        Kind::Note,
+        prev_pdf::geometry::Rect::new(20., 30., 45., 55.),
+    );
+    annotation.contents = "Grade".into();
+    let name = annotation.id.clone();
+    TRACE.set(Some(Vec::new()));
+    for (edit, label) in [
+        AgentEdit::Add {
+            page: 0,
+            annotation: annotation.clone(),
+        },
+        AgentEdit::Field {
+            page: 0,
+            field: Box::new(field),
+            value: "92".into(),
+        },
+        AgentEdit::Pages(PageChange::Rotated {
+            pages: vec![1],
+            quarter_turns: 1,
+        }),
+        AgentEdit::Remove {
+            page: 0,
+            annotation,
+        },
+    ].into_iter().zip(["Add Note", "Form Entry", "Rotate Pages", "Delete Note"]) {
+        let task = pdf.update(Message::Edit(EditMessage::Agent(Box::new(edit))));
+        deliver(&mut pdf, all_outputs(task));
+        assert_eq!(pdf.undo_state().title(false), format!("Undo {label}"));
+    }
+    for action in [Action::Undo, Action::Redo, Action::Undo] {
+        let task = pdf.shortcut(action).unwrap();
+        deliver(&mut pdf, all_outputs(task));
+    }
+    assert_eq!(pdf.undo_state().title(true), "Redo Delete Note");
+    let steps = TRACE.take().unwrap();
+    assert!(
+        matches!(steps.as_slice(), [
+        Step::Annotation(0, add), Step::Annotation(0, fill),
+        Step::Pages(PageEdit::Rotate {pages, quarter_turns: 1}),
+        Step::Annotation(0, delete), Step::Annotation(0, undo),
+        Step::Annotation(0, redo), Step::Annotation(0, again)
+    ] if matches!(add.as_ref(), Edit::Add(a, None) if a.id == name && a.contents == "Grade")
+        && matches!(fill.as_ref(), Edit::SetField {id: i,value} if *i == id && value == "92")
+        && pages == &[1]
+        && [delete, redo].iter().all(|e| matches!(e.as_ref(), Edit::RemoveForUndo(i, _) if *i == name))
+        && [undo, again].iter().all(|e| matches!(e.as_ref(), Edit::RestoreAfterRemoval(_)))),
+        "{steps:?}"
+    );
+    assert!(
+        all_outputs(pdf.save_everything())
+            .iter()
+            .any(|m| matches!(m, Message::Saved(_, _, Ok(()))))
+    );
+    drop(pdf);
+    let doc = PdfDocument::open(path.to_str().unwrap()).unwrap();
+    assert_eq!(doc.page_count().unwrap(), 2);
+    let mut dump = Vec::new();
+    let mut serial = 0;
+    for index in 0..2 {
+        let page = doc.find_page(index).unwrap();
+        for key in ["MediaBox", "CropBox", "Rotate"] {
+            dump.push(format!(
+                "{key} {}",
+                page.get_dict_inheritable(key)
+                    .unwrap()
+                    .map(|o| o.to_string())
+                    .unwrap_or_default()
+            ));
+        }
+        if let Some(marks) = page.get_dict("Annots").unwrap() {
+            for i in 0..marks.len().unwrap() {
+                let mut mark = marks
+                    .get_array(i as i32)
+                    .unwrap()
+                    .unwrap()
+                    .copy_dict()
+                    .unwrap();
+                for key in ["M", "CreationDate", "ModDate", "ID"] {
+                    mark.dict_delete(key).unwrap();
+                }
+                if mark.get_dict("NM").unwrap().is_some() {
+                    serial += 1;
+                    mark.dict_put("NM", doc.new_string(&format!("mark{serial}")).unwrap())
+                        .unwrap();
+                }
+                dump.push(mark.to_string());
+            }
+        }
+    }
+    assert_eq!(
+        MupdfEngine.open(&path).unwrap().fields(0).unwrap()[0].value,
+        "92"
+    );
+    assert_eq!(dump.join("\n"), concat!(
+        "MediaBox [0 0 612 792]\n",
+        "CropBox \n",
+        "Rotate \n",
+        "<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/Rect[72 700 300 724]/DA(/Helv 12 Tf 0 g)/P 3 0 R/F 4/V(92)/AP<</N 12 0 R>>>>\n",
+        "<</Type/Annot/Subtype/Text/Rect[20 748 34 762]/C[.9 .1 .1]/Popup 8 0 R/P 3 0 R/F 4/Contents(Grade)/NM(mark1)/AP<</N 10 0 R>>>>\n",
+        "<</Type/Annot/Subtype/Popup/Parent 7 0 R/Rect[32 680 232 780]>>\n",
+        "MediaBox [0 0 420 640]\n",
+        "CropBox [10 10 410 630]\n",
+        "Rotate 90",
+    ));
+}
+
+#[test]
+fn undo_names_and_restores_each_mark_including_custom_ink_and_signatures() {
+    use crate::pdf::viewer::editing::AgentEdit;
+    use prev_pdf::annotation::{Annotation, Kind, LineEnd, Rgb, TextMarkup};
+    use prev_pdf::geometry::{Point, Rect};
+    super::save_tests::isolate_stores();
+    let (_dir, mut pdf) = open_fixture(fixture::navigation_fixture());
+    let mut marks = super::highlight_replay_tests::edits::marks(0);
+    let r = Rect::new(60., 80., 240., 110.);
+    let path = vec![
+        Point::new(60., 80.),
+        Point::new(120., 110.),
+        Point::new(240., 80.),
+    ];
+    for (id, kind) in [
+        ("circle", Kind::Circle),
+        ("polygon", Kind::Polygon(path.clone())),
+        ("polyline", Kind::PolyLine(path.clone())),
+        (
+            "arrow",
+            Kind::Line {
+                start: path[0],
+                end: path[1],
+                endings: (LineEnd::None, LineEnd::OpenArrow),
+            },
+        ),
+        (
+            "squiggly",
+            Kind::Markup {
+                style: TextMarkup::Squiggly,
+                quads: vec![r.into()],
+            },
+        ),
+    ] {
+        marks.push(EditMessage::Agent(Box::new(AgentEdit::Add {
+            page: 0,
+            annotation: Annotation::new(id, kind, r),
+        })));
+    }
+    let mut expected = Vec::new();
+    for mut message in marks {
+        let EditMessage::Agent(action) = &mut message else {
+            unreachable!()
+        };
+        let (AgentEdit::Add { annotation, .. } | AgentEdit::AddStamp { annotation, .. }) =
+            action.as_mut()
+        else {
+            unreachable!()
+        };
+        let title = match annotation.id.as_str() {
+            "pen" => "Drawing",
+            "note" => "Note",
+            "grade" => "Text Box",
+            "underline" => "Underline",
+            "strike" => "Strikethrough",
+            "highlight" => "Highlight",
+            "squiggly" => "Squiggly",
+            "arrow" => "Line",
+            "redact" => "Redaction",
+            "signature" => {
+                annotation.subject = Some("Signature".into());
+                "Signature"
+            }
+            "circle" | "polygon" | "polyline" | "rectangle" => "Shape",
+            other => panic!("unexpected {other}"),
+        };
+        annotation.style.line_width = 3.5;
+        annotation.style.color = Some(Rgb::from_rgb8(47, 95, 191));
+        expected.push(annotation.id.clone());
+        let task = pdf.update(Message::Edit(message));
+        deliver(&mut pdf, all_outputs(task));
+        assert_eq!(pdf.undo_state().title(false), format!("Undo Add {title}"));
+        let task = pdf.shortcut(Action::Undo).unwrap();
+        deliver(&mut pdf, all_outputs(task));
+        assert_eq!(pdf.undo_state().title(true), format!("Redo Add {title}"));
+        let task = pdf.shortcut(Action::Redo).unwrap();
+        deliver(&mut pdf, all_outputs(task));
+        assert_eq!(pdf.undo_state().title(false), format!("Undo Add {title}"));
+    }
+    assert!(
+        all_outputs(pdf.save_everything())
+            .iter()
+            .any(|m| matches!(m, Message::Saved(_, _, Ok(()))))
+    );
+    let marks = MupdfEngine.open(&pdf.path).unwrap().annotations(0).unwrap();
+    assert_eq!(
+        marks.iter().map(|a| &a.id).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
+    let ink = marks.iter().find(|a| a.id == "pen").unwrap();
+    assert_eq!(ink.style.color.unwrap().channels(), [47, 95, 191]);
+    assert_eq!(ink.style.line_width, 3.5);
 }

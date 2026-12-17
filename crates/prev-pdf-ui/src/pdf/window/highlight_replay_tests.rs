@@ -338,7 +338,7 @@ fn highlighter_preview_lifecycle_text_caching_and_error_recovery() {
         v.update(PdfMessage::Edited(s1, Ok(e1))),
     );
     drain(&mut v, Task::batch([bad, late]));
-    assert!(v.edit.history.can_undo() && v.pending_overlays(0).count() == 0);
+    assert!(v.edit.history.labels().undo.is_some() && v.pending_overlays(0).count() == 0);
     assert!(
         v.take_requests()
             .iter()

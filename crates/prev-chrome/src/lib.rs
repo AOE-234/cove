@@ -22,6 +22,7 @@ pub mod rename;
 pub mod saving;
 pub mod tile_budget;
 pub mod ui;
+pub mod undo;
 pub use scramble_ui::{column, delegate_widget, row};
 pub use ui::shortcuts;
 

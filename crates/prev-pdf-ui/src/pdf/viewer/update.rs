@@ -121,6 +121,7 @@ impl PdfViewer {
             PdfMessage::DisplayReady(page, display) => {
                 let Some(SharedDisplay(display)) = display else {
                     self.displays_requested.remove(&page);
+                    self.thumbnails_waiting.remove(&page);
                     self.copy_failed(page);
                     return Task::none();
                 };
@@ -155,6 +156,7 @@ impl PdfViewer {
                 };
                 Task::batch([copy_text, thumbnail, peek, manual_ocr, self.schedule()])
             }
+            PdfMessage::OverviewsReady(ready) => self.overviews_ready(ready),
             // A preview of the page from before an edit does not replace
             // the edited one, nor count as it.
             PdfMessage::PreviewReady(page, generation, _)
@@ -421,6 +423,9 @@ impl PdfViewer {
             PdfMessage::Fresh(revision, message)
                 if revision.alive.is(&self.alive)
                     && revision.pages == self.epoch
+                    && revision.read.is_none_or(|(p, order)| {
+                        self.edits_shown.get(&p).copied().unwrap_or_default() == order
+                    })
                     && revision
                         .pictures
                         .as_ref()

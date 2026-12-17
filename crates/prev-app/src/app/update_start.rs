@@ -41,8 +41,10 @@ impl Prev {
             return Task::none();
         };
         let start = self.start_mut(id).unwrap();
-        // The arrow keys pick one file, as in Finder.
+        // The arrow keys pick one file, as in Finder, without showing the
+        // selection circles.
         start.picked = vec![path.clone()];
+        start.by_arrow = true;
         start.selected = Some(path);
         self.scroll_start(id, offset)
     }
@@ -239,6 +241,10 @@ impl Prev {
         let Content::Start(start) = &window.active_tab().content else {
             return Task::none();
         };
+        // Return in the search box opens every picked file, as Return elsewhere does.
+        if start.picked_shown(self.recent()).len() > 1 {
+            return self.start_open_several(id, None);
+        }
         if !start::still_selected(self.recent(), start, &query, kind, &target.path) {
             return Task::none();
         }
@@ -246,6 +252,14 @@ impl Prev {
     }
 
     pub(super) fn on_escape_captured(&mut self, id: window::Id) -> Task<Message> {
+        // The Escape that closed a Start or tab menu does nothing else.
+        if self
+            .windows
+            .get_mut(&id)
+            .is_some_and(|window| std::mem::take(&mut window.menu_escaped))
+        {
+            return Task::none();
+        }
         if let Some(window) = self.windows.get(&id)
             && self.keyboard_layer(id, window) == KeyboardLayer::MarkdownPrompt
         {

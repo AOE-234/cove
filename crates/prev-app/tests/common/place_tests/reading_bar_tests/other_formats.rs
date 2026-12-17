@@ -737,3 +737,197 @@ fn filmstrip_right_and_control_click_rotate_only_the_clicked_photo_even_after_un
         }
     }
 }
+
+fn photo_ink(app: &mut App, id: &str, y: f32) {
+    use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
+    use prev_pdf::annotation::{Annotation, Kind};
+    let kind = Kind::Ink(vec![vec![Point::new(40., y), Point::new(260., y)]]);
+    let mut annotation = Annotation::new(id, kind, Rect::new(38., y - 2., 262., y + 2.));
+    annotation.style.line_width = 4.;
+    annotation.style.color = Some(prev_pdf::annotation::Rgb::from_rgb8(47, 95, 191));
+    send_image(
+        app,
+        I::Markup(
+            1,
+            pdf_window::Message::Edit(EditMessage::Agent(Box::new(AgentEdit::Add {
+                page: 0,
+                annotation,
+            }))),
+        ),
+    );
+    finish(app);
+}
+
+fn strokes(app: &mut App) -> Vec<prev_pdf::annotation::Kind> {
+    let (_, viewer, _) = app
+        .prev
+        .images_mut(app.doc())
+        .unwrap()
+        .agent_markup()
+        .unwrap();
+    iced::futures::executor::block_on(viewer.unwrap().handle.markup(0))
+        .unwrap()
+        .unwrap()
+        .annotations
+        .into_iter()
+        .map(|a| a.kind)
+        .collect()
+}
+
+#[test]
+fn photo_more_menu_undo_follows_markup_like_command_z() {
+    use prev_image::edit::{CropRect, Operation};
+    let mut app = photo_fixture(false);
+    let path = app
+        .prev
+        .images_mut(app.doc())
+        .unwrap()
+        .current_path()
+        .to_owned();
+    let expected = ::image::open(&path)
+        .unwrap()
+        .crop_imm(40, 20, 600, 440)
+        .to_rgba8();
+    let crop = CropRect {
+        x: 40,
+        y: 20,
+        width: 600,
+        height: 440,
+    };
+    send_image(
+        &mut app,
+        I::Edit(image_window::Edit::Apply(Operation::Crop(crop))),
+    );
+    finish(&mut app);
+    send_image(&mut app, I::ToggleMarkup);
+    finish(&mut app);
+    assert!(
+        !app.prev.menu_state().enabled_for("undo"),
+        "empty markup owns history"
+    );
+    photo_ink(&mut app, "one", 100.);
+    assert!(app.prev.menu_state().enabled_for("undo"));
+    assert_eq!(strokes(&mut app).len(), 1);
+    assert_eq!(app.prev.menu_state().edits.title(false), "Undo Add Drawing");
+    send_image(&mut app, I::ToggleOverflow);
+    let bounds = label_bounds(&mut app, &prev::fl!("image-undo")).unwrap();
+    press_at(&mut app, bounds.center_x(), bounds.center_y());
+    finish(&mut app);
+    assert!(strokes(&mut app).is_empty(), "More must undo the stroke");
+    assert!(app.prev.menu_state().enabled_for("redo"));
+    assert_eq!(app.prev.menu_state().edits.title(true), "Redo Add Drawing");
+    app.deliver(vec![Message::External(crate::External::Menu(Action::Redo))]);
+    finish(&mut app);
+    assert_eq!(strokes(&mut app).len(), 1);
+    app.deliver(vec![Message::Key(app.id, Key::Character("z".into()), Modifiers::LOGO)]);
+    finish(&mut app);
+    assert!(strokes(&mut app).is_empty());
+    send_image(&mut app, I::ToggleMarkup);
+    send_image(&mut app, I::Save);
+    finish(&mut app);
+    assert!(::image::open(path).unwrap().to_rgba8() == expected);
+}
+
+#[test]
+fn photo_markup_eraser_sweep_undoes_in_one_step() {
+    for (width, full, stride) in [(1040., false, 8.), (420., false, -2.), (1440., true, -9.)] {
+        check_photo_sweep(width, full, stride);
+    }
+}
+
+fn check_photo_sweep(width: f32, full: bool, stride: f32) {
+    use prev::pdf::markup::Tool;
+    use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
+    use prev_store::settings::EraserMode;
+    let mut app = photo_fixture(false);
+    app.frame(if full { 0. } else { TITLE_BAR }, Size::new(width, 780.), full);
+    let path = app.prev.images_mut(app.doc()).unwrap().current_path().to_owned();
+    let original_file = std::fs::read(&path).unwrap();
+    send_image(&mut app, I::ToggleMarkup);
+    finish(&mut app);
+    photo_ink(&mut app, "one", 100.);
+    photo_ink(&mut app, "two", 180.);
+    let original = strokes(&mut app);
+    assert_eq!(original.len(), 2);
+    let pixels = |app: &mut App| {
+        let task = app
+            .prev
+            .images_mut(app.doc())
+            .unwrap()
+            .prepare_share()
+            .unwrap();
+        let (_, copy) = await_share_prepared!(task);
+        ::image::open(&copy.path).unwrap().to_rgba8()
+    };
+    let before = pixels(&mut app);
+    let send = |app: &mut App, m| send_image(app, I::Markup(1, pdf_window::Message::Viewer(m)));
+    send(
+        &mut app,
+        PdfMessage::ViewChanged(prev::pdf::layout::Area {
+            x: 0.,
+            y: 0.,
+            width: width - 140.,
+            height: 700.,
+        }),
+    );
+    for edit in [
+        EditMessage::SetTool(Tool::Eraser),
+        EditMessage::ToolSetting(ToolSetting::EraserMode(EraserMode::Circle), false),
+    ] {
+        send(&mut app, PdfMessage::Editing(edit));
+    }
+    finish(&mut app);
+    let (_, viewer, _) = app
+        .prev
+        .images_mut(app.doc())
+        .unwrap()
+        .agent_markup()
+        .unwrap();
+    let ends = if stride > 0. { [60., 220.] } else { [220., 60.] };
+    let [(x, y), (x2, y2)] = ends.map(|y| {
+        viewer
+            .unwrap()
+            .layout
+            .to_document(0, Point::new(150., y))
+            .unwrap()
+    });
+    send(
+        &mut app,
+        PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        },
+    );
+    let samples = ((y2 - y).abs() / stride.abs()).ceil();
+    for i in 1..=samples as usize {
+        let y = y + (y2 - y) * i as f32 / samples;
+        send(&mut app, PdfMessage::Drag { x: x2, y });
+    }
+    send(&mut app, PdfMessage::Release { x: x2, y: y2 });
+    send(
+        &mut app,
+        PdfMessage::Editing(EditMessage::FinishCircleErase),
+    );
+    finish(&mut app);
+    let erased = strokes(&mut app);
+    assert_eq!(erased.len(), 2);
+    assert!(
+        erased.iter().zip(&original).all(|(a, b)| a != b),
+        "{erased:?}"
+    );
+    let after = pixels(&mut app);
+    assert!(after != before);
+    assert_eq!(app.prev.menu_state().edits.title(false), "Undo Erase");
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert_eq!(strokes(&mut app), original);
+    assert!(pixels(&mut app) == before);
+    assert_eq!(app.prev.menu_state().edits.title(true), "Redo Erase");
+    app.shortcut(Action::Redo);
+    finish(&mut app);
+    assert_eq!(strokes(&mut app), erased);
+    assert!(pixels(&mut app) == after);
+    assert_eq!(std::fs::read(path).unwrap(), original_file);
+}

@@ -254,3 +254,119 @@ fn live_ink_long_stroke_and_window_exit_redraw() {
     );
     assert_eq!(v.pending_overlays(0).count(), 1);
 }
+
+type Trace = Vec<(f32, f32)>;
+
+/// Recorded pen paths, in screen points from the page corner: handwritten
+/// loops, a check mark and a circled grade. They are replayed at 120 events
+/// a second at `speed` points a second, reported in whole screen points as
+/// a mouse reports them, and the true path.
+fn recorded_path(shape: usize, speed: f32) -> (Trace, Trace) {
+    use std::f32::consts::{PI, TAU};
+    let curve = |t: f32| match shape {
+        0 => {
+            let u = t * 5. * TAU;
+            (40. + 260. * t + 18. * u.sin(), 100. - 20. * u.cos() - 6. * (u / 2.).sin())
+        }
+        1 if t < 0.3 => (20. + 40. * t, 180. + 40. * t),
+        1 => (32. + (t - 0.3) / 0.7 * 110., 192. - (t - 0.3) / 0.7 * 90.),
+        _ => {
+            let a = t * 2.15 * PI;
+            (250. + 60. * a.cos() * (1. + 0.05 * t), 260. + 40. * a.sin())
+        }
+    };
+    let truth: Vec<_> = (0..=4000).map(|i| curve(i as f32 / 4000.)).collect();
+    let (mut sampled, mut walked, mut next) = (vec![truth[0]], 0., speed / 120.);
+    for pair in truth.windows(2) {
+        walked += (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+        if walked >= next {
+            next += speed / 120.;
+            sampled.push(pair[1]);
+        }
+    }
+    sampled.push(*truth.last().unwrap());
+    let whole = sampled.iter().map(|&(x, y)| (x.round(), y.round())).collect();
+    (whole, truth)
+}
+
+#[test]
+fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
+    // COVE_INK_PICTURES=<folder> also writes the 2x frames for the user to judge.
+    let out = std::env::var_os("COVE_INK_PICTURES").map(std::path::PathBuf::from);
+    // Each stroke stays on the pointer's path, which the pointer itself
+    // reports up to 0.71 pt off in whole points. How evenly it bends is
+    // printed for the record; the pictures are what the user judges.
+    let mut worst = vec![];
+    for zoom in [1.0, 2.0] {
+        for speed in [300., 700.] {
+            let (_dir, mut v, mut rig) = zoomed_pen(zoom);
+            v.edit.tools.pen_width = 2.;
+            let area = v.layout.page_area(0).unwrap();
+            let (x0, y0) = (area.x.round() + 10., area.y.round() + 10.);
+            for shape in 0..3 {
+                let (path, truth) = recorded_path(shape, speed);
+                start(&mut v, x0 + path[0].0, y0 + path[0].1);
+                for &(x, y) in &path[1..] {
+                    let _ = v.update(PdfMessage::Drag { x: x0 + x, y: y0 + y });
+                }
+                // The live tip ends exactly at the pointer: no lag.
+                let (_, ink, _) = v.live_ink().unwrap();
+                let tip = v.layout.to_document(0, *ink.curve.last().unwrap()).unwrap();
+                let end = path.last().unwrap();
+                assert!((tip.0 - x0 - end.0).abs() < 0.01 && (tip.1 - y0 - end.1).abs() < 0.01);
+                let drawn: Vec<_> = (ink.curve.iter())
+                    .map(|&point| {
+                        let (x, y) = v.layout.to_document(0, point).unwrap();
+                        (x - x0, y - y0)
+                    })
+                    .collect();
+                let (off, bumpy) = (strays(&drawn, &truth), bumps(&drawn));
+                eprintln!("ink zoom {zoom} speed {speed} shape {shape}: strays {off:.2} pt, bumps {bumpy:.1}, path {:.1}", bumps(&truth));
+                worst.push((off < 1.5, off, bumpy));
+                if shape == 2 && let Some(out) = &out {
+                    // The circle is still live: this is the stroke as drawn.
+                    let pixels = rig.pixels(&v);
+                    let name = format!("ink zoom {zoom} speed {speed}.png");
+                    std::fs::create_dir_all(out).unwrap();
+                    image::save_buffer(out.join(name), &pixels, 1400, 1200, image::ColorType::Rgba8)
+                        .unwrap();
+                }
+                let _ = v.update(PdfMessage::Release { x: x0 + end.0, y: y0 + end.1 });
+            }
+            assert_eq!(v.pending_overlays(0).count(), 3);
+        }
+    }
+    assert!(worst.iter().all(|w| w.0), "strays: {worst:?}");
+}
+
+/// The furthest the drawn line strays from the pointer's path, in points.
+fn strays(drawn: &[(f32, f32)], truth: &[(f32, f32)]) -> f32 {
+    let near = |p: &(f32, f32)| {
+        (truth.iter())
+            .map(|q| (p.0 - q.0).hypot(p.1 - q.1))
+            .fold(f32::INFINITY, f32::min)
+    };
+    drawn.iter().map(near).fold(0., f32::max)
+}
+
+/// How unevenly the line bends: the change in direction from each point
+/// to the next, measured along it every point, summed, in radians.
+fn bumps(line: &[(f32, f32)]) -> f32 {
+    let mut even = vec![line[0]];
+    for &next in &line[1..] {
+        let mut at = *even.last().unwrap();
+        while (next.0 - at.0).hypot(next.1 - at.1) >= 1. {
+            let gap = (next.0 - at.0).hypot(next.1 - at.1);
+            at = (at.0 + (next.0 - at.0) / gap, at.1 + (next.1 - at.1) / gap);
+            even.push(at);
+        }
+    }
+    let turns: Vec<f32> = (even.windows(3))
+        .map(|w| {
+            let a = (w[1].1 - w[0].1).atan2(w[1].0 - w[0].0);
+            let b = (w[2].1 - w[1].1).atan2(w[2].0 - w[1].0);
+            (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+        })
+        .collect();
+    turns.windows(2).map(|t| (t[1] - t[0]).abs()).sum()
+}

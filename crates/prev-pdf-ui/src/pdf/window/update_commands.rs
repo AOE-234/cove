@@ -489,6 +489,10 @@ impl PdfWindow {
                 operation::focus(self.search_id.clone()),
             ]),
             Message::Tips(open) => self.show_tips(open),
+            Message::MoreTips(more) => {
+                self.tips_more = more;
+                Task::none()
+            }
             Message::DismissSearchInput => {
                 self.search_open.set(false);
                 self.search_focused = false;

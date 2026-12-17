@@ -101,7 +101,7 @@ impl PdfWindow {
                     };
                     strip = strip.push(bar::boxed_glyph(
                         glyph,
-                        tip(glyph),
+                        self.reading_tip(viewer, glyph),
                         message,
                         active,
                         tile_width,
@@ -128,26 +128,14 @@ impl PdfWindow {
         if hidden.iter().any(|i| matches!(i, Item::Markup(_))) {
             items = items.push(more.divider());
         }
-        let history = &viewer.edit.history;
         let bookmarked = self.bookmarks().iter().any(|b| b.page == viewer.current);
         // Everyday commands stay at the top level. Groups open to the side.
         items = items
-            .push(
-                more.undo_redo(
-                    (
-                        crate::fl!("pdf-undo"),
-                        history
-                            .can_undo()
-                            .then_some(Message::ReadingShortcut(Action::Undo)),
-                    ),
-                    (
-                        crate::fl!("pdf-redo"),
-                        history
-                            .can_redo()
-                            .then_some(Message::ReadingShortcut(Action::Redo)),
-                    ),
-                ),
-            )
+            .push(more.undo_redo(
+                self.undo_state(),
+                (crate::fl!("pdf-undo"), Message::ReadingShortcut(Action::Undo)),
+                (crate::fl!("pdf-redo"), Message::ReadingShortcut(Action::Redo)),
+            ))
             .push(commands.help(
                 command_row(
                     if bookmarked {
@@ -476,6 +464,7 @@ impl PdfWindow {
                     doc::menu_label(crate::fl!("settings-width-margins")),
                     margin(crate::fl!("settings-width-edge"), WidthMargins::Edge),
                     margin(crate::fl!("settings-width-small"), WidthMargins::Small),
+                    margin(crate::fl!("settings-width-medium"), WidthMargins::Medium),
                     margin(crate::fl!("settings-width-wide"), WidthMargins::Wide),
                     margin(
                         crate::fl!("settings-width-extra-wide"),

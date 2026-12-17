@@ -59,19 +59,21 @@ fn undo_done_save_and_reopen_keep_exact_markdown() {
     let _ = window.update(Message::ToggleEdit);
     assert!(!window.has_unsaved_edits());
     type_char(&mut window, '✓');
-    type_char(&mut window, '?');
+    type_char(&mut window, ' ');
+    type_char(&mut window, '9');
+    type_char(&mut window, '2');
     let _ = window.shortcut(Action::Undo).unwrap();
     let _ = window.update(Message::ToggleEdit);
     assert!(window.has_unsaved_edits());
     let _ = window.update(Message::ToggleEdit);
-    assert!(window.can_redo());
+    assert!(window.undo_state().redo.is_some());
     let _ = window.shortcut(Action::Redo).unwrap();
     let _ = window.shortcut(Action::Undo).unwrap();
     save(&mut window);
     assert!(!window.has_unsaved_edits());
     assert!(window.request_close());
     drop(window);
-    let expected = format!("✓{original}");
+    let expected = format!("✓ {original}");
     assert!(std::fs::read(&path).unwrap() == expected.as_bytes());
     let reopened = loaded(&path);
     assert!(reopened.edit.current_text() == expected);
@@ -143,4 +145,170 @@ fn first_edit_after_an_outside_change_keeps_both_versions() {
         assert_eq!(window.edit.current_text(), "!original");
         assert_eq!(std::fs::read(&path).ok(), outside);
     }
+}
+
+fn editable(text: &str) -> (tempfile::TempDir, MarkdownWindow) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.md");
+    std::fs::write(&path, text).unwrap();
+    let mut window = loaded(&path);
+    let _ = window.update(Message::ToggleEdit);
+    (dir, window)
+}
+
+fn watcher_reply(window: &mut MarkdownWindow) {
+    let mut stream = iced_runtime::task::into_stream(window.update(Message::FileChanged)).unwrap();
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(reply @ Message::FileLoaded(..)) = action {
+            let _ = window.update(reply);
+            return;
+        }
+    }
+    panic!("missing watcher reply");
+}
+
+#[test]
+fn undo_pin_markdown_edit_script() {
+    let (_dir, mut w) = editable("# Report\r\nRésumé 🧪\n");
+    for c in "92".chars() {
+        type_char(&mut w, c);
+    }
+    for action in [Edit::Paste(Arc::new(" ✓!".into())), Edit::Backspace] {
+        let _ = w.update(Message::EditAction(Input::Edit(action)));
+    }
+    let _ = w.shortcut(Action::Undo).unwrap();
+    assert!(w.edit.current_text().starts_with("92 ✓!"));
+    let _ = w.shortcut(Action::Redo).unwrap();
+    save(&mut w);
+    let expected = "92 ✓# Report\r\nRésumé 🧪\n";
+    assert_eq!(std::fs::read(&w.path).unwrap(), expected.as_bytes());
+    assert_eq!(loaded(&w.path).edit.current_text(), expected);
+}
+
+#[test]
+fn markdown_undo_groups_one_word() {
+    let (_dir, mut w) = editable("feedback");
+    for c in "Good work".chars() {
+        type_char(&mut w, c);
+    }
+    let _ = w.shortcut(Action::Undo).unwrap();
+    assert_eq!(w.edit.current_text(), "Good feedback");
+    save(&mut w);
+    assert_eq!(loaded(&w.path).edit.current_text(), "Good feedback");
+}
+
+#[test]
+fn markdown_undo_keeps_the_cursor_at_the_change() {
+    let (_dir, mut w) = editable("# 中文\nA 🧪");
+    let _ = w.update(Message::EditAction(Input::Move(
+        iced::widget::text_editor::Motion::DocumentEnd,
+    )));
+    let before = w.edit.editor_mut().cursor();
+    type_char(&mut w, '?');
+    let after = w.edit.editor_mut().cursor();
+    let _ = w.shortcut(Action::Undo).unwrap();
+    assert_eq!(w.edit.editor_mut().cursor(), before);
+    let _ = w.shortcut(Action::Redo).unwrap();
+    assert_eq!(w.edit.editor_mut().cursor(), after);
+    save(&mut w);
+    assert_eq!(loaded(&w.path).edit.current_text(), "# 中文\nA 🧪?");
+}
+
+#[test]
+fn undo_after_save_and_reopen_markdown() {
+    let (_dir, mut w) = editable("report");
+    type_char(&mut w, 'A');
+    save(&mut w);
+    assert_eq!(std::fs::read(&w.path).unwrap(), b"Areport");
+    watcher_reply(&mut w);
+    let _ = w.shortcut(Action::Undo).expect("undo after own save");
+    assert!(w.has_unsaved_edits());
+    save(&mut w);
+    let path = w.path.clone();
+    assert!(w.request_close());
+    drop(w);
+    let mut w = loaded(&path);
+    let _ = w.update(Message::ToggleEdit);
+    assert!(w.undo_state().undo.is_none());
+    let _ = w.shortcut(Action::Undo);
+    assert_eq!(w.edit.current_text(), "report");
+    assert_eq!(std::fs::read(path).unwrap(), b"report");
+}
+
+#[test]
+fn markdown_outside_replacement_still_clears_undo_and_never_writes_an_old_copy() {
+    for outside in ["new", "Areport"] {
+        let (_dir, mut w) = editable("report");
+        type_char(&mut w, 'A');
+        save(&mut w);
+        prev_store::atomic::write(&w.path, outside.as_bytes()).unwrap();
+        watcher_reply(&mut w);
+        assert!(w.undo_state().undo.is_none());
+        let _ = w.shortcut(Action::Undo);
+        assert_eq!(w.edit.current_text(), outside);
+        assert_eq!(std::fs::read(&w.path).unwrap(), outside.as_bytes());
+    }
+}
+
+#[test]
+fn markdown_other_tab_save_clears_this_tabs_undo() {
+    let (_dir, mut a) = editable("report");
+    type_char(&mut a, 'A');
+    save(&mut a);
+    let mut b = loaded(&a.path);
+    b.share_edits_with(&a);
+    let _ = b.update(Message::ToggleEdit);
+    type_char(&mut b, 'B');
+    save(&mut b);
+    let _ = a.sync_saved_text().unwrap();
+    assert!(a.undo_state().undo.is_none());
+    assert_eq!(a.edit.current_text(), "BAreport");
+    assert_eq!(std::fs::read(&a.path).unwrap(), b"BAreport");
+}
+
+#[test]
+fn markdown_undo_breaks_at_a_pause_save_paste_and_caret_motion() {
+    let (_dir, mut w) = editable("Report");
+    type_char(&mut w, 'A');
+    // Move the timestamp, never the global clock or a sleeping test thread.
+    w.edit.typing = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    type_char(&mut w, 'B');
+    let _ = w.shortcut(Action::Undo).unwrap();
+    assert_eq!(w.edit.current_text(), "AReport");
+    let _ = w.shortcut(Action::Redo).unwrap();
+    save(&mut w);
+    type_char(&mut w, 'C');
+    let _ = w.shortcut(Action::Undo).unwrap();
+    assert_eq!(w.edit.current_text(), "ABReport");
+    assert!(!w.has_unsaved_edits());
+    watcher_reply(&mut w);
+    let _ = w.shortcut(Action::Redo).unwrap();
+    let _ = w.update(Message::EditAction(Input::Move(
+        iced::widget::text_editor::Motion::DocumentEnd,
+    )));
+    type_char(&mut w, '!');
+    let _ = w.update(Message::EditAction(Input::Edit(Edit::Paste(Arc::new(
+        "✓✓".into(),
+    )))));
+    for expected in ["ABCReport!", "ABCReport", "ABReport"] {
+        let _ = w.shortcut(Action::Undo).unwrap();
+        assert_eq!(w.edit.current_text(), expected);
+    }
+    assert_eq!(loaded(&w.path).edit.current_text(), "ABReport");
+}
+
+#[test]
+fn markdown_undo_caps_history_and_keeps_the_reopened_text() {
+    let (_dir, mut w) = editable("A");
+    for _ in 0..205 {
+        let _ = w.update(Message::EditAction(Input::Edit(Edit::Paste(Arc::new(
+            "B".into(),
+        )))));
+    }
+    for _ in 0..200 {
+        let _ = w.shortcut(Action::Undo).unwrap();
+    }
+    assert!(w.undo_state().undo.is_none());
+    save(&mut w);
+    assert_eq!(loaded(&w.path).edit.current_text(), "BBBBBA");
 }

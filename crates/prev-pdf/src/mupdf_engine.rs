@@ -26,7 +26,7 @@ fn engine_error(error: mupdf::Error) -> Error {
 }
 
 mod photo;
-pub use photo::PhotoEngine;
+pub use photo::{PhotoEngine, ScreenColours};
 
 pub struct MupdfEngine;
 
@@ -478,7 +478,7 @@ impl Document for MupdfDocument {
         mupdf_annotations::read_fields(&self.load_pdf_page(page)?)
     }
 
-    fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<()> {
+    fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>> {
         let pdf_page = self.load_pdf_page(page)?;
         mupdf_annotations::set_field(&mut self.document, &pdf_page, id, value)
     }
@@ -686,6 +686,49 @@ impl MupdfPage {
         }
     }
 
+    fn draw_page(&self, scale: f32, area: PixelRect, screen: bool) -> Result<Bitmap> {
+        let mut ctm = Matrix::new_translate(-self.bounds.x0, -self.bounds.y0);
+        ctm.concat(Matrix::new_scale(scale, scale));
+        let rect = IRect {
+            x0: area.x,
+            y0: area.y,
+            x1: area.x + area.width as i32,
+            y1: area.y + area.height as i32,
+        };
+        let mut pixmap = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, self.transparent)
+            .map_err(engine_error)?;
+        let clip = mupdf::Rect::new(
+            rect.x0 as f32,
+            rect.y0 as f32,
+            rect.x1 as f32,
+            rect.y1 as f32,
+        );
+        let drawing = if let Some((photo, marks)) = &self.photo {
+            photo.draw(&mut pixmap, scale, area, &ctm, clip, screen)?;
+            marks
+        } else {
+            if self.transparent {
+                pixmap.clear().map_err(engine_error)?;
+            } else {
+                pixmap.clear_with(0xff).map_err(engine_error)?;
+            }
+            &self.list
+        };
+        {
+            let device = Device::from_pixmap(&pixmap).map_err(engine_error)?;
+            if screen {
+                drawing.run_for_display(&device, &ctm, clip)
+            } else {
+                drawing.run(&device, &ctm, clip)
+            }
+            .map_err(engine_error)?;
+        }
+        if self.transparent {
+            return Ok(premultiplied_to_rgba(&pixmap, area.width, area.height));
+        }
+        Ok(rgb_to_rgba(&pixmap, area.width, area.height))
+    }
+
     /// The page's text in reading order, leaving out letters nobody can see
     /// (covered over, clipped away, transparent, or the colour beneath
     /// them), so Find and selection only meet text that is on show.
@@ -760,41 +803,11 @@ impl PageDisplay for MupdfPage {
     }
 
     fn render(&self, scale: f32, area: PixelRect) -> Result<Bitmap> {
-        let mut ctm = Matrix::new_translate(-self.bounds.x0, -self.bounds.y0);
-        ctm.concat(Matrix::new_scale(scale, scale));
-        let rect = IRect {
-            x0: area.x,
-            y0: area.y,
-            x1: area.x + area.width as i32,
-            y1: area.y + area.height as i32,
-        };
-        let mut pixmap = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, self.transparent)
-            .map_err(engine_error)?;
-        let clip = mupdf::Rect::new(
-            rect.x0 as f32,
-            rect.y0 as f32,
-            rect.x1 as f32,
-            rect.y1 as f32,
-        );
-        let drawing = if let Some((photo, marks)) = &self.photo {
-            photo.draw(&mut pixmap, scale, area, &ctm, clip)?;
-            marks
-        } else {
-            if self.transparent {
-                pixmap.clear().map_err(engine_error)?;
-            } else {
-                pixmap.clear_with(0xff).map_err(engine_error)?;
-            }
-            &self.list
-        };
-        {
-            let device = Device::from_pixmap(&pixmap).map_err(engine_error)?;
-            drawing.run(&device, &ctm, clip).map_err(engine_error)?;
-        }
-        if self.transparent {
-            return Ok(premultiplied_to_rgba(&pixmap, area.width, area.height));
-        }
-        Ok(rgb_to_rgba(&pixmap, area.width, area.height))
+        self.draw_page(scale, area, false)
+    }
+
+    fn render_for_display(&self, scale: f32, area: PixelRect) -> Result<Bitmap> {
+        self.draw_page(scale, area, true)
     }
 
     fn original_color_areas(&self) -> Option<&[crate::engine::OriginalColorArea]> {

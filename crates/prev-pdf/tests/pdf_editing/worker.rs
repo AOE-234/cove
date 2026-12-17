@@ -437,7 +437,7 @@ impl Document for StubSave {
         fn remove_annotation(self: &mut Self, page: usize, id: &str) -> Result<Removed>;
         fn restore_annotation(self: &mut Self, page: usize, removed: &Removed) -> Result<()>;
         fn fields(self: &Self, page: usize) -> Result<Vec<Field>>;
-        fn set_field(self: &mut Self, page: usize, id: i32, value: &str) -> Result<()>;
+        fn set_field(self: &mut Self, page: usize, id: i32, value: &str) -> Result<Vec<usize>>;
         fn has_changes(self: &Self) -> bool;
         fn was_repaired(self: &Self) -> bool;
         fn rotate_page(self: &mut Self, page: usize, quarter_turns: i32) -> Result<()>;

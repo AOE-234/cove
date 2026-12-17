@@ -264,7 +264,18 @@ impl ImageWindow {
                 return Task::none();
             }
         };
-        let (mut window, opening) = PdfWindow::open_image_markup(file.to_path_buf());
+        // The page keeps the photo's own colours for the Magnifier and
+        // Copy; only its screen tiles are matched to the display.
+        let screen = self
+            .item_shown(index)
+            .and_then(|shown| shown.image.profile.clone())
+            .map(|profile| -> prev_pdf::mupdf_engine::ScreenColours {
+                Arc::new(move |rgb, width, height| profile.convert_rgb(rgb, width, height))
+            });
+        let Some(item) = self.items.get_mut(index) else {
+            return Task::none();
+        };
+        let (mut window, opening) = PdfWindow::open_image_markup(file.to_path_buf(), screen);
         window.reading = self.shell.reading;
         window.set_color_prefs(self.color_prefs.clone());
         window.set_markup_tools(self.markup_tools);

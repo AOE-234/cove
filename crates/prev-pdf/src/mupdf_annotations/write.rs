@@ -794,55 +794,41 @@ pub(crate) fn set_field(
     page: &PdfPage,
     id: i32,
     value: &str,
-) -> Result<()> {
+) -> Result<Vec<usize>> {
     let mut widget = page
         .load_widget(id)
         .map_err(engine_error)?
         .ok_or_else(|| Error::Engine(format!("no form field {id}")))?;
+    // A named widget owns its value. Unnamed widgets share their parent's.
+    let object = widget.annotation().object();
+    let mut field = match object.get_dict("Parent").map_err(engine_error)? {
+        Some(parent) if object.get_dict("T").map_err(engine_error)?.is_none() => parent,
+        _ => object.try_clone().map_err(engine_error)?,
+    };
+    let widgets = match field.get_dict("Kids").map_err(engine_error)? {
+        Some(kids) => (0..kids.len().map_err(engine_error)? as i32)
+            .filter_map(|i| kids.get_array(i).transpose())
+            .collect::<std::result::Result<_, _>>().map_err(engine_error)?,
+        None => vec![object],
+    };
+    let pages = crate::mupdf_pages::widget_pages(document, &widgets)?;
     let kind = widget.r#type().map_err(engine_error)?;
     if matches!(kind, WidgetType::Checkbox | WidgetType::RadioButton) {
-        return set_button(document, &widget.annotation().object(), value);
-    }
-    widget
-        .set_value(document, value, true)
-        .map_err(engine_error)?;
-    widget.update().map_err(engine_error)?;
-    Ok(())
-}
-
-/// Turns a checkbox or radio button on (`value` is its on state) or off
-/// ("Off"). MuPDF's setter leaves the other buttons of a radio group on and
-/// stores the value as a string, so the states are written here: the
-/// field's `/V` as a name, and each button's `/AS`.
-fn set_button(document: &PdfDocument, widget: &PdfObject, value: &str) -> Result<()> {
-    let name = |value: &str| document.new_name(value).map_err(engine_error);
-    // The field is the widget itself when it has a name, as most forms'
-    // boxes do, even under a parent that only groups a page's fields; a
-    // widget without a name is one button of its parent's field, such as
-    // a radio group's.
-    let own = || widget.try_clone().map_err(engine_error);
-    let named = widget.get_dict("T").map_err(engine_error)?.is_some();
-    let mut field = match widget.get_dict("Parent").map_err(engine_error)? {
-        Some(parent) if !named => parent,
-        _ => own()?,
-    };
-    field.dict_put("V", name(value)?).map_err(engine_error)?;
-    let buttons: Vec<PdfObject> = match field.get_dict("Kids").map_err(engine_error)? {
-        Some(kids) => {
-            let count = kids.len().map_err(engine_error)?;
-            (0..count as i32)
-                .filter_map(|index| kids.get_array(index).ok().flatten())
-                .collect()
+        // MuPDF leaves other radios on and writes a string. Write names
+        // for both the field value and each button's appearance state.
+        let name = |value: &str| document.new_name(value).map_err(engine_error);
+        field.dict_put("V", name(value)?).map_err(engine_error)?;
+        for mut button in widgets {
+            let state = match on_state(&button) {
+                Some(on) if on == value => on,
+                None if button.as_indirect().ok() == Some(id) => value.to_owned(),
+                _ => "Off".to_owned(),
+            };
+            button.dict_put("AS", name(&state)?).map_err(engine_error)?;
         }
-        None => vec![own()?],
-    };
-    for mut button in buttons {
-        let state = match on_state(&button) {
-            Some(on) if on == value => on,
-            None if button.as_indirect().ok() == widget.as_indirect().ok() => value.to_owned(),
-            _ => "Off".to_owned(),
-        };
-        button.dict_put("AS", name(&state)?).map_err(engine_error)?;
+    } else {
+        widget.set_value(document, value, true).map_err(engine_error)?;
+        widget.update().map_err(engine_error)?;
     }
-    Ok(())
+    Ok(pages)
 }

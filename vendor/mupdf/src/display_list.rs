@@ -111,6 +111,19 @@ impl DisplayList {
         }
     }
 
+    /// Draw wide RGB objects for the Mac's untagged display surface.
+    pub fn run_for_display(&self, device: &Device, ctm: &Matrix, area: Rect) -> Result<(), Error> {
+        unsafe {
+            ffi_try!(mupdf_display_list_run_for_display(
+                context(),
+                self.as_ptr(),
+                device.dev,
+                ctm.into(),
+                area.into()
+            ))
+        }
+    }
+
     pub fn run_with_cookie(
         &self,
         device: &Device,

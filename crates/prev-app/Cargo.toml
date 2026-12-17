@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [features]
-public-updates = ["prev-chrome/public-updates", "prev-store/public-updates"]
+public-updates = ["prev-chrome/public-updates", "prev-store/public-updates", "dep:ttf-parser"]
 default = ["all-locales"]
 all-locales = ["prev-chrome/all-locales"]
 mcp = ["dep:rmcp", "dep:tokio", "dep:interprocess"]
@@ -27,6 +27,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
 iced_runtime = "0.14"
 scramble-ui.workspace = true
+# Public builds draw the turning ↻ on Start from the icon font.
+ttf-parser = { version = "0.25", optional = true }
 # The interface's text, from i18n/<language>/prev.ftl (Project Fluent).
 i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"

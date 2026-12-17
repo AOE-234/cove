@@ -365,7 +365,6 @@ impl ImageWindow {
     pub(super) fn more(&self, hidden: &[Tool]) -> Element<'_, Message> {
         let more = self.shell.more_menu(bar::more::Frame::Document, false);
         let commands = more.commands;
-        let editable = self.can_edit_current() && !self.marked();
         let svg = self.is_svg();
         let loaded = self.shown().is_some();
         let mut menu = more.start(Message::StartScreen);
@@ -389,27 +388,12 @@ impl ImageWindow {
         let copy_key = shortcuts::label(Action::Copy).unwrap_or_default();
         let save_key = shortcuts::label(Action::Save).unwrap_or_default();
         if !svg {
-            let editor = self
-                .shown()
-                .and_then(|shown| shown.editor.as_ref())
-                .filter(|_| editable);
             menu = menu
-                .push(
-                    more.undo_redo(
-                        (
-                            crate::fl!("image-undo"),
-                            editor
-                                .is_some_and(|e| e.stack.can_undo())
-                                .then_some(Message::Edit(Edit::Undo)),
-                        ),
-                        (
-                            crate::fl!("image-redo"),
-                            editor
-                                .is_some_and(|e| e.stack.can_redo())
-                                .then_some(Message::Edit(Edit::Redo)),
-                        ),
-                    ),
-                )
+                .push(more.undo_redo(
+                    self.undo_state(),
+                    (crate::fl!("image-undo"), Message::Undo),
+                    (crate::fl!("image-redo"), Message::Redo),
+                ))
                 .push(more.divider());
         }
         let fit = match self.fit {

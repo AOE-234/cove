@@ -290,3 +290,79 @@ fn laser_mesh_twists_scaling_and_software_render() {
         .count();
     assert!(tinted >= 200, "only {tinted} tinted pixels");
 }
+
+#[test]
+fn laser_309_releasing_after_a_pause_does_not_dim_the_last_segment() {
+    let start = Instant::now();
+    let tip = Point::new(28., 20.);
+    let stroke = [
+        (Point::new(0., 20.), start),
+        (tip, start + Duration::from_millis(8)),
+    ];
+    let alpha = |dragging, ms| {
+        let mesh = build_frame_mesh(
+            &stroke,
+            &[],
+            Some(tip),
+            dragging,
+            true,
+            LaserTrailDuration::Medium.duration(),
+            DEFAULT_COLOR,
+            LaserSize::Medium,
+            start + Duration::from_millis(ms),
+        );
+        mesh.vertices
+            .iter()
+            .map(|v| v.color.components()[3])
+            .fold(0., f32::max)
+    };
+    let held = alpha(true, 908);
+    let released = alpha(false, 916);
+    assert!(
+        released > 0.35 && (held - released).abs() < 0.01,
+        "{held} -> {released}"
+    );
+}
+
+#[test]
+fn laser_309_a_resumed_line_fades_between_samples_after_a_pause() {
+    let start = Instant::now();
+    let lifetime = LaserTrailDuration::Medium.duration();
+    let mut trail = Trail::default();
+    for (x, ms) in [(0., 0), (15., 750), (30., 758)] {
+        trail.push(
+            Point::new(x, 20.),
+            start + Duration::from_millis(ms),
+            x == 0.,
+        );
+    }
+    // The midpoint of the first segment is still visible when its start expires.
+    let mut middle = |ms| {
+        let now = start + Duration::from_millis(ms);
+        trail.prune(now, lifetime);
+        let mesh = build_strokes_mesh(
+            trail.iter(),
+            &[],
+            None,
+            false,
+            true,
+            lifetime,
+            DEFAULT_COLOR,
+            LaserSize::Medium,
+            now,
+        );
+        mesh.vertices
+            .iter()
+            .filter(|v| (v.position[0] - 7.5).abs() < 0.01)
+            .map(|v| v.color.components()[3])
+            .fold(0., f32::max)
+    };
+    let (before, after) = (middle(1492), middle(1500));
+    assert!(
+        before > 0.2 && (before - after).abs() < 0.01,
+        "{before} -> {after}"
+    );
+    assert_eq!(middle(1900), 0.);
+    trail.prune(start + Duration::from_millis(2258), lifetime);
+    assert!(trail.is_empty());
+}

@@ -228,18 +228,14 @@ impl PdfViewer {
             paint.order = Some(order);
             lift.placed = Some(cut.before.rect);
         }
-        if !self.edit.image_mode {
-            let group = *group.get_or_insert(self.edit.history.recorded());
-            self.edit.history.resume_group(group);
-        }
+        let group = *group.get_or_insert(self.edit.history.recorded());
+        self.edit.history.resume_group(group);
         let task = if let Some(after) = cut.after {
             self.change_erased_geometry(page, cut.before, after)
         } else {
-            self.remove_id(page, id)
+            self.remove_id(page, id, prev_chrome::undo::Label::Step("erase"))
         };
-        if !self.edit.image_mode {
-            self.edit.history.end_group();
-        }
+        self.edit.history.end_group();
         task
     }
 

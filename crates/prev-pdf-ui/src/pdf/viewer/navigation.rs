@@ -632,7 +632,7 @@ impl PdfViewer {
         let receiver = self
             .pool
             .render(display, scale, area, 0, self.pictures.clone());
-        self.picture(receiver, move |result| {
+        self.picture(None, receiver, move |result| {
             PdfMessage::PeekReady(
                 generation,
                 result
@@ -669,6 +669,8 @@ impl PdfViewer {
     /// The chooser already occupies the other pane. Start in the owner's
     /// coordinates and let the new scroller report its actual size.
     pub(in crate::pdf) fn start_reference(&mut self, owner: &Self) -> Task<PdfMessage> {
+        self.epoch = owner.epoch;
+        self.edits_shown.clone_from(&owner.edits_shown);
         self.mode = owner.mode;
         self.fit = owner.fit;
         self.fit_page = owner.fit_page;

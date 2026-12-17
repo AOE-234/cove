@@ -141,8 +141,13 @@ impl Trail {
 
     fn prune(&mut self, now: Instant, lifetime: Duration) {
         self.strokes.retain_mut(|stroke| {
-            stroke.retain(|(_, ts)| now.saturating_duration_since(*ts) < lifetime);
-            !stroke.is_empty()
+            let expired = stroke.partition_point(|(_, ts)| now.saturating_duration_since(*ts) >= lifetime);
+            if expired == stroke.len() {
+                return false;
+            }
+            // The segment crossing the cutoff can still be visible after a pause.
+            stroke.drain(..expired.saturating_sub(1));
+            true
         });
     }
 

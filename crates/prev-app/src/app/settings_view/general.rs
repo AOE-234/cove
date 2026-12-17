@@ -9,12 +9,6 @@ impl Prev {
             Message::RestoreSession,
         )]
         .spacing(8);
-        if self.session.enabled() {
-            content = content.push(
-                ui::button(Kind::Tonal, prev::fl!("settings-forget-session"))
-                    .on_press(Message::RestoreSession(false)),
-            );
-        }
         if let Some(error) = &self.session.error {
             content = content.push(ui::aligned(
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
@@ -24,8 +18,9 @@ impl Prev {
     }
 
     pub(super) fn reading_settings(&self) -> iced::widget::Column<'_, Message> {
+        use prev::pdf::PaperMode;
         use prev::ui::reading::controls::{self, Control, LINK_HEADING, MODES, SPEEDS};
-        use prev_store::settings::WidthMargins;
+        use prev_store::settings::{DefaultPaper, PdfLayout, WidthMargins};
 
         let option = |control: Control| {
             let selected = match control {
@@ -43,15 +38,43 @@ impl Prev {
             )
             .help(controls::margin_help(value))
         };
+        let paper = |mode, value| {
+            choice(
+                controls::paper_name(mode),
+                self.settings.default_paper == value,
+                Message::DefaultPaper(value),
+            )
+        };
+        let layout = |label: String, value| {
+            choice(
+                label,
+                self.settings.pdf_layout == value,
+                Message::PdfLayoutDefault(value),
+            )
+        };
         let mut content = column![
-            component::section("Default Scroll Speed"),
+            component::section("Scroll Speed"),
             choice_row(SPEEDS.map(option)),
             component::section(LINK_HEADING),
             choice_row(MODES.map(option)),
+            ui::styled(
+                "When Link Scrolling is on in Split View, choose whether the panes move the same distance or stay lined up page by page.",
+                Type::BodySmall
+            )
+            .style(style::on_surface_variant),
+            component::section(prev::fl!("settings-default-paper")),
+            choice_row([
+                paper(PaperMode::Original, DefaultPaper::Original),
+                paper(PaperMode::Night, DefaultPaper::Night),
+                paper(PaperMode::Hearth, DefaultPaper::Hearth),
+            ]),
+            ui::styled(prev::fl!("settings-default-paper-hint"), Type::BodySmall)
+                .style(style::on_surface_variant),
             component::section("PDF Page Margins"),
             choice_row([
                 margin(prev::fl!("settings-width-edge"), WidthMargins::Edge),
                 margin(prev::fl!("settings-width-small"), WidthMargins::Small),
+                margin(prev::fl!("settings-width-medium"), WidthMargins::Medium),
                 margin(prev::fl!("settings-width-wide"), WidthMargins::Wide),
                 margin(
                     prev::fl!("settings-width-extra-wide"),
@@ -60,47 +83,49 @@ impl Prev {
             ]),
             ui::styled(prev::fl!("settings-width-hint"), Type::BodySmall)
                 .style(style::on_surface_variant),
-            controls::settings_help(
-                switch_row(
-                    "Laser Edge Bounce".into(),
-                    "Let the laser point bounce and settle at the edge.".into(),
-                    self.settings.laser_gravity,
-                    Message::LaserGravityToggled,
-                ),
-                "Turn this off to hide the dot when the pointer leaves the window."
+            switch_row(
+                "Recognize text in scanned pages".into(),
+                "Automatically make text in scanned PDFs selectable and searchable on this Mac."
+                    .into(),
+                self.settings.live_text_ocr,
+                Message::LiveTextOcrToggled,
             ),
+            switch_row(
+                "Show quick actions over selected text".into(),
+                "Show a small Copy, Highlight and Note bar next to text you select.".into(),
+                self.settings.selection_pill,
+                Message::SelectionPillToggled,
+            ),
+            // Rarely needed: tucked behind More….
             ui::button(
                 Kind::Text,
                 if self.more_reading_options {
-                    "Fewer reading options"
+                    "Fewer Options"
                 } else {
-                    "More reading options"
-                }
+                    "More…"
+                },
             )
             .on_press(Message::MoreReadingOptions(!self.more_reading_options)),
         ]
         .spacing(12);
         if self.more_reading_options {
-            content = content
-                .push(
-                    iced::widget::checkbox(self.settings.live_text_ocr)
-                        .label("Recognize text in scanned pages")
-                        .on_toggle(Message::LiveTextOcrToggled)
-                        .style(style::checkbox),
-                )
-                .push(
-                    iced::widget::checkbox(self.settings.selection_pill)
-                        .label("Show quick actions over selected text")
-                        .on_toggle(Message::SelectionPillToggled)
-                        .style(style::checkbox),
-                );
+            content = content.extend([
+                component::section(prev::fl!("settings-pdf-layout")),
+                choice_row([
+                    layout(prev::fl!("reading-one-page"), PdfLayout::OnePage),
+                    layout(prev::fl!("pdf-view-two-pages"), PdfLayout::TwoPages),
+                ]),
+                ui::styled(prev::fl!("settings-pdf-layout-hint"), Type::BodySmall)
+                    .style(style::on_surface_variant)
+                    .into(),
+            ]);
         }
         content
     }
 
     /// Languages and the default app.
     pub(super) fn general_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
-        use prev_store::settings::EdgeSplitDelay;
+        use prev_store::settings::{EdgeSplitDelay, OpenSeveral};
         let delay = |label: &str, value| {
             choice(
                 label,
@@ -115,14 +140,30 @@ impl Prev {
                 Message::OpenInTabs(tabs),
             )
         };
-        let content = column![
-            component::section("Updates"),
-            self.update_settings(),
+        let several = |label: String, how| {
+            choice(
+                label,
+                self.settings.open_several == how,
+                Message::OpenSeveralDefault(how),
+            )
+        };
+        let mut content = column![
             component::section(prev::fl!("settings-open-files-in")),
             choice_row([
                 open_in(prev::fl!("settings-open-files-tabs"), true),
                 open_in(prev::fl!("settings-open-files-windows"), false),
             ]),
+            component::section(prev::fl!("settings-open-several-in")),
+            choice_row([
+                several(prev::fl!("app-start-open-in-tabs"), OpenSeveral::Tabs),
+                several(prev::fl!("app-start-open-in-split"), OpenSeveral::SplitView),
+                several(
+                    prev::fl!("app-start-open-in-windows"),
+                    OpenSeveral::SeparateWindows
+                ),
+            ]),
+            ui::styled(prev::fl!("settings-open-several-hint"), Type::BodySmall)
+                .style(style::on_surface_variant),
             self.session_settings(),
             component::section("Edge-Drag Split"),
             choice_row([
@@ -130,26 +171,55 @@ impl Prev {
                 delay("Instant", EdgeSplitDelay::Instant),
                 delay("Off", EdgeSplitDelay::Off),
             ]),
-            ui::styled("Drag a file, tab or window to an edge to split the view. Choose Off to open Split View from the menu, toolbar or shortcut instead.", Type::BodySmall)
+            ui::styled("Drag a file, tab or window to any edge to open Split View. Choose Off to open Split View from ⋯ → Split View instead.", Type::BodySmall)
                 .style(style::on_surface_variant),
             component::section("Trash"),
-            iced::widget::checkbox(self.settings.ask_before_trash)
-                .label("Ask before moving files to the Trash")
-                .on_toggle(Message::AskBeforeTrashToggled)
-                .style(style::checkbox),
-            component::section(prev::fl!("settings-language")),
-            self.language_field(),
-            component::section(prev::fl!("settings-input-language")),
-            self.input_language_field(),
-            ui::aligned(
-                ui::styled(prev::fl!("settings-input-language-note"), Type::BodySmall)
-                    .style(style::on_surface_variant)
+            switch_row(
+                "Ask before moving files to the Trash".into(),
+                "Cove asks first when you move a file to the Trash from Cove.".into(),
+                self.settings.ask_before_trash,
+                Message::AskBeforeTrashToggled,
             ),
-            component::section(prev::fl!("settings-default-app")),
-            self.default_app_view(),
         ]
         .spacing(12);
-        content.push(self.share_settings(_id))
+        // A local build carries English alone, so a Language menu would
+        // offer one choice twice.
+        if prev::i18n::languages().len() > 1 {
+            content = content.extend([
+                component::section(prev::fl!("settings-language")),
+                self.language_field(),
+            ]);
+        }
+        content = content.extend([
+            component::section(prev::fl!("settings-default-app")),
+            self.default_app_view(),
+        ]);
+        content = content.push(self.share_settings(_id));
+        // Updates rarely need attention, so they sit last, above More….
+        content = content.extend([component::section("Updates"), self.update_settings()]);
+        // Rarely needed: tucked behind More….
+        content = content.push(
+            ui::button(
+                Kind::Text,
+                if self.more_general_options {
+                    "Fewer Options"
+                } else {
+                    "More…"
+                },
+            )
+            .on_press(Message::MoreGeneralOptions(!self.more_general_options)),
+        );
+        if self.more_general_options {
+            content = content.extend([
+                component::section(prev::fl!("settings-input-language")),
+                self.input_language_field(),
+                ui::aligned(
+                    ui::styled(prev::fl!("settings-input-language-note"), Type::BodySmall)
+                        .style(style::on_surface_variant),
+                ),
+            ]);
+        }
+        content
     }
 }
 

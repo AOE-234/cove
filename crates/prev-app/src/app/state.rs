@@ -58,6 +58,8 @@ pub(super) enum KeyboardLayer {
 #[derive(Debug, Clone)]
 pub(super) enum WindowMenuTarget {
     Start(start::Target),
+    /// The ▾ beside Start's Open Both (Open 3, …) button.
+    StartSeveral,
     Tab(DocId),
 }
 
@@ -65,6 +67,8 @@ pub(super) enum WindowMenuTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowPick {
     Open,
+    /// Opens the files picked on Start together, in this way.
+    OpenSeveral(settings::OpenSeveral),
     Reveal,
     Remove,
     Trash,
@@ -83,6 +87,8 @@ pub struct Window {
     pub(super) tab_scope: iced::widget::Id,
     /// The open right-click menu over a Start file or a tab.
     pub menu: Option<WindowMenu>,
+    /// Escape just closed that menu, so the Escape that follows is spent.
+    pub(super) menu_escaped: bool,
     // A live window always has at least one tab, and active indexes it.
     pub tabs: Vec<Tab>,
     pub(super) active: usize,
@@ -153,6 +159,7 @@ impl Window {
             focus_on_open: false,
             settings_open: false,
             share_customizer_open: false,
+            menu_escaped: false,
             size,
             position: None,
             windowed_frame: None,
@@ -657,8 +664,12 @@ pub enum Message {
     /// The pointer itself moved over a recent file.
     StartPointed(window::Id, PathBuf),
     StartPress(window::Id, PathBuf),
-    /// A ⌘-click or ⇧-click on a recent file picks it.
+    /// A ⌘-click or ⇧-click on a recent file picks it, as do
+    /// its selection circle and, while files are picked, a plain click
+    ///.
     StartPick(window::Id, PathBuf, start::Pick),
+    /// A click on Start's empty space lets go of the files picked.
+    StartLetGo(window::Id),
     StartScrolled(window::Id, f32),
     StartViewport(window::Id, f32),
     StartOpenSelected(window::Id, String, start::Kind, start::Target),
@@ -669,6 +680,7 @@ pub enum Message {
     /// A command chosen from a window's Start or tab menu, or `None` when
     /// the menu closes without one.
     WindowMenu(window::Id, Option<WindowPick>),
+    WindowMenuEscape(window::Id),
     StartPreview(
         start::preview::Key,
         start::preview::Cancel,
@@ -734,9 +746,22 @@ pub enum Message {
     Perform(window::Id, Action),
     DialogFinished(OpenFrom, DocId, Result<Vec<PathBuf>, String>),
     StartOpen(window::Id, PathBuf),
+    /// Open Both (Open 3, …) or Return with several recent files picked:
+    /// opens them together, the saved way when `None`.
+    StartOpenSeveral(window::Id, Option<settings::OpenSeveral>),
+    /// The ▾ beside Open Both, which opens the three ways at a window point.
+    StartOpenChoices(window::Id, iced::Point),
     AppearanceSelected(Appearance),
     OpenInTabs(bool),
+    OpenSeveralDefault(settings::OpenSeveral),
     WidthMargins(settings::WidthMargins),
+    /// Settings ▸ Reading: the paper files start on.
+    DefaultPaper(settings::DefaultPaper),
+    /// Settings ▸ Reading: how a PDF read for the first time lays out its
+    /// pages.
+    PdfLayoutDefault(settings::PdfLayout),
+    /// Settings ▸ Storage: show the folder Cove keeps its files in.
+    ShowStorageInFinder,
     Combine(combine_ui::CombineMessage),
     LiveTextOcrToggled(bool),
     SelectionPillToggled(bool),
@@ -758,9 +783,9 @@ pub enum Message {
     EdgeWake(window::Id, u64),
     /// Settings ▸ Reading: Scroll Speed or Linked Scrolling for every document.
     ReadingDefault(ReadingControl),
-    /// Settings ▸ Reading: the laser's Edge Bounce.
-    LaserGravityToggled(bool),
-    /// Settings ▸ Reading: show or tuck away the less common options.
+    /// Settings ▸ General: show or tuck away the rarely needed options.
+    MoreGeneralOptions(bool),
+    /// Settings ▸ Reading: show or tuck away the rarely needed options.
     MoreReadingOptions(bool),
     ModelSettings(assistant::ModelMessage),
     ChooseReadingApp(DocId),

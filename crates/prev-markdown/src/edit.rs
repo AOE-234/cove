@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::text_editor;
@@ -48,6 +49,8 @@ pub enum SaveCopyOutcome {
     Failed(String),
 }
 
+type Snapshot = (String, text_editor::Cursor);
+
 pub struct EditState {
     pub active: bool,
     pub pane: EditPane,
@@ -80,8 +83,9 @@ pub struct EditState {
     /// succeeds while it still shows.
     pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
-    undo_stack: Vec<String>,
-    redo_stack: Vec<String>,
+    pub(super) undo_stack: Vec<Snapshot>,
+    pub(super) redo_stack: Vec<Snapshot>,
+    pub(super) typing: Option<Instant>,
 }
 
 impl Default for EditState {
@@ -105,6 +109,7 @@ impl Default for EditState {
             save_failed_notice: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            typing: None,
         }
     }
 }
@@ -122,6 +127,7 @@ impl EditState {
         self.confirm_show_theirs = false;
         self.saving = false;
         self.last_save_failed = false;
+        self.typing = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
     }
@@ -144,56 +150,51 @@ impl EditState {
             .is_some_and(|editor| editor.text() != *self.saved_text)
     }
 
+    fn snapshot(&mut self) -> Snapshot {
+        let editor = self.editor_mut();
+        (editor.text(), editor.cursor())
+    }
+
     pub fn perform(&mut self, action: text_editor::Action) -> bool {
-        let edits = action.is_edit();
-        let before = if edits {
-            Some(self.current_text())
-        } else {
-            None
-        };
+        use text_editor::{Action, Edit};
+        let last = self.typing.take();
+        let now = Instant::now();
+        let before = action.is_edit().then(|| self.snapshot());
+        let insert = matches!(action, Action::Edit(Edit::Insert(_)));
+        let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
         self.editor_mut().perform(action);
-        if let Some(before) = before {
-            let after = self.current_text();
-            if after != before {
-                self.last_save_failed = false;
-                self.undo_stack.push(before);
-                if self.undo_stack.len() > 200 {
-                    self.undo_stack.remove(0);
-                }
-                self.redo_stack.clear();
-                self.discarded_for_close = false;
-                return true;
+        let Some(before) = before else { return false };
+        if before.0 == self.current_text() {
+            return false;
+        }
+        // The space ends the preceding word. Movement, paste and deletion break a run.
+        if !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+            self.undo_stack.push(before);
+            if self.undo_stack.len() > 200 {
+                self.undo_stack.remove(0);
             }
         }
-        false
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
-    }
-
-    pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop() else {
-            return false;
-        };
-        let now = self.current_text();
-        self.redo_stack.push(now);
-        self.content = Some(text_editor::Content::with_text(&prev));
+        self.typing = word.then_some(now);
+        self.redo_stack.clear();
+        self.last_save_failed = false;
+        self.discarded_for_close = false;
         true
     }
 
-    pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop() else {
-            return false;
+    pub(super) fn replay(&mut self, redo: bool) {
+        self.typing = None;
+        let now = self.snapshot();
+        let (from, to) = if redo {
+            (&mut self.redo_stack, &mut self.undo_stack)
+        } else {
+            (&mut self.undo_stack, &mut self.redo_stack)
         };
-        let now = self.current_text();
-        self.undo_stack.push(now);
-        self.content = Some(text_editor::Content::with_text(&next));
-        true
+        if let Some((text, cursor)) = from.pop() {
+            to.push(now);
+            let mut editor = text_editor::Content::with_text(&text);
+            editor.move_to(cursor);
+            self.content = Some(editor);
+        }
     }
 }
 

@@ -265,7 +265,7 @@ impl<Message> PageCanvas<'_, Message> {
             // While tiles render, as after a zoom, the page's tiles from the
             // zooms before stand in, over its preview for what they miss.
             if tiles.iter().any(|(_, handle)| handle.is_none()) {
-                if let Some(preview) = viewer.previews.get(&page) {
+                if let Some(preview) = viewer.page_preview(page) {
                     drawn.push(preview.id());
                     renderer.draw_image(image(preview), page_rect, *viewport);
                 }

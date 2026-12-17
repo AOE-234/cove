@@ -293,6 +293,7 @@ impl MarkdownWindow {
                     reading_scroll::page(container(page).center_x(Fill)),
                     Message::Reading,
                 )
+                .stretch(true)
                 .split_page(self.active_split().is_some())
                 .id(self.scroll_id.clone())
                 .initial_offset(scrollable::AbsoluteOffset {
@@ -341,6 +342,7 @@ impl MarkdownWindow {
                 reading_scroll::page(container(page).center_x(Fill)),
                 Message::Reading,
             )
+            .stretch(true)
             .split_page(true)
             .id(self.split_scroll_id.clone())
             .initial_offset(scrollable::AbsoluteOffset {

@@ -36,6 +36,7 @@ pub fn size(handle: &Handle) -> usize {
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Priority {
+    Overview,
     Background,
     Prefetch,
     Detail,

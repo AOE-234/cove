@@ -1,6 +1,291 @@
+--- a/src/scrollable/stretch.rs
++++ b/src/scrollable/stretch.rs
+@@ -0,0 +1,269 @@
++//! Stretching past the top or bottom of a document under the fingers, and
++//! springing back, as Mac scroll views do. The stretch only moves the
++//! picture: the scroll offset stays inside the content.
++
++use crate::core::time::Instant;
++
++use std::cell::Cell;
++
++/// Where a scroll comes from. Only fingers and their glide stretch.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum Touch {
++    /// A mouse wheel, or a scroll without a gesture.
++    #[default]
++    Wheel,
++    /// Fingers on a trackpad or Magic Mouse.
++    Fingers,
++    /// The glide after the fingers lift.
++    Coasting,
++    /// The last event of a gesture or of its glide.
++    Lifted,
++}
++
++fn wheel() -> Touch {
++    Touch::Wheel
++}
++
++thread_local! {
++    // The interface lives on one thread; tests run several of them at once.
++    static SOURCE: Cell<fn() -> Touch> = const { Cell::new(wheel) };
++    static BUTTONS: Cell<Option<fn() -> bool>> = const { Cell::new(None) };
++    static ALLOWED: Cell<bool> = const { Cell::new(true) };
++}
++
++/// Tells scrollables where the scroll being handled comes from. Until an
++/// app says, every scroll counts as a wheel and nothing stretches.
++pub fn set_touch_source(source: fn() -> Touch) {
++    SOURCE.set(source);
++}
++
++/// Tells scrollables whether any mouse button is currently held down, so a
++/// held stretch releases even when an overlay captures the release event.
++pub fn set_button_source(source: fn() -> bool) {
++    BUTTONS.set(Some(source));
++}
++
++/// Turns stretching off, for Reduced Motion.
++pub fn set_stretch_allowed(allowed: bool) {
++    ALLOWED.set(allowed);
++}
++
++pub(super) fn button_down() -> Option<bool> {
++    BUTTONS.get().map(|source| source())
++}
++
++pub(super) fn touch() -> Touch {
++    if ALLOWED.get() {
++        SOURCE.get()()
++    } else {
++        Touch::Wheel
++    }
++}
++
++/// How much of a pull past an end shows, as on the Mac.
++const RESISTANCE: f32 = 0.55;
++/// Rate of the critically damped spring back, per second: about 0.4 s
++/// from a full stretch to rest.
++const RATE: f32 = 14.0;
++/// A glide event's share of a second, to turn its distance into a speed.
++const GLIDE_FRAME: f32 = 1.0 / 120.0;
++/// Speed cap for a glide meeting an end, in points per second.
++const FASTEST_BOUNCE: f32 = 2500.0;
++
++fn rubber(pull: f32, extent: f32) -> f32 {
++    let extent = extent.max(1.0);
++    pull.signum() * (1.0 - 1.0 / (pull.abs() * RESISTANCE / extent + 1.0)) * extent
++}
++
++fn unrubber(shown: f32, extent: f32) -> f32 {
++    let extent = extent.max(1.0);
++    let shown_abs = shown.abs().min(extent - 1.0);
++    shown.signum() * extent / RESISTANCE * shown_abs / (extent - shown_abs)
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Back {
++    from: f32,
++    velocity: f32,
++    start: Option<Instant>,
++    shown: f32,
++}
++
++/// The stretch at one end of a scrollable's vertical axis, in offset
++/// units: above zero past the end, below zero before the start.
++#[derive(Debug, Clone, Copy, Default, PartialEq)]
++pub(super) struct Stretch {
++    /// Distance the fingers pulled past the end.
++    pull: f32,
++    /// The spring back after a lift, or a glide's bounce.
++    back: Option<Back>,
++    /// This glide already bounced.
++    bounced: bool,
++}
++
++impl Stretch {
++    /// The distance to move the picture, in whole points.
++    pub(super) fn shown(&self, extent: f32) -> f32 {
++        self.back
++            .map_or_else(|| rubber(self.pull, extent), |back| back.shown)
++            .round()
++    }
++
++    pub(super) fn is_active(&self) -> bool {
++        self.pull != 0.0 || self.back.is_some()
++    }
++
++    pub(super) fn holding(&self) -> bool {
++        self.pull != 0.0 && self.back.is_none()
++    }
++
++    /// Takes the part of a finger movement that undoes the stretch, and
++    /// returns what is left to scroll.
++    pub(super) fn grab(&mut self, movement: f32, extent: f32) -> f32 {
++        self.bounced = false;
++        if let Some(back) = self.back.take() {
++            self.pull = unrubber(back.shown, extent);
++        }
++        if self.pull * movement >= 0.0 {
++            return movement;
++        }
++        let pull = self.pull + movement;
++        if pull * self.pull <= 0.0 {
++            self.pull = 0.0;
++            pull
++        } else {
++            self.pull = pull;
++            0.0
++        }
++    }
++
++    /// Adds finger movement the content could not scroll.
++    pub(super) fn pull(&mut self, leftover: f32) {
++        self.pull += leftover;
++    }
++
++    /// A glide met an end with `leftover` still to go.
++    pub(super) fn bounce(&mut self, leftover: f32, extent: f32) {
++        if self.bounced || leftover == 0.0 {
++            return;
++        }
++        self.bounced = true;
++        let from = self.shown(extent);
++        self.pull = 0.0;
++        self.back = Some(Back {
++            from,
++            velocity: (leftover / GLIDE_FRAME).clamp(-FASTEST_BOUNCE, FASTEST_BOUNCE),
++            start: None,
++            shown: from,
++        });
++    }
++
++    /// The fingers let go: spring back from where the stretch is.
++    pub(super) fn release(&mut self, extent: f32) {
++        if self.holding() {
++            let from = rubber(self.pull, extent);
++            self.pull = 0.0;
++            self.back = Some(Back {
++                from,
++                velocity: 0.0,
++                start: None,
++                shown: from,
++            });
++        }
++    }
++
++    /// After a hold, springs back from where the picture stopped, so the
++    /// time held does not make it jump.
++    pub(super) fn resume(&mut self) {
++        if let Some(back) = &mut self.back {
++            *back = Back {
++                from: back.shown,
++                velocity: 0.0,
++                start: None,
++                shown: back.shown,
++            };
++        }
++    }
++
++    /// Advances the spring to `now`. Returns whether the picture still
++    /// moves or is held.
++    pub(super) fn advance(&mut self, now: Instant) -> bool {
++        let Some(back) = &mut self.back else {
++            return self.pull != 0.0;
++        };
++        let start = *back.start.get_or_insert(now);
++        let t = now.saturating_duration_since(start).as_secs_f32();
++        let x = (back.from + (back.velocity + RATE * back.from) * t) * (-RATE * t).exp();
++        back.shown = x;
++        if t >= 2.0 / RATE && x.abs() < 0.25 {
++            self.back = None;
++            return false;
++        }
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::core::time::Duration;
++
++    const EXTENT: f32 = 800.0;
++
++    fn frames(stretch: &mut Stretch, start: Instant, count: u32) -> Vec<f32> {
++        (0..count)
++            .map(|frame| {
++                let _ = stretch.advance(start + Duration::from_secs_f32(frame as f32 / 120.0));
++                stretch.shown(EXTENT)
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_pull_shows_less_than_the_fingers_moved_and_round_trips() {
++        assert_eq!(rubber(0.0, EXTENT), 0.0);
++        for pull in [9.0, 40.0, 200.0, -120.0] {
++            let shown = rubber(pull, EXTENT);
++            assert!(shown.abs() < pull.abs() * RESISTANCE + 0.01, "{pull}: {shown}");
++            assert!(shown.abs() > pull.abs() * 0.4, "{pull}: {shown}");
++            assert!((unrubber(shown, EXTENT) - pull).abs() < 0.01);
++        }
++        assert!(rubber(1.0e6, EXTENT) < EXTENT);
++    }
++
++    #[test]
++    fn moving_back_undoes_the_stretch_before_scrolling() {
++        let mut stretch = Stretch::default();
++        stretch.pull(-30.0);
++        assert_eq!(stretch.grab(10.0, EXTENT), 0.0);
++        assert_eq!(stretch.grab(-5.0, EXTENT), -5.0);
++        assert_eq!(stretch.grab(30.0, EXTENT), 10.0);
++        assert!(!stretch.is_active());
++    }
++
++    #[test]
++    fn a_release_springs_back_without_overshoot() {
++        let mut stretch = Stretch::default();
++        stretch.pull(-90.0);
++        let held = stretch.shown(EXTENT);
++        stretch.release(EXTENT);
++        let shown = frames(&mut stretch, Instant::now(), 90);
++        assert_eq!(shown[0], held);
++        assert!(shown.windows(2).all(|w| w[1] >= w[0] && w[1] <= 0.0), "{shown:?}");
++        let rest = shown.iter().position(|s| *s == 0.0).unwrap();
++        assert!((20..=60).contains(&rest), "back at rest after {rest} frames");
++        assert!(!stretch.is_active());
++    }
++
++    #[test]
++    fn a_glide_bounces_once_and_comes_back() {
++        let mut stretch = Stretch::default();
++        stretch.bounce(18.0, EXTENT);
++        stretch.bounce(17.0, EXTENT);
++        let shown = frames(&mut stretch, Instant::now(), 120);
++        let peak = shown.iter().copied().fold(0.0, f32::max);
++        assert!((20.0..=80.0).contains(&peak), "peak {peak}");
++        assert!(shown.iter().all(|s| *s >= 0.0));
++        assert!(!stretch.is_active(), "{shown:?}");
++    }
++}
 --- a/src/scrollable.rs
 +++ b/src/scrollable.rs
-@@ -79,6 +79,13 @@ pub struct Scrollable<
+@@ -41,7 +41,12 @@
+ };
+ 
+ pub use operation::scrollable::{AbsoluteOffset, RelativeOffset};
++pub use stretch::{
++    Touch, set_button_source, set_stretch_allowed, set_touch_source,
++};
+ 
++mod stretch;
++
+ /// A widget that can vertically display an infinite amount of content with a
+ /// scrollbar.
+ ///
+@@ -79,6 +84,14 @@
      direction: Direction,
      auto_scroll: bool,
      content: Element<'a, Message, Theme, Renderer>,
@@ -9,12 +294,13 @@
 +    split_page: bool,
 +    lock_zoom: bool,
 +    wheel_speed: f32,
++    stretch: bool,
 +    initial_offset: AbsoluteOffset,
 +    on_blocked: Option<Box<dyn Fn() -> Message + 'a>>,
      on_scroll: Option<Box<dyn Fn(Viewport) -> Message + 'a>>,
      class: Theme::Class<'a>,
      last_status: Option<Status>,
-@@ -109,6 +116,13 @@ where
+@@ -109,6 +122,14 @@
              auto_scroll: false,
              content: content.into(),
              on_scroll: None,
@@ -23,15 +309,19 @@
 +            split_page: false,
 +            lock_zoom: false,
 +            wheel_speed: 1.0,
++            stretch: false,
 +            initial_offset: AbsoluteOffset::default(),
 +            on_blocked: None,
              class: Theme::default(),
              last_status: None,
          }
-@@ -166,6 +180,50 @@ where
-         self
-     }
-
+@@ -163,9 +184,61 @@
+     /// The function takes the [`Viewport`] of the [`Scrollable`]
+     pub fn on_scroll(mut self, f: impl Fn(Viewport) -> Message + 'a) -> Self {
+         self.on_scroll = Some(Box::new(f));
++        self
++    }
++
 +    /// Delegate the page rails to a surrounding split divider. Keep the
 +    /// original viewport, clipping, wheel handling and programmatic scroll.
 +    pub fn split_page(mut self, enabled: bool) -> Self {
@@ -67,6 +357,14 @@
 +    /// Scale wheel input only, after platform axis remapping.
 +    pub fn wheel_speed(mut self, multiplier: f32) -> Self {
 +        self.wheel_speed = multiplier;
+         self
+     }
+ 
++    /// Lets fingers stretch the content past its top and bottom, springing
++    /// back when they let go. The scroll offset itself never leaves the
++    /// content; only the picture moves.
++    pub fn stretch(mut self, stretches: bool) -> Self {
++        self.stretch = stretches;
 +        self
 +    }
 +
@@ -79,10 +377,13 @@
      /// Anchors the vertical [`Scrollable`] direction to the top.
      pub fn anchor_top(self) -> Self {
          self.anchor_y(Anchor::Start)
-@@ -311,6 +369,28 @@ impl Direction {
-     }
- }
-
+@@ -308,6 +381,28 @@
+             align(horizontal_alignment, delta.x),
+             align(vertical_alignment, delta.y),
+         )
++    }
++}
++
 +/// Logical wheel travel shared by direct and deferred input. macOS already
 +/// swaps axes for Shift, and pixel streams carry their own direction.
 +pub fn wheel_distance(
@@ -102,27 +403,25 @@
 +            Vector::new(-x, -y) * (points * speed)
 +        }
 +        mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
-+    }
-+}
-+
- impl Default for Direction {
-     fn default() -> Self {
-         Self::Vertical(Scrollbar::default())
-@@ -408,7 +488,9 @@ where
      }
-
+ }
+ 
+@@ -408,7 +503,9 @@
+     }
+ 
      fn state(&self) -> tree::State {
 -        tree::State::new(State::new())
 +        let mut state = State::new();
 +        state.scroll_to(self.initial_offset.into());
 +        tree::State::new(state)
      }
-
+ 
      fn children(&self) -> Vec<Tree> {
-@@ -551,6 +633,24 @@ where
+@@ -550,6 +647,24 @@
+         let content_bounds = content_layout.bounds();
          let translation =
              state.translation(self.direction, bounds, content_bounds);
-
++
 +        if self.split_page {
 +            let mut page = SplitPage {
 +                height: bounds.height,
@@ -140,14 +439,60 @@
 +                state.direct = Some(gesture);
 +            }
 +        }
-+
+ 
          operation.scrollable(
              self.id.as_ref(),
-             bounds,
-@@ -590,12 +690,22 @@ where
+@@ -587,15 +702,69 @@
+         let bounds = layout.bounds();
+         let cursor_over_scrollable = cursor.position_over(bounds);
+ 
++        let stretch_enabled = self.stretch;
++        let release_hold = |state: &mut State, shell: &mut Shell<'_, Message>| {
++            state.pressed = false;
++            if state.stretch.is_active() {
++                if stretch_enabled {
++                    state.stretch.resume();
++                } else {
++                    state.stretch = stretch::Stretch::default();
++                }
++                shell.request_redraw();
++            }
++        };
++
++        // If an overlay captured the release (or the window lost focus), the
++        // runtime reports no button down: clear the hold before advancing a
++        // frame or handling a scroll, while leaving in-flight pointer moves
++        // and the release itself at the same spot as the press.
++        if state.pressed
++            && (matches!(event, Event::Window(window::Event::Unfocused))
++                || (matches!(
++                    event,
++                    Event::Window(window::Event::RedrawRequested(_))
++                        | Event::Mouse(mouse::Event::WheelScrolled { .. })
++                ) && stretch::button_down() == Some(false)))
++        {
++            release_hold(state, shell);
++        }
++
++        // A button pressed on stretched content holds the picture still until
++        // its release, so the press and the release land on the same spot.
++        if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event
++            && cursor_over_scrollable.is_some()
++            && state.stretch.is_active()
++        {
++            state.pressed = true;
++        }
++
++        // The owner can turn the stretch off mid-stretch, such as while a
++        // box placed over the content from its offset is open.
++        if !self.stretch && state.stretch.is_active() && !state.pressed {
++            state.stretch = stretch::Stretch::default();
++            shell.request_redraw();
++        }
++
          let content = layout.children().next().unwrap();
          let content_bounds = content.bounds();
-
+ 
 -        let scrollbars =
 -            Scrollbars::new(state, self.direction, bounds, content_bounds);
 +        let scrollbars = if self.split_page {
@@ -155,10 +500,10 @@
 +        } else {
 +            Scrollbars::new(state, self.direction, bounds, content_bounds)
 +        };
-
+ 
          let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
              scrollbars.is_mouse_over(cursor);
-
+ 
 +        // Report a direct move before interpreting a subsequent wheel event.
 +        // The latter starts with a fresh baseline and no gesture tag.
 +        if state.direct.is_some() {
@@ -167,9 +512,9 @@
 +        }
 +
          let last_offsets = (state.offset_x, state.offset_y);
-
+ 
          if let Some(last_scrolled) = state.last_scrolled {
-@@ -608,6 +718,9 @@ where
+@@ -608,6 +777,9 @@
                  Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                      last_scrolled.elapsed() > Duration::from_millis(100)
                  }
@@ -178,11 +523,11 @@
 +                Event::Keyboard(keyboard::Event::ModifiersChanged(_)) => true,
                  _ => last_scrolled.elapsed() > Duration::from_millis(1500),
              };
-
-@@ -616,6 +729,27 @@ where
+ 
+@@ -616,6 +788,27 @@
              }
          }
-
+ 
 +        let blocked = |shell: &mut Shell<'_, Message>| {
 +            if let Some(f) = &self.on_blocked {
 +                shell.publish(f());
@@ -207,10 +552,10 @@
          let mut update = || {
              if let Some(scroller_grabbed_at) = state.y_scroller_grabbed_at() {
                  match event {
-@@ -628,6 +762,10 @@ where
+@@ -628,6 +821,10 @@
                                  return;
                              };
-
+ 
 +                            if self.lock_vertical {
 +                                blocked(shell);
 +                                return;
@@ -218,7 +563,7 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -664,6 +802,10 @@ where
+@@ -664,6 +861,10 @@
                              scrollbars.grab_y_scroller(cursor_position),
                              scrollbars.y,
                          ) {
@@ -229,9 +574,9 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -702,6 +844,10 @@ where
+@@ -702,6 +903,10 @@
                          };
-
+ 
                          if let Some(scrollbar) = scrollbars.x {
 +                            if self.lock_horizontal {
 +                                blocked(shell);
@@ -240,7 +585,7 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -738,6 +884,10 @@ where
+@@ -738,6 +943,10 @@
                              scrollbars.grab_x_scroller(cursor_position),
                              scrollbars.x,
                          ) {
@@ -251,10 +596,38 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -849,36 +999,20 @@ where
+@@ -791,15 +1000,16 @@
+             {
+                 let translation =
+                     state.translation(self.direction, bounds, content_bounds);
++                let picture = state.picture(self.direction, self.stretch || state.pressed, bounds, content_bounds);
+ 
+                 let cursor = match cursor_over_scrollable {
+                     Some(cursor_position)
+                         if !(mouse_over_x_scrollbar
+                             || mouse_over_y_scrollbar) =>
+                     {
+-                        mouse::Cursor::Available(cursor_position + translation)
++                        mouse::Cursor::Available(cursor_position + picture)
+                     }
+-                    _ => cursor.levitate() + translation,
++                    _ => cursor.levitate() + picture,
+                 };
+ 
+                 let had_input_method = shell.input_method().is_enabled();
+@@ -823,7 +1033,7 @@
+                     && let InputMethod::Enabled { cursor, .. } =
+                         shell.input_method_mut()
+                 {
+-                    *cursor = *cursor - translation;
++                    *cursor = *cursor - picture;
+                 }
+             };
+ 
+@@ -849,40 +1059,61 @@
                          return;
                      }
-
+ 
 -                    let delta = match *delta {
 -                        mouse::ScrollDelta::Lines { x, y } => {
 -                            let is_shift_pressed =
@@ -277,9 +650,6 @@
 -
 -                            // TODO: Configurable speed/friction (?)
 -                            -movement * 60.0
--                        }
--                        mouse::ScrollDelta::Pixels { x, y } => {
--                            -Vector::new(x, y)
 +                    let delta = wheel_distance(
 +                        *delta,
 +                        state.keyboard_modifiers.shift(),
@@ -291,34 +661,90 @@
 +                        if movement == Vector::ZERO {
 +                            return;
                          }
--                    };
--
+-                        mouse::ScrollDelta::Pixels { x, y } => {
+-                            -Vector::new(x, y)
 +                    }
-                     state.scroll(
++                    if state.pressed && state.stretch.is_active() {
++                        shell.capture_event();
++                        return;
++                    }
++                    let mut movement = self.direction.align(movement);
++                    let touch = stretch::touch();
++                    let stretches = self.stretch
++                        && touch != Touch::Wheel
++                        && !self.lock_vertical
++                        && self.direction.vertical().is_some()
++                        && bounds.height < content_bounds.height;
++                    if stretches
++                        && touch != Touch::Coasting
++                        && movement.y != 0.0
++                    {
++                        movement.y =
++                            state.stretch.grab(movement.y, bounds.height);
++                    }
++                    let before = state
++                        .offset_y
++                        .absolute(bounds.height, content_bounds.height);
++                    state.scroll(movement, bounds, content_bounds);
++                    let mut stretched = false;
++                    if stretches {
++                        let leftover = before + movement.y
++                            - state
++                                .offset_y
++                                .absolute(bounds.height, content_bounds.height);
++                        match touch {
++                            Touch::Coasting => {
++                                state.stretch.bounce(leftover, bounds.height);
++                            }
++                            _ => state.stretch.pull(leftover),
+                         }
+-                    };
++                        if touch == Touch::Lifted {
++                            state.stretch.release(bounds.height);
++                        }
++                        stretched = state.stretch.is_active();
++                        if stretched {
++                            shell.request_redraw();
++                        }
++                    }
+ 
+-                    state.scroll(
 -                        self.direction.align(delta),
-+                        self.direction.align(movement),
-                         bounds,
-                         content_bounds,
-                     );
-@@ -951,7 +1085,7 @@ where
+-                        bounds,
+-                        content_bounds,
+-                    );
+-
+                     let has_scrolled = notify_scroll(
+                         state,
+                         &self.on_scroll,
+@@ -893,7 +1124,7 @@
+ 
+                     let in_transaction = state.last_scrolled.is_some();
+ 
+-                    if has_scrolled || in_transaction {
++                    if has_scrolled || in_transaction || stretched {
+                         shell.capture_event();
+                     }
+                 }
+@@ -951,7 +1182,7 @@
                              );
-
+ 
                              state.scroll(
 -                                self.direction.align(delta),
 +                                self.direction.align(allowed(delta)),
                                  bounds,
                                  content_bounds,
                              );
-@@ -1040,7 +1174,7 @@ where
+@@ -1040,7 +1271,7 @@
                              let scroll_factor = time_delta.as_secs_f32();
-
+ 
                              state.scroll(
 -                                self.direction.align(Vector::new(
 +                                self.direction.align(allowed(Vector::new(
                                      delta.x.signum()
                                          * delta
                                              .x
-@@ -1053,7 +1187,7 @@ where
+@@ -1053,7 +1284,7 @@
                                              .abs()
                                              .powf(AUTOSCROLL_SMOOTHNESS)
                                          * scroll_factor,
@@ -327,10 +753,38 @@
                                  bounds,
                                  content_bounds,
                              );
-@@ -1153,8 +1287,11 @@ where
+@@ -1094,7 +1325,27 @@
+         };
+ 
+         update();
++
++        if state.pressed
++            && let Event::Mouse(mouse::Event::ButtonReleased(_)) = event
++            && stretch::button_down() != Some(true)
++        {
++            release_hold(state, shell);
++        }
+ 
++        if let Event::Window(window::Event::RedrawRequested(now)) = event
++            && state.stretch.is_active()
++            && !state.pressed
++        {
++            // A lift can reach another widget first, so look each frame.
++            if stretch::touch() != Touch::Fingers {
++                state.stretch.release(bounds.height);
++            }
++            if state.stretch.advance(*now) {
++                shell.request_redraw();
++            }
++        }
++
+         let status = if state.scrollers_grabbed() {
+             Status::Dragged {
+                 is_horizontal_scrollbar_dragged: state
+@@ -1153,8 +1404,11 @@
              return;
          };
-
+ 
 -        let scrollbars =
 -            Scrollbars::new(state, self.direction, bounds, content_bounds);
 +        let scrollbars = if self.split_page {
@@ -338,22 +792,43 @@
 +        } else {
 +            Scrollbars::new(state, self.direction, bounds, content_bounds)
 +        };
-
+ 
          let cursor_over_scrollable = cursor.position_over(bounds);
          let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
-@@ -1183,7 +1320,7 @@ where
+@@ -1162,12 +1416,15 @@
+ 
+         let translation =
+             state.translation(self.direction, bounds, content_bounds);
++        // The stretch moves only the picture, never the offset reported.
++        let held = state.pressed && stretch::button_down() != Some(false);
++        let picture = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
+ 
+         let cursor = match cursor_over_scrollable {
+             Some(cursor_position)
+                 if !(mouse_over_x_scrollbar || mouse_over_y_scrollbar) =>
+             {
+-                mouse::Cursor::Available(cursor_position + translation)
++                mouse::Cursor::Available(cursor_position + picture)
+             }
+             _ => mouse::Cursor::Unavailable,
+         };
+@@ -1183,10 +1440,10 @@
          container::draw_background(renderer, &style.container, layout.bounds());
-
+ 
          // Draw inner content
 -        if scrollbars.active() {
 +        if self.split_page || scrollbars.active() {
              renderer.with_layer(visible_bounds, |renderer| {
                  renderer.with_translation(
-                     Vector::new(-translation.x, -translation.y),
-@@ -1205,6 +1342,10 @@ where
+-                    Vector::new(-translation.x, -translation.y),
++                    Vector::new(-picture.x, -picture.y),
+                     |renderer| {
+                         self.content.as_widget().draw(
+                             &tree.children[0],
+@@ -1205,6 +1462,10 @@
                  );
              });
-
+ 
 +            if self.split_page {
 +                return;
 +            }
@@ -361,10 +836,10 @@
              let draw_scrollbar =
                  |renderer: &mut Renderer,
                   style: Rail,
-@@ -1323,8 +1464,11 @@ where
+@@ -1323,8 +1584,11 @@
          let content_layout = layout.children().next().unwrap();
          let content_bounds = content_layout.bounds();
-
+ 
 -        let scrollbars =
 -            Scrollbars::new(state, self.direction, bounds, content_bounds);
 +        let scrollbars = if self.split_page {
@@ -372,37 +847,75 @@
 +        } else {
 +            Scrollbars::new(state, self.direction, bounds, content_bounds)
 +        };
-
+ 
          let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
              scrollbars.is_mouse_over(cursor);
-@@ -1597,6 +1741,7 @@ fn notify_viewport<Message>(
+@@ -1335,14 +1599,16 @@
+ 
+         let translation =
+             state.translation(self.direction, bounds, content_bounds);
++        let held = state.pressed && stretch::button_down() != Some(false);
++        let picture = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
+ 
+         let cursor = match cursor_over_scrollable {
+             Some(cursor_position)
+                 if !(mouse_over_x_scrollbar || mouse_over_y_scrollbar) =>
+             {
+-                mouse::Cursor::Available(cursor_position + translation)
++                mouse::Cursor::Available(cursor_position + picture)
+             }
+-            _ => cursor.levitate() + translation,
++            _ => cursor.levitate() + picture,
+         };
+ 
+         self.content.as_widget().mouse_interaction(
+@@ -1371,7 +1637,8 @@
+         let content_layout = layout.children().next().unwrap();
+         let content_bounds = content_layout.bounds();
+         let visible_bounds = bounds.intersection(viewport).unwrap_or(*viewport);
+-        let offset = state.translation(self.direction, bounds, content_bounds);
++        let held = state.pressed && stretch::button_down() != Some(false);
++        let offset = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
+ 
+         let overlay = self.content.as_widget_mut().overlay(
+             &mut tree.children[0],
+@@ -1597,6 +1864,7 @@
      }
-
+ 
      let viewport = Viewport {
 +        direct: state.direct,
          offset_x: state.offset_x,
          offset_y: state.offset_y,
          bounds,
-@@ -1642,6 +1787,7 @@ struct State {
+@@ -1642,8 +1910,12 @@
      interaction: Interaction,
      keyboard_modifiers: keyboard::Modifiers,
      last_notified: Option<Viewport>,
 +    direct: Option<u64>,
      last_scrolled: Option<Instant>,
      is_scrollbar_visible: bool,
++    stretch: stretch::Stretch,
++    /// A mouse button pressed on the content is still down.
++    pressed: bool,
  }
-@@ -1667,6 +1813,7 @@ impl Default for State {
+ 
+ #[derive(Debug, Clone, Copy)]
+@@ -1667,8 +1939,11 @@
              interaction: Interaction::None,
              keyboard_modifiers: keyboard::Modifiers::default(),
              last_notified: None,
 +            direct: None,
              last_scrolled: None,
              is_scrollbar_visible: true,
++            stretch: stretch::Stretch::default(),
++            pressed: false,
          }
-@@ -1725,9 +1872,25 @@ impl Offset {
      }
  }
-
+@@ -1725,9 +2000,25 @@
+     }
+ }
+ 
 +/// One document viewport exposed only to a split divider operation.
 +#[derive(Debug, Clone, Copy)]
 +pub struct SplitPage {
@@ -425,9 +938,9 @@
      offset_x: Offset,
      offset_y: Offset,
      bounds: Rectangle,
-@@ -1735,6 +1898,11 @@ pub struct Viewport {
+@@ -1735,6 +2026,11 @@
  }
-
+ 
  impl Viewport {
 +    /// The divider gesture that caused this acknowledgement, if any.
 +    pub fn direct_gesture(&self) -> Option<u64> {
@@ -437,3 +950,29 @@
      /// Returns the [`AbsoluteOffset`] of the current [`Viewport`].
      pub fn absolute_offset(&self) -> AbsoluteOffset {
          let x = self
+@@ -1869,6 +2165,25 @@
+         self.offset_y = Offset::Absolute(
+             self.offset_y.absolute(bounds.height, content_bounds.height),
+         );
++    }
++
++    /// Where the content is drawn: the scroll offset plus any stretch.
++    /// The content's input uses it too, so a click lands on what is drawn
++    /// under the pointer.
++    fn picture(
++        &self,
++        direction: Direction,
++        stretches: bool,
++        bounds: Rectangle,
++        content_bounds: Rectangle,
++    ) -> Vector {
++        let translation = self.translation(direction, bounds, content_bounds);
++        if !stretches {
++            return translation;
++        }
++        translation
++            + direction
++                .align(Vector::new(0.0, self.stretch.shown(bounds.height)))
+     }
+ 
+     /// Returns the scrolling translation of the [`State`], given a [`Direction`],

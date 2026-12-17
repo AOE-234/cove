@@ -418,6 +418,34 @@ pub(super) fn is_widget(object: &PdfObject) -> Result<bool> {
         .unwrap_or(false))
 }
 
+/// /P is optional. With no page link, consult the pages' annotation lists.
+pub(crate) fn widget_pages(document: &PdfDocument, widgets: &[PdfObject]) -> Result<Vec<usize>> {
+    if widgets.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut pages = Vec::new();
+    for widget in widgets {
+        let page = widget.get_dict("P").map_err(engine_error)?
+            .and_then(|p| document.lookup_page_number(&p).ok())
+            .and_then(|n| usize::try_from(n).ok());
+        let Some(page) = page else {
+            let ids = widgets.iter().filter_map(|w| w.as_indirect().ok()).collect();
+            pages.clear();
+            for i in 0..page_count(document)? {
+                let p = document.find_page(i as i32).map_err(engine_error)?;
+                if !page_widgets(&p)?.is_disjoint(&ids) {
+                    pages.push(i);
+                }
+            }
+            return Ok(pages);
+        };
+        pages.push(page);
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    Ok(pages)
+}
+
 /// The object numbers of the widgets on `page`.
 pub(super) fn page_widgets(page: &PdfObject) -> Result<HashSet<i32>> {
     let mut widgets = HashSet::new();

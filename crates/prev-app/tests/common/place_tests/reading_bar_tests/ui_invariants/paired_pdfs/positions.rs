@@ -8,7 +8,12 @@ use prev_store::settings::SplitOrientation::{Horizontal, Vertical};
 struct Position {
     page: usize,
     zoom: f32,
+    /// The scroll offset across.
     x: f32,
+    /// How far into the page the view's left edge is. Margins are a share
+    /// of the pane, so a narrower pane moves the page and the
+    /// offset together and leaves this alone.
+    into_page: f32,
     y: f32,
     point_y: f32,
 }
@@ -20,6 +25,7 @@ fn position(app: &App, doc: DocId) -> Position {
         page: v.current,
         zoom: v.layout.zoom,
         x: v.view.x,
+        into_page: point.x,
         y: v.view.y,
         point_y: point.y,
     }
@@ -57,7 +63,9 @@ fn stays(app: &mut App, doc: DocId, place: Position, step: &str) {
     );
     if (now.zoom - place.zoom).abs() < 0.0001 {
         assert!(
-            (now.y - place.y).abs() < 0.04 && (now.x - place.x).abs() < 0.04,
+            (now.y - place.y).abs() < 0.04
+                && ((now.into_page - place.into_page).abs() < 0.04
+                    || (now.x == 0. && place.x == 0.)),
             "{report}"
         );
     }

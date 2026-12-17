@@ -242,7 +242,7 @@ impl PdfViewer {
     }
 
     fn erase(&mut self, page: usize, id: String) -> Task<PdfMessage> {
-        self.remove_id(page, id)
+        self.remove_id(page, id, prev_chrome::undo::Label::Step("erase"))
     }
 
     fn erase_segment(&mut self, a: Point, b: Point) -> Task<PdfMessage> {

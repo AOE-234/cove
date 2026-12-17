@@ -38,9 +38,11 @@ thread_local! {
     static REDUCED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Makes every spring jump straight to its target.
+/// Makes every spring jump straight to its target, and documents stop
+/// stretching at their ends.
 pub fn set_reduced(reduced: bool) {
     REDUCED.set(reduced);
+    iced::widget::scrollable::set_stretch_allowed(!reduced);
 }
 
 pub fn reduced() -> bool {

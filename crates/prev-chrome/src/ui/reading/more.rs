@@ -82,11 +82,15 @@ impl<'a, O> More<'a, O> {
 
     pub fn undo_redo<M: Clone + 'a>(
         &self,
-        undo: (String, Option<M>),
-        redo: (String, Option<M>),
+        state: crate::undo::UndoState,
+        undo: (String, M),
+        redo: (String, M),
     ) -> Element<'a, M> {
-        self.commands
-            .pair((Icon::Undo, undo.0, Action::Undo, undo.1), (Icon::Redo, redo.0, Action::Redo, redo.1))
+        self.commands.pair(
+            (Icon::Undo, undo.0, Action::Undo, state.undo.map(|_| undo.1)),
+            (Icon::Redo, redo.0, Action::Redo, state.redo.map(|_| redo.1)),
+            state,
+        )
     }
 
     pub fn export_print<M: Clone + 'a>(
@@ -97,6 +101,7 @@ impl<'a, O> More<'a, O> {
         self.commands.pair(
             (Icon::FileExport, export.0, Action::Export, export.1),
             (Icon::Print, print.0, Action::Print, print.1),
+            Default::default(),
         )
     }
 

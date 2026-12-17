@@ -45,6 +45,9 @@ fn run() -> Result<()> {
     // copies the folder into OUT_DIR and never writes into it.
     println!("cargo:rerun-if-changed=mupdf");
     println!("cargo:rerun-if-changed=wrapper");
+    println!("cargo:rustc-link-lib=framework=CoreGraphics");
+    println!("cargo:rustc-link-lib=framework=Accelerate");
+    println!("cargo:rustc-link-lib=framework=CoreFoundation");
     let src_dir = current_dir().unwrap().join("mupdf");
     let out_dir =
         PathBuf::from(env::var_os("OUT_DIR").ok_or("Missing OUT_DIR environment variable")?);

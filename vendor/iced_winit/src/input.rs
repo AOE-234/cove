@@ -63,6 +63,7 @@ impl Batch {
     ) -> (State, Vec<event::Status>) {
         let last = self.anchor.unwrap_or(cursor);
         if self.ends.is_empty() {
+            note_button_events(&self.events);
             return interface.update(&self.events, last, renderer, clipboard, messages);
         }
 
@@ -70,8 +71,10 @@ impl Batch {
         let mut start = 0;
         let mut previous = None;
         for (end, at) in self.ends.iter().copied().chain([(self.events.len(), last)]) {
+            let slice = &self.events[start..end];
+            note_button_events(slice);
             let (mut state, results) =
-                interface.update(&self.events[start..end], at, renderer, clipboard, messages);
+                interface.update(slice, at, renderer, clipboard, messages);
             statuses.extend(results);
             start = end;
 
@@ -106,5 +109,30 @@ impl Batch {
             previous.expect("the final slice is always present"),
             statuses,
         )
+    }
+}
+
+/// Records which mouse buttons are down before overlays can capture a
+/// release, so a stretched scroller never waits on a release it won't see.
+/// Cove's headless test harness calls this too.
+pub fn note_button_events(events: &[Event]) {
+    use winit::platform::scroll_touch::{clear_buttons, set_button};
+    let index = |button: &mouse::Button| match button {
+        mouse::Button::Left => 0,
+        mouse::Button::Right => 1,
+        mouse::Button::Middle => 2,
+        mouse::Button::Back => 3,
+        mouse::Button::Forward => 4,
+        mouse::Button::Other(n) => 5 + (*n).min(26) as u8,
+    };
+    for event in events {
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => set_button(index(button), true),
+            Event::Mouse(mouse::Event::ButtonReleased(button)) => set_button(index(button), false),
+            Event::Window(
+                crate::core::window::Event::Unfocused | crate::core::window::Event::Closed,
+            ) => clear_buttons(),
+            _ => {}
+        }
     }
 }

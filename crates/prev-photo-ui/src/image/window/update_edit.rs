@@ -298,17 +298,9 @@ impl ImageWindow {
             }
             Edit::Undo => editor.change(|stack| stack.undo()),
             Edit::Redo => editor.change(|stack| stack.redo()),
-            Edit::Color(adjust) => {
-                // Sliders only preview; the full render waits for release.
-                return if set_color(editor, adjust) {
-                    self.render_preview(index)
-                } else {
-                    Task::none()
-                };
-            }
             Edit::Sharpen => editor.change(|stack| stack.sharpen()),
             Edit::ColorCommitted => true,
-            Edit::Apply(Operation::Color(adjust)) => set_color(editor, adjust),
+            Edit::Color(adjust) | Edit::Apply(Operation::Color(adjust)) => set_color(editor, adjust),
             Edit::Apply(operation) => push(editor, operation),
             Edit::ResetColor => set_color(editor, ColorAdjust::default()),
             Edit::ApplySize => {
@@ -333,6 +325,22 @@ impl ImageWindow {
         };
         if !changed {
             return Task::none();
+        }
+        if !matches!(edit, Edit::Undo | Edit::Redo | Edit::ColorCommitted) {
+            let ops = editor.stack.operations();
+            let name = match ops.last().expect("changed image operation") {
+                Operation::Rotate(_) => "rotate",
+                Operation::FlipHorizontal | Operation::FlipVertical => "flip",
+                Operation::Crop(_) => "crop",
+                Operation::Resize { .. } => "resize",
+                Operation::Color(_) if matches!(edit, Edit::Sharpen) => "sharpen",
+                Operation::Color(_) => "adjust-color",
+            };
+            editor.labels.truncate(ops.len() - 1);
+            editor.labels.push(prev_chrome::undo::Label::Step(name));
+        }
+        if matches!(edit, Edit::Color(_)) {
+            return self.render_preview(index);
         }
         let output = editor.output_size();
         self.items[index].size = Some(output);
@@ -389,9 +397,14 @@ impl ImageWindow {
         shown.preview_running = true;
         let generation = editor.generation;
         let job = editor.render_preview();
-        Task::perform(spawn(move || frame_handle(&job())), move |result| {
-            Message::PreviewRendered(index, load, generation, result.ok())
-        })
+        let profile = shown.image.profile.clone();
+        Task::perform(
+            spawn(move || {
+                let frame = job();
+                into_frame_handle(profile.and_then(|p| p.convert(&frame)).unwrap_or(frame))
+            }),
+            move |result| Message::PreviewRendered(index, load, generation, result.ok()),
+        )
     }
 
     pub(super) fn render_full(&mut self, index: usize) -> Task<Message> {
@@ -406,16 +419,28 @@ impl ImageWindow {
         };
         let generation = editor.generation;
         let job = editor.render_full();
+        let profile = shown.image.profile.clone();
         shown.full_rendering = Some(generation);
         Task::perform(
             spawn(move || {
                 let frame = Arc::new(job());
-                let thumbnail = thumbnail_of(&frame);
-                (frame, thumbnail)
+                let display = profile.and_then(|p| p.convert(&frame));
+                let thumbnail = thumbnail_of(display.as_ref().unwrap_or(&frame));
+                let handle = display.map_or_else(
+                    || {
+                        rgba_handle(
+                            frame.width,
+                            frame.height,
+                            Bytes::from_owner(SharedPixels(frame.clone())),
+                        )
+                    },
+                    into_frame_handle,
+                );
+                (frame, thumbnail, handle)
             }),
             move |result| match result {
-                Ok((frame, thumbnail)) => {
-                    Message::FullRendered(index, load, generation, frame, thumbnail)
+                Ok((frame, thumbnail, handle)) => {
+                    Message::FullRendered(index, load, generation, frame, thumbnail, handle)
                 }
                 Err(_) => Message::Saved(
                     index,
@@ -465,6 +490,7 @@ impl ImageWindow {
         index: usize,
         generation: u64,
         frame: Arc<Frame>,
+        handle: Handle,
         allocation: Option<Allocation>,
     ) -> Task<Message> {
         let Some(shown) = self.shown_mut(index) else {
@@ -475,10 +501,9 @@ impl ImageWindow {
             return Task::none();
         }
         let pixels = Bytes::from_owner(SharedPixels(frame.clone()));
-        let handle = allocation.as_ref().map_or_else(
-            || rgba_handle(frame.width, frame.height, pixels.clone()),
-            |allocation| allocation.handle().clone(),
-        );
+        let handle = allocation
+            .as_ref()
+            .map_or(handle, |allocation| allocation.handle().clone());
         shown.full_allocation = allocation;
         shown.image.width = frame.width;
         shown.image.height = frame.height;

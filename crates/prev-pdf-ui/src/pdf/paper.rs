@@ -69,8 +69,8 @@ impl PageDisplay for Enhanced {
     }
     fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
         match self.source.sharpened(&self.edits) {
-            Ok(display) => display.render(scale, area),
-            Err(_) => self.source.render(scale, area),
+            Ok(display) => display.render_for_display(scale, area),
+            Err(_) => self.source.render_for_display(scale, area),
         }
     }
 }
@@ -119,7 +119,7 @@ impl PageDisplay for Paper {
     }
 
     fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
-        let mut image = self.source.render(scale, area)?;
+        let mut image = self.source.render_for_display(scale, area)?;
         if self.ink {
             for pixel in image.pixels.as_chunks_mut::<4>().0 {
                 let [r, g, b, alpha] = *pixel;

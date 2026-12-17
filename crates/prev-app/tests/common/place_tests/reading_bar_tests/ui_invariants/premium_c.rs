@@ -199,26 +199,29 @@ fn ui_invariant_settings_share_switches_and_more_menu_start_screen() {
         }
     }
 
-    // Outside-control off locks agent switches; on unlocks them.
-    let mut agents = open_settings(settings_view::SettingsTab::AssistantAgents);
-    agents.prev.settings.outside_control = false;
-    agents.settle(vec![]);
-    let row =
-        label_bounds(&mut agents, &prev::fl!("settings-ask-reading")).expect("reading switch");
-    let before = agents.prev.settings.ask_before;
-    let switch = iced::Point::new((agents.size.width + 520.) / 2. - 44., row.center_y());
-    toolbar_click(&mut agents, switch);
-    assert_eq!(
-        agents.prev.settings.ask_before, before,
-        "switch changed while off"
-    );
-    agents.prev.settings.outside_control = true;
-    agents.settle(vec![]);
-    toolbar_click(&mut agents, switch);
-    assert_ne!(
-        agents.prev.settings.ask_before, before,
-        "switch did not change when on"
-    );
+    // Outside-control off locks agent switches; on unlocks them. Builds
+    // without outside control have no Agents sub-tab.
+    if cfg!(feature = "mcp") {
+        let mut agents = open_settings(settings_view::SettingsTab::AssistantAgents);
+        agents.prev.settings.outside_control = false;
+        agents.settle(vec![]);
+        let row =
+            label_bounds(&mut agents, &prev::fl!("settings-ask-reading")).expect("reading switch");
+        let before = agents.prev.settings.ask_before;
+        let switch = iced::Point::new((agents.size.width + 520.) / 2. - 44., row.center_y());
+        toolbar_click(&mut agents, switch);
+        assert_eq!(
+            agents.prev.settings.ask_before, before,
+            "switch changed while off"
+        );
+        agents.prev.settings.outside_control = true;
+        agents.settle(vec![]);
+        toolbar_click(&mut agents, switch);
+        assert_ne!(
+            agents.prev.settings.ask_before, before,
+            "switch did not change when on"
+        );
+    }
 
     // Every document's More menu offers Start Screen first and emits StartScreen.
     let label = prev::fl!("menu-start-screen");

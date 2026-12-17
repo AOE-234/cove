@@ -5,8 +5,9 @@ pub(super) fn list_row<'a>(
     picture: Option<(&preview::Key, &preview::Picture)>,
     width: f32,
     (selected, returns): (bool, bool),
+    circle: Option<Circle>,
     open: Message,
-) -> (Element<'a, Message>, bool) {
+) -> Element<'a, Message> {
     let kind = Kind::of(&file.path);
     let slot = container(cover_object(
         file,
@@ -18,10 +19,15 @@ pub(super) fn list_row<'a>(
     ))
     .center_x(44)
     .center_y(44);
+    // The selection circle sits on the thumbnail's top-left corner.
+    let slot = stack![
+        slot,
+        circle.map_or_else(|| space().into(), |c| selection_circle(c, 18.0)),
+    ];
     let available = (width - 194.0).max(0.0);
-    let (name, hidden_name) = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
+    let (name, _) = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
     let kind_text = kind.name_of(&file.path);
-    let (folder, hidden_folder) = fitted(
+    let (folder, _) = fitted(
         file.folder(),
         (available - 12.0 - ui::font::measure(&kind_text, Type::BodySmall)).max(0.0),
         Type::BodySmall,
@@ -63,7 +69,7 @@ pub(super) fn list_row<'a>(
     .spacing(12)
     .align_y(Center)
     .height(LIST_HEIGHT);
-    let tile = button(content)
+    button(content)
         .padding(Padding {
             left: 10.0,
             right: 14.0,
@@ -101,6 +107,5 @@ pub(super) fn list_row<'a>(
                 ..Default::default()
             }
         })
-        .into();
-    (tile, hidden_name || hidden_folder)
+        .into()
 }

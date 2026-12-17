@@ -342,6 +342,44 @@ impl Prev {
         Task::batch([select, open])
     }
 
+    /// Shows two files opened together from Start side by side:
+    /// `second` joins `first`'s window if it is open elsewhere. When either
+    /// cannot share a pane they stay as tabs.
+    pub(super) fn pair_opened(&mut self, first: DocId, second: DocId) -> Task<Message> {
+        // Two photos already in one photo tab cannot face each other.
+        if first == second {
+            return Task::none();
+        }
+        let Some((id, _)) = self.locate(first) else {
+            return Task::none();
+        };
+        if self.quit_in_progress() || self.window_busy(id) {
+            return Task::none();
+        }
+        let moved = match self.locate(second) {
+            Some((source, _)) if source != id && self.can_move_tab(second) => {
+                self.move_tab(second, tab_move::Destination::Companion(id))
+            }
+            _ => Task::none(),
+        };
+        let win = &self.windows[&id];
+        let shares = |doc| win.tabs.iter().any(|t| t.id == doc && t.can_share_pane());
+        if !shares(first) || !shares(second) {
+            return moved;
+        }
+        let select = self.select(id, first);
+        let open = self.wake_session_tab(second);
+        let orientation = self.settings.split_orientation;
+        self.windows.get_mut(&id).unwrap().set_pair(Some(Pair {
+            docs: [first, second],
+            orientation,
+            ratio: 0.5,
+            drag_start: None,
+            scroll: LinkedScroll::default(),
+        }));
+        Task::batch([moved, select, open])
+    }
+
     pub(super) fn pair_action(
         &mut self,
         id: window::Id,

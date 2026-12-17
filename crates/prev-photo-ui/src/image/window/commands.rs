@@ -277,30 +277,22 @@ impl ImageWindow {
         (self.edited() && self.can_edit_current()) || self.has_unsaved_pixel_edits()
     }
 
-    fn can_history(&self, redo: bool) -> bool {
+    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
+        use prev_chrome::undo::UndoState;
         if let Some(markup) = self.markup() {
-            let (undo, can_redo) = markup.window.can_undo();
-            return if redo { can_redo } else { undo };
+            return markup.window.undo_state();
         }
-        self.can_edit_current()
-            && self
-                .shown()
-                .and_then(|shown| shown.editor.as_ref())
-                .is_some_and(|e| {
-                    if redo {
-                        e.stack.can_redo()
-                    } else {
-                        e.stack.can_undo()
-                    }
-                })
-    }
-
-    pub fn can_undo_current(&self) -> bool {
-        self.can_history(false)
-    }
-
-    pub fn can_redo_current(&self) -> bool {
-        self.can_history(true)
+        if self.can_edit_without_markup()
+            && !self.shared_files.get(&self.current).is_some_and(|file| file.another_writer())
+            && let Some(editor) = self.shown().and_then(|s| s.editor.as_ref())
+        {
+            let n = editor.stack.operations().len();
+            return UndoState {
+                undo: editor.labels.get(n.wrapping_sub(1)).copied(),
+                redo: editor.labels.get(n).copied(),
+            };
+        }
+        UndoState::default()
     }
 
     pub fn is_current_ready(&self) -> bool {
@@ -367,6 +359,9 @@ impl ImageWindow {
         if action == Action::Escape && self.close_prompt {
             return Some(self.close_choice(CloseChoice::Cancel));
         }
+        if matches!(action, Action::Undo | Action::Redo) {
+            return Some(self.update(if action == Action::Redo { Message::Redo } else { Message::Undo }));
+        }
         if action == Action::ShowMarkup {
             return Some(self.update(Message::ToggleMarkup));
         }
@@ -387,10 +382,6 @@ impl ImageWindow {
             {
                 markup.window.take_effects();
                 return Some(task.map(markup::wrap(index)));
-            }
-            // Undo and redo belong to the markup while there is some.
-            if matches!(action, Action::Undo | Action::Redo) {
-                return Some(Task::none());
             }
         }
         let task = match action {
@@ -423,8 +414,6 @@ impl ImageWindow {
             Action::RotateLeft => self.edit(Edit::RotateLeft),
             Action::RotateRight => self.edit(Edit::RotateRight),
             Action::Crop => self.update(Message::StartCrop),
-            Action::Undo => self.edit(Edit::Undo),
-            Action::Redo => self.edit(Edit::Redo),
             Action::CycleBackdrop(reverse) if self.is_svg() => {
                 self.cycle_backdrop(reverse);
                 Task::none()

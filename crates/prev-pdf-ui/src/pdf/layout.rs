@@ -5,34 +5,32 @@ use prev_pdf::geometry::{PixelRect, Point, Size};
 
 pub const PAGE_GAP: f32 = 12.0;
 pub const MARGIN: f32 = 16.0;
-/// The gap Fit Width leaves on each side of the widest page: from the
-/// sidebar (or the window's left edge) to the page, and from the page to
-/// the scroll bar's resting track. Preview's Zoom to Fit leaves the page a few points from
-/// the window's edges; 4 pt keeps the page's soft shadow (about 4.5 pt)
-/// almost whole, so the page's edge still reads as an edge, and the bar
-/// widening under the pointer covers at most 1.5 pt of the page.
+/// The gap photos and slides ([`Placement::Centered`]) keep on each side.
 pub const SIDE_MARGIN: f32 = 4.0;
-/// The
-/// page scroll bar's resting track sits 4.5 pt in from the right edge and is
-/// 3.5 pt wide, so reading pages end 8 pt short of the edge: they centre
-/// between the sidebar (or the window's left edge) and the track, and a page
-/// scrolled to its right end stops `SIDE_MARGIN` clear of the track. The
-/// resting track, not the widened one, so a bar widening under the pointer
-/// never moves a page. Photos and slides ([`Placement::Centered`]) keep the
-/// whole width.
-///
-/// One rule, sidebar open or closed.
-pub const BAR_RESERVE: f32 = 8.0;
 pub const TOP_MARGIN: f32 = 0.0;
+/// The page scroll bar's resting rail sits 4.5 pt in from the right edge and
+/// is 3.5 pt wide. Reading pages centre between the sidebar (or the window's
+/// left edge) and that rail, so the clear space either side of the page is
+/// equal. Use the resting rail, not the widened one, so a bar widening
+/// under the pointer never moves a page.
+pub const BAR_RESERVE: f32 = 8.0;
 
+/// Reading pages fill a fixed
+/// share of the space between the sidebar (or left edge) and the scroll
+/// bar's rail, centred in it. Edge to Edge fills the pane, under the bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Placement {
-    /// Reading pages, centred between the sidebar (or the window's left
-    /// edge) and the scroll bar's track.
-    Reading,
+    /// Edge to Edge: the pages fill the pane.
     Edge,
+    /// Small: 97.5%.
+    Small,
+    /// Medium, the default: 95%.
+    Reading,
+    /// Wide: 92.5%.
     Wide,
+    /// Extra Wide: 90%.
     ExtraWide,
+    /// Photos and slides: the whole width less [`SIDE_MARGIN`].
     Centered,
 }
 
@@ -40,43 +38,51 @@ impl Placement {
     pub(super) fn reading(choice: prev_store::settings::WidthMargins) -> Self {
         use prev_store::settings::WidthMargins;
         match choice {
-            WidthMargins::Small => Self::Reading,
             WidthMargins::Edge => Self::Edge,
+            WidthMargins::Small => Self::Small,
+            WidthMargins::Medium => Self::Reading,
             WidthMargins::Wide => Self::Wide,
             WidthMargins::ExtraWide => Self::ExtraWide,
         }
     }
 
-    fn side_margin(self, viewport_width: f32) -> f32 {
-        // In a narrow pane, keep at least 70% of the space before the
-        // scroll bar for the paper. Fit, centring and pan limits must agree.
-        let available = (viewport_width - self.bar_reserve()).max(0.);
+    /// The share of the pane's width reading pages fill in Fit Width.
+    fn page_fill(self) -> Option<f32> {
         match self {
-            Self::Edge => 0.0,
-            Self::Wide => 48.0_f32.min(available * 0.10),
-            Self::ExtraWide => 96.0_f32.min(available * 0.15),
-            Self::Reading | Self::Centered => SIDE_MARGIN,
+            Self::Edge => Some(1.0),
+            Self::Small => Some(0.975),
+            Self::Reading => Some(0.95),
+            Self::Wide => Some(0.925),
+            Self::ExtraWide => Some(0.90),
+            Self::Centered => None,
+        }
+    }
+
+    fn side_margin(self, viewport_width: f32) -> f32 {
+        match self.page_fill() {
+            Some(fill) => (viewport_width - self.bar_reserve()).max(0.) * (1.0 - fill) / 2.0,
+            None => SIDE_MARGIN,
+        }
+    }
+
+    /// The width at the right that pages leave to the scroll bar's rail.
+    pub(super) fn bar_reserve(self) -> f32 {
+        match self {
+            Self::Edge | Self::Centered => 0.0,
+            _ => BAR_RESERVE,
         }
     }
 
     pub(super) fn top_margin(self) -> f32 {
         match self {
-            Self::Reading | Self::Edge | Self::Wide | Self::ExtraWide => TOP_MARGIN,
             Self::Centered => MARGIN,
-        }
-    }
-
-    /// The width at the right that pages leave to the scroll bar's track.
-    pub(super) fn bar_reserve(self) -> f32 {
-        match self {
-            Self::Reading | Self::Wide | Self::ExtraWide => BAR_RESERVE,
-            Self::Edge | Self::Centered => 0.0,
+            _ => TOP_MARGIN,
         }
     }
 
     /// The width pages are centred in, fitted to, and fill before they
     /// scroll sideways: the view less the side margins and the scroll
-    /// bar's track.
+    /// bar's rail.
     pub(super) fn reading_width(self, viewport_width: f32) -> f32 {
         (viewport_width - 2.0 * self.side_margin(viewport_width) - self.bar_reserve()).max(1.0)
     }
@@ -315,10 +321,8 @@ pub(super) fn zoom_for(
                 width_zoom
             } else {
                 let spare = match placement {
-                    Placement::Reading | Placement::Edge | Placement::Wide | Placement::ExtraWide => {
-                        TOP_MARGIN + MARGIN + FIT_SLACK
-                    }
                     Placement::Centered => 2.0 * MARGIN,
+                    _ => TOP_MARGIN + MARGIN + FIT_SLACK,
                 };
                 let height_zoom =
                     (viewport.height - spare).max(1.0) / points_to_pixels(1.0) / tallest.max(1.0);
@@ -367,7 +371,7 @@ fn row_ranges(
 }
 
 /// The zoom at which the widest row of pages exactly fills the width
-/// between the side margins and the scroll bar's track. Below it the pages
+/// between the side margins and the scroll bar's rail. Below it the pages
 /// fit across the view and [`layout_for`] centres them; above it they are
 /// wider than the view. Only rows with a page in `shown` count, as only
 /// they set how wide the pages' column is (see [`Layout::centre_across`]);

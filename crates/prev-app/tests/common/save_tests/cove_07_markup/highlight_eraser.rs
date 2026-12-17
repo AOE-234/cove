@@ -156,7 +156,7 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
             setting(&mut driver, id, ToolSetting::EraserMode(mode));
             sweep(&mut driver, id, (184., 128.), (197., 142.), true);
             let viewer = driver.viewer(id);
-            assert!(viewer.edit.lift.is_none() && !viewer.edit.history.can_undo());
+            assert!(viewer.edit.lift.is_none() && viewer.edit.history.labels().undo.is_none());
         }
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         setting(&mut driver, id, ToolSetting::EraseHighlights(true));

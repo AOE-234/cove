@@ -407,6 +407,7 @@ impl PdfWindow {
             .reading
             .reference()
             .configure(scrollable(canvas), Message::Reading)
+            .stretch(true)
             .split_page(true)
             .id(self.split_canvas_id.clone())
             .initial_offset(scrollable::AbsoluteOffset {
@@ -481,9 +482,14 @@ impl PdfWindow {
         } else {
             component::thin_scrollbar()
         };
+        // Boxes over the page are placed from the unstretched offset, so the
+        // page holds still while one is open.
+        let editors = self.page_editors(viewer);
+        let over_page = editors.is_some() || self.selection_pill_visible();
         let scroll = self
             .reading
             .configure(scrollable(canvas), Message::Reading)
+            .stretch(!over_page)
             .id(self.canvas_id.clone())
             // Prime a split or an explicit handoff before its first
             // viewport report. Full-screen title changes must still use
@@ -539,7 +545,6 @@ impl PdfWindow {
         let scroll = laser::note_bars(scroll, laser::READING, &self.main_bars);
         let scroll = observe_scroll_input(scroll, from_input);
         let scroll = ui::probe::probe(scroll, &self.canvas_bounds);
-        let editors = self.page_editors(viewer);
         if !self.image_mode
             && let Some(editor) = editors
         {

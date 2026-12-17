@@ -419,6 +419,7 @@ struct fz_colorspace
 			fz_buffer *buffer;
 			unsigned char md5[16];
 			fz_icc_profile *profile;
+			void *display_transform[2]; /* Only for embedded wide RGB profiles. */
 		} icc;
 #endif
 		struct {

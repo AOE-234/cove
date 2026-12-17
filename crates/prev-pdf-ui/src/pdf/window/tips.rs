@@ -1,8 +1,7 @@
 use super::*;
 use crate::ui::reading as bar;
 pub(super) use bar::rule;
-use iced::Padding;
-use iced::widget::text as label;
+use bar::modal::{Tip, TipIcon, TipSheet};
 
 impl PdfWindow {
     pub(super) fn show_tips(&mut self, open: bool) -> Task<Message> {
@@ -10,6 +9,7 @@ impl PdfWindow {
             return Task::none();
         }
         self.tips = open;
+        self.tips_more = false;
         if open {
             self.close_overflow();
             self.menu = None;
@@ -41,11 +41,16 @@ impl PdfWindow {
     }
 
     pub(super) fn tips_view<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
-        bar::modal::tips(base, bar::modal::Tips::Sections {
-            bar_height: crate::title_bar_macos::PDF_BAR_HEIGHT,
-            body_height: &self.tips_body_height,
-            list: tips_list,
-        }, Message::Tips(false))
+        bar::modal::tips(
+            base,
+            bar::modal::Tips {
+                sheet: sheet(),
+                more: self.tips_more,
+                toggle_more: Message::MoreTips(!self.tips_more),
+                body_height: Some(&self.tips_body_height),
+            },
+            Message::Tips(false),
+        )
     }
 }
 
@@ -53,136 +58,54 @@ fn scroll_by(y: f32) -> Task<Message> {
     operation::scroll_by("cove-tips-list", operation::AbsoluteOffset { x: 0., y })
 }
 
-fn tips_list() -> Element<'static, Message> {
+/// The PDF's tips: four everyday ones first, the rest behind More Tips.
+pub fn sheet() -> TipSheet {
+    use bar::{Glyph, MarkGlyph};
     macro_rules! tip {
-        ($title:literal, $body:literal, $icon:ident $(, $action:expr)*) => {
-            {
-                let keys: &[Option<String>] = &[$( $action ),*];
-                tip(Icon::$icon, crate::fl!($title), crate::fl!($body),
-                    keys.iter().flatten().cloned())
-            }
+        ($icon:expr, $title:literal, $line:literal) => {
+            Tip::new($icon, crate::fl!($title), crate::fl!($line))
         };
     }
-    let key = crate::shortcuts::label;
-    let reading = section(
-        crate::fl!("tips-section-reading"),
-        [
-            tip!("tips-look-up", "tips-look-up-body", AutoStories),
-            tip!("tips-peek", "tips-peek-body", Link),
-            tip!("tips-back", "tips-back-body", History, key(Action::Back), key(Action::Forward)),
-            tip!("tips-zoom", "tips-zoom-body", ZoomIn),
-            tip!("tips-reading-locks", "tips-reading-locks-body", Lock),
-            tip!("tips-figure", "tips-figure-edit-body", FitPage),
-            tip!("tips-ask", "tips-ask-selection-body", SmartToy),
-            tip(Icon::Edit, crate::fl!("tips-tool-letters"),
-                crate::shortcuts::CATALOG.iter()
-                    .filter(|(_, group, _)| *group == crate::shortcuts::TOOLS)
-                    .filter_map(|(a, _, name)| key(*a).map(|k| format!("{k} {name}")))
-                    .collect::<Vec<_>>().join(" · "), std::iter::empty()),
+    let (glyph, mark, icon) = (TipIcon::Glyph, TipIcon::Mark, TipIcon::Icon);
+    TipSheet {
+        everyday: vec![
+            tip!(glyph(Glyph::ZoomIn), "tips-zoom", "tips-zoom-pinch").keys(&[Action::ZoomIn, Action::ZoomOut]),
+            tip!(glyph(Glyph::Pen), "tips-markup", "tips-markup-line").keys(&[Action::ShowMarkup]),
+            tip!(glyph(Glyph::Assistant), "tips-ask", "tips-ask-line"),
+            tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line").keys(&[Action::LaserPointer]),
         ],
-    );
-    let moving = section(
-        crate::fl!("tips-section-moving"),
-        [
-            tip!("tips-context", "tips-context-sections-body", Search, key(Action::ShowAllResults)),
-            tip!("tips-split", "tips-split-controls-body", TwoPager, key(Action::ToggleSplitView)),
-            tip!("tips-go-to-page", "tips-go-to-page-body", Toc, key(Action::GoToPage)),
-            tip!("tips-bookmark", "tips-bookmark-body", Bookmark, key(Action::ToggleBookmark)),
-            tip!("tips-sidebar", "tips-sidebar-body", LeftPanelOpen, key(Action::Thumbnails)),
+        groups: vec![
+            (crate::fl!("tips-group-reading"), vec![
+                tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line").caps(&["⌃", "⌘", "D"]),
+                tip!(icon(Icon::Link), "tips-peek", "tips-peek-line"),
+                tip!(icon(Icon::Tune), "tips-sharpen", "tips-sharpen-line"),
+                tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
+                tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
+                tip!(glyph(Glyph::Hand), "tips-pan", "tips-pan-line").keys(&[Action::Pointer(true)]),
+            ]),
+            (crate::fl!("tips-group-moving"), vec![
+                tip!(glyph(Glyph::Back), "tips-back", "tips-back-line").keys(&[Action::Back, Action::Forward]),
+                tip!(icon(Icon::Toc), "tips-go-to-page", "tips-go-to-page-line").keys(&[Action::GoToPage]),
+                tip!(glyph(Glyph::Search), "tips-search", "tips-search-line").keys(&[Action::ShowAllResults]),
+                tip!(glyph(Glyph::Bookmark), "tips-bookmark", "tips-bookmark-line").keys(&[Action::ToggleBookmark]),
+                tip!(glyph(Glyph::Sidebar), "tips-sidebar", "tips-sidebar-line"),
+                tip!(glyph(Glyph::Split), "tips-split", "tips-split-line").keys(&[Action::ToggleSplitView]),
+            ]),
+            (crate::fl!("tips-group-grading"), vec![
+                tip!(mark(MarkGlyph::Highlight), "tips-tool-letters", "tips-tool-letters-line"),
+                tip!(icon(Icon::TextFields), "tips-forms", "tips-forms-line"),
+                tip!(mark(MarkGlyph::Sign), "tips-sign", "tips-sign-line"),
+                tip!(icon(Icon::ContentPaste), "tips-stamp", "tips-stamp-line").keys(&[Action::Paste]),
+                tip!(mark(MarkGlyph::Note), "tips-notes", "tips-notes-line").keys(&[Action::NotesSidebar]),
+            ]),
+            (crate::fl!("tips-group-pages"), vec![
+                tip!(icon(Icon::Delete), "tips-delete-pages", "tips-delete-pages-line").caps(&["⌘", "⌫"]),
+                tip!(icon(Icon::FileExport), "tips-drag-pages", "tips-drag-pages-line"),
+                tip!(icon(Icon::FileOpen), "tips-combine", "tips-combine-line"),
+                tip!(icon(Icon::Tune), "tips-toolbar", "tips-toolbar-line"),
+                tip!(icon(Icon::Settings), "tips-shortcuts", "tips-shortcuts-line"),
+                tip!(icon(Icon::Warning), "tips-replaced-file", "tips-replaced-file-line"),
+            ]),
         ],
-    );
-    let pages = section(
-        crate::fl!("tips-section-pages"),
-        [
-            tip!("tips-delete-pages", "tips-delete-pages-body", Delete, Some("⌘⌫".into())),
-            tip!("tips-drag-pages", "tips-drag-pages-body", FileExport),
-            tip!("tips-rename", "tips-rename-body", EditDocument),
-            tip!("tips-toolbar", "tips-toolbar-body", Tune),
-            tip!("tips-shortcuts", "tips-shortcuts-body", Edit),
-            tip!("tips-replaced-file", "tips-replaced-file-body", Lock),
-        ],
-    );
-    iced::widget::column![reading, moving, pages]
-        .spacing(16)
-        .width(Fill)
-        .into()
-}
-
-fn section(
-    name: String,
-    tips: impl IntoIterator<Item = Element<'static, Message>>,
-) -> Element<'static, Message> {
-    let mut group = iced::widget::Column::new();
-    for (index, tip) in tips.into_iter().enumerate() {
-        if index != 0 {
-            group = group.push(container(rule()).padding(Padding::default().left(46)));
-        }
-        group = group.push(tip);
     }
-    let well = container(group).padding([2, 0]).style(|t| {
-        container::Style::default()
-            .background(crate::ui::Scheme::of(t).chrome)
-            .border(iced::border::rounded(12))
-    });
-    iced::widget::column![
-        label(name)
-            .size(11)
-            .font(super::reading_bar::semibold())
-            .style(|t| text::Style {
-                color: Some(bar::paper_hint(t))
-            }),
-        well,
-    ]
-    .spacing(6)
-    .into()
-}
-
-fn tip(
-    glyph: Icon,
-    title: String,
-    body: String,
-    keys: impl IntoIterator<Item = String>,
-) -> Element<'static, Message> {
-    let face = super::reading_bar::semibold();
-    let mut heading = row![
-        label(title).size(13).font(face).style(|t| text::Style {
-            color: Some(bar::title(t))
-        }),
-        space::horizontal()
-    ]
-    .spacing(4)
-    .align_y(Center);
-    for key in keys {
-        heading = heading.push(
-            container(label(key).size(11).font(face).style(|t| text::Style {
-                color: Some(bar::title(t)),
-            }))
-            .padding([1, 6])
-            .style(|t| {
-                container::Style::default()
-                    .background(bar::field(t))
-                    .border(iced::border::rounded(5))
-            }),
-        );
-    }
-    container(
-        row![
-            container(icon::icon(glyph, 16).style(|t| text::Style {
-                color: Some(bar::accent(t))
-            }))
-            .center_x(20),
-            iced::widget::column![
-                heading,
-                label(body).size(12).style(|t| text::Style {
-                    color: Some(bar::ink(t))
-                })
-            ]
-            .spacing(2)
-            .width(Fill),
-        ]
-        .spacing(12),
-    )
-    .padding([10, 14])
-    .width(Fill)
-    .into()
 }

@@ -74,9 +74,106 @@ mod macos {
         })
     }
 
+    fn menu_names_the_step_undo_will_take_back(edit: &Submenu) {
+        use prev::undo::{Label, UndoState};
+        use prev::image::window::{Edit, Message};
+        use prev_test_kit::formats::photo_fixture;
+        use prev_test_kit::reading::{finish, label_bounds, move_pointer, press_at, reading_image};
+        use std::time::{Duration, Instant};
+
+        let sync = |edits| sync_menu_state(MenuState { has_window: true, edits, ..Default::default() });
+        sync(UndoState::default());
+        assert!(has_item(edit, "Undo", Some(false)) && has_item(edit, "Redo", Some(false)));
+        let check = |label, name: &str| {
+            sync(UndoState { undo: Some(label), redo: None });
+            assert!(has_item(edit, &format!("Undo {name}"), Some(true)), "{name}");
+            assert!(has_item(edit, "Redo", Some(false)));
+            sync(UndoState { undo: None, redo: Some(label) });
+            assert!(has_item(edit, &format!("Redo {name}"), Some(true)), "{name}");
+            assert!(has_item(edit, "Undo", Some(false)));
+        };
+        for (key, name) in [
+            ("typing", "Typing"),
+            ("form-entry", "Form Entry"),
+            ("move", "Move"),
+            ("erase", "Erase"),
+            ("delete-marks", "Delete Marks"),
+            ("rotate-pages", "Rotate Pages"),
+            ("move-pages", "Move Pages"),
+            ("delete-pages", "Delete Pages"),
+            ("insert-pages", "Insert Pages"),
+            ("crop-pages", "Crop Pages"),
+            ("sharpen-images", "Sharpen Images"),
+            ("rotate", "Rotate"),
+            ("flip", "Flip"),
+            ("crop", "Crop"),
+            ("resize", "Resize"),
+            ("adjust-color", "Adjust Color"),
+            ("sharpen", "Sharpen"),
+        ] {
+            check(Label::Step(key), name);
+        }
+        for (key, name) in [
+            ("note", "Note"),
+            ("text-box", "Text Box"),
+            ("highlight", "Highlight"),
+            ("underline", "Underline"),
+            ("strikethrough", "Strikethrough"),
+            ("squiggly", "Squiggly"),
+            ("drawing", "Drawing"),
+            ("shape", "Shape"),
+            ("line", "Line"),
+            ("stamp", "Stamp"),
+            ("signature", "Signature"),
+            ("redaction", "Redaction"),
+        ] {
+            check(Label::Add(key), &format!("Add {name}"));
+            check(Label::Edit(key), &format!("Edit {name}"));
+            check(Label::Delete(key), &format!("Delete {name}"));
+        }
+
+        // Re-read the actual AppKit items after clicking the offscreen ⋯ buttons.
+        use prev::pdf::viewer::editing::EditMessage;
+        use prev::pdf::window::{Bar, Message as Pdf};
+        let mut pdf = prev_test_kit::reading::fixture(1040.);
+        let add = prev_test_kit::save::note("Excellent");
+        pdf.send_pdf(Pdf::Edit(EditMessage::Agent(Box::new(add))));
+        let mut photo = photo_fixture(false);
+        photo.send_image(Message::Edit(Edit::RotateRight));
+        for (format, name, mut app) in [("Photo", "Rotate", photo), ("PDF", "Add Note", pdf)] {
+            finish(&mut app);
+            sync_menu_state(app.prev.menu_state());
+            for (button, opposite) in [("Undo", "Redo"), ("Redo", "Undo")] {
+                let title = format!("{button} {name}");
+                assert!(has_item(edit, &title, Some(true)));
+                if format == "PDF" {
+                    app.send_pdf(Pdf::Overflow(Some(Bar::Main)));
+                } else if !app.prev.images_mut(app.doc()).unwrap().overflow_shown() {
+                    app.send_image(Message::ToggleOverflow);
+                }
+                let pos = label_bounds(&mut app, button).unwrap().center();
+                move_pointer(&mut app, pos);
+                let time = Instant::now() + Duration::from_secs(1);
+                let _ = app.pass(&[iced::Event::Window(iced::window::Event::RedrawRequested(time))]);
+                if let Some(out) = std::env::var_os("COVE_UNDO_PICTURES") {
+                    let picture = reading_image(&mut app, false);
+                    assert_eq!(picture.width(), 2 * app.size.width as u32);
+                    picture.save(std::path::PathBuf::from(out).join(format!("{format}-{button}.png"))).unwrap();
+                }
+                assert_eq!(label_bounds(&mut app, button).unwrap().center(), pos);
+                assert!(label_bounds(&mut app, &title).is_some(), "missing hover {title}");
+                press_at(&mut app, pos.x, pos.y);
+                finish(&mut app);
+                sync_menu_state(app.prev.menu_state());
+                assert!(has_item(edit, &format!("{opposite} {name}"), Some(true)));
+            }
+        }
+    }
+
     pub fn run() {
         prev::i18n::set_language(Some("en"));
         let (menu, _, _) = build().unwrap();
+        menu_names_the_step_undo_will_take_back(&group(menu.items(), "Edit"));
         let app = group(menu.items(), "Cove");
         #[cfg(feature = "public-updates")]
         {
@@ -268,9 +365,10 @@ mod macos {
                         ],
                     );
                     let margins = group(layout.items(), "Page Margins");
-                    children(&margins, &["Edge to Edge", "Small", "Wide", "Extra Wide"]);
+                    children(&margins, &["Edge to Edge", "Small", "Medium", "Wide", "Extra Wide"]);
                     for (choice, label) in [
                         (WidthMargins::Edge, "Edge to Edge"),
+                        (WidthMargins::Medium, "Medium"),
                         (WidthMargins::Wide, "Wide"),
                         (WidthMargins::ExtraWide, "Extra Wide"),
                         (WidthMargins::Small, "Small"),

@@ -17,7 +17,7 @@ fn open_more(app: &mut App, reader_idx: usize) {
     app.settle(vec![]);
 }
 
-fn wheel_px(app: &mut App, at: iced::Point, x: f32, y: f32) {
+pub(super) fn wheel_px(app: &mut App, at: iced::Point, x: f32, y: f32) {
     app.pointer = mouse::Cursor::Available(at);
     app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
         delta: mouse::ScrollDelta::Pixels { x, y },
@@ -369,62 +369,49 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     for label in ["Fast", "Keep Pages Aligned", "Wide", "Extra Wide"] {
         toolbar_click_label(&mut app, label);
     }
-    let gravity = app.prev.settings.laser_gravity;
-    let bounce = label_bounds(&mut app, "Laser Edge Bounce").unwrap();
-    let bounce_at = iced::Point::new(app.size.width / 2. + 216., bounce.center_y() + 10.);
-    toolbar_click(&mut app, bounce_at);
+    // Edge Bounce lives only in Laser Options, and the two
+    // reading switches show without a More button.
+    assert!(label_bounds(&mut app, "Laser Edge Bounce").is_none());
     finish(&mut app);
     let saved = Settings::load_from(&path).unwrap();
     assert_eq!(
-        (
-            saved.scroll_speed,
-            saved.linked_scroll_mode,
-            saved.width_margins,
-            saved.laser_gravity
-        ),
+        (saved.scroll_speed, saved.linked_scroll_mode, saved.width_margins),
         (
             ScrollSpeed::Fast,
             LinkedScrollMode::MatchPagePosition,
             WidthMargins::ExtraWide,
-            !gravity
         )
     );
     assert_eq!(
         (app.pdf().reading.speed, app.pdf().reading.mode),
         (saved.scroll_speed, saved.linked_scroll_mode)
     );
-    let option = "Recognize text in scanned pages";
-    assert!(label_bounds(&mut app, option).is_none());
-    toolbar_click_label(&mut app, "More reading options");
-    assert!(label_bounds(&mut app, option).is_some());
-    toolbar_click_label(&mut app, "Fewer reading options");
-    assert!(label_bounds(&mut app, option).is_none());
+    assert!(
+        label_bounds(&mut app, "Recognize text in scanned pages").is_some()
+            && label_bounds(&mut app, "Show quick actions over selected text").is_some()
+            && label_bounds(&mut app, "More reading options").is_none()
+    );
     app.prev.model_form.found = assistant::Found::NoServer;
     toolbar_click_label(&mut app, "Assistant");
-    toolbar_click_label(&mut app, "Agents");
+    // Without outside control built in, there is no Agents sub-tab.
     assert!(
-        app.prev.settings_tab == SettingsTab::AssistantAgents
-            && label_bounds(&mut app, &prev::fl!("settings-allow-outside-control")).is_some()
+        app.prev.settings_tab == SettingsTab::Assistant
+            && label_bounds(&mut app, "Agents").is_none() == !cfg!(feature = "mcp")
     );
-    toolbar_click_label(&mut app, "Setup");
-    assert_eq!(app.prev.settings_tab, SettingsTab::Assistant);
 
     // 3. Cove Tips & upward hover grace on Reading Locks.
     let mut tips = fixture(1100.);
-    tips.send_pdf(P::Tips(true));
+    tips.send_pdf_batch(vec![P::Tips(true), P::MoreTips(true)]);
     let labels = laid_out_labels(&mut tips);
     for expected in [
-        "Widen the window",
+        "Customize Toolbar…",
         "Reading Locks",
-        "⇧⌘F",
+        "Show All Results",
         "Split View",
         "Sharpen Image",
         "Ask Assistant",
-        "section titles",
-        "Back",
-        "Copy Image",
-        "⌘Z",
-        "pick a suggestion",
+        "Look Up",
+        "Settings → Shortcuts",
     ] {
         assert!(
             labels.iter().any(|(s, _)| s.contains(expected)),

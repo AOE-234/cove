@@ -56,6 +56,7 @@ pub enum Edit {
 /// An applied edit. Its undo data survives even if reading back the page fails.
 #[derive(Clone)]
 pub struct Edited {
+    pub other_pages: Vec<usize>,
     pub page: usize,
     pub snapshot: Result<EditedPage>,
     /// Set when the edit removed an annotation, to undo it with.

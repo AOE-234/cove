@@ -134,7 +134,8 @@ pub trait Document {
     /// Puts a removed annotation back, exactly as it was.
     fn restore_annotation(&mut self, page: usize, removed: &Removed) -> Result<()>;
     fn fields(&self, page: usize) -> Result<Vec<Field>>;
-    fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<()>;
+    /// Returns the pages of any widgets sharing the field.
+    fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>>;
     fn has_changes(&self) -> bool;
     /// Whether the engine had to rebuild the file's structure to open it,
     /// as for a damaged file. Asked of a document just opened.
@@ -389,6 +390,11 @@ pub trait PageDisplay: Send + Sync {
     fn size(&self) -> Size;
     /// Renders `area` of the page at `scale` device pixels per point.
     fn render(&self, scale: f32, area: PixelRect) -> Result<Bitmap>;
+    /// Screen tiles may use monitor-specific RGB. Keep render() portable
+    /// for printing, exporting, copying and document analysis.
+    fn render_for_display(&self, scale: f32, area: PixelRect) -> Result<Bitmap> {
+        self.render(scale, area)
+    }
     /// Image and painted backdrop bounds to keep in their original colors
     /// when changing the viewer's paper. None keeps the entire page.
     fn original_color_areas(&self) -> Option<&[OriginalColorArea]> {

@@ -18,6 +18,11 @@ const KEYS: &str = match option_env!("COVE_UPDATE_KEYS") {
 pub enum Event {
     Enable(bool),
     Act,
+    /// The ↻ on Start: `Act` without opening Settings. When an update is
+    /// ready it asks first.
+    Button,
+    /// The answer to the ↻'s question: Restart, or Later (or Escape).
+    Answered(bool),
     Timer(u64),
     Progress(u64, String),
     Finished(u64, State),
@@ -131,6 +136,20 @@ fn bundle() -> io::Result<PathBuf> {
     Ok(app.to_owned())
 }
 
+/// How the ↻ on Start looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Idle,
+    Busy,
+    Ready,
+    Failed,
+}
+
+thread_local! {
+    /// The ↻ on Start and its tooltip; `None` while checks are off.
+    pub static START_BUTTON: std::cell::RefCell<Option<(Look, String)>> = const { std::cell::RefCell::new(None) };
+}
+
 #[derive(Default)]
 pub struct Updates {
     pub enabled: bool,
@@ -144,8 +163,25 @@ pub struct Updates {
     pub problem: Option<&'static str>,
     pub opening: bool,
     pub extra: Vec<PathBuf>,
+    /// The ↻'s restart question is up.
+    pub asking: bool,
     #[cfg(headless)]
     pub handoffs: Vec<bool>,
+    /// The ↻'s questions, as title and detail, in place of the sheet.
+    #[cfg(headless)]
+    pub questions: Vec<(String, String)>,
+}
+
+/// What the ↻ asks before restarting to install Cove `version`.
+pub fn restart_question(version: &str) -> prev::trash_macos::Question {
+    prev::trash_macos::Question {
+        title: format!("Restart to update to Cove {version}?"),
+        detail: "Cove saves your work, restarts and reopens your files.".into(),
+        confirm: "Restart".into(),
+        cancel: "Later".into(),
+        dont_ask: None,
+        risky: false,
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -284,6 +320,20 @@ impl Updates {
         }
     }
 
+    pub fn start_button(&self) -> Option<(Look, String)> {
+        if !self.enabled {
+            return None;
+        }
+        Some(match &self.state {
+            State::Ready(v, _) => (Look::Ready, format!("Cove {v} is ready. Restart to Update")),
+            State::Failed | State::Offline if !self.silent => {
+                (Look::Failed, "Couldn't check. Click to try again".into())
+            }
+            State::Checking | State::Downloading(_) => (Look::Busy, self.status()),
+            _ => (Look::Idle, self.menu().0.trim_end_matches('…').into()),
+        })
+    }
+
     pub fn restart_path(&self) -> Option<PathBuf> {
         if self.restart
             && let State::Ready(_, stage) = &self.state
@@ -332,7 +382,42 @@ impl Prev {
         }
         let (title, row) = u.menu();
         ui::reading::more::UPDATE_ROW.set(row);
-        prev::menu_macos::update_item(&title, u.enabled && !u.busy() && !dialog_open);
+        START_BUTTON.set(u.start_button());
+        prev::menu_macos::update_item(&title, u.enabled && !u.busy() && !dialog_open && !u.asking);
+    }
+
+    fn restart_to_update(&mut self) -> Task<Message> {
+        self.updates.problem = None;
+        self.updates.restart = true;
+        self.begin_quit()
+    }
+
+    /// Shows the ↻'s question as a sheet on the focused window. No window
+    /// to show it on counts as Later.
+    fn ask_restart(&mut self, question: prev::trash_macos::Question) -> Task<Message> {
+        self.updates.asking = true;
+        #[cfg(headless)]
+        {
+            self.updates
+                .questions
+                .push((question.title, question.detail));
+            Task::none()
+        }
+        #[cfg(not(headless))]
+        {
+            let Some(window) = self.focused.or_else(|| self.windows.keys().next().copied()) else {
+                self.updates.asking = false;
+                return Task::none();
+            };
+            with_live_title_bar(window, move |handle| {
+                let answer = |restart, _| crate::post(External::Updates(Event::Answered(restart)));
+                if prev::trash_macos::ask(handle, &question, answer) {
+                    Message::Nothing
+                } else {
+                    Message::Updates(Event::Answered(false))
+                }
+            })
+        }
     }
 
     pub(super) fn update_cove(&mut self, event: Event) -> Task<Message> {
@@ -369,16 +454,28 @@ impl Prev {
             Event::Progress(g, v) if u.enabled && g == u.generation => {
                 u.state = State::Downloading(v)
             }
+            Event::Answered(restart) => {
+                u.asking = false;
+                if restart
+                    && u.enabled
+                    && matches!(u.state, State::Ready(..))
+                    && !self.quit_in_progress()
+                {
+                    return self.restart_to_update();
+                }
+            }
             Event::Timer(g) if g != u.generation => {}
-            Event::Act | Event::Timer(_) if u.enabled && !u.busy() => {
-                let manual = matches!(event, Event::Act);
-                if matches!(u.state, State::Ready(..)) {
-                    if manual && !self.quit_in_progress() {
-                        self.updates.problem = None;
-                        self.updates.restart = true;
-                        return self.begin_quit();
+            Event::Act | Event::Button | Event::Timer(_) if u.enabled && !u.busy() => {
+                let manual = !matches!(event, Event::Timer(_));
+                if let State::Ready(v, _) = &u.state {
+                    let question = matches!(event, Event::Button).then(|| restart_question(v));
+                    if !manual || u.asking || self.quit_in_progress() {
+                        return Task::none();
                     }
-                    return Task::none();
+                    return match question {
+                        Some(question) => self.ask_restart(question),
+                        None => self.restart_to_update(),
+                    };
                 }
                 if manual && matches!(u.state, State::Download) {
                     let _ = Command::new("/usr/bin/open")
@@ -399,7 +496,7 @@ impl Prev {
                     async move { worker.await.unwrap_or(State::Failed) },
                     move |s| Message::Updates(Event::Finished(generation, s)),
                 );
-                if manual {
+                if matches!(event, Event::Act) {
                     self.settings_tab = settings_view::SettingsTab::General;
                     if let Some(id) = self.focused.or_else(|| self.windows.keys().next().copied())
                         && let Some(doc) = self.active(id)
@@ -486,5 +583,21 @@ mod tests {
         assert_eq!(u.menu().1.unwrap().0, "Update Failed");
         u.silent = true;
         assert!(u.menu().1.is_none());
+    }
+
+    #[test]
+    fn update_319_a_clicked_check_that_finds_no_internet_shows_the_failed_mark() {
+        let mut u = Updates {
+            enabled: true,
+            ..Updates::default()
+        };
+        for state in [State::Failed, State::Offline] {
+            u.state = state;
+            let (look, tip) = u.start_button().unwrap();
+            assert!(matches!(look, Look::Failed));
+            assert_eq!(tip, "Couldn't check. Click to try again");
+        }
+        u.silent = true;
+        assert!(matches!(u.start_button().unwrap().0, Look::Idle));
     }
 }

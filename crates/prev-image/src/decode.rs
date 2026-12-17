@@ -39,6 +39,8 @@ impl std::fmt::Debug for Frame {
 pub struct Decoded {
     /// One frame for still images, several for animations.
     pub frames: Vec<Frame>,
+    /// Only for preparing display copies. Frames retain the file's RGB values.
+    pub display_profile: Option<crate::apple::DisplayProfile>,
 }
 
 impl Decoded {
@@ -184,11 +186,18 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     image::Limits::default()
         .reserve(decoder.total_bytes().max(rgba))
         .map_err(|_| DecodeError::TooLarge(None))?;
+    let display_profile = match format {
+        ImageFormat::Bmp => crate::encode::bmp_profile(bytes).map(<[u8]>::to_vec),
+        ImageFormat::Tiff => crate::tiff_meta::profile(bytes),
+        _ => decoder.icc_profile().ok().flatten(),
+    }
+    .and_then(crate::apple::DisplayProfile::from_icc);
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(Decoded {
         frames: vec![to_frame(image)],
+        display_profile,
     })
 }
 
@@ -260,7 +269,10 @@ fn animation<'a>(decoder: impl AnimationDecoder<'a>) -> Result<Decoded> {
     if frames.is_empty() {
         return Err(DecodeError::Invalid("animation has no frames".into()));
     }
-    Ok(Decoded { frames })
+    Ok(Decoded {
+        frames,
+        display_profile: None,
+    })
 }
 
 #[cfg(test)]

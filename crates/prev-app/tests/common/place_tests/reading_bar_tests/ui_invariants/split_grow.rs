@@ -447,7 +447,7 @@ fn ui_invariant_the_held_spot_grows_warms_switches_without_motion_and_accepts_mi
             );
             assert_eq!(std::fs::read(&path).unwrap(), before);
             let open = app.prev.pdf_mut(owner).unwrap();
-            assert!(!open.has_unsaved_in_flight_edits() && open.can_undo() == (false, false));
+            assert!(!open.has_unsaved_in_flight_edits() && open.undo_state() == Default::default());
         }
     }
 }

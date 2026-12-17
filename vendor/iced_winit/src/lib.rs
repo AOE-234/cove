@@ -807,6 +807,7 @@ async fn run_instance<P>(
                                 .first()
                                 .map_or(true, |input| input.allows_command_zoom);
                             let is_pinch = batch.iter().any(|input| input.is_pinch);
+                            let touch = batch.first().map_or_else(Default::default, |input| input.touch);
                             let mut converted = input::Batch::with_capacity(batch.len());
                             let mut broadcast = Vec::with_capacity(batch.len());
                             for input in batch {
@@ -825,6 +826,7 @@ async fn run_instance<P>(
                                 window.state.cursor(),
                                 allows_zoom,
                                 is_pinch,
+                                touch,
                                 converted,
                                 broadcast,
                             ));
@@ -1013,11 +1015,13 @@ async fn run_instance<P>(
                         let mut widgets_stale = false;
                         #[cfg(target_os = "macos")]
                         if pass != Pass::Ordinary {
-                            for (anchor, allows_zoom, is_pinch, mut inputs, broadcast) in
+                            for (anchor, allows_zoom, is_pinch, touch, mut inputs, broadcast) in
                                 gesture_groups.drain(..)
                             {
                                 winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
                                 winit::platform::pinch::set_pinch_active(is_pinch);
+                                // Kept after the batch: a held stretch waits for the lift.
+                                winit::platform::scroll_touch::set_touch(touch);
                                 let (input_state, statuses) = inputs.update(
                                     interface,
                                     anchor,
@@ -1046,6 +1050,10 @@ async fn run_instance<P>(
                             }
                             winit::platform::pinch::set_wheel_zoom_allowed(true);
                             winit::platform::pinch::set_pinch_active(false);
+                        }
+                        #[cfg(target_os = "macos")]
+                        if events.is_empty() {
+                            winit::platform::scroll_touch::sync_buttons_from_os();
                         }
                         let state = loop {
                             let message_count = messages.len();
@@ -1441,6 +1449,8 @@ async fn run_instance<P>(
                                 let _ = user_interfaces
                                     .insert(id, rebuild_window(&program, id, window, cache));
                             }
+                            #[cfg(target_os = "macos")]
+                            let had_buttons = winit::platform::scroll_touch::button_down();
                             let (ui_state, statuses) = window_events.update(
                                 user_interfaces.get_mut(&id).expect("Get user interface"),
                                 window.state.cursor(),
@@ -1448,6 +1458,10 @@ async fn run_instance<P>(
                                 &mut clipboard,
                                 &mut messages,
                             );
+                            #[cfg(target_os = "macos")]
+                            if had_buttons && !winit::platform::scroll_touch::button_down() {
+                                window.request_redraw(window::RedrawRequest::NextFrame);
+                            }
 
                             #[cfg(feature = "unconditional-rendering")]
                             window.request_redraw(

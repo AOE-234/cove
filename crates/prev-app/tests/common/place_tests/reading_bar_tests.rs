@@ -199,7 +199,9 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
     pick!(prev::fl!("menu-print"), P::Print);
     pick!(prev::fl!("menu-export"), P::PageAction(PageAction::Export));
     app.send_pdf(P::Overflow(None));
-    app.shortcut(Action::Undo);
+    let undo = app.prev.shortcut(app.doc(), Action::Undo);
+    app.load(undo);
+    assert!(!app.viewer().page_change_pending());
     app.send_pdf(more);
     pick!(prev::fl!("pdf-redo"), P::ReadingShortcut(Action::Redo));
     app.send_pdf_batch(vec![P::Overflow(None), P::ToggleMarkupBar]);
@@ -809,6 +811,11 @@ fn wide_bar_commands_reach_the_same_document_as_the_menu() {
         app.page_action(PageAction::RotateRight);
         check!(mid(11), P::ReadingShortcut(Action::Undo));
         app.shortcut(Action::Undo);
+        if app.viewer().page_change_pending() {
+            assert!(!app.prev.menu_state().enabled_for("redo"));
+            assert!(click_at(&mut app, mid(12), 27.).is_empty());
+        }
+        finish(&mut app);
         check!(mid(12), P::ReadingShortcut(Action::Redo));
         check!(mid(runs.len() - 6), P::PageAction(PageAction::RotateLeft));
         check!(mid(runs.len() - 5), P::PageAction(PageAction::RotateRight));
@@ -878,6 +885,8 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
             for ch in "GRADE".chars() {
                 app.settle(vec![typed(&ch.to_string())]);
             }
+            assert!(!app.prev.menu_state().enabled_for("undo"));
+            assert!(!app.prev.menu_state().enabled_for("redo"));
             for (label, x) in [(prev::fl!("pdf-undo"), 745.), (prev::fl!("pdf-redo"), 793.)] {
                 let hits = if menu {
                     app.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
@@ -886,7 +895,7 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
                     click_at(&mut app, x, 27.)
                 };
                 assert!(
-                    hits.iter().any(|m| !matches!(m, P::Overflow(None))),
+                    !hits.iter().any(|m| matches!(m, P::ReadingShortcut(Action::Undo | Action::Redo))),
                     "{label}: {hits:?}"
                 );
                 app.send_pdf_batch(hits);
@@ -1172,7 +1181,8 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
     }
     wide.shortcut(Action::Undo);
     finish(&mut wide);
-    assert_eq!(wide.pdf().can_undo(), (true, true));
+    let state = wide.pdf().undo_state();
+    assert!(state.undo.is_some() && state.redo.is_some());
     let anchor = iced::Point::new(865., 27.);
     toolbar_click(&mut wide, anchor);
     let bookmark = label_bounds(&mut wide, &prev::fl!("reading-bookmark")).unwrap();

@@ -181,6 +181,10 @@ pub enum Pick {
     Toggle,
     /// ⇧-click: picks every file from the selected one to this one.
     Extend,
+    /// The selection circle, or a plain click while files are picked
+    ///: as ⌘-click, except that a file reached with the arrow
+    /// keys, whose circle shows empty, isn't counted as picked.
+    Circle,
 }
 
 #[derive(Debug)]
@@ -195,6 +199,9 @@ pub struct Start {
     /// person picks one, so the first file being selected by default never
     /// puts it at risk.
     pub picked: Vec<PathBuf>,
+    /// Whether `picked` holds only the file the arrow keys moved to, which
+    /// shows no selection circles.
+    pub by_arrow: bool,
     pub cleared_here: bool,
     pub hovered: Option<PathBuf>,
     pub pressed: Option<PathBuf>,
@@ -218,6 +225,7 @@ impl Default for Start {
             kind: Kind::All,
             selected: None,
             picked: Vec::new(),
+            by_arrow: false,
             cleared_here: false,
             hovered: None,
             pressed: None,
@@ -268,6 +276,20 @@ impl Start {
         }
     }
 
+    /// Whether files are picked by click or ⌘A: every card then
+    /// shows its selection circle and a plain click picks instead of
+    /// opening. One file reached with the arrow keys doesn't count.
+    pub fn picking(&self) -> bool {
+        !self.picked.is_empty() && !self.by_arrow
+    }
+
+    /// Escape or a click on empty space: lets go of the files picked.
+    pub(super) fn let_go(&mut self) {
+        if self.picking() {
+            self.picked.clear();
+        }
+    }
+
     pub(super) fn focus(&self) -> Task<Message> {
         operation::focus(self.search.clone())
     }
@@ -298,8 +320,14 @@ impl Start {
         let Some(at) = files.iter().position(|file| file.path == path) else {
             return;
         };
+        if how == Pick::Circle && self.by_arrow {
+            self.picked.clear();
+        }
+        self.by_arrow = false;
+        // A plain click on a card shows it pressed; picking opens nothing.
+        self.pressed = None;
         match how {
-            Pick::Toggle => {
+            Pick::Toggle | Pick::Circle => {
                 if let Some(index) = self.picked.iter().position(|picked| picked == path) {
                     self.picked.remove(index);
                     // Return opens the file with the ring: the last one
@@ -345,6 +373,7 @@ impl Start {
         self.picked = found(recent, &self.query, self.kind)
             .map(|file| file.path.clone())
             .collect();
+        self.by_arrow = false;
         if self.selected.is_none() {
             self.selected = self.picked.first().cloned();
         }
@@ -424,6 +453,9 @@ impl Prev {
         else {
             return Task::none();
         };
+        if start.picked_shown(self.recent()).len() > 1 {
+            return self.start_open_several(id, None);
+        }
         let files: Vec<_> = found(self.recent(), &start.query, start.kind).collect();
         let Some(file) = start.selection(&files) else {
             return Task::none();
@@ -435,6 +467,46 @@ impl Prev {
             start.kind,
             target,
         ))
+    }
+}
+
+impl Prev {
+    /// The recent files picked on Start `id` that it shows, when there
+    /// are two or more: what Open Both (Open 3, …) opens.
+    pub(super) fn start_several(&self, id: window::Id) -> Option<Vec<PathBuf>> {
+        let window = self.windows.get(&id).filter(|window| !window.settings_open)?;
+        let Content::Start(start) = &window.active_tab().content else {
+            return None;
+        };
+        Some(start.picked_shown(self.recent())).filter(|picked| picked.len() > 1)
+    }
+
+    /// Opens the files picked on Start together, the saved way when `how`
+    /// is `None`.
+    pub(super) fn start_open_several(
+        &mut self,
+        id: window::Id,
+        how: Option<settings::OpenSeveral>,
+    ) -> Task<Message> {
+        let Some(paths) = self.start_several(id) else {
+            return Task::none();
+        };
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.menu = None;
+        }
+        let how = how.unwrap_or(self.settings.open_several);
+        self.open_several(paths, id, how, filetype::detect_path)
+    }
+
+    /// The ▾ beside Open Both: its three ways, as a menu at `at`.
+    pub(super) fn start_open_choices(&mut self, id: window::Id, at: iced::Point) -> Task<Message> {
+        if self.start_several(id).is_some() {
+            self.windows.get_mut(&id).unwrap().menu = Some(WindowMenu {
+                at,
+                target: WindowMenuTarget::StartSeveral,
+            });
+        }
+        Task::none()
     }
 }
 

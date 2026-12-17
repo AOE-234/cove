@@ -1,6 +1,15 @@
 use super::*;
 
 impl PdfViewer {
+    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
+        if self.page_change_pending() || self.edit.text.is_some()
+            || self.edit.field.is_some() || self.edit.circle.is_some()
+        {
+            return Default::default();
+        }
+        self.edit.history.labels()
+    }
+
     pub(in crate::pdf::viewer) fn editing(&mut self, message: EditMessage) -> Task<PdfMessage> {
         match message {
             EditMessage::Agent(edit) => match *edit {
@@ -119,26 +128,18 @@ impl PdfViewer {
                 self.edit.tool = Tool::Select;
                 Task::batch([commit, field, circle])
             }
-            EditMessage::Undo | EditMessage::Redo
-                if self.page_change_pending()
-                    || self.edit.text.is_some()
-                    || self.edit.field.is_some()
-                    || self.edit.circle.is_some() =>
-            {
-                Task::none()
-            }
             EditMessage::Undo | EditMessage::Redo => {
+                let redo = matches!(message, EditMessage::Redo);
+                if !self.undo_state().available(redo) {
+                    return Task::none();
+                }
                 self.edit.selected = None;
-                // Drop any in-flight move/circle lifts or pending stroke
-                // overlays immediately so Undo/Redo never flashes stale frames.
+                // Drop stale previews before applying the history step.
                 self.edit.lift = None;
                 self.edit.lift_kept = None;
                 self.edit.pending_overlays.clear();
-                let (steps, replay) = if matches!(message, EditMessage::Undo) {
-                    (self.edit.history.undo_action(), Replay::Undo)
-                } else {
-                    (self.edit.history.redo_action(), Replay::Redo)
-                };
+                let replay = if redo { Replay::Redo } else { Replay::Undo };
+                let steps = self.edit.history.action(replay);
                 Task::batch(
                     steps
                         .into_iter()

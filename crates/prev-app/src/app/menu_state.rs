@@ -46,7 +46,6 @@ impl Prev {
             Content::Document(document) => {
                 if let Some(pdf) = &document.pdf {
                     let ready = pdf.has_document();
-                    let (undo, redo) = pdf.can_undo();
                     MenuState {
                         has_window: true,
                         multiple_tabs,
@@ -61,8 +60,7 @@ impl Prev {
                         trash: false,
                         export: ready,
                         print: pdf.can_print(),
-                        undo,
-                        redo,
+                        edits: pdf.undo_state(),
                         find: ready,
                         find_steps: ready,
                         show_all_results: ready && !pdf.is_image_mode() && !pdf.in_slideshow(),
@@ -126,8 +124,7 @@ impl Prev {
                         // Save writes typing that isn't saved yet, and
                         // nothing otherwise.
                         save: md.has_unsaved_edits() && !md.is_saving(),
-                        undo: md.can_undo(),
-                        redo: md.can_redo(),
+                        edits: md.undo_state(),
                         rename: true,
                         reveal: true,
                         export: has_content,
@@ -164,8 +161,7 @@ impl Prev {
                         reveal: images.current_file_available(),
                         export: ready,
                         print: ready,
-                        undo: images.can_undo_current(),
-                        redo: images.can_redo_current(),
+                        edits: images.undo_state(),
                         hide_sidebar: multi,
                         thumbnails: multi,
                         zoom: ready,

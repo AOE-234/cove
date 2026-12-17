@@ -260,7 +260,8 @@ impl Prev {
                 detail,
                 confirm: "Move to Trash".into(),
                 cancel: prev::fl!("common-cancel"),
-                dont_ask: "Don’t ask again".into(),
+                dont_ask: Some("Don’t ask again".into()),
+                risky: true,
             };
             with_live_title_bar(window, move |handle| {
                 let answer = move |agreed, dont_ask| {

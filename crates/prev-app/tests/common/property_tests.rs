@@ -176,7 +176,7 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             .unwrap_or_else(|e| panic!("seed {seed:#x}: MuPDF validation failed: {e}"));
         assert_eq!(reopened.page_count().unwrap(), 3);
         let viewer = driver.viewer(id);
-        assert!(viewer.edit.history.can_undo(), "seed {seed:#x}: no edits");
+        assert!(viewer.edit.history.labels().undo.is_some(), "seed {seed:#x}: no edits");
         let contents = |marks: &[prev_pdf::annotation::Annotation]| {
             let mut entries: Vec<_> = marks
                 .iter()
@@ -201,7 +201,7 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
         }
 
         let mut guard = 0;
-        while driver.viewer(id).edit.history.can_undo() {
+        while driver.viewer(id).edit.history.labels().undo.is_some() {
             guard += 1;
             assert!(guard < 120, "seed {seed:#x}: undo history loop");
             driver.send_edit(doc, EditMessage::Undo);
@@ -211,7 +211,7 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
                 &format!("seed {seed:#x}: undo never settled"),
             );
         }
-        assert!(guard > 0 && driver.viewer(id).edit.history.can_redo());
+        assert!(guard > 0 && driver.viewer(id).edit.history.labels().redo.is_some());
 
         let clean_path = dir.path().join("after-full-undo.pdf");
         save_to(&driver, id, &clean_path);

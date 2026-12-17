@@ -371,6 +371,7 @@ impl PdfViewer {
                     alive: lifetime.clone(),
                     pages: epoch,
                     pictures: None,
+                    read: None,
                 },
                 Box::new(msg),
             )

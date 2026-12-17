@@ -196,9 +196,11 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
                 }
             }
         }
-        let mut assist = settings_over(fixture(960.), 960., SettingsTab::Assistant);
-        press_through(&mut assist, &[&["Setup", "Agents"]], 472., dark, "Settings");
-        assert_eq!(assist.prev.settings_tab, SettingsTab::Assistant);
+        if cfg!(feature = "mcp") {
+            let mut assist = settings_over(fixture(960.), 960., SettingsTab::Assistant);
+            press_through(&mut assist, &[&["Setup", "Agents"]], 472., dark, "Settings");
+            assert_eq!(assist.prev.settings_tab, SettingsTab::Assistant);
+        }
 
         let mut pdf = fixture(1000.);
         load_ui_fonts();

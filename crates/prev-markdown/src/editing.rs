@@ -28,6 +28,7 @@ impl MarkdownWindow {
         let path = self.path.clone();
         let identity = self.edit.disk_identity.clone();
         let expected_saved = self.edit.saved_text.clone();
+        self.edit.typing = None;
         self.edit.saving = true;
         self.edit.last_save_failed = false;
         self.edit.conflict_sheet = false;

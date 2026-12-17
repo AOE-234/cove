@@ -947,6 +947,9 @@ declare_class!(
             if self.ivars().captured.borrow().is_none() {
                 crate::platform::pinch::set_pinch_active(false);
                 crate::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
+                crate::platform::scroll_touch::set_touch(
+                    crate::platform::scroll_touch::from_phases(touch_phase, momentum_phase),
+                );
             }
             self.motion(event, true);
 

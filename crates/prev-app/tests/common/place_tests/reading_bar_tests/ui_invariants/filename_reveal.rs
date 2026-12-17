@@ -201,7 +201,7 @@ fn ui_invariant_tab_recents_start_and_photo_sidebar_reveals() {
         (Some(app.doc()), 3)
     );
 
-    // 2. Start Grid & List hide machine paths, skip untruncated names, and wrap word-breaks with extension.
+    // 2. Start Grid & List hide machine paths, show every file's Finder location on hover, and wrap word-breaks with extension.
     for view in [StartView::Grid, StartView::List] {
         let mut app = start_listing(&[LONG, "Field notes.pdf"]);
         let folder = app._dir.path().join("Teaching").join("Classwork");
@@ -221,10 +221,11 @@ fn ui_invariant_tab_recents_start_and_photo_sidebar_reveals() {
                 .iter()
                 .all(|(s, _)| !s.contains("/Classwork/") && !s.contains("Modified "))
         );
+        assert!(texts.iter().any(|(s, _)| s.ends_with("Teaching › Classwork")));
         if view == StartView::List {
             assert_eq!(
                 texts.iter().filter(|(s, _)| s == "Field notes.pdf").count(),
-                1
+                2
             );
         }
     }
@@ -456,12 +457,9 @@ fn ui_invariant_duplicate_recent_names_show_just_enough_folder_in_both_menus() {
             let target = rows[1].1;
             reveal(&mut app, target, name, &format!("dup-{plus}-{which}"));
             let visible = laid_out_labels(&mut app);
-            assert!(
-                visible
-                    .iter()
-                    .any(|(s, _)| s.contains("Class") && s.contains("Week 5"))
-            );
-            assert!(!visible.iter().any(|(s, _)| s.contains("HiddenParent")));
+            // The row tells the twins apart; its card gives the whole
+            // location, outer to inner.
+            assert!(visible.iter().any(|(s, _)| s.ends_with("Week 5 › Class")));
             if which == 1 {
                 let clicked = click_reader_label(&mut app, target.center());
                 app.deliver(clicked);
@@ -565,5 +563,80 @@ fn ui_invariant_duplicate_open_tabs_and_tab_plus_hover_path() {
             }
         }
         assert_eq!(app.window().strip.plus_menu, PlusMenu::Closed, "{exit}");
+    }
+}
+
+/// Pictures: the recent-file hover card in the ⋯ Open File
+/// submenu, the + tab's Recents and Start, light and dark, with a file in
+/// iCloud Drive and one that has gone. Run by hand with
+/// `PREV_WISH_SHOTS_OUT` set and `HOME` and `PREV_WISH_HOME` both naming
+/// the same throwaway folder.
+#[test]
+#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
+fn hover_card_pictures() {
+    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    // HOME must be the throwaway folder named in PREV_WISH_HOME, so the
+    // files below never land in a real home folder.
+    let home = PathBuf::from(std::env::var_os("PREV_WISH_HOME").expect("PREV_WISH_HOME"));
+    assert_eq!(prev_store::paths::home().as_deref(), Some(home.as_path()));
+    let mut app = two_tab_app(1100.);
+    let files = [
+        "Desktop/Coastal Survey/Final Exam/Answer Key.pdf",
+        "Library/Mobile Documents/com~apple~CloudDocs/Grading/Week 5 Responses.pdf",
+        "Documents/Courses 2026/Regional Climate Patterns/Case Studies/Submitted/Second Round/Case 4.pdf",
+        "Desktop/Old Drafts/Draft Rubric.pdf",
+    ];
+    let mut recents = vec![];
+    for (i, file) in files.iter().enumerate() {
+        let path = home.join(file);
+        if i < 3 {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            numbered_packet(&path, &[(612, 792); 1]);
+        }
+        recents.push((path.file_name().unwrap().to_string_lossy().into_owned(), path));
+    }
+    let doc = app.doc();
+    let shots = [
+        ("315-open-file-key", "Answer Key.pdf", false),
+        ("315-open-file-icloud", "Week 5 Responses.pdf", false),
+        ("315-open-file-long-path", "Case 4.pdf", false),
+        ("315-open-file-missing", "Draft Rubric.pdf", false),
+        ("315-open-file-key-dark", "Answer Key.pdf", true),
+    ];
+    for (name, row, dark) in shots {
+        app.prev.pdf_mut(doc).unwrap().set_recent_files(recents.clone());
+        nested_file_menu(&mut app);
+        let at = label_bounds(&mut app, row).unwrap_or_else(|| panic!("missing {row}"));
+        hover_until_tip(&mut app, at.center());
+        render_with_theme(&mut app, cove_theme(dark), &out, &format!("{name}.png"));
+        app.send_pdf(P::Overflow(None));
+        finish(&mut app);
+    }
+    app.prev.recent_files = recents[..3]
+        .iter()
+        .map(|(_, path)| start::RecentFile {
+            path: path.clone(),
+            preview: None,
+            modified: Some(std::time::SystemTime::now()),
+        })
+        .collect();
+    app.send(Message::Strip(app.id, StripMessage::PlusTogglePin(doc)));
+    let at = label_bounds(&mut app, "Week 5 Responses.pdf").unwrap();
+    hover_until_tip(&mut app, at.center());
+    render_with_theme(&mut app, cove_theme(false), &out, "315-tab-plus-recents.png");
+
+    for view in [StartView::List, StartView::Grid] {
+        let mut start = start_listing(&["Answer Key.pdf", "Week 5 Responses.pdf", "Case 4.pdf"]);
+        for (entry, (_, path)) in start.prev.recent_files.iter_mut().zip(&recents) {
+            entry.path = path.clone();
+            entry.modified = Some(std::time::SystemTime::now());
+        }
+        start.send(Message::StartView(start.id, view));
+        let at = label_bounds(&mut start, "Answer Key.pdf").unwrap();
+        hover_until_tip(&mut start, at.center());
+        render_with_theme(&mut start, cove_theme(false), &out, &format!("315-start-{view:?}.png"));
     }
 }

@@ -36,20 +36,8 @@ impl PdfWindow {
             Glyph::TwoPages => Message::ModeSelected(ModeChoice(ViewMode::TwoPages)),
             Glyph::Bookmark | Glyph::Bookmarked => Message::ReadingShortcut(Action::ToggleBookmark),
             Glyph::AddNote => Message::ReadingAddNoteButton,
-            Glyph::Undo => {
-                return viewer
-                    .edit
-                    .history
-                    .can_undo()
-                    .then_some(Message::ReadingShortcut(Action::Undo));
-            }
-            Glyph::Redo => {
-                return viewer
-                    .edit
-                    .history
-                    .can_redo()
-                    .then_some(Message::ReadingShortcut(Action::Redo));
-            }
+            Glyph::Undo => return self.undo_state().undo.map(|_| Message::ReadingShortcut(Action::Undo)),
+            Glyph::Redo => return self.undo_state().redo.map(|_| Message::ReadingShortcut(Action::Redo)),
             Glyph::Select => Message::Edit(EditMessage::SetTool(crate::pdf::markup::Tool::Select)),
             Glyph::Hand => Message::ChooseReadingHand,
             Glyph::ZoomOut => Message::ReadingShortcut(Action::ZoomOut),
@@ -79,9 +67,11 @@ impl PdfWindow {
         }
     }
 
-    fn reading_tip(&self, viewer: &PdfViewer, glyph: Glyph) -> String {
+    pub(super) fn reading_tip(&self, viewer: &PdfViewer, glyph: Glyph) -> String {
         match glyph {
             Glyph::Split => bar::split::tip(self.active_split().is_some()),
+            Glyph::Undo => named(self.undo_state().title(false), Some(Action::Undo)),
+            Glyph::Redo => named(self.undo_state().title(true), Some(Action::Redo)),
             Glyph::Laser if self.laser.active => crate::fl!("laser-options"),
             Glyph::AddNote if viewer.edit.tool == crate::pdf::markup::Tool::Note => {
                 crate::fl!("reading-note-stop")

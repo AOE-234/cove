@@ -267,21 +267,24 @@ fn visible_pages_reading_line_visibility_and_hit_search() {
 }
 
 #[test]
-fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
+fn centring_fit_width_zoom_thresholds_and_floating_bar() {
     use crate::ui::reading::reading_scroll::Kind;
     assert_eq!(
         Kind::Page.margin() + Kind::Page.rest(),
         crate::pdf::layout::BAR_RESERVE
     );
 
-    // 1. Fit Width reserves paper margins cleanly even in narrow splits, and Fit Page < Fit Width.
-    for (placement, normal, narrow) in [
-        (Placement::Edge, 0., 0.),
-        (Placement::Reading, 4., 4.),
-        (Placement::Wide, 48., 20.),
-        (Placement::ExtraWide, 96., 30.),
+    // 1. Fit Width: each choice is an equal 1.25% step of the width per
+    // side of the space before the scroll bar's rail, and both gaps match.
+    for (placement, share) in [
+        (Placement::Edge, 0.),
+        (Placement::Small, 0.0125),
+        (Placement::Reading, 0.025),
+        (Placement::Wide, 0.0375),
+        (Placement::ExtraWide, 0.05),
     ] {
-        for (width, margin) in [(1000., normal), (208., narrow)] {
+        for width in [1000., 1728., 208.] {
+            let margin = (width - placement.bar_reserve()) * share;
             let vp = Size::new(width, 720.);
             let z = zoom_for(
                 placement,
@@ -299,7 +302,7 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
                 (page.x - margin - slack).abs() < 0.01
                     && ((width - page.right() - placement.bar_reserve()) - page.x).abs() < 0.01
             );
-            assert!((l.content.width - width).abs() < 0.01 && page.width >= 139.);
+            assert!((l.content.width - width).abs() < 0.01 && page.width >= 179.);
         }
         assert!(
             [0., 1., 8., 16., 64., 128.]
@@ -315,7 +318,7 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
     let fitted_p = layout(ViewMode::Continuous, &[LETTER, LETTER], 0, p_zoom, vp);
     assert!(
         (fitted_w.page_area(0).unwrap().width
-            - (1000.0 - 2.0 * SIDE_MARGIN - BAR_RESERVE - FIT_SLACK))
+            - ((1000.0 - BAR_RESERVE) * 0.95 - FIT_SLACK))
             .abs()
             < 0.01
     );
@@ -377,12 +380,12 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
         None
     );
 
-    // 3. narrow pages & tight Fit Width centre between sidebar/edge and scroll track, smooth zoom.
+    // 3. narrow pages and Fit Width centre between the sidebar (or left edge) and the scroll bar's rail, smooth zoom.
     let sizes = [LETTER; 4];
     for window in [1200.0_f32, 1512.0] {
         for pane in [window - 232.0, window] {
             let vp = Size::new(pane, 860.0);
-            let track = pane - 4.5 - 3.5;
+            let track = pane - BAR_RESERVE;
             for mode in [
                 ViewMode::Continuous,
                 ViewMode::SinglePage,
@@ -396,7 +399,7 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
                 let (fx, fright, fcw) = spread_edges(Placement::Reading, mode, &sizes, fit, vp);
                 assert!(
                     (fx - (track - fright)).abs() < 0.01
-                        && (4.0..=4.5).contains(&fx)
+                        && (fx - (track * 0.025 + 0.25)).abs() < 0.01
                         && fcw == pane
                 );
                 let mut before = spread_edges(Placement::Reading, mode, &sizes, fit * 0.5, vp);
@@ -416,7 +419,7 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
         }
     }
 
-    // Wide page right-edge scroll clears the resting track by SIDE_MARGIN; Centered stays symmetric.
+    // A wide page scrolled to its right end keeps the same gap as its left; Centered stays symmetric.
     let wide_l = layout(
         ViewMode::Continuous,
         &[LETTER],
@@ -425,10 +428,9 @@ fn centring_fit_width_zoom_thresholds_and_resting_track_reserve() {
         Size::new(900.0, 700.0),
     );
     let wp = wide_l.page_area(0).unwrap();
-    assert_eq!(wp.x, SIDE_MARGIN);
-    assert!(
-        ((900.0 - 8.0) - (wp.right() - (wide_l.content.width - 900.0)) - SIDE_MARGIN).abs() < 0.01
-    );
+    let gap = Placement::Reading.side_margin(900.0);
+    assert_eq!(wp.x, gap);
+    assert!((wide_l.content.width - BAR_RESERVE - wp.right() - gap).abs() < 0.01);
     let centered_p = layout_for(
         Placement::Centered,
         ViewMode::SinglePage,
@@ -458,7 +460,9 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
             && p1.y == p0.bottom() + PAGE_GAP
             && (p0.x + p0.width / 2.0 - (p1.x + p1.width / 2.0)).abs() < 0.01
     );
-    assert_eq!(cont.content.width, 1056.0 + 2.0 * SIDE_MARGIN + BAR_RESERVE);
+    // The column is rounded out to whole pixels on each side.
+    let want = 1056.0 + 2.0 * Placement::Reading.side_margin(800.0) + BAR_RESERVE;
+    assert!((cont.content.width - want).abs() <= 1.0, "{}", cont.content.width);
 
     // 2. Two-page Fit Width, pairing, and shorter-sheet vertical centring in spread.
     for width in [600.0, 1000.0, 1360.0, 2400.0] {
@@ -573,10 +577,8 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
         v.y = l.page_area(7).unwrap().y;
         assert!(l.centre_across(Some(l.shown(&v))) == -moved && l.content.width == narrow);
     }
-    assert_eq!(
-        layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, vp)
-            .content
-            .width,
-        LETTER.width * points_to_pixels(2.0) + 2.0 * SIDE_MARGIN + BAR_RESERVE
-    );
+    let wide = layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, vp).content.width;
+    let want =
+        LETTER.width * points_to_pixels(2.0) + 2.0 * Placement::Reading.side_margin(vp.width) + BAR_RESERVE;
+    assert!((wide - want).abs() <= 1.0, "{wide} vs {want}");
 }

@@ -232,18 +232,22 @@ pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
 /// macOS menus and Cove's Tips write it, not as the keys = and - it is
 /// bound to.
 pub fn zoom_hint(name: String, action: crate::shortcuts::Action) -> String {
-    use crate::shortcuts::Action;
-    match crate::shortcuts::label(action) {
-        Some(key) if action == Action::ZoomIn && key.ends_with('=') => {
-            format!("{name}  {}+", &key[..key.len() - 1])
-        }
-        // A true minus sign, as macOS menus and Cove's Tips write it.
-        Some(key) if action == Action::ZoomOut && key.ends_with('-') => {
-            format!("{name}  {}\u{2212}", &key[..key.len() - 1])
-        }
+    match spoken_label(action) {
         Some(key) => format!("{name}  {key}"),
         None => name,
     }
+}
+
+/// An action's live shortcut as people say it: Zoom In's ⌘= is ⌘+, and
+/// Zoom Out's ⌘- uses a true minus sign.
+pub fn spoken_label(action: crate::shortcuts::Action) -> Option<String> {
+    use crate::shortcuts::Action;
+    let key = crate::shortcuts::label(action)?;
+    Some(match key.strip_suffix(['=', '-']) {
+        Some(mods) if action == Action::ZoomIn && key.ends_with('=') => format!("{mods}+"),
+        Some(mods) if action == Action::ZoomOut && key.ends_with('-') => format!("{mods}\u{2212}"),
+        _ => key,
+    })
 }
 
 /// The Zoom Out and Zoom In tools.
@@ -701,12 +705,25 @@ pub fn context_overlay<'a, M: Clone + 'a>(
     menu: impl FnOnce() -> Element<'a, M>,
     dismiss: M,
 ) -> Element<'a, M> {
-    super::popover::anchored_popover(
+    context_overlay_escape(content, point, menu, dismiss.clone(), dismiss)
+}
+
+/// A [`context_overlay`] that reports a close by Escape with `on_escape`,
+/// so the window can tell that Escape was already used.
+pub fn context_overlay_escape<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    point: Option<iced::Point>,
+    menu: impl FnOnce() -> Element<'a, M>,
+    dismiss: M,
+    on_escape: M,
+) -> Element<'a, M> {
+    super::popover::anchored_popover_escape(
         content,
         point.map(|_| menu()),
         super::popover::Placement::Context(point.unwrap_or(iced::Point::ORIGIN)),
         true,
         dismiss,
+        on_escape,
     )
 }
 
@@ -733,7 +750,19 @@ pub fn context_menu<'a, M: Clone + 'a>(
     width: f32,
     dismiss: M,
 ) -> Element<'a, M> {
-    context_overlay(
+    context_menu_escape(content, point, rows, width, dismiss.clone(), dismiss)
+}
+
+/// A [`context_menu`] that reports a close by Escape with `on_escape`.
+pub fn context_menu_escape<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    point: Option<iced::Point>,
+    rows: impl FnOnce() -> Vec<ContextRow<M>>,
+    width: f32,
+    dismiss: M,
+    on_escape: M,
+) -> Element<'a, M> {
+    context_overlay_escape(
         content,
         point,
         move || {
@@ -752,6 +781,7 @@ pub fn context_menu<'a, M: Clone + 'a>(
             menu_width(menu, width)
         },
         dismiss,
+        on_escape,
     )
 }
 

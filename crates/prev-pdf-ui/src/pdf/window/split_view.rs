@@ -161,18 +161,11 @@ impl PdfWindow {
     }
 
     pub(super) fn sync_split_viewer(&mut self) -> Task<Message> {
-        let State::Ready(viewer) = &self.state else {
-            return Task::none();
-        };
-        if self.live_reload_pending.is_some() {
-            return Task::none();
-        }
-        let info = viewer.info.clone();
-        if let Some(split) = self.split_viewer.as_mut() {
-            split.enhancements = viewer.enhancements.clone();
-            split.sync_external_mutation(info).map(Message::SplitViewer)
-        } else {
-            Task::none()
+        match (&self.state, &mut self.split_viewer) {
+            (State::Ready(viewer), Some(split)) if self.live_reload_pending.is_none() => {
+                split.sync_external_mutation(viewer).map(Message::SplitViewer)
+            }
+            _ => Task::none(),
         }
     }
 }

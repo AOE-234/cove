@@ -181,16 +181,19 @@ fn paired_pdfs_scroll_link_zoom_gesture_drop_and_restore_positions() {
 
 #[test]
 fn ui_invariant_margin_choices_fit_width_and_horizontal_pan_single_and_paired() {
+    // The share of the pane each side leaves, with the scroll
+    // bar floating over the right-hand gap.
     let all = [
         (WidthMargins::Edge, 0.),
-        (WidthMargins::Small, 8.),
-        (WidthMargins::Wide, 8.),
-        (WidthMargins::ExtraWide, 8.),
+        (WidthMargins::Small, 0.0125),
+        (WidthMargins::Medium, 0.025),
+        (WidthMargins::Wide, 0.0375),
+        (WidthMargins::ExtraWide, 0.05),
     ];
 
     let (mut app, a, b) = paired_app(1250., "Key.pdf", "Response.pdf", &[(530, 720); 4]);
     app.prev.settings_path = Some(app._dir.path().join("fixture.toml"));
-    for (choice, reserve) in all {
+    for (choice, share) in all {
         app.deliver(vec![Message::WidthMargins(choice)]);
         app.shortcut(Action::ActualSize);
         app.shortcut(Action::FitWidth);
@@ -207,17 +210,17 @@ fn ui_invariant_margin_choices_fit_width_and_horizontal_pan_single_and_paired() 
             }
             let v = viewer(&app, b);
             let rect = v.layout.page_area(0).unwrap();
-            let avail = v.view.width - reserve;
+            // Gaps are equal from the page to the sidebar or left edge and
+            // to the scroll bar's resting rail (Edge to Edge has no rail gap).
+            let rail = if choice == WidthMargins::Edge { 0. } else { prev::pdf::layout::BAR_RESERVE };
             let edge = match choice {
                 WidthMargins::Edge => 0.,
-                WidthMargins::Small => 4.25,
-                WidthMargins::Wide => (avail * 0.10).min(48.) + 0.25,
-                WidthMargins::ExtraWide => (avail * 0.15).min(96.) + 0.25,
+                _ => (v.view.width - rail) * share + 0.25,
             };
             assert!(v.view.x == 0. && v.layout.content.width <= v.view.width + 0.001);
             assert!(
                 (rect.x - edge).abs() < 0.1
-                    && (v.view.width - rect.right() - edge - reserve).abs() < 0.1
+                    && (v.view.width - rail - rect.right() - edge).abs() < 0.1
             );
         }
         assert_eq!(app.prev.settings.width_margins, choice);
@@ -229,17 +232,18 @@ fn ui_invariant_margin_choices_fit_width_and_horizontal_pan_single_and_paired() 
     let doc = app.doc();
     let path = app._dir.path().join("width.toml");
     app.prev.settings_path = Some(path.clone());
-    for (margin, want_x) in [
-        (WidthMargins::Edge, 0.),
-        (WidthMargins::Small, 4.25),
-        (WidthMargins::Wide, 48.25),
-        (WidthMargins::ExtraWide, 96.25),
-    ] {
+    for (margin, share) in all {
         app.deliver(vec![Message::WidthMargins(margin)]);
         app.shortcut(Action::FitWidth);
         assert_eq!(Settings::load_from(&path).unwrap().width_margins, margin);
         let fitted = viewer(&app, doc).layout.zoom;
-        assert!((viewer(&app, doc).layout.page_area(0).unwrap().x - want_x).abs() < 0.01);
+        let v = viewer(&app, doc);
+        let want_x = if share == 0. {
+            0.
+        } else {
+            (v.view.width - prev::pdf::layout::BAR_RESERVE) * share + 0.25
+        };
+        assert!((v.layout.page_area(0).unwrap().x - want_x).abs() < 0.01);
         for factor in [1.08, 0.998, 1.08, 0.95] {
             app.send_pdf(P::Viewer(PdfMessage::Zoom(Zoom::To(fitted * factor))));
             hwheel(&mut app, 230., -58.);
@@ -1190,4 +1194,70 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
         .unwrap();
     assert_eq!(page.len(), 2);
     assert!(page.iter().any(|a| a.kind == Kind::Square));
+}
+
+/// Pictures: Fit Width at every margin, windowed and full screen,
+/// with and without the sidebar, and each gap measured on the 2× pixels.
+/// Run by hand with `PREV_WISH_SHOTS_OUT` set.
+#[test]
+#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
+fn margin_pictures_and_pixel_gaps() {
+    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    let theme = cove_theme(false);
+    let mut table =
+        String::from("picture\tmargin\tpane pt\tleft gap px\tgap to scroll bar rail px\n");
+    for (screen, title_bar, size, full) in [
+        ("windowed", TITLE_BAR, Size::new(1100., 720.), false),
+        ("fullscreen", 0., Size::new(1512., 982.), true),
+    ] {
+        for sidebar in [None, Some(pdf_window::Sidebar::Thumbnails)] {
+            for choice in [
+                WidthMargins::Edge,
+                WidthMargins::Small,
+                WidthMargins::Medium,
+                WidthMargins::Wide,
+                WidthMargins::ExtraWide,
+            ] {
+                let mut app = fixture(size.width);
+                app.frame(title_bar, size, full);
+                app.send_pdf(P::ShowSidebar(sidebar));
+                app.deliver(vec![Message::WidthMargins(choice)]);
+                app.shortcut(Action::FitWidth);
+                finish(&mut app);
+                app.pointer = mouse::Cursor::Unavailable;
+                let name = format!(
+                    "313-{screen}-{}-{choice:?}.png",
+                    if sidebar.is_some() { "sidebar" } else { "nosidebar" }
+                );
+                let (pw, ph, rgba) = render_app_rgba(&mut app, theme.clone());
+                let pane = viewer(&app, app.doc()).view.width;
+                let row = ((size.height - 60.) * 2.) as usize;
+                let paper = |x: usize| {
+                    let i = (row * pw as usize + x) * 4;
+                    rgba[i..i + 3].iter().all(|&c| c >= 250)
+                };
+                let start = ((size.width - pane) * 2.).round() as usize;
+                let end = pw as usize;
+                let left = (start..end).find(|&x| paper(x)).unwrap() - start;
+                // Measured to the scroll bar's resting rail (BAR_RESERVE from
+                // the edge, checked in the layout tests); Edge to Edge has none.
+                let rail = if choice == WidthMargins::Edge {
+                    0
+                } else {
+                    (prev::pdf::layout::BAR_RESERVE * 2.) as usize
+                };
+                let right = end - 1 - (start..end).rev().find(|&x| paper(x)).unwrap() - rail;
+                assert!(left.abs_diff(right) <= 1, "{name}: {left} vs {right}");
+                table.push_str(&format!("{name}\t{choice:?}\t{pane}\t{left}\t{right}\n"));
+                ::image::RgbaImage::from_raw(pw, ph, rgba)
+                    .unwrap()
+                    .save(out.join(&name))
+                    .unwrap();
+            }
+        }
+    }
+    std::fs::write(out.join("313-gaps.tsv"), table).unwrap();
 }

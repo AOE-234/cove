@@ -92,7 +92,7 @@ impl PdfWindow {
             .reading
             .commands(branch_open || self.markup_option_in_more);
         let key_str = |a| crate::shortcuts::label(a).unwrap_or_default();
-        let row_item = |sf, fb, label, key: String, sel, destr, msg, help| {
+        let row_item = |sf, fb, label, key: String, sel, destr, msg, help: &str| {
             commands.help(menu_sf_row(sf, fb, label, key, sel, destr, msg), help)
         };
         extra = extra.push(overflow_heading(crate::fl!("markup-more-tools"), 6.0));
@@ -176,34 +176,18 @@ impl PdfWindow {
             ))
         };
 
-        let history = &viewer.edit.history;
+        let history = self.undo_state();
         extra = extra
             .push(super::super::super::tips::rule())
-            .push(overflow_heading(crate::fl!("markup-more-actions"), 6.0))
-            .push(row_item(
-                "arrow.uturn.backward",
-                Icon::Undo,
-                crate::fl!("markup-undo"),
-                key_str(Action::Undo),
-                false,
-                false,
-                history
-                    .can_undo()
-                    .then_some(Message::ReadingShortcut(Action::Undo)),
-                "Undo your last change.",
-            ))
-            .push(row_item(
-                "arrow.uturn.forward",
-                Icon::Redo,
-                crate::fl!("markup-redo"),
-                key_str(Action::Redo),
-                false,
-                false,
-                history
-                    .can_redo()
-                    .then_some(Message::ReadingShortcut(Action::Redo)),
-                "Put back the change you just undid.",
-            ));
+            .push(overflow_heading(crate::fl!("markup-more-actions"), 6.0));
+        for (symbol, icon, label, action) in [
+            ("arrow.uturn.backward", Icon::Undo, crate::fl!("markup-undo"), Action::Undo),
+            ("arrow.uturn.forward", Icon::Redo, crate::fl!("markup-redo"), Action::Redo),
+        ] {
+            let redo = action == Action::Redo;
+            let message = history.available(redo).then_some(Message::ReadingShortcut(action));
+            extra = extra.push(row_item(symbol, icon, label, key_str(action), false, false, message, &history.title(redo)));
+        }
         if viewer.edit.selected.is_some() {
             extra = extra.push(row_item(
                 "delete.left",

@@ -27,6 +27,7 @@ pub(super) fn into_frame_handle(frame: Frame) -> Handle {
     rgba_handle(frame.width, frame.height, frame.pixels.into())
 }
 
+#[cfg(test)]
 pub(super) fn frame_handle(frame: &Frame) -> Handle {
     rgba_handle(frame.width, frame.height, Bytes::from(frame.pixels.clone()))
 }
@@ -53,7 +54,7 @@ pub(super) fn decode_fitted_neighbor(
 
     if prev_image::apple::handles(format) {
         let bytes = Arc::new(bytes);
-        let copy = prev_image::apple::copy(&bytes, |(w, h)| w.max(h).min(target_px))?;
+        let copy = prev_image::apple::display_copy(&bytes, |(w, h)| w.max(h).min(target_px))?;
         let (handle, thumb) = photo_handles(copy.frame);
         return Some(FittedPayload {
             handle,
@@ -68,6 +69,10 @@ pub(super) fn decode_fitted_neighbor(
         return None;
     }
     let frame = decoded.frames.into_iter().next()?;
+    let frame = decoded
+        .display_profile
+        .and_then(|profile| profile.convert(&frame))
+        .unwrap_or(frame);
     let size = (frame.width, frame.height);
     let thumb = thumbnail_of(&frame);
     let max_side = frame.width.max(frame.height).max(1);
@@ -126,6 +131,7 @@ pub(super) fn load_for_display(
                 height: height.round().max(1.0) as u32,
                 frames: Vec::new(),
                 full: None,
+                profile: None,
                 thumbnail: rgba_handle(thumbnail.width, thumbnail.height, thumbnail.pixels.into()),
                 svg: Some(svg),
                 svg_source,
@@ -156,9 +162,16 @@ pub(super) fn load_for_display(
 
 /// A decoded raster image, ready to show.
 pub(super) fn loaded_raster(
-    decoded: prev_image::decode::Decoded,
+    mut decoded: prev_image::decode::Decoded,
     screen: Option<(f32, f32)>,
 ) -> LoadedImage {
+    // Only stills carry a display profile, so there is one frame.
+    let profile = decoded.display_profile.take();
+    let mut full = profile.as_ref().and_then(|profile| {
+        let frame = &mut decoded.frames[0];
+        let pixels = profile.convert(frame)?.pixels;
+        Some(Bytes::from(std::mem::replace(&mut frame.pixels, pixels)))
+    });
     let (width, height) = (decoded.width(), decoded.height());
     let first = &decoded.frames[0];
     let level = screen
@@ -198,7 +211,6 @@ pub(super) fn loaded_raster(
     } else {
         (describe(), reduce())
     };
-    let mut full = None;
     let frames = decoded
         .frames
         .into_iter()
@@ -213,6 +225,7 @@ pub(super) fn loaded_raster(
         height,
         frames,
         full,
+        profile,
         svg: None,
         svg_source: None,
         svg_ink_luminance: None,
@@ -341,6 +354,12 @@ impl crate::memory_budget::Cache for ImageWindow {
                 } else {
                     pictures.keep(handle);
                 }
+            }
+            if let Some(source) = &shown.image.full
+                && let Some((Handle::Rgba { pixels, .. }, _)) = shown.image.frames.first()
+                && source.as_ptr() != pixels.as_ptr()
+            {
+                pictures.protected_bytes(source.len());
             }
             pictures.keep(&shown.image.thumbnail);
             if let Some(editor) = &shown.editor {

@@ -34,6 +34,14 @@ pub struct Settings {
     pub appearance: Appearance,
     #[serde(rename = "open-in-tabs", default = "default_true")]
     pub open_in_tabs: bool,
+    /// Where Start opens two or more picked recent files when the person
+    /// clicks Open Both (Open 3, …) or presses Return.
+    #[serde(
+        default,
+        skip_serializing_if = "OpenSeveral::is_default",
+        deserialize_with = "lenient_open_several"
+    )]
+    pub open_several: OpenSeveral,
     pub show_recent_previews: bool,
     /// The recent files layout on the Start page.
     #[serde(alias = "start_view", deserialize_with = "lenient_start_view")]
@@ -208,6 +216,67 @@ pub struct Settings {
     /// The space beside PDF pages when they fit, including manual zoom.
     #[serde(default, skip_serializing_if = "WidthMargins::is_default")]
     pub width_margins: WidthMargins,
+    /// The paper a PDF or Markdown file starts on when it opens.
+    #[serde(
+        default,
+        skip_serializing_if = "DefaultPaper::is_default",
+        deserialize_with = "lenient_default_paper"
+    )]
+    pub default_paper: DefaultPaper,
+    /// How a PDF with no remembered place, its own or its folder's, first
+    /// lays out its pages.
+    #[serde(
+        default,
+        skip_serializing_if = "PdfLayout::is_default",
+        deserialize_with = "lenient_pdf_layout"
+    )]
+    pub pdf_layout: PdfLayout,
+}
+
+/// Settings → Reading's Default Paper.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DefaultPaper {
+    #[default]
+    Original,
+    Night,
+    Hearth,
+}
+
+impl DefaultPaper {
+    fn is_default(&self) -> bool {
+        *self == Self::Original
+    }
+}
+
+fn lenient_default_paper<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DefaultPaper, D::Error> {
+    Ok(match toml::Value::deserialize(d)?.as_str() {
+        Some("night") => DefaultPaper::Night,
+        Some("hearth") => DefaultPaper::Hearth,
+        _ => DefaultPaper::Original,
+    })
+}
+
+/// Settings → Reading's PDF Page Layout.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PdfLayout {
+    #[default]
+    OnePage,
+    TwoPages,
+}
+
+impl PdfLayout {
+    fn is_default(&self) -> bool {
+        *self == Self::OnePage
+    }
+}
+
+fn lenient_pdf_layout<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PdfLayout, D::Error> {
+    Ok(match toml::Value::deserialize(d)?.as_str() {
+        Some("two-pages") => PdfLayout::TwoPages,
+        _ => PdfLayout::OnePage,
+    })
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,15 +330,17 @@ impl ScrollSpeed {
 #[serde(rename_all = "kebab-case")]
 pub enum WidthMargins {
     Edge,
-    #[default]
     Small,
+    /// The default since the page-fill scale (95%).
+    #[default]
+    Medium,
     Wide,
     ExtraWide,
 }
 
 impl WidthMargins {
     fn is_default(&self) -> bool {
-        *self == Self::Small
+        *self == Self::Medium
     }
 }
 
@@ -345,6 +416,31 @@ impl LaserSize {
     }
 }
 
+/// Where several recent files picked on Start open together.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenSeveral {
+    #[default]
+    Tabs,
+    /// Side by side in one window; only for exactly two files.
+    SplitView,
+    SeparateWindows,
+}
+
+impl OpenSeveral {
+    fn is_default(&self) -> bool {
+        *self == Self::Tabs
+    }
+}
+
+fn lenient_open_several<'de, D: serde::Deserializer<'de>>(d: D) -> Result<OpenSeveral, D::Error> {
+    Ok(match toml::Value::deserialize(d)?.as_str() {
+        Some("split-view") => OpenSeveral::SplitView,
+        Some("separate-windows") => OpenSeveral::SeparateWindows,
+        _ => OpenSeveral::Tabs,
+    })
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartView {
@@ -402,6 +498,7 @@ impl Default for Settings {
         Self {
             appearance: Appearance::System,
             open_in_tabs: true,
+            open_several: OpenSeveral::default(),
             show_recent_previews: true,
             start_view: StartView::Grid,
             language: SYSTEM_LANGUAGE.to_owned(),
@@ -451,6 +548,8 @@ impl Default for Settings {
             split_orientation: SplitOrientation::default(),
             edge_split_delay: EdgeSplitDelay::default(),
             width_margins: WidthMargins::default(),
+            default_paper: DefaultPaper::default(),
+            pdf_layout: PdfLayout::default(),
         }
     }
 }

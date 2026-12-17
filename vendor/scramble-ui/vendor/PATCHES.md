@@ -61,6 +61,23 @@ over a zoomable view scrolled instead of zooming.
   with them. The reader can also lock direct input by axis, adjust wheel
   speed and give a new viewport its existing document offset before the
   first frame. Once the widget is mounted, its own scrolling takes over.
+- `iced_widget/src/scrollable.rs` and `src/scrollable/stretch.rs` (new):
+  a scrollable built with `.stretch(true)` lets fingers pull its content
+  past the top or bottom and springs it back on the lift; a glide that
+  meets an end bounces once. An app says where each scroll comes from with
+  `set_touch_source`, whether any mouse button is down with
+  `set_button_source`, and `set_stretch_allowed(false)` (Reduced Motion)
+  turns it off. Only the picture moves; the offset reported stays inside
+  the content. The content's cursor, its overlays and its typing caret
+  move with the picture, so a click, a hover or a drag lands on what is
+  drawn under the pointer. While a mouse button pressed on stretched
+  content is down, the picture holds still: the spring, a bounce and new
+  finger movement wait, so the press and the release land on the same spot,
+  and the spring carries on from there after the release (or as soon as
+  `set_button_source` reports no button down or focus is lost, even if an
+  overlay captured the release). Turning the stretch off mid-stretch drops
+  it at once, for an owner that places boxes over the content from its
+  offset, or at the release if a button is down.
 
 - `iced_graphics/src/afterimage.rs` (new), with `scale_alpha` and `faded`
   helpers in `color.rs`, `image.rs`, `mesh.rs` and `text.rs`: everything

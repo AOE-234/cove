@@ -366,6 +366,8 @@ impl PdfViewer {
         self.edits_sent = self.edit.history.number_edit();
         self.edits_in_flight += 1;
         self.page_changes_in_flight += 1;
+        #[cfg(test)]
+        crate::pdf::window::tests::trace_step(|| crate::pdf::history::Step::Pages(edit.clone()));
         let receiver = self.handle.pages(edit.clone());
         let sent = PagesSent {
             edit,
@@ -754,6 +756,7 @@ impl PdfViewer {
         moved(&mut self.display_use, keep);
         self.thumbnail_pages.clear();
         moved(&mut self.previews, keep);
+        self.overviews = Default::default();
         moved(&mut self.texts, keep);
         moved(&mut self.native_texts, keep);
         moved(&mut self.ocr_patches, keep);

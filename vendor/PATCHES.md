@@ -333,9 +333,25 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   in `iced_winit`) so returning from another window while Laser Pointer is
   active never leaves a stuck system arrow cursor visible.
 
-The historical diff in `winit.patch` predates the wheel handling. When
-updating winit, also carry over the current `WheelAcceleration` and its
-per-view dispatch and resets from `src/platform_impl/macos/view.rs`.
+- `src/platform/scroll_touch.rs` (new), `src/platform_impl/macos/view.rs`
+  and `src/platform_impl/macos/pacing.rs`: each scroll is named as coming
+  from a wheel, from fingers on a trackpad, from their glide after the
+  lift, or as a gesture's last event, read from the macOS gesture phases.
+  Paced groups split when that changes. `vendor/iced_winit/src/lib.rs`
+  records it for each group before the widgets see it, so a document
+  stretches at its ends under the fingers but not under a wheel.
+  `scroll_touch.rs` also tracks pressed mouse buttons (updated in
+  `vendor/iced_winit/src/input.rs` before overlays can capture a release,
+  and reconciled against `NSEvent::pressedMouseButtons` on idle redraws) so
+  a held stretch always releases when every button is up. The stretch
+  itself, and holding it still while a mouse button pressed on stretched
+  content is down, live in scramble-ui's vendored scroller (see its
+  `vendor/PATCHES.md`).
+
+The historical diff in `winit.patch` predates the wheel handling and the
+scroll source. When updating winit, also carry over the current
+`WheelAcceleration` and its per-view dispatch and resets from
+`src/platform_impl/macos/view.rs`, and `scroll_touch.rs` with its calls.
 
 **Updating:** when iced moves to a newer winit, re-apply the patch to that
 version, or drop the copy if winit comes to expose both.

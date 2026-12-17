@@ -42,8 +42,15 @@ fn loaded(d: &mut Driver) {
     }));
 }
 
-fn owner(d: &Driver, path: &Path) -> window::Id {
-    d.prev.locate(d.prev.tab_showing(path).unwrap()).unwrap().0
+/// The window showing `path`. A restored photo tab shows its file only once
+/// the image has opened, which `loaded` does not wait for.
+fn owner(d: &mut Driver, path: &Path) -> window::Id {
+    let located = |d: &Driver| d.prev.tab_showing(path).and_then(|doc| d.prev.locate(doc));
+    assert!(
+        d.run_until(LIMIT, |d| located(d).is_some()),
+        "no tab shows {path:?}"
+    );
+    located(d).unwrap().0
 }
 
 fn select(d: &mut Driver, path: &Path) {
@@ -94,7 +101,7 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
     assert_eq!(d.prev.windows.len(), 2);
-    let (first, second) = (owner(&d, &files[1]), owner(&d, &fourth));
+    let (first, second) = (owner(&mut d, &files[1]), owner(&mut d, &fourth));
     assert_ne!(first, second);
     assert_eq!(
         (paths(&d, first), paths(&d, second)),
@@ -139,11 +146,11 @@ fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
     let task = d.prev.open_document(notes.clone());
     d.add(task);
     loaded(&mut d);
-    let window = owner(&d, &notes);
+    let window = owner(&mut d, &notes);
     let task = d.prev.open_from(vec![exam.clone()], OpenFrom::Strip(window));
     d.add(task);
     loaded(&mut d);
-    assert_eq!(owner(&d, &exam), window);
+    assert_eq!(owner(&mut d, &exam), window);
     assert!(d.run_until(LIMIT, |d| d.pdf(window).is_some_and(|pdf| pdf.viewer().is_some())));
     d.edit(window, fill(&exam, "97"));
     quit(&mut d, window);
@@ -154,8 +161,9 @@ fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
     assert!(d.run_until(LIMIT, |d| {
         !d.prev.session.checking() && d.prev.windows.len() == 2 && d.prev.session.opening.is_empty()
     }));
-    assert_ne!(owner(&d, &exam), owner(&d, &notes));
-    assert_eq!(d.prev.title(owner(&d, &exam)), "Exam.pdf");
+    assert_ne!(owner(&mut d, &exam), owner(&mut d, &notes));
+    let window = owner(&mut d, &exam);
+    assert_eq!(d.prev.title(window), "Exam.pdf");
     assert_eq!(field_on_disk(&exam, "name").value, "97");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "# Notes\n");
 }
@@ -189,7 +197,8 @@ fn cli_and_finder_requests_override_startup_and_cancel_late_restore_results() {
             d.prev.open_batches.is_empty() && d.prev.tab_showing(&explicit).is_some()
         }));
         assert_eq!((d.prev.windows.len(), d.prev.all_docs().len()), (1, 1));
-        assert_eq!(paths(&d, owner(&d, &explicit)), [explicit]);
+        let window = owner(&mut d, &explicit);
+        assert_eq!(paths(&d, window), [explicit]);
         assert!(!fs::read_to_string(path).unwrap().contains("middle.pdf"));
     }
 }
@@ -210,7 +219,7 @@ fn missing_replaced_hard_linked_and_sleeping_entries_reject_substitutes() {
     replace_on_disk(&files[1], &form_pdf());
     let mut d = launch(&path, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &files[2]);
+    let window = owner(&mut d, &files[2]);
     assert_eq!(
         (d.prev.all_docs().len(), paths(&d, window)),
         (1, vec![files[2].clone()])
@@ -251,7 +260,7 @@ fn missing_replaced_hard_linked_and_sleeping_entries_reject_substitutes() {
     d.prev.session.store.finish(vec![group]).unwrap();
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &files[0]);
+    let window = owner(&mut d, &files[0]);
     assert_eq!(paths(&d, window), files);
     assert_eq!(d.prev.active(window), d.prev.tab_showing(&files[0]));
 }
@@ -287,7 +296,8 @@ fn failure_cancel_and_dock_quit_session_safety() {
     );
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    assert!(d.pdf(owner(&d, &path)).unwrap().viewer().is_some());
+    let window = owner(&mut d, &path);
+    assert!(d.pdf(window).unwrap().viewer().is_some());
 }
 
 #[test]
@@ -347,7 +357,7 @@ fn closing_and_reopening_windows_and_tabs_respects_availability_and_duplicates()
     d.send(Message::WindowFocused(second));
     d.send(reopen(second));
     loaded(&mut d);
-    let reopened = owner(&d, &files[1]);
+    let reopened = owner(&mut d, &files[1]);
     assert!(first != reopened && second != reopened);
     assert_eq!(
         (paths(&d, reopened), d.prev.title(reopened)),
@@ -360,7 +370,7 @@ fn closing_and_reopening_windows_and_tabs_respects_availability_and_duplicates()
     loaded(&mut d);
     assert_eq!(
         (
-            owner(&d, &files[1]),
+            owner(&mut d, &files[1]),
             d.prev.windows.len(),
             d.prev.all_docs().len()
         ),
@@ -425,7 +435,7 @@ fn markdown_and_a_filmstrip_restore_their_individual_views_and_selected_picture(
             })
         })));
     assert_eq!(d.prev.windows.len(), 1);
-    let window = owner(&d, &md);
+    let window = owner(&mut d, &md);
     let doc = d.prev.tab_showing(&md).unwrap();
     let reader = d.prev.markdown_mut(doc).unwrap();
     reader.set_reading_preferences(21, true);
@@ -458,7 +468,7 @@ fn markdown_and_a_filmstrip_restore_their_individual_views_and_selected_picture(
 
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &svg);
+    let window = owner(&mut d, &svg);
     let images = d.images(window).unwrap();
     assert_eq!(
         images.opened_paths().collect::<Vec<_>>(),
@@ -500,7 +510,7 @@ fn markdown_and_a_filmstrip_restore_their_individual_views_and_selected_picture(
     d.send(Message::External(External::OpenPaths(vec![png.clone()])));
     loaded(&mut d);
     assert!(d.run_until(LIMIT, |d| d.prev.session.photos.is_empty()));
-    let window = owner(&d, &png);
+    let window = owner(&mut d, &png);
     assert_eq!(
         (d.prev.all_docs().len(), d.prev.doc(window)),
         (2, filmstrip)
@@ -529,7 +539,7 @@ fn restored_locked_pdf() -> (tempfile::TempDir, Driver, PathBuf, window::Id, &'s
     assert!(record.contains("protected.pdf") && !record.contains(password));
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &locked);
+    let window = owner(&mut d, &locked);
     assert!(d.pdf(window).unwrap().viewer().is_none());
     (dir, d, locked, window, password)
 }
@@ -599,13 +609,13 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
     quit(&mut d, window);
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &files[1]);
+    let window = owner(&mut d, &files[1]);
     assert_eq!(d.prev.session.sleeping.len(), 2);
     quit(&mut d, window);
     assert_eq!(d.prev.session.sleeping.len(), 2);
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &files[1]);
+    let window = owner(&mut d, &files[1]);
     let doc = d.prev.doc(window);
     assert_eq!(
         (
@@ -649,7 +659,7 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
     picture.save(root.join("not-requested.png")).unwrap();
     let request = d.prev.open_paths(pics.to_vec());
     let _delayed = tab_open::finish_probes(&mut d.prev, request);
-    let window = owner(&d, &pics[0]);
+    let window = owner(&mut d, &pics[0]);
     assert_eq!(d.images(window).unwrap().session_files().count(), 0);
     quit(&mut d, window);
     let mut d = launch(&store, vec![]);
@@ -715,10 +725,10 @@ fn update_311_two_windows_one_time_restore_with_history_off_and_finder_open() {
     assert!(file.exists());
     loaded(&mut second);
     assert!(!file.exists() && !second.prev.session.enabled());
-    assert_ne!(owner(&second, &other), owner(&second, &files[1]));
+    assert_ne!(owner(&mut second, &other), owner(&mut second, &files[1]));
     assert!(second.prev.tab_showing(&finder).is_some());
     select(&mut second, &files[1]);
-    let w = owner(&second, &files[1]);
+    let w = owner(&mut second, &files[1]);
     assert_eq!(second.pdf(w).unwrap().session_place(), place);
     for path in files {
         select(&mut second, &path);
@@ -727,4 +737,59 @@ fn update_311_two_windows_one_time_restore_with_history_off_and_finder_open() {
     let mut third = launch(&session, vec![]);
     loaded(&mut third);
     assert!(third.prev.tab_showing(&other).is_none());
+}
+
+#[test]
+fn undo_quit_and_reopen_windows_keep_saved_work_without_replaying_history() {
+    use iced::widget::text_editor::{Action as Input, Edit};
+    use markdown::Message as Md;
+    let dir = tempfile::tempdir().unwrap();
+    let (exam, photo, notes) = (
+        dir.path().join("report.pdf"),
+        dir.path().join("report.png"),
+        dir.path().join("report.md"),
+    );
+    fs::write(&exam, form_pdf()).unwrap();
+    ::image::RgbaImage::new(24, 48).save(&photo).unwrap();
+    fs::write(&notes, "notes").unwrap();
+    let mut d = Driver::new();
+    let store = enable(&mut d, dir.path());
+    let (w, doc) = d.open_markdown(&notes, LIMIT);
+    d.send(Message::WindowFocused(w));
+    d.send_markdown(doc, Md::ToggleEdit);
+    d.send_markdown(doc, Md::EditAction(Input::Edit(Edit::Insert('!'))));
+    d.send(Message::External(External::Menu(Action::Save)));
+    assert!(d.run_until(LIMIT, |d| d.prev.save_state(doc) == SaveState::Saved));
+    let w = d.open(&photo);
+    d.send(Message::WindowFocused(w));
+    d.edit_image(d.prev.doc(w), image_window::Edit::RotateRight);
+    let w = d.open(&exam);
+    d.send(Message::WindowFocused(w));
+    d.edit(w, fill(&exam, "93"));
+    d.edit(w, crate::app::save_tests::note("do not keep"));
+    d.send(Message::External(External::Menu(Action::Undo)));
+    assert!(d.prev.menu_state().enabled_for("redo"));
+    quit(&mut d, w);
+    drop(d);
+    assert_eq!(field_on_disk(&exam, "name").value, "93");
+    assert!(crate::app::save_tests::notes_on_disk(&exam).is_empty());
+    assert_eq!(::image::image_dimensions(&photo).unwrap(), (48, 24));
+    assert_eq!(fs::read(&notes).unwrap(), b"!notes");
+    let mut d = launch(&store, vec![]);
+    loaded(&mut d);
+    for path in [&notes, &photo, &exam] {
+        let before = fs::read(path).unwrap();
+        select(&mut d, path);
+        let w = owner(&mut d, path);
+        d.send(Message::WindowFocused(w));
+        if path == &notes {
+            d.send_markdown(d.prev.doc(w), Md::ToggleEdit);
+        }
+        for (action, key) in [(Action::Undo, "undo"), (Action::Redo, "redo")] {
+            assert!(!d.prev.menu_state().enabled_for(key));
+            d.send(Message::External(External::Menu(action)));
+        }
+        assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saved);
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
 }

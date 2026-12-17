@@ -41,6 +41,11 @@ use crate::core::{
 };
 
 pub use operation::scrollable::{AbsoluteOffset, RelativeOffset};
+pub use stretch::{
+    Touch, set_button_source, set_stretch_allowed, set_touch_source,
+};
+
+mod stretch;
 
 /// A widget that can vertically display an infinite amount of content with a
 /// scrollbar.
@@ -84,6 +89,7 @@ pub struct Scrollable<
     split_page: bool,
     lock_zoom: bool,
     wheel_speed: f32,
+    stretch: bool,
     initial_offset: AbsoluteOffset,
     on_blocked: Option<Box<dyn Fn() -> Message + 'a>>,
     on_scroll: Option<Box<dyn Fn(Viewport) -> Message + 'a>>,
@@ -121,6 +127,7 @@ where
             split_page: false,
             lock_zoom: false,
             wheel_speed: 1.0,
+            stretch: false,
             initial_offset: AbsoluteOffset::default(),
             on_blocked: None,
             class: Theme::default(),
@@ -215,6 +222,14 @@ where
     /// Scale wheel input only, after platform axis remapping.
     pub fn wheel_speed(mut self, multiplier: f32) -> Self {
         self.wheel_speed = multiplier;
+        self
+    }
+
+    /// Lets fingers stretch the content past its top and bottom, springing
+    /// back when they let go. The scroll offset itself never leaves the
+    /// content; only the picture moves.
+    pub fn stretch(mut self, stretches: bool) -> Self {
+        self.stretch = stretches;
         self
     }
 
@@ -687,6 +702,50 @@ where
         let bounds = layout.bounds();
         let cursor_over_scrollable = cursor.position_over(bounds);
 
+        let stretch_enabled = self.stretch;
+        let release_hold = |state: &mut State, shell: &mut Shell<'_, Message>| {
+            state.pressed = false;
+            if state.stretch.is_active() {
+                if stretch_enabled {
+                    state.stretch.resume();
+                } else {
+                    state.stretch = stretch::Stretch::default();
+                }
+                shell.request_redraw();
+            }
+        };
+
+        // If an overlay captured the release (or the window lost focus), the
+        // runtime reports no button down: clear the hold before advancing a
+        // frame or handling a scroll, while leaving in-flight pointer moves
+        // and the release itself at the same spot as the press.
+        if state.pressed
+            && (matches!(event, Event::Window(window::Event::Unfocused))
+                || (matches!(
+                    event,
+                    Event::Window(window::Event::RedrawRequested(_))
+                        | Event::Mouse(mouse::Event::WheelScrolled { .. })
+                ) && stretch::button_down() == Some(false)))
+        {
+            release_hold(state, shell);
+        }
+
+        // A button pressed on stretched content holds the picture still until
+        // its release, so the press and the release land on the same spot.
+        if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event
+            && cursor_over_scrollable.is_some()
+            && state.stretch.is_active()
+        {
+            state.pressed = true;
+        }
+
+        // The owner can turn the stretch off mid-stretch, such as while a
+        // box placed over the content from its offset is open.
+        if !self.stretch && state.stretch.is_active() && !state.pressed {
+            state.stretch = stretch::Stretch::default();
+            shell.request_redraw();
+        }
+
         let content = layout.children().next().unwrap();
         let content_bounds = content.bounds();
 
@@ -941,15 +1000,16 @@ where
             {
                 let translation =
                     state.translation(self.direction, bounds, content_bounds);
+                let picture = state.picture(self.direction, self.stretch || state.pressed, bounds, content_bounds);
 
                 let cursor = match cursor_over_scrollable {
                     Some(cursor_position)
                         if !(mouse_over_x_scrollbar
                             || mouse_over_y_scrollbar) =>
                     {
-                        mouse::Cursor::Available(cursor_position + translation)
+                        mouse::Cursor::Available(cursor_position + picture)
                     }
-                    _ => cursor.levitate() + translation,
+                    _ => cursor.levitate() + picture,
                 };
 
                 let had_input_method = shell.input_method().is_enabled();
@@ -973,7 +1033,7 @@ where
                     && let InputMethod::Enabled { cursor, .. } =
                         shell.input_method_mut()
                 {
-                    *cursor = *cursor - translation;
+                    *cursor = *cursor - picture;
                 }
             };
 
@@ -1011,11 +1071,48 @@ where
                             return;
                         }
                     }
-                    state.scroll(
-                        self.direction.align(movement),
-                        bounds,
-                        content_bounds,
-                    );
+                    if state.pressed && state.stretch.is_active() {
+                        shell.capture_event();
+                        return;
+                    }
+                    let mut movement = self.direction.align(movement);
+                    let touch = stretch::touch();
+                    let stretches = self.stretch
+                        && touch != Touch::Wheel
+                        && !self.lock_vertical
+                        && self.direction.vertical().is_some()
+                        && bounds.height < content_bounds.height;
+                    if stretches
+                        && touch != Touch::Coasting
+                        && movement.y != 0.0
+                    {
+                        movement.y =
+                            state.stretch.grab(movement.y, bounds.height);
+                    }
+                    let before = state
+                        .offset_y
+                        .absolute(bounds.height, content_bounds.height);
+                    state.scroll(movement, bounds, content_bounds);
+                    let mut stretched = false;
+                    if stretches {
+                        let leftover = before + movement.y
+                            - state
+                                .offset_y
+                                .absolute(bounds.height, content_bounds.height);
+                        match touch {
+                            Touch::Coasting => {
+                                state.stretch.bounce(leftover, bounds.height);
+                            }
+                            _ => state.stretch.pull(leftover),
+                        }
+                        if touch == Touch::Lifted {
+                            state.stretch.release(bounds.height);
+                        }
+                        stretched = state.stretch.is_active();
+                        if stretched {
+                            shell.request_redraw();
+                        }
+                    }
 
                     let has_scrolled = notify_scroll(
                         state,
@@ -1027,7 +1124,7 @@ where
 
                     let in_transaction = state.last_scrolled.is_some();
 
-                    if has_scrolled || in_transaction {
+                    if has_scrolled || in_transaction || stretched {
                         shell.capture_event();
                     }
                 }
@@ -1229,6 +1326,26 @@ where
 
         update();
 
+        if state.pressed
+            && let Event::Mouse(mouse::Event::ButtonReleased(_)) = event
+            && stretch::button_down() != Some(true)
+        {
+            release_hold(state, shell);
+        }
+
+        if let Event::Window(window::Event::RedrawRequested(now)) = event
+            && state.stretch.is_active()
+            && !state.pressed
+        {
+            // A lift can reach another widget first, so look each frame.
+            if stretch::touch() != Touch::Fingers {
+                state.stretch.release(bounds.height);
+            }
+            if state.stretch.advance(*now) {
+                shell.request_redraw();
+            }
+        }
+
         let status = if state.scrollers_grabbed() {
             Status::Dragged {
                 is_horizontal_scrollbar_dragged: state
@@ -1299,12 +1416,15 @@ where
 
         let translation =
             state.translation(self.direction, bounds, content_bounds);
+        // The stretch moves only the picture, never the offset reported.
+        let held = state.pressed && stretch::button_down() != Some(false);
+        let picture = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
 
         let cursor = match cursor_over_scrollable {
             Some(cursor_position)
                 if !(mouse_over_x_scrollbar || mouse_over_y_scrollbar) =>
             {
-                mouse::Cursor::Available(cursor_position + translation)
+                mouse::Cursor::Available(cursor_position + picture)
             }
             _ => mouse::Cursor::Unavailable,
         };
@@ -1323,7 +1443,7 @@ where
         if self.split_page || scrollbars.active() {
             renderer.with_layer(visible_bounds, |renderer| {
                 renderer.with_translation(
-                    Vector::new(-translation.x, -translation.y),
+                    Vector::new(-picture.x, -picture.y),
                     |renderer| {
                         self.content.as_widget().draw(
                             &tree.children[0],
@@ -1479,14 +1599,16 @@ where
 
         let translation =
             state.translation(self.direction, bounds, content_bounds);
+        let held = state.pressed && stretch::button_down() != Some(false);
+        let picture = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
 
         let cursor = match cursor_over_scrollable {
             Some(cursor_position)
                 if !(mouse_over_x_scrollbar || mouse_over_y_scrollbar) =>
             {
-                mouse::Cursor::Available(cursor_position + translation)
+                mouse::Cursor::Available(cursor_position + picture)
             }
-            _ => cursor.levitate() + translation,
+            _ => cursor.levitate() + picture,
         };
 
         self.content.as_widget().mouse_interaction(
@@ -1515,7 +1637,8 @@ where
         let content_layout = layout.children().next().unwrap();
         let content_bounds = content_layout.bounds();
         let visible_bounds = bounds.intersection(viewport).unwrap_or(*viewport);
-        let offset = state.translation(self.direction, bounds, content_bounds);
+        let held = state.pressed && stretch::button_down() != Some(false);
+        let offset = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
 
         let overlay = self.content.as_widget_mut().overlay(
             &mut tree.children[0],
@@ -1790,6 +1913,9 @@ struct State {
     direct: Option<u64>,
     last_scrolled: Option<Instant>,
     is_scrollbar_visible: bool,
+    stretch: stretch::Stretch,
+    /// A mouse button pressed on the content is still down.
+    pressed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1816,6 +1942,8 @@ impl Default for State {
             direct: None,
             last_scrolled: None,
             is_scrollbar_visible: true,
+            stretch: stretch::Stretch::default(),
+            pressed: false,
         }
     }
 }
@@ -2037,6 +2165,25 @@ impl State {
         self.offset_y = Offset::Absolute(
             self.offset_y.absolute(bounds.height, content_bounds.height),
         );
+    }
+
+    /// Where the content is drawn: the scroll offset plus any stretch.
+    /// The content's input uses it too, so a click lands on what is drawn
+    /// under the pointer.
+    fn picture(
+        &self,
+        direction: Direction,
+        stretches: bool,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+    ) -> Vector {
+        let translation = self.translation(direction, bounds, content_bounds);
+        if !stretches {
+            return translation;
+        }
+        translation
+            + direction
+                .align(Vector::new(0.0, self.stretch.shown(bounds.height)))
     }
 
     /// Returns the scrolling translation of the [`State`], given a [`Direction`],

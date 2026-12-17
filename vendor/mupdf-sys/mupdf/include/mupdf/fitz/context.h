@@ -877,6 +877,7 @@ struct fz_context
 	uint16_t seed48[7];
 #if FZ_ENABLE_ICC
 	int icc_enabled;
+	int cove_display; /* Only while replaying a page for the viewer. */
 #endif
 	int throw_on_repair;
 

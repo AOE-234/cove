@@ -616,19 +616,19 @@ pub(super) fn build_strokes_mesh<'a>(
             .collect();
         if dragging && strokes.peek().is_none() && let Some(pos) = cursor_pos {
             match raw.last_mut() {
-                Some((last_pt, last_age)) if last_pt.distance(pos) < 0.25 => {
+                // Align the tip without refreshing the timestamp of a stationary pointer.
+                Some((last_pt, _)) if last_pt.distance(pos) < MIN_STEP => {
                     *last_pt = pos;
-                    *last_age = 0.0;
                 }
                 _ => raw.push((pos, 0.0)),
             }
         }
-        // Trim expired points from the old end only so the trail never develops holes.
+        // Interpolate across the cutoff before dropping expired samples.
         let first_alive = raw
             .iter()
             .position(|&(_, age)| (1.0 - age / lifetime_s).clamp(0.0, 1.0) > 0.005)
             .unwrap_or(raw.len());
-        let active_raw = &raw[first_alive..];
+        let active_raw = &raw[first_alive.saturating_sub(1)..];
         if active_raw.len() >= 2 {
             let dense = flatten_catmull_rom(active_raw);
             let total_len: f32 = dense.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();

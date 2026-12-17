@@ -46,6 +46,7 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded> {
         }
     }
     Ok(Decoded {
+        display_profile: None,
         frames: vec![Frame {
             width,
             height,

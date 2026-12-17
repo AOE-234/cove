@@ -120,15 +120,29 @@ impl Aim {
         to: Point,
         anchor: Rectangle,
         submenu: Rectangle,
+        in_gap: bool,
         now: iced::time::Instant,
     ) -> Option<iced::time::Instant> {
         if self.last() == Some(to) {
             return self.until;
         }
-        self.until = self.heading(to, anchor, submenu).then_some(now + AIM_GRACE);
+        let crossing = in_gap && self.last().is_some_and(|from| {
+            heads_into(from, to, anchor) || heads_into(from, to, submenu)
+        });
+        self.until = (crossing || self.heading(to, anchor, submenu)).then_some(now + AIM_GRACE);
         self.trail = [self.trail[1], self.trail[2], Some(to)];
         self.until
     }
+}
+
+/// In the space between a right-click row and its submenu, either direction
+/// can cross a horizontal or vertical edge, especially when the menus stack.
+fn heads_into(from: Point, to: Point, target: Rectangle) -> bool {
+    let x = to.x.clamp(target.x, target.x + target.width);
+    let y = to.y.clamp(target.y, target.y + target.height);
+    let swap = |p: Point| Point::new(p.y, p.x);
+    (x != to.x && heads_for(from, to, (x, target.y, target.y + target.height)))
+        || (y != to.y && heads_for(swap(from), swap(to), (y, target.x, target.x + target.width)))
 }
 
 /// The edge of `submenu` facing `anchor`, as its x and the top and bottom a
@@ -182,7 +196,7 @@ thread_local! {
 /// A popover's fade, and for a submenu where the pointer heading for it has
 /// been.
 struct PopoverState {
-    presence: Presence,
+    presence: Option<Presence>,
     aim: Cell<Aim>,
 }
 
@@ -337,8 +351,11 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Anchored<'a, M> {
 
     fn state(&self) -> tree::State {
         match self.kind {
-            Kind::Menu { .. } => tree::State::new(PopoverState {
-                presence: Presence::new(self.content.is_some(), true, &Look::MENU),
+            Kind::Menu { placement, .. } => tree::State::new(PopoverState {
+                // Adjacent hover rows share screen space. Never replay a
+                // closing submenu underneath the next row's commands.
+                presence: (!matches!(placement, Placement::ContextSubmenu { .. }))
+                    .then(|| Presence::new(self.content.is_some(), true, &Look::MENU)),
                 aim: Cell::default(),
             }),
             Kind::Attached(Attachment::Hover { .. }) => tree::State::new(FileHover::default()),
@@ -358,7 +375,9 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Anchored<'a, M> {
     fn diff(&self, tree: &mut Tree) {
         if matches!(self.kind, Kind::Menu { .. }) {
             let state = tree.state.downcast_mut::<PopoverState>();
-            state.presence.set(self.content.is_some(), &Look::MENU);
+            if let Some(presence) = &mut state.presence {
+                presence.set(self.content.is_some(), &Look::MENU);
+            }
             if self.content.is_none() {
                 state.aim.take();
             }
@@ -415,11 +434,11 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Anchored<'a, M> {
         viewport: &Rectangle,
     ) {
         match &self.kind {
-            Kind::Menu { .. } => tree
-                .state
-                .downcast_mut::<PopoverState>()
-                .presence
-                .update(event, shell),
+            Kind::Menu { .. } => {
+                if let Some(presence) = &mut tree.state.downcast_mut::<PopoverState>().presence {
+                    presence.update(event, shell);
+                }
+            }
             Kind::Attached(Attachment::Hover { explanation, .. }) => {
                 let delay = if *explanation {
                     std::time::Duration::from_millis(700)
@@ -517,11 +536,10 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Anchored<'a, M> {
         };
         let Some(content) = self.content.as_mut() else {
             return match self.kind {
-                Kind::Menu { .. } => fade::with_leaving(
-                    inner,
-                    &tree.state.downcast_ref::<PopoverState>().presence,
-                    Look::MENU,
-                ),
+                Kind::Menu { .. } => match &tree.state.downcast_ref::<PopoverState>().presence {
+                    Some(presence) => fade::with_leaving(inner, presence, Look::MENU),
+                    None => inner,
+                },
                 Kind::Solid => inner.map(Covered::surface),
                 _ => inner,
             };
@@ -596,11 +614,12 @@ struct Menu<'a, M> {
 
 impl<M> Menu<'_, M> {
     fn aimed(&self, at: Point, anchor: Rectangle, bounds: Rectangle) -> bool {
-        matches!(
-            self.placement,
-            Placement::Submenu { .. } | Placement::ContextSubmenu { .. }
-        ) && self.beneath.surfaces.iter().any(|menu| menu.contains(at))
-            && self.state.aim.get().heading(at, anchor, bounds)
+        let flyout = match self.placement {
+            Placement::ContextSubmenu { .. } => true,
+            Placement::Submenu { .. } => self.beneath.surfaces.iter().any(|menu| menu.contains(at)),
+            _ => false,
+        };
+        flyout && self.state.aim.get().heading(at, anchor, bounds)
     }
 }
 

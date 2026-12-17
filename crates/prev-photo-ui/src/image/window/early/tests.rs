@@ -486,6 +486,7 @@ fn early_decode_pixel_ownership_stale_drops_and_reduced_views() {
             pixels: vec![0; 16],
             delay: std::time::Duration::ZERO,
         }),
+        Handle::from_rgba(2, 2, vec![0; 16]),
         None,
     );
     assert!(w2.shown().unwrap().reduced.is_none());
@@ -796,4 +797,146 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
             .any(|m| matches!(m, Message::Edit(Edit::RotateLeft)))
     );
     assert!(clicks.iter().any(|m| matches!(m, Message::ToggleMarkup)));
+}
+
+#[test]
+fn wide_colour_display_keeps_source_pixels_for_edits() {
+    use ::image::{ImageEncoder, codecs::png::PngEncoder};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graded.png");
+    let source = [209, 94, 51, 255, 28, 190, 129, 255].repeat(32);
+    for name in ["sRGB Profile", "Display P3", "AdobeRGB1998"] {
+        let wide = name != "sRGB Profile";
+        let profile =
+            std::fs::read(format!("/System/Library/ColorSync/Profiles/{name}.icc")).unwrap();
+        let mut png = Vec::new();
+        let mut encoder = PngEncoder::new(&mut png);
+        encoder.set_icc_profile(profile).unwrap();
+        encoder
+            .write_image(&source, 8, 8, ::image::ExtendedColorType::Rgba8)
+            .unwrap();
+        std::fs::write(&path, &png).unwrap();
+        let loaded = super::super::load(&path, Source::Raster(ImageFormat::Png)).unwrap();
+        assert_eq!(loaded.full.as_deref(), Some(source.as_slice()));
+        let Handle::Rgba { pixels, .. } = &loaded.frames[0].0 else {
+            panic!()
+        };
+        assert_eq!(
+            pixels.as_ptr() != loaded.full.as_ref().unwrap().as_ptr(),
+            wide
+        );
+        let preview = prev_image::apple::display_copy(&std::sync::Arc::new(png), |_| 8).unwrap();
+        assert!(
+            pixels
+                .iter()
+                .zip(&preview.frame.pixels)
+                .all(|(a, b)| a.abs_diff(*b) <= 2)
+        );
+        assert_eq!(handle_pixels(&loaded.thumbnail), pixels.as_ref());
+    }
+}
+
+/// When the GPU refuses the full-size picture, the handle made in the
+/// background is shown. It must be this edit's picture, in display colours.
+#[test]
+fn review_321_refused_upload_never_shows_an_older_picture() {
+    use ::image::{ImageEncoder, codecs::png::PngEncoder};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.png");
+    let mut source = Vec::new();
+    for _ in 0..30 {
+        for x in 0..40 {
+            source.extend_from_slice(if x < 10 {
+                &[204, 102, 51, 255]
+            } else {
+                &[51, 160, 90, 255]
+            });
+        }
+    }
+    let mut png = Vec::new();
+    let mut encoder = PngEncoder::new(&mut png);
+    encoder
+        .set_icc_profile(
+            // Adobe RGB differs from any Mac screen's colours, so the
+            // conversion below changes pixels whichever display mode is on.
+            std::fs::read("/System/Library/ColorSync/Profiles/AdobeRGB1998.icc").unwrap(),
+        )
+        .unwrap();
+    encoder
+        .write_image(&source, 40, 30, ::image::ExtendedColorType::Rgba8)
+        .unwrap();
+    std::fs::write(&path, png).unwrap();
+    let kind = Source::Raster(ImageFormat::Png);
+    let (mut win, _) = small_screen(vec![(path.clone(), kind)]);
+    let load = win.items[0].load;
+    let image = super::super::load(&path, kind).unwrap();
+    let profile = image
+        .profile
+        .clone()
+        .expect("wide photo has a display profile");
+    let _ = win.update(Message::Loaded(0, load, Ok(image)));
+    let render = |win: &mut ImageWindow, edit: Edit| {
+        let task = win.update(Message::Edit(edit));
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        loop {
+            let action = block_on(stream.next()).expect("a full render");
+            if let iced_runtime::Action::Output(Message::FullRendered(
+                _,
+                _,
+                generation,
+                frame,
+                _,
+                handle,
+            )) = action
+            {
+                return (generation, frame, handle);
+            }
+        }
+    };
+    let (g1, f1, h1) = render(&mut win, Edit::RotateRight);
+    let expected = profile.convert(&f1).unwrap().pixels;
+    assert_ne!(
+        expected, f1.pixels,
+        "display colours differ from the file's"
+    );
+    assert_eq!(handle_pixels(&h1), expected);
+    let _ = win.update(Message::FullAllocated(
+        0,
+        load,
+        g1,
+        f1.clone(),
+        h1.clone(),
+        None,
+    ));
+    let shown = win.shown().unwrap();
+    assert_eq!((shown.image.width, shown.image.height), (30, 40));
+    assert_eq!(shown.image.frames[0].0.id(), h1.id());
+    assert_eq!(
+        shown.image.full.as_deref(),
+        Some(f1.pixels.as_slice()),
+        "editing keeps the file's numbers"
+    );
+
+    let (g2, f2, h2) = render(&mut win, Edit::FlipVertical);
+    assert_ne!(g1, g2);
+    assert_ne!(handle_pixels(&h2), handle_pixels(&h1));
+    let _ = win.update(Message::FullAllocated(
+        0,
+        load,
+        g2,
+        f2.clone(),
+        h2.clone(),
+        None,
+    ));
+    assert_eq!(win.shown().unwrap().image.frames[0].0.id(), h2.id());
+    // The older render's refusal arrives late: it must change nothing.
+    let _ = win.update(Message::FullAllocated(0, load, g1, f1, h1, None));
+    let shown = win.shown().unwrap();
+    assert_eq!(shown.image.frames[0].0.id(), h2.id());
+    assert_eq!(shown.image.full.as_deref(), Some(f2.pixels.as_slice()));
+    assert_eq!(
+        handle_pixels(&shown.image.frames[0].0),
+        profile.convert(&f2).unwrap().pixels
+    );
+    println!("REVIEW refused-upload path: correct picture each time, late older result ignored");
 }

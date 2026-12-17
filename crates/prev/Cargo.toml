@@ -25,6 +25,7 @@ i18n-embed-fl = "0.10"
 winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
+prev-test-kit.workspace = true
 toml = "1"
 prev-chrome = { workspace = true, features = ["test-support"] }
 # Tests keep every file prev makes in a folder of their own, never in the
@@ -51,4 +52,9 @@ harness = false
 # Build the native menu on the process main thread, without opening a window.
 [[test]]
 name = "menu_macos"
+harness = false
+
+# AppKit alerts must be built on the process main thread.
+[[test]]
+name = "update_restart_question"
 harness = false

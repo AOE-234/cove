@@ -110,6 +110,12 @@ impl Prev {
                 Task::none()
             }
             Message::StartPick(id, path, how) => self.on_start_pick(id, path, how),
+            Message::StartLetGo(id) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.let_go();
+                }
+                Task::none()
+            }
             Message::StartClear(id) => {
                 if self.start_mut(id).is_some() && prev::recents_macos::clear_with_confirmation() {
                     return self.clear_start_recents(Some(id));
@@ -125,6 +131,12 @@ impl Prev {
             .discard(),
             Message::StartContext(id, target, at) => self.on_start_context(id, target, at),
             Message::WindowMenu(id, pick) => self.window_menu_pick(id, pick),
+            Message::WindowMenuEscape(id) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.menu_escaped = true;
+                }
+                self.window_menu_pick(id, None)
+            }
             Message::StartPreview(key, job, picture) => {
                 self.previews.finish(key, &job, picture);
                 self.make_previews()
@@ -733,6 +745,8 @@ impl Prev {
                 .active(id)
                 .map_or_else(Task::none, |doc| self.perform(doc, action)),
             Message::StartOpen(window, path) => self.open_from(vec![path], OpenFrom::Start(window)),
+            Message::StartOpenSeveral(window, how) => self.start_open_several(window, how),
+            Message::StartOpenChoices(window, at) => self.start_open_choices(window, at),
             Message::DialogFinished(from, id, result) => match result {
                 Ok(paths) => self.open_from(paths, from),
                 Err(error) => {
@@ -746,6 +760,30 @@ impl Prev {
             Message::OpenInTabs(tabs) => {
                 self.settings.open_in_tabs = tabs;
                 self.save_settings();
+                Task::none()
+            }
+            Message::OpenSeveralDefault(how) => {
+                self.settings.open_several = how;
+                self.save_settings();
+                Task::none()
+            }
+            Message::DefaultPaper(paper) => {
+                self.settings.default_paper = paper;
+                self.save_settings();
+                Task::none()
+            }
+            Message::PdfLayoutDefault(layout) => {
+                self.settings.pdf_layout = layout;
+                self.save_settings();
+                Task::none()
+            }
+            Message::ShowStorageInFinder => {
+                if let Some(folder) = self.storage_folder() {
+                    #[cfg(headless)]
+                    self.revealed.push(folder);
+                    #[cfg(not(headless))]
+                    prev::recents_macos::reveal(&folder);
+                }
                 Task::none()
             }
             Message::Combine(msg) => self.update_combine(msg),
@@ -815,7 +853,10 @@ impl Prev {
                 self.save_reading_control(control);
                 Task::none()
             }
-            Message::LaserGravityToggled(gravity) => self.on_laser_gravity_toggled(gravity),
+            Message::MoreGeneralOptions(shown) => {
+                self.more_general_options = shown;
+                Task::none()
+            }
             Message::MoreReadingOptions(shown) => {
                 self.more_reading_options = shown;
                 Task::none()

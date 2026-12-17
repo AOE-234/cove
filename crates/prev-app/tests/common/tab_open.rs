@@ -205,4 +205,289 @@ mod tests {
         );
         assert_eq!(driver.prev.active(window), Some(fast_doc));
     }
+
+    mod several {
+        //! Two or more recent files picked on Start open together.
+        use super::*;
+        use prev_store::settings::OpenSeveral;
+
+        fn pdfs(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
+            let pixel = prev_pdf::engine::Bitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4],
+            };
+            let pdf =
+                prev_pdf::image_page_document(&pixel, prev_pdf::geometry::Size::new(200., 300.))
+                    .unwrap();
+            names
+                .iter()
+                .map(|name| {
+                    let path = dir.join(name);
+                    std::fs::write(&path, &pdf).unwrap();
+                    path.canonicalize().unwrap()
+                })
+                .collect()
+        }
+
+        /// A Start window listing `recent`, with `picked` ⌘-clicked.
+        fn start_with(driver: &mut Driver, recent: &[PathBuf], picked: &[&PathBuf]) -> window::Id {
+            let id = window::Id::unique();
+            let tab = driver.prev.new_tab(Content::Start(start::Start::default()));
+            driver
+                .prev
+                .windows
+                .insert(id, Window::new(tab, Size::new(1100.0, 760.0)));
+            driver.prev.recent_files = recent
+                .iter()
+                .map(|path| start::RecentFile {
+                    path: path.clone(),
+                    preview: None,
+                    modified: None,
+                })
+                .collect();
+            for path in picked {
+                driver.send(Message::StartPick(id, (*path).clone(), start::Pick::Toggle));
+            }
+            id
+        }
+
+        fn settle(driver: &mut Driver) {
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+            // And the window commands the last files queued, Start's close.
+            driver.run_for(Duration::from_millis(40));
+        }
+
+        /// The tabs showing `path`, in every window.
+        fn showing(driver: &Driver, path: &Path) -> Vec<(window::Id, DocId)> {
+            driver
+                .prev
+                .windows
+                .iter()
+                .flat_map(|(id, window)| window.tabs.iter().map(move |tab| (*id, tab)))
+                .filter(|(_, tab)| {
+                    matches!(&tab.content, Content::Document(d) if d.path == path)
+                })
+                .map(|(id, tab)| (id, tab.id))
+                .collect()
+        }
+
+        #[test]
+        fn two_picked_pdfs_open_once_each_in_tabs_split_view_or_separate_windows() {
+            let dir = crate::app::test_folder();
+            let files = pdfs(dir.path(), &["Quiz A.pdf", "Quiz B.pdf", "Quiz C.pdf"]);
+            let (a, b) = (&files[0], &files[1]);
+            for how in [OpenSeveral::Tabs, OpenSeveral::SplitView, OpenSeveral::SeparateWindows] {
+                let mut driver = Driver::new();
+                let start = start_with(&mut driver, &files, &[a, b]);
+                driver.send(Message::StartOpenSeveral(start, Some(how)));
+                settle(&mut driver);
+                let (shown_a, shown_b) = (showing(&driver, a), showing(&driver, b));
+                assert_eq!((shown_a.len(), shown_b.len()), (1, 1), "{how:?}: each opens once");
+                assert!(showing(&driver, &files[2]).is_empty(), "{how:?}: C was not picked");
+                assert!(!driver.prev.windows.contains_key(&start), "{how:?}: Start closed");
+                let [(window_a, doc_a), (window_b, doc_b)] = [shown_a[0], shown_b[0]];
+                match how {
+                    OpenSeveral::Tabs | OpenSeveral::SplitView => {
+                        assert_eq!(window_a, window_b, "{how:?}: one window");
+                        assert_eq!(driver.prev.windows.len(), 1);
+                        assert_eq!(driver.tabs(window_a), vec![doc_a, doc_b], "list order");
+                        let pair = driver.prev.windows[&window_a].pair();
+                        if how == OpenSeveral::SplitView {
+                            let pair = pair.expect("side by side");
+                            assert_eq!(pair.other(doc_a), Some(doc_b));
+                            assert_eq!(driver.prev.active(window_a), Some(doc_a));
+                        } else {
+                            assert!(pair.is_none(), "tabs are not split");
+                        }
+                    }
+                    OpenSeveral::SeparateWindows => {
+                        assert_ne!(window_a, window_b);
+                        assert_eq!(driver.prev.windows.len(), 2);
+                        assert_eq!(driver.tabs(window_a), vec![doc_a]);
+                        assert_eq!(driver.tabs(window_b), vec![doc_b]);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn return_and_the_button_use_the_saved_way_which_starts_as_tabs() {
+            assert_eq!(Settings::default().open_several, OpenSeveral::Tabs);
+            let dir = crate::app::test_folder();
+            let files = pdfs(dir.path(), &["One.pdf", "Two.pdf"]);
+            for (saved, enter) in [
+                (None, true),
+                (Some(OpenSeveral::SeparateWindows), true),
+                (Some(OpenSeveral::SplitView), false),
+            ] {
+                let mut driver = Driver::new();
+                if let Some(saved) = saved {
+                    driver.send(Message::OpenSeveralDefault(saved));
+                    assert_eq!(driver.prev.settings.open_several, saved);
+                }
+                let start = start_with(&mut driver, &files, &[&files[0], &files[1]]);
+                driver.send(if enter {
+                    Message::Key(start, Key::Named(keyboard::key::Named::Enter), Modifiers::empty())
+                } else {
+                    Message::StartOpenSeveral(start, None)
+                });
+                settle(&mut driver);
+                let windows: Vec<_> = files.iter().map(|f| showing(&driver, f)).collect();
+                assert!(windows.iter().all(|shown| shown.len() == 1), "{saved:?}");
+                let (first, second) = (windows[0][0], windows[1][0]);
+                match saved.unwrap_or_default() {
+                    OpenSeveral::SeparateWindows => assert_ne!(first.0, second.0),
+                    OpenSeveral::SplitView => {
+                        assert_eq!(first.0, second.0);
+                        assert!(driver.prev.windows[&first.0].pair().is_some());
+                    }
+                    OpenSeveral::Tabs => {
+                        assert_eq!(first.0, second.0);
+                        assert!(driver.prev.windows[&first.0].pair().is_none());
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn a_missing_file_of_three_is_named_and_skipped_and_nothing_opens_twice() {
+            let dir = crate::app::test_folder();
+            let files = pdfs(dir.path(), &["Lab 1.pdf", "Lab 2.pdf", "Lab 3.pdf"]);
+            for how in [OpenSeveral::Tabs, OpenSeveral::SeparateWindows] {
+                let mut driver = Driver::new();
+                // Lab 1 is already open: it is brought forward, not opened again.
+                let open = driver.prev.open_paths(vec![files[0].clone()]);
+                driver.add(open);
+                settle(&mut driver);
+                let start = start_with(&mut driver, &files, &[&files[0], &files[1], &files[2]]);
+                let gone = dir.path().join(format!("gone-{how:?}.pdf"));
+                std::fs::rename(&files[1], &gone).unwrap();
+                driver.send(Message::StartOpenSeveral(start, Some(how)));
+                settle(&mut driver);
+                assert_eq!(showing(&driver, &files[0]).len(), 1, "{how:?}: once");
+                assert!(showing(&driver, &files[1]).is_empty(), "{how:?}: skipped");
+                let shown = showing(&driver, &files[2]);
+                assert_eq!(shown.len(), 1, "{how:?}: Lab 3 opened");
+                let notices: Vec<_> = driver
+                    .prev
+                    .windows
+                    .values()
+                    .flat_map(|window| &window.tabs)
+                    .filter_map(|tab| tab.notice.clone())
+                    .collect();
+                assert_eq!(notices.len(), 1, "{how:?}: {notices:?}");
+                assert!(notices[0].contains("Lab 2.pdf"), "{notices:?}");
+                assert!(!notices[0].contains("Lab 3.pdf") && !notices[0].contains("Lab 1.pdf"));
+                std::fs::rename(&gone, &files[1]).unwrap();
+            }
+            // With every file gone, Start stays and names them.
+            let mut driver = Driver::new();
+            let start = start_with(&mut driver, &files, &[&files[0], &files[1]]);
+            let moved: Vec<_> = files[..2]
+                .iter()
+                .map(|file| {
+                    let to = file.with_extension("moved");
+                    std::fs::rename(file, &to).unwrap();
+                    to
+                })
+                .collect();
+            driver.send(Message::StartOpenSeveral(start, None));
+            settle(&mut driver);
+            let notice = driver.prev.windows[&start].active_tab().notice.clone().unwrap();
+            assert!(notice.contains("Lab 1.pdf") && notice.contains("Lab 2.pdf"), "{notice}");
+            assert_eq!(driver.prev.windows.len(), 1);
+            for (file, to) in files.iter().zip(moved) {
+                std::fs::rename(to, file).unwrap();
+            }
+        }
+
+        #[test]
+        fn split_view_takes_exactly_two_files_and_a_third_opens_them_in_tabs() {
+            let dir = crate::app::test_folder();
+            let files = pdfs(dir.path(), &["P1.pdf", "P2.pdf", "P3.pdf"]);
+            let mut driver = Driver::new();
+            let start = start_with(&mut driver, &files, &[&files[0], &files[1], &files[2]]);
+            driver.send(Message::StartOpenSeveral(start, Some(OpenSeveral::SplitView)));
+            settle(&mut driver);
+            assert_eq!(driver.prev.windows.len(), 1);
+            let window = driver.prev.windows.values().next().unwrap();
+            assert_eq!(window.tabs.len(), 3);
+            assert!(window.pair().is_none());
+        }
+
+        #[test]
+        fn a_pdf_and_a_photo_open_side_by_side_as_a_chosen_split_file_does() {
+            let dir = crate::app::test_folder();
+            let pdf = pdfs(dir.path(), &["Essay.pdf"]).remove(0);
+            let photo = dir.path().join("Diagram.png");
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 80, 60, 255]))
+                .save(&photo)
+                .unwrap();
+            let photo = photo.canonicalize().unwrap();
+            let files = vec![pdf.clone(), photo.clone()];
+            let mut driver = Driver::new();
+            let start = start_with(&mut driver, &files, &[&files[0], &files[1]]);
+            driver.send(Message::StartOpenSeveral(start, Some(OpenSeveral::SplitView)));
+            settle(&mut driver);
+            let (shown_pdf, shown_photo) = (showing(&driver, &pdf), showing(&driver, &photo));
+            assert_eq!((shown_pdf.len(), shown_photo.len()), (1, 1));
+            let window = shown_pdf[0].0;
+            assert_eq!(shown_photo[0].0, window, "both in one window");
+            let pair = driver.prev.windows[&window].pair().expect("side by side");
+            assert_eq!(pair.other(shown_pdf[0].1), Some(shown_photo[0].1));
+        }
+
+        #[test]
+        fn return_in_the_search_box_opens_every_picked_file() {
+            let dir = crate::app::test_folder();
+            let files = pdfs(dir.path(), &["R1.pdf", "R2.pdf", "R3.pdf"]);
+            let mut driver = Driver::new();
+            let start = start_with(&mut driver, &files, &[&files[0], &files[1]]);
+            // The search box sends Return with the highlighted file only.
+            let target = start::Target::new(&driver.prev.recent_files[0], None);
+            driver.send(Message::StartOpenSelected(
+                start,
+                String::new(),
+                prev_app::app::start::Kind::All,
+                target,
+            ));
+            settle(&mut driver);
+            for file in &files[..2] {
+                assert_eq!(showing(&driver, file).len(), 1, "{file:?} opens once");
+            }
+            assert!(showing(&driver, &files[2]).is_empty(), "R3 was not picked");
+        }
+
+        #[test]
+        fn two_photos_sharing_one_tab_never_pair_with_themselves() {
+            let dir = crate::app::test_folder();
+            let photos: Vec<_> = ["One.png", "Two.png"]
+                .iter()
+                .map(|name| {
+                    let path = dir.path().join(name);
+                    image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 120, 200, 255]))
+                        .save(&path)
+                        .unwrap();
+                    path.canonicalize().unwrap()
+                })
+                .collect();
+            let mut driver = Driver::new();
+            let start = start_with(&mut driver, &photos, &[&photos[0], &photos[1]]);
+            driver.send(Message::StartOpenSeveral(start, Some(OpenSeveral::Tabs)));
+            settle(&mut driver);
+            let tabs: usize = driver.prev.windows.values().map(|w| w.tabs.len()).sum();
+            assert_eq!(tabs, 1, "both photos share one photo tab");
+            let again = start_with(&mut driver, &photos, &[&photos[0], &photos[1]]);
+            driver.send(Message::StartOpenSeveral(again, Some(OpenSeveral::SplitView)));
+            settle(&mut driver);
+            for window in driver.prev.windows.values() {
+                if let Some(pair) = window.pair() {
+                    for tab in &window.tabs {
+                        assert_ne!(pair.other(tab.id), Some(tab.id), "a tab faces itself");
+                    }
+                }
+            }
+        }
+    }
 }

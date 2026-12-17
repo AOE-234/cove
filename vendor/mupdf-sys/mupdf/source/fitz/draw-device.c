@@ -2635,6 +2635,7 @@ typedef struct
 	int doc_id;
 	char has_shape;
 	char has_group_alpha;
+	char display; /* Cove: tiles drawn for the screen hold display colours. */
 	fz_colorspace *cs;
 } tile_key;
 
@@ -2654,7 +2655,7 @@ fz_make_hash_tile_key(fz_context *ctx, fz_store_hash *hash, void *key_)
 	hash->u.im.id = key->id;
 	hash->u.im.doc_id = key->doc_id;
 	hash->u.im.has_shape = key->has_shape;
-	hash->u.im.has_group_alpha = key->has_group_alpha;
+	hash->u.im.has_group_alpha = key->has_group_alpha | key->display << 1;
 	hash->u.im.m[0] = key->ctm[0];
 	hash->u.im.m[1] = key->ctm[1];
 	hash->u.im.m[2] = key->ctm[2];
@@ -2690,6 +2691,7 @@ fz_cmp_tile_key(fz_context *ctx, void *k0_, void *k1_)
 		k0->doc_id == k1->doc_id &&
 		k0->has_shape == k1->has_shape &&
 		k0->has_group_alpha == k1->has_group_alpha &&
+		k0->display == k1->display &&
 		k0->ctm[0] == k1->ctm[0] &&
 		k0->ctm[1] == k1->ctm[1] &&
 		k0->ctm[2] == k1->ctm[2] &&
@@ -2812,6 +2814,7 @@ fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view,
 		tk.cs = state[1].dest->colorspace;
 		tk.has_shape = (state[1].shape != NULL);
 		tk.has_group_alpha = (state[1].group_alpha != NULL);
+		tk.display = ctx->cove_display;
 
 		tile = fz_find_item(ctx, fz_drop_tile_record_imp, &tk, &fz_tile_store_type);
 		if (tile)
@@ -3023,6 +3026,7 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 				key->cs = fz_keep_colorspace_store_key(ctx, state[1].dest->colorspace);
 				key->has_shape = (state[1].shape != NULL);
 				key->has_group_alpha = (state[1].group_alpha != NULL);
+				key->display = ctx->cove_display;
 				existing_tile = fz_store_item(ctx, key, tile, fz_tile_size(ctx, tile), &fz_tile_store_type);
 				if (existing_tile)
 				{

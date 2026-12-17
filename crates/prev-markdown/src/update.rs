@@ -49,10 +49,11 @@ impl MarkdownWindow {
                 self.update(Message::Loaded(result))
             }
             Message::Loaded(Ok((source, disk_id))) => {
-                let preserve_unsaved = self.edit.is_dirty() && !self.edit.confirm_show_theirs;
-                if preserve_unsaved {
-                    // File changed on disk while the user has unsaved edits: NEVER overwrite buffer!
-                    self.edit.external_change = true;
+                // A watcher can echo our own save. Refresh the preview but preserve the editor.
+                let same = self.edit.disk_identity.as_ref() == Some(&disk_id)
+                    && *self.edit.saved_text == source && !self.edit.confirm_show_theirs;
+                if self.edit.is_dirty() && !self.edit.confirm_show_theirs {
+                    self.edit.external_change |= !same;
                     return Task::none();
                 }
                 let anchor = self.geometry.anchor();
@@ -62,9 +63,10 @@ impl MarkdownWindow {
                 self.blocks.resize_with(self.items.len(), Id::unique);
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
-                self.edit
-                    .reset_from_disk(Arc::clone(&source), Some(disk_id));
-                self.file_edits.release();
+                if !same {
+                    self.edit.reset_from_disk(Arc::clone(&source), Some(disk_id));
+                    self.file_edits.release();
+                }
                 self.source = source;
                 self.chrome.selection = None;
                 self.chrome.hovered_link = None;
@@ -243,6 +245,7 @@ impl MarkdownWindow {
                 self.execute_jump_history(is_back, index)
             }
             Message::ToggleEdit => {
+                self.edit.typing = None;
                 self.chrome.context = None;
                 if self.edit.active {
                     self.edit.active = false;
@@ -521,7 +524,8 @@ impl MarkdownWindow {
             | Message::SetPanMode(_)
             | Message::PanBy(_, _)
             | Message::HistoryMenu(_)
-            | Message::Tips(_) => self.update_chrome(message),
+            | Message::Tips(_)
+            | Message::MoreTips(_) => self.update_chrome(message),
             Message::LookUpSelected => self.look_up_selected(),
             Message::LookUpWord(word) => self.look_up_word(&word),
             Message::SearchWebSelected => {

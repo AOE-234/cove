@@ -213,7 +213,7 @@ impl PdfViewer {
             return Task::none();
         }
         let receiver = self.handle.markup(page);
-        self.current(receiver, move |result| {
+        self.picture(Some(page), receiver, move |result| {
             PdfMessage::MarkupReady(page, result.ok().and_then(Result::ok))
         })
     }
@@ -272,7 +272,7 @@ impl PdfViewer {
             return Task::none();
         }
         let receiver = self.handle.display(page);
-        self.current(receiver, move |result| {
+        self.picture(Some(page), receiver, move |result| {
             PdfMessage::DisplayReady(page, result.ok().and_then(Result::ok).map(SharedDisplay))
         })
     }
@@ -408,6 +408,15 @@ impl crate::memory_budget::Cache for PdfViewer {
             };
             pictures.add(handle, priority, *used);
         }
+        for (page, (_, handle)) in &self.overviews.pages {
+            if protected.contains(&handle.id())
+                || (visible.contains(page) && !self.previews.contains_key(page))
+            {
+                pictures.keep(handle);
+            } else {
+                pictures.add(handle, Priority::Overview, 0);
+            }
+        }
         for (page, handle) in &self.previews {
             if visible.contains(page) || self.thumbnail_pages.contains(page)
                 || protected.contains(&handle.id())
@@ -431,6 +440,7 @@ impl crate::memory_budget::Cache for PdfViewer {
             }
             keep
         });
+        self.overviews.release(victims);
         self.previews.retain(|page, handle| {
             let keep = !victims.contains(&handle.id());
             if !keep {

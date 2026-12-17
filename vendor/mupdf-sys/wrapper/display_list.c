@@ -89,3 +89,15 @@ fz_quad *mupdf_search_display_list(fz_context *ctx, fz_display_list *list, const
     }
     return result;
 }
+
+void mupdf_display_list_run_for_display(fz_context *ctx, fz_display_list *list, fz_device *device, fz_matrix ctm, fz_rect area, mupdf_error_t **errptr)
+{
+    int previous = ctx->cove_display;
+    ctx->cove_display = 1;
+    fz_try(ctx)
+        fz_run_display_list(ctx, list, device, ctm, area, NULL);
+    fz_always(ctx)
+        ctx->cove_display = previous;
+    fz_catch(ctx)
+        mupdf_save_error(ctx, errptr);
+}

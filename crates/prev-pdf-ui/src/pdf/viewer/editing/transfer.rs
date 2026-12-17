@@ -52,7 +52,10 @@ impl PdfViewer {
         if page >= self.page_count() || self.page_change_pending() {
             return Task::none();
         }
-        self.remove_id(page, id.to_owned())
+        use prev_chrome::undo::Label;
+        let label = self.annotation(page, id)
+            .map_or(Label::Step("delete-marks"), |a| Label::Delete(crate::pdf::history::mark(a)));
+        self.remove_id(page, id.to_owned(), label)
     }
 
     pub fn remove_annotations(&mut self, targets: Vec<(usize, String)>) -> Task<PdfMessage> {
@@ -97,7 +100,7 @@ impl PdfViewer {
                 .and_then(Result::ok)
                 .ok_or_else(failed)?;
             match pool
-                .render(lifted.alone, scale, pixels, 1, Ticket::new())
+                .render_portable(lifted.alone, scale, pixels, 1, Ticket::new())
                 .await
             {
                 Ok(Ok(bitmap)) => Ok(bitmap),
@@ -120,7 +123,7 @@ impl PdfViewer {
             width: (rect.width() * scale).round().max(1.0) as u32,
             height: (rect.height() * scale).round().max(1.0) as u32,
         };
-        let receiver = self.pool.render(display, scale, area, 2, Ticket::new());
+        let receiver = self.pool.render_portable(display, scale, area, 2, Ticket::new());
         Some(async move {
             match receiver.await {
                 Ok(Ok(bitmap)) => Ok(bitmap),
@@ -140,7 +143,7 @@ impl PdfViewer {
             width: (rect.width() * scale).round().max(1.0) as u32,
             height: (rect.height() * scale).round().max(1.0) as u32,
         };
-        let receiver = self.pool.render(display, scale, area, 2, Ticket::new());
+        let receiver = self.pool.render_portable(display, scale, area, 2, Ticket::new());
         Some(Task::perform(
             async move {
                 let bitmap = match receiver.await {

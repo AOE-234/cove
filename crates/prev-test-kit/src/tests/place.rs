@@ -330,6 +330,7 @@ impl AppHarness {
             }
         }
         let mut messages = Vec::new();
+        iced_winit::input::note_button_events(events);
         let _ = ui.update(events, *pointer, renderer, clipboard, &mut messages);
         *cache = Some(ui.into_cache());
         messages
@@ -595,7 +596,10 @@ impl AppHarness {
             self.doc(),
             Pdf::Export(ExportMessage::Target(Ok(Some(to.clone())))),
         ));
-        self.load(task);
+        // The export writes on another thread; a quiet moment is not the end.
+        self.wait_for_load(task, "the export never finished", &|app| {
+            !app.pdf().has_exports_running()
+        });
         App::open_pdf("exported again.pdf", |path| {
             std::fs::copy(&to, path).unwrap();
         })
@@ -1104,7 +1108,10 @@ pub fn sliver_transition(enter: bool, order: &str) -> App {
     let page = if enter { 0 } else { 2 };
     let sliver = at.y + bounds.height - v.layout.page_area(page + 1).unwrap().y;
     assert!(
-        sliver > 0.0 && sliver < if enter { 1.0 } else { 28.0 },
+        // Leaving full screen narrows the page, so a little more of the
+        // next page shows below the kept place: Medium's gap to the scroll
+        // bar's rail leaves about 32 px.
+        sliver > 0.0 && sliver < if enter { 1.0 } else { 36.0 },
         "{order}: {sliver}"
     );
     assert!(v.selected_pages.is_empty());

@@ -206,13 +206,12 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 .as_widget()
                 .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
         };
-        match &self.layer {
-            Layer::Menu(menu) => {
-                menu.state
-                    .presence
-                    .draw(renderer, &Look::MENU, bounds, bounds, draw)
-            }
-            Layer::Attached(_) => draw(renderer),
+        if let Layer::Menu(menu) = &self.layer
+            && let Some(presence) = &menu.state.presence
+        {
+            presence.draw(renderer, &Look::MENU, bounds, bounds, draw);
+        } else {
+            draw(renderer);
         }
     }
 
@@ -304,11 +303,17 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
             }
             match event {
                 Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                    if let Some(to) = cursor.position()
-                        && let Some(until) =
-                            aim.step(to, self.anchor, bounds, iced::time::Instant::now())
-                    {
-                        shell.request_redraw_at(until);
+                    if let Some(to) = cursor.position() {
+                        // A menu's padding rim holds no row, so it is gap too.
+                        let in_gap = context && !bounds.contains(to)
+                            && !menu.beneath.surfaces.iter().any(|surface| {
+                                surface.shrink(super::super::document::MENU_INSET).contains(to)
+                            });
+                        if let Some(until) =
+                            aim.step(to, self.anchor, bounds, in_gap, iced::time::Instant::now())
+                        {
+                            shell.request_redraw_at(until);
+                        }
                     }
                     // Adjacent right-click rows touch. Use the latest leg
                     // so a vertical turn or a return from inside the child

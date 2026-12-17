@@ -3,6 +3,7 @@
 //! by the time it is undone.
 
 use std::sync::Arc;
+use prev_chrome::undo::{Label, UndoState};
 
 use prev_pdf::annotation::{Annotation, Removed, StampContent};
 use prev_pdf::engine::{CropBox, RemovedPage};
@@ -276,6 +277,7 @@ struct Changes {
 /// comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
+    label: Label,
     number: u64,
     group: Option<u64>,
 }
@@ -284,6 +286,26 @@ pub struct Entry {
 pub enum Replay {
     Undo,
     Redo,
+}
+
+pub(in crate::pdf) fn mark(a: &Annotation) -> &'static str {
+    use prev_pdf::annotation::{Kind, TextMarkup};
+    match &a.kind {
+        Kind::Note => "note",
+        Kind::FreeText => "text-box",
+        Kind::Markup { style, .. } => match style {
+            TextMarkup::Highlight => "highlight",
+            TextMarkup::Underline => "underline",
+            TextMarkup::StrikeOut => "strikethrough",
+            TextMarkup::Squiggly => "squiggly",
+        },
+        Kind::Ink(_) => "drawing",
+        Kind::Line { .. } => "line",
+        Kind::Stamp if a.subject.as_deref() == Some("Signature") => "signature",
+        Kind::Stamp => "stamp",
+        Kind::Redact => "redaction",
+        _ => "shape",
+    }
 }
 
 impl History {
@@ -324,8 +346,37 @@ impl History {
     }
 
     pub fn record(&mut self, change: Change) -> Entry {
+        let label = match &change {
+            Change::Added { annotation, .. } => Label::Add(mark(annotation)),
+            Change::Updated { before, after, .. } => {
+                let (a, b) = (before.rect, after.rect);
+                if a != b && before.translated(b.x0 - a.x0, b.y0 - a.y0) == **after {
+                    Label::Step("move")
+                } else {
+                    Label::Edit(mark(after))
+                }
+            }
+            Change::Field { .. } => Label::Step("form-entry"),
+            Change::Figures { .. } => Label::Step("sharpen-images"),
+            Change::Pages(page) => Label::Step(match page {
+                PageChange::Rotated { .. } => "rotate-pages",
+                PageChange::Reordered(_) => "move-pages",
+                PageChange::Removed { .. } => "delete-pages",
+                PageChange::Inserted { .. } => "insert-pages",
+                PageChange::Cropped { .. } => "crop-pages",
+            }),
+            Change::Removed { .. } => Label::Step("delete-marks"),
+        };
+        self.record_as(label, change)
+    }
+
+    pub(in crate::pdf) fn record_as(&mut self, label: Label, change: Change) -> Entry {
         let mut log = self.0.borrow_mut();
         let entry = Entry {
+            label: match label {
+                Label::Delete(_) if log.group.is_some() => Label::Step("delete-marks"),
+                _ => label,
+            },
             number: log.next,
             group: log.group,
         };
@@ -351,41 +402,23 @@ impl History {
         self.0.borrow_mut().group = None;
     }
 
-    pub fn undo_action(&mut self) -> Vec<(Step, Entry)> {
-        let Some(first) = self.undo() else {
-            return Vec::new();
-        };
-        let mut steps = vec![first];
-        if let Some(group) = steps[0].1.group {
-            while self
-                .0
-                .borrow()
-                .done
-                .last()
-                .is_some_and(|(entry, _)| entry.group == Some(group))
-            {
-                let Some(step) = self.undo() else { break };
-                steps.push(step);
-            }
-        }
-        steps
-    }
-
-    pub fn redo_action(&mut self) -> Vec<(Step, Entry)> {
-        let Some(first) = self.redo() else {
-            return Vec::new();
-        };
-        let mut steps = vec![first];
-        if let Some(group) = steps[0].1.group {
-            while self
-                .0
-                .borrow()
-                .undone
-                .last()
-                .is_some_and(|(entry, _)| entry.group == Some(group))
-            {
-                let Some(step) = self.redo() else { break };
-                steps.push(step);
+    pub fn action(&mut self, replay: Replay) -> Vec<(Step, Entry)> {
+        let mut steps = Vec::new();
+        loop {
+            let next = match replay {
+                Replay::Undo => self.undo(),
+                Replay::Redo => self.redo(),
+            };
+            let Some((step, entry)) = next else { break };
+            steps.push((step, entry));
+            let Some(group) = entry.group else { break };
+            let log = self.0.borrow();
+            let stack = match replay {
+                Replay::Undo => &log.done,
+                Replay::Redo => &log.undone,
+            };
+            if stack.last().is_none_or(|(e, _)| e.group != Some(group)) {
+                break;
             }
         }
         steps
@@ -407,16 +440,16 @@ impl History {
         self.0.borrow().done.iter().any(|(id, _)| *id == entry)
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.0.borrow().done.is_empty()
-    }
-
     pub fn recorded(&self) -> u64 {
         self.0.borrow().next
     }
 
-    pub fn can_redo(&self) -> bool {
-        !self.0.borrow().undone.is_empty()
+    pub fn labels(&self) -> UndoState {
+        let log = self.0.borrow();
+        UndoState {
+            undo: log.done.last().map(|(entry, _)| entry.label),
+            redo: log.undone.last().map(|(entry, _)| entry.label),
+        }
     }
 
     /// The step to send to undo the last change, and the change. A page
@@ -525,7 +558,7 @@ mod tests {
             content: None,
             removed: None,
         });
-        assert!(history.can_undo() && !history.can_redo());
+        assert!(history.labels().undo.is_some() && history.labels().redo.is_none());
         let Some((Step::Annotation(page, edit), _)) = history.undo() else {
             panic!("no annotation step");
         };
@@ -535,7 +568,7 @@ mod tests {
             panic!("no annotation step");
         };
         assert!(matches!(*edit, Edit::Add(..)), "no token yet, so add again");
-        assert!(history.can_undo() && !history.can_redo());
+        assert!(history.labels().undo.is_some() && history.labels().redo.is_none());
     }
 
     #[test]
@@ -549,9 +582,9 @@ mod tests {
         };
         history.record(field("one"));
         history.undo();
-        assert!(history.can_redo());
+        assert!(history.labels().redo.is_some());
         history.record(field("two"));
-        assert!(!history.can_redo());
+        assert!(history.labels().redo.is_none());
     }
 
     #[test]
@@ -565,11 +598,11 @@ mod tests {
         });
         history.undo().unwrap();
         history.failed(entry, Some(Replay::Undo));
-        assert!(!history.can_redo());
+        assert!(history.labels().redo.is_none());
         assert_eq!(history.undo().unwrap().1, entry);
         history.redo().unwrap();
         history.failed(entry, Some(Replay::Redo));
-        assert!(!history.can_undo());
+        assert!(history.labels().undo.is_none());
         assert_eq!(history.redo().unwrap().1, entry);
     }
 

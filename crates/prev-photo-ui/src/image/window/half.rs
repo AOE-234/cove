@@ -91,6 +91,7 @@ mod tests {
                     pixels[position * 4 + 3] = 254;
                 }
                 let image = Decoded {
+                    display_profile: None,
                     frames: vec![Frame {
                         width: width as u32,
                         height: 1,

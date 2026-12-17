@@ -26,6 +26,8 @@ pub struct ReaderShell<Overflow = bool> {
     pub recent_files: Vec<(String, PathBuf)>,
     pub overflow: Overflow,
     pub tips: bool,
+    /// Cove Tips shows every tip, not only the everyday ones.
+    pub tips_more: bool,
     pub fullscreen: bool,
     pub assistant_shown: bool,
     pub notice: Option<String>,
@@ -102,6 +104,7 @@ impl<O: Default> Default for ReaderShell<O> {
             recent_files: Vec::new(),
             overflow: O::default(),
             tips: false,
+            tips_more: false,
             fullscreen: false,
             assistant_shown: false,
             notice: None,

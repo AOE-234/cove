@@ -121,7 +121,7 @@ impl Prev {
             ui::dropdown::pick(context_sizes(), Some(ContextSize(size)), on_pick)
                 .size(ui::button::Size::ExtraSmall)
         };
-        let mut models = column![note(prev::fl!("settings-assistant-note"))].spacing(8);
+        let mut models = column![].spacing(8);
         if self.assistant_models.is_empty() {
             models = models.push(note(prev::fl!("settings-assistant-none")));
         }

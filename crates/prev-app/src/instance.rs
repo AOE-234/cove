@@ -163,12 +163,37 @@ mod tests {
         );
     }
 
+    const STALE_SOCKET: &str = "PREV_STALE_SOCKET";
+
+    /// Run by `stale_socket_is_replaced` in its own process: binds the socket
+    /// and exits, leaving the file behind with nothing listening.
+    #[test]
+    #[ignore = "helper process for stale_socket_is_replaced"]
+    fn bind_stale_socket_helper() {
+        if let Some(socket) = std::env::var_os(STALE_SOCKET) {
+            drop(UnixListener::bind(socket).unwrap());
+        }
+    }
+
     #[test]
     fn stale_socket_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let socket = socket_in(&dir);
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
-        drop(UnixListener::bind(&socket).unwrap());
+        // Bound here, the listener could be inherited by a program another
+        // test starts at that moment (macOS sets close-on-exec only after
+        // bind), and the "dead" socket would still answer.
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "instance::tests::bind_stale_socket_helper",
+            ])
+            .env(STALE_SOCKET, &socket)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
         assert!(socket.exists(), "socket file outlives its listener");
         assert!(matches!(
             claim_or_forward(&socket, &[]).unwrap(),

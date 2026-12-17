@@ -133,6 +133,70 @@ pub fn distinguishing_folder<'a>(
     Some(parts.join(" ‹ "))
 }
 
+/// Where a file lives, read outer to inner as Finder's path bar
+/// does ("Desktop › Coastal Survey › Final Exam"), without the
+/// home folder, with iCloud Drive named plainly and long paths shortened
+/// in the middle.
+pub fn finder_location(path: &Path, home: Option<&Path>) -> String {
+    const ROOM: usize = 54;
+    let Some(parent) = path.parent() else {
+        return String::new();
+    };
+    let names = |p: &Path| -> Vec<String> {
+        p.components()
+            .filter_map(|part| match part {
+                std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut parts = match home.and_then(|home| parent.strip_prefix(home).ok()) {
+        Some(inside) => {
+            let mut parts = names(inside);
+            if let [library, mobile, cloud, ..] = parts.as_slice()
+                && library == "Library"
+                && mobile == "Mobile Documents"
+                && cloud == "com~apple~CloudDocs"
+            {
+                parts.splice(..3, ["iCloud Drive".to_owned()]);
+            }
+            if parts.is_empty() {
+                parts.push("Home".to_owned());
+            }
+            parts
+        }
+        None => match names(parent).as_slice() {
+            [volumes, rest @ ..] if volumes == "Volumes" && !rest.is_empty() => rest.to_vec(),
+            rest => std::iter::once("Macintosh HD".to_owned())
+                .chain(rest.iter().cloned())
+                .collect(),
+        },
+    };
+    let joined = |parts: &[String]| parts.join(" › ");
+    if parts.len() > 2 && joined(&parts).chars().count() > ROOM {
+        // Keep the outermost folder and as many of the innermost as fit.
+        let mut kept = vec![parts.remove(0), "…".to_owned(), parts.pop().unwrap_or_default()];
+        while let Some(next) = parts.pop() {
+            kept.insert(2, next);
+            if joined(&kept).chars().count() > ROOM {
+                kept.remove(2);
+                break;
+            }
+        }
+        return joined(&kept);
+    }
+    joined(&parts)
+}
+
+/// A recent file's location for its hover card, and whether it has gone.
+/// Network volumes are not looked at, so an offline server cannot stall
+/// the menu.
+pub fn recent_detail(path: &Path) -> (String, bool) {
+    let home = prev_store::paths::home();
+    let missing = !path.starts_with("/Volumes") && !path.exists();
+    (finder_location(path, home.as_deref()), missing)
+}
+
 pub fn recent_row<'a, M: Clone + 'a>(
     menu: RecentMenu,
     name: &str,
@@ -157,7 +221,7 @@ pub fn recent_row<'a, M: Clone + 'a>(
         RecentMenu::Submenu => (12., 15, 7., 26, 200.),
     };
     let folder = distinguishing_folder(path, recents.iter().take(7).map(|(_, p)| p.as_path()));
-    let (display, shortened) = bar::file_label(name, folder.as_deref(), size, room);
+    let (display, _) = bar::file_label(name, folder.as_deref(), size, room);
     let icon = container(bar::sf_symbol(
         sf,
         Icon::Draft,
@@ -184,15 +248,15 @@ pub fn recent_row<'a, M: Clone + 'a>(
     .padding([0., gap])
     .style(|theme, status| bar::menu_row_style(theme, status, false))
     .on_press(open);
-    if shortened || folder.is_some() {
-        let placement = match menu {
-            RecentMenu::Tab => bar::FilePlacement::Menu,
-            RecentMenu::Submenu => bar::FilePlacement::Submenu,
-        };
-        bar::file_reveal(row, name.to_owned(), folder, placement)
-    } else {
-        row.into()
-    }
+    let placement = match menu {
+        RecentMenu::Tab => bar::FilePlacement::Menu,
+        RecentMenu::Submenu => bar::FilePlacement::Submenu,
+    };
+    let name = path
+        .file_name()
+        .map_or_else(|| name.to_owned(), |n| n.to_string_lossy().into_owned());
+    let (location, missing) = recent_detail(path);
+    bar::recent_reveal(row, name, location, missing, placement)
 }
 
 fn recents_panel<'a, M: Clone + 'a>(
@@ -432,6 +496,34 @@ pub fn open_file_row<'a, M: Clone + 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_file_locations_read_like_finder() {
+        let home = Some(Path::new("/samples/home"));
+        let at = |p: &str| finder_location(Path::new(p), home);
+        assert_eq!(
+            at("/samples/home/Desktop/Coastal Survey/Final Exam/Key.pdf"),
+            "Desktop › Coastal Survey › Final Exam"
+        );
+        assert_eq!(at("/samples/home/Notes.md"), "Home");
+        assert_eq!(
+            at("/samples/home/Library/Mobile Documents/com~apple~CloudDocs/Grading/a.pdf"),
+            "iCloud Drive › Grading"
+        );
+        assert_eq!(
+            at("/samples/home/Library/Mobile Documents/com~apple~CloudDocs/a.pdf"),
+            "iCloud Drive"
+        );
+        assert_eq!(at("/Volumes/USB/Exams/a.pdf"), "USB › Exams");
+        assert_eq!(at("/private/tmp/a.pdf"), "Macintosh HD › private › tmp");
+        let long = at(
+            "/samples/home/Documents/Courses 2026/Coastal Survey/Exam Four/Submitted Papers/Second Round/a.pdf",
+        );
+        assert!(long.starts_with("Documents › … › ") && long.ends_with("Second Round"), "{long}");
+        assert!(long.chars().count() <= 54, "{long}");
+        assert!(recent_detail(Path::new("/nowhere/at/all/Gone.pdf")).1);
+        assert!(!recent_detail(Path::new("/Volumes/Offline Server/Gone.pdf")).1);
+    }
 
     #[test]
     fn open_menu_hover_pin_and_selection_state_machine() {

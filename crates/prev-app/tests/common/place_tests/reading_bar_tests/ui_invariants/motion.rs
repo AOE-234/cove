@@ -44,6 +44,10 @@ impl Stage {
         (said, again)
     }
 
+    pub(super) fn clock(&self) -> Instant {
+        self.clock
+    }
+
     fn wants_frame(&mut self) -> bool {
         self.draw(&cove_theme(false)).0
     }
@@ -157,7 +161,7 @@ fn act_and_count(stage: &mut Stage, acts: &[Act], moves: bool) {
     }
 }
 
-fn rotate(stage: &mut Stage) {
+pub(super) fn rotate(stage: &mut Stage) {
     let before = stage.app.page_sizes();
     stage.pdf(P::PageAction(PageAction::RotateRight));
     let start = Instant::now();

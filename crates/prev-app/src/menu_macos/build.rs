@@ -222,6 +222,11 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         Layout::Margins(WidthMargins::Small),
         fl!("settings-width-small"),
     );
+    let medium = layout(
+        "margins-medium",
+        Layout::Margins(WidthMargins::Medium),
+        fl!("settings-width-medium"),
+    );
     let wide = layout(
         "margins-wide",
         Layout::Margins(WidthMargins::Wide),
@@ -236,7 +241,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let margins = Submenu::with_items(
         fl!("settings-width-margins"),
         true,
-        &[&edge, &small, &wide, &extra_wide],
+        &[&edge, &small, &medium, &wide, &extra_wide],
     )?;
     let actual = item("actual-size", fl!("menu-actual-size"), &mut items);
     let fit = item("zoom-to-fit", fl!("reading-fit-page"), &mut items);

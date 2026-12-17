@@ -31,6 +31,23 @@ pub struct Batch {
     closed_start: bool,
     /// Compare the displayed revision with the normal open probe, without rereading the file.
     start_picture: Option<start::preview::Key>,
+    /// Several recent files opened together from Start, and how.
+    several: Option<settings::OpenSeveral>,
+    /// The Split View host window and the files in it, by list order.
+    split: (Option<window::Id>, BTreeMap<usize, DocId>),
+    /// Files no longer where Start last saw them, by name: skipped.
+    missing: Vec<String>,
+    first_doc: Option<DocId>,
+}
+
+impl Batch {
+    /// Each file on its own: in a window of its own, or a pane of the split.
+    fn apart(&self) -> bool {
+        matches!(
+            self.several,
+            Some(settings::OpenSeveral::SplitView | settings::OpenSeveral::SeparateWindows)
+        )
+    }
 }
 
 type Probe = fn(&Path) -> std::io::Result<Option<FileKind>>;
@@ -216,6 +233,33 @@ impl Prev {
         from: OpenFrom,
         detect: Probe,
     ) -> Task<Message> {
+        self.open_batch(paths, from, detect, None)
+    }
+
+    /// Opens the recent files picked on Start `id` together.
+    /// Split View takes exactly two files; with any other count they open
+    /// in tabs.
+    pub fn open_several(
+        &mut self,
+        paths: Vec<PathBuf>,
+        id: window::Id,
+        how: settings::OpenSeveral,
+        detect: Probe,
+    ) -> Task<Message> {
+        let how = match how {
+            settings::OpenSeveral::SplitView if paths.len() != 2 => settings::OpenSeveral::Tabs,
+            how => how,
+        };
+        self.open_batch(paths, OpenFrom::Start(id), detect, Some(how))
+    }
+
+    fn open_batch(
+        &mut self,
+        paths: Vec<PathBuf>,
+        from: OpenFrom,
+        detect: Probe,
+        several: Option<settings::OpenSeveral>,
+    ) -> Task<Message> {
         let source = match from {
             OpenFrom::Window(id)
             | OpenFrom::NewTab(id)
@@ -282,6 +326,10 @@ impl Prev {
                         .map(|(key, _)| key.clone()),
                     _ => None,
                 },
+                several,
+                split: Default::default(),
+                missing: Vec::new(),
+                first_doc: None,
             },
         );
         Task::run(probe_paths(paths, detect), move |(ready, done)| {
@@ -330,6 +378,10 @@ impl Prev {
         } in ready
         {
             if !batch.seen.insert(path.clone()) {
+                continue;
+            }
+            if batch.several.is_some() && kind.is_err() && !path.exists() {
+                batch.missing.push(trash::name_of(&path));
                 continue;
             }
             if let Some(shown) = batch.start_picture.take()
@@ -413,6 +465,10 @@ impl Prev {
                         prev_store::atomic::FileIdentity::from_metadata(info),
                     );
                 }
+                if batch.apart() {
+                    entries.push((order, Incoming::Photos(vec![(order, path, source)])));
+                    continue;
+                }
                 let index = *photo_slot.get_or_insert_with(|| {
                     entries.push((order, Incoming::Photos(Vec::new())));
                     entries.len() - 1
@@ -425,6 +481,7 @@ impl Prev {
             }
         }
         if entries.is_empty() {
+            self.name_missing(batch);
             return Task::none();
         }
         let mut tasks = Vec::new();
@@ -438,6 +495,11 @@ impl Prev {
             .and_then(|id| self.windows.get(&id))
             .filter(|window| !window.fullscreen)
             .map(|window| (window.size, window.position));
+        let (split, apart) = (
+            batch.several == Some(settings::OpenSeveral::SplitView),
+            batch.apart(),
+        );
+        let (mut split_host, mut split_docs) = std::mem::take(&mut batch.split);
         for (order, entry) in entries {
             let group = match entry.kind() {
                 Kind::Reading => Some(&mut batch.reading),
@@ -459,6 +521,14 @@ impl Prev {
                         tasks.push(tools::bring_forward(id));
                     }
                     continue;
+                }
+                if split {
+                    split_docs.insert(order, doc);
+                    split_host = split_host.or_else(|| {
+                        self.locate(doc)
+                            .map(|(window, _)| window)
+                            .filter(|&window| self.tab_window(window).is_some())
+                    });
                 }
                 tasks.push(self.wake_session_tab(doc));
                 // `Select` takes the item number, not the place in the
@@ -483,6 +553,13 @@ impl Prev {
                 }
                 Some(id) if self.tab_target(id, entry.kind()) => TabTarget::Matching(Some(id)),
                 Some(_) => TabTarget::Matching(self.recent_tab_target(entry.kind())),
+                // The second file joins the first one's window, whatever
+                // its kind, as a file chosen for Split View does.
+                None if split => match split_host {
+                    Some(host) => TabTarget::Dropped(host),
+                    None => TabTarget::Matching(None),
+                },
+                None if apart => TabTarget::Matching(None),
                 None => TabTarget::Matching(group.as_ref().and_then(|group| group.target)),
             };
             let windows_before = self.windows.len();
@@ -561,6 +638,20 @@ impl Prev {
                         Task::batch([inserted, loading.map(move |m| Message::Image(doc, m))]),
                     )
                 }
+                Incoming::Photos(files) if apart => {
+                    let revisions = files
+                        .iter()
+                        .filter_map(|(_, path, _)| {
+                            Some((path.clone(), photo_revisions.remove(path)?))
+                        })
+                        .collect::<BTreeMap<_, _>>();
+                    let files = files.into_iter().map(|(_, path, source)| (path, source));
+                    let (doc, task) = self.open_images_in(files.collect(), target);
+                    if !revisions.is_empty() {
+                        self.session.probed_photos(doc, revisions);
+                    }
+                    (doc, task)
+                }
                 Incoming::Photos(files) => {
                     if let Some(doc) = batch.photo
                         && self
@@ -598,6 +689,12 @@ impl Prev {
             opened_window |= self.windows.len() > windows_before;
             tasks.push(task);
             first.get_or_insert((doc, false));
+            if split {
+                split_docs.insert(order, doc);
+                if split_host.is_none() {
+                    split_host = self.locate(doc).map(|(window, _)| window);
+                }
+            }
             if let Some(group) = group {
                 let first_group = group.tabs.is_empty();
                 self.order_opened_tab(group, order, doc);
@@ -614,6 +711,11 @@ impl Prev {
         {
             self.session.probed_photos(doc, photo_revisions);
         }
+        if let [(_, &first), (_, &second)] = split_docs.iter().collect::<Vec<_>>()[..] {
+            split_docs.clear();
+            tasks.push(self.pair_opened(first, second));
+        }
+        batch.split = (split_host, split_docs);
         if let Some((doc, existing)) = first.filter(|_| !batch.focused) {
             batch.focused = true;
             let focus = if existing {
@@ -633,8 +735,40 @@ impl Prev {
                 tasks.extend(self.start_windows().into_iter().map(window::close));
             }
         }
+        batch.first_doc = batch.first_doc.or(first.map(|(doc, _)| doc));
+        self.name_missing(batch);
         tasks.push(self.opened_recents(recents));
         Task::batch(tasks)
+    }
+
+    /// Names the files a Start open skipped: on the first file opened, or
+    /// on Start when none opened.
+    fn name_missing(&mut self, batch: &Batch) {
+        if batch.missing.is_empty() {
+            return;
+        }
+        let names = batch
+            .missing
+            .iter()
+            .map(|name| format!("“{name}”"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let notice = prev::fl!(
+            "app-start-open-missing",
+            names = names,
+            count = batch.missing.len()
+        );
+        let tab = match batch.first_doc {
+            Some(doc) => self.tab_mut(doc),
+            None => batch
+                .start
+                .and_then(|id| self.windows.get_mut(&id))
+                .filter(|window| matches!(window.active_tab().content, Content::Start(_)))
+                .map(Window::active_tab_mut),
+        };
+        if let Some(tab) = tab {
+            tab.notice = Some(notice);
+        }
     }
 
     fn order_opened_tab(&mut self, group: &mut Group, order: usize, doc: DocId) {

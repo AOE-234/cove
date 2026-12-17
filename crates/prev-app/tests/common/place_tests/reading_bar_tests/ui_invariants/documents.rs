@@ -79,6 +79,11 @@ fn check(name: &str) {
     for (tone, dark) in [("cream", false), ("espresso", true)] {
         let actual = picture(name, dark);
         let file = format!("{name}-{tone}.png");
+        // Retake after a deliberate change, then check the pictures by eye.
+        if std::env::var_os("PREV_RETAKE_DOCUMENT_PICTURES").is_some() {
+            actual.save(inputs().join(&file)).unwrap();
+            continue;
+        }
         let expected = ::image::open(inputs().join(&file)).unwrap().to_rgba8();
         assert_eq!(actual.dimensions(), expected.dimensions(), "{file}");
         let mut changes = actual

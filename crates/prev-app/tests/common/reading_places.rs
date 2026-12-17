@@ -10,6 +10,21 @@ mod tests {
     use prev_pdf::engine::Bitmap;
     use prev_pdf::geometry::{Point, Rect, Size};
 
+    /// Clear Recents could not take `places.lock` (problems 238, 244, 267):
+    /// print every process holding it, and whether it is still held now.
+    fn report_lock_holders(lock: &Path) {
+        let holders = std::process::Command::new("/usr/sbin/lsof")
+            .args(["+c0", "-n", "-P"])
+            .arg(lock)
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+        let still_held = std::fs::File::open(lock).map(|file| file.try_lock().is_err());
+        eprintln!(
+            "places.lock busy at Clear Recents; this test process is {}; still held: {still_held:?}; holders:\n{holders:?}",
+            std::process::id()
+        );
+    }
+
     fn packet(path: &Path) {
         let mut document = prev_pdf::PictureDocument::new();
         let pixel = Bitmap {
@@ -144,6 +159,9 @@ mod tests {
             .collect();
         assert_eq!(pending.len(), 2);
         driver.send(Message::External(External::RecentsCleared));
+        if driver.prev.places.get(&a).is_some() {
+            report_lock_holders(&place_file.with_extension("lock"));
+        }
         let empty = std::fs::read(&place_file).unwrap();
         assert!(driver.prev.dirty_places.is_empty());
         for (doc, ticket) in pending {
@@ -174,5 +192,116 @@ mod tests {
                 .get(&b)
                 .is_none()
         );
+    }
+}
+
+/// Settings → Reading's Default Paper and PDF Page Layout, and
+/// Settings → Storage's Show in Finder.
+#[cfg(test)]
+mod fresh_defaults {
+    use super::*;
+    use crate::app::save_tests::Driver;
+    use prev::pdf::PaperMode;
+    use prev::pdf::layout::ViewMode;
+    use prev_store::places::{Layout, Place, Places};
+    use prev_store::settings::{DefaultPaper, PdfLayout};
+
+    fn pdf(path: &Path) -> PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut document = prev_pdf::PictureDocument::new();
+        let pixel = prev_pdf::engine::Bitmap { width: 1, height: 1, pixels: vec![255; 4] };
+        for _ in 0..4 {
+            let page = prev_pdf::geometry::Size::new(600., 800.);
+            document.add(&pixel, page, prev_pdf::geometry::Rect::new(0., 0., 1., 1.)).unwrap();
+        }
+        std::fs::write(path, document.finish().unwrap()).unwrap();
+        std::fs::canonicalize(path).unwrap()
+    }
+
+    fn paper_and_mode(driver: &Driver, window: window::Id) -> (PaperMode, ViewMode) {
+        let viewer = driver.viewer(window);
+        (viewer.paper_mode(), viewer.mode)
+    }
+
+    fn markdown_paper(driver: &Driver, window: window::Id) -> PaperMode {
+        match &driver.prev.windows[&window].active_tab().content {
+            Content::Document(document) => document.markdown.as_ref().unwrap().paper,
+            _ => panic!("not a Markdown tab"),
+        }
+    }
+
+    fn open_markdown(driver: &mut Driver, path: &Path) -> window::Id {
+        let before: Vec<window::Id> = driver.prev.windows.keys().copied().collect();
+        let opening = driver.prev.open_document(path.to_path_buf());
+        driver.add(opening);
+        *driver.prev.windows.keys().find(|id| !before.contains(id)).unwrap()
+    }
+
+    #[test]
+    fn defaults_start_fresh_files_only_and_leave_remembered_and_open_ones_alone() {
+        let dir = crate::app::test_folder();
+        let fresh = pdf(&dir.path().join("New/Fresh.pdf"));
+        let remembered = pdf(&dir.path().join("Read/Remembered.pdf"));
+        let sibling = pdf(&dir.path().join("Read/Sibling.pdf"));
+        let already_open = pdf(&dir.path().join("Open/Already.pdf"));
+        let notes = dir.path().join("Notes.md");
+        std::fs::write(&notes, "# Notes\n\nA paragraph.\n").unwrap();
+        let mut places = Places::new(Some(dir.path().join("places.toml")));
+        let place = Place {
+            page: 2,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            fit: None,
+            layout: Layout::Continuous,
+            sidebar: None,
+            sidebar_only: false,
+        };
+        places.remember(&remembered, place).unwrap();
+
+        // Today's defaults: Original paper, One Page.
+        let mut driver = Driver::new();
+        driver.prev.places = Places::new(Some(dir.path().join("places.toml")));
+        let open = driver.open(&already_open);
+        assert_eq!(paper_and_mode(&driver, open), (PaperMode::Original, ViewMode::Continuous));
+
+        driver.send(Message::DefaultPaper(DefaultPaper::Hearth));
+        driver.send(Message::PdfLayoutDefault(PdfLayout::TwoPages));
+        assert_eq!(
+            (driver.prev.settings.default_paper, driver.prev.settings.pdf_layout),
+            (DefaultPaper::Hearth, PdfLayout::TwoPages)
+        );
+        // A file already open keeps its paper and layout.
+        assert_eq!(paper_and_mode(&driver, open), (PaperMode::Original, ViewMode::Continuous));
+
+        let window = driver.open(&fresh);
+        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::TwoPages));
+        assert_eq!(driver.viewer(window).current, 0, "a fresh file starts at its first page");
+
+        // A remembered place, the file's own or its folder's, keeps its layout.
+        let window = driver.open(&remembered);
+        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::Continuous));
+        let window = driver.open(&sibling);
+        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::Continuous));
+
+        let window = open_markdown(&mut driver, &notes);
+        assert_eq!(markdown_paper(&driver, window), PaperMode::Hearth);
+
+        // Back to today's defaults: the next fresh file opens as before.
+        driver.send(Message::DefaultPaper(DefaultPaper::Original));
+        driver.send(Message::PdfLayoutDefault(PdfLayout::OnePage));
+        let other = pdf(&dir.path().join("Other/Fresh.pdf"));
+        let window = driver.open(&other);
+        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Original, ViewMode::Continuous));
+    }
+
+    #[test]
+    fn show_in_finder_names_the_folder_holding_the_settings_file() {
+        let dir = crate::app::test_folder();
+        let mut driver = Driver::new();
+        driver.prev.settings_path = Some(dir.path().join("prev-dev.toml"));
+        assert_eq!(driver.prev.storage_folder().as_deref(), Some(dir.path()));
+        driver.send(Message::ShowStorageInFinder);
+        assert_eq!(driver.prev.revealed, vec![dir.path().to_path_buf()]);
     }
 }

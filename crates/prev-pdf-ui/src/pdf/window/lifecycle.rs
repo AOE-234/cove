@@ -25,6 +25,8 @@ impl PdfWindow {
             results: results::Results::default(),
             canvas_id: Id::unique(),
             restore_place: None,
+            fresh_paper: PaperMode::Original,
+            fresh_layout: ViewMode::Continuous,
             sidebar_place: SidebarPlace::Clean,
             search_id: Id::unique(),
             search_focused: false,
@@ -174,9 +176,12 @@ impl PdfWindow {
         }
     }
 
-    pub fn open_image_markup(path: PathBuf) -> (Self, Task<Message>) {
-        let (mut window, task) =
-            Self::open_with_engine(path, Arc::new(prev_pdf::mupdf_engine::PhotoEngine));
+    pub fn open_image_markup(
+        path: PathBuf,
+        screen: Option<prev_pdf::mupdf_engine::ScreenColours>,
+    ) -> (Self, Task<Message>) {
+        let engine = prev_pdf::mupdf_engine::PhotoEngine(screen);
+        let (mut window, task) = Self::open_with_engine(path, Arc::new(engine));
         window.image_mode = true;
         window.markup_bar = true;
         (window, task)
@@ -416,6 +421,12 @@ impl PdfWindow {
         }
         viewer.placement = Placement::reading(self.width_margins);
         viewer.edit.image_mode = self.image_mode;
+        if owner.is_none() && !self.image_mode {
+            viewer.init_paper_mode(self.fresh_paper);
+            if viewer.place_to_restore.is_none() {
+                viewer.start_in(self.fresh_layout);
+            }
+        }
         viewer.edit.set_tools(self.markup_tools);
         viewer.live_text_enabled = self.live_text_enabled;
         viewer.set_tab_active(self.tab_active);

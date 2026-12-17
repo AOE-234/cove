@@ -264,16 +264,4 @@ impl Prev {
         }
         Task::none()
     }
-
-    pub(super) fn on_laser_gravity_toggled(&mut self, gravity: bool) -> Task<Message> {
-        let s = &self.settings;
-        let (color, tail, duration, size) = (
-            s.laser_color,
-            s.laser_tail,
-            s.laser_trail_duration,
-            s.laser_size,
-        );
-        self.save_and_broadcast_laser_prefs(color, tail, gravity, duration, size);
-        Task::none()
-    }
 }

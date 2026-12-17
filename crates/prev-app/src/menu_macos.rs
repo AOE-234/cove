@@ -352,6 +352,10 @@ const ACTIONS: &[(&str, Action)] = &[
         Action::Layout(Layout::Margins(WidthMargins::Small)),
     ),
     (
+        "margins-medium",
+        Action::Layout(Layout::Margins(WidthMargins::Medium)),
+    ),
+    (
         "margins-wide",
         Action::Layout(Layout::Margins(WidthMargins::Wide)),
     ),

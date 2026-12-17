@@ -625,51 +625,87 @@ pub fn recognize(points: &[Point]) -> Sketched {
     }
 }
 
-const CURVE_STEPS: usize = 4;
+/// Rounds of Taubin smoothing. Each round evens the line out, then
+/// pushes it back out by about as much, so curves do not shrink, and
+/// reaches two more samples on either side.
+const ROUNDS: usize = 8;
+/// How far back a changed tip moves settled points.
+const REACH: usize = 2 * ROUNDS;
+/// The longest straight piece of the drawn curve, in page points.
+const STEP: f32 = 0.5;
 
-fn smooth_interior(points: &mut [Point]) {
-    for _ in 0..2 {
-        let mut a = points[0];
-        for i in 1..points.len() - 1 {
-            let (b, c) = (points[i], points[i + 1]);
-            points[i] = Point::new((a.x + 2.0 * b.x + c.x) / 4.0, (a.y + 2.0 * b.y + c.y) / 4.0);
-            a = b;
-        }
+/// Pointer positions arrive rounded to whole points, which drawn as they
+/// are gives a bumpy line. Each pass moves every point but the ends part
+/// of the way toward the middle of its neighbours (`0.5`), or away (`-0.53`).
+fn settle(raw: &[Point]) -> Vec<Point> {
+    let mut points = raw.to_vec();
+    if points.len() < 3 {
+        return points;
     }
+    let mut next = points.clone();
+    for weight in [0.5, -0.53].repeat(ROUNDS) {
+        for i in 1..points.len() - 1 {
+            let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
+            next[i] = Point::new(
+                b.x + weight * ((a.x + c.x) / 2.0 - b.x),
+                b.y + weight * ((a.y + c.y) / 2.0 - b.y),
+            );
+        }
+        std::mem::swap(&mut points, &mut next);
+    }
+    points
 }
 
-fn append_quad_arcs(out: &mut Vec<Point>, points: &[Point], from: usize) {
-    let mut start = *out.last().unwrap();
-    for i in from..points.len() - 1 {
-        let (control, next) = (points[i], points[i + 1]);
-        let end = Point::new((control.x + next.x) * 0.5, (control.y + next.y) * 0.5);
-        for step in 1..=CURVE_STEPS {
-            let t = step as f32 / CURVE_STEPS as f32;
-            let u = 1.0 - t;
-            out.push(Point::new(
-                u * u * start.x + 2.0 * u * t * control.x + t * t * end.x,
-                u * u * start.y + 2.0 * u * t * control.y + t * t * end.y,
-            ));
-        }
-        start = end;
+/// The four points that shape the curve from `points[k]` to `points[k + 1]`.
+/// Past either end, the stroke carries straight on.
+fn span(points: &[Point], k: usize) -> [Point; 4] {
+    let beyond = |end: Point, inner: Point| Point::new(2.0 * end.x - inner.x, 2.0 * end.y - inner.y);
+    let last = points.len() - 1;
+    [
+        if k == 0 { beyond(points[0], points[1]) } else { points[k - 1] },
+        points[k],
+        points[k + 1],
+        if k + 2 <= last { points[k + 2] } else { beyond(points[last], points[last - 1]) },
+    ]
+}
+
+/// Appends the centripetal Catmull-Rom curve from `p1` to `p2`, which
+/// passes through both without loops or overshoot, in pieces of at most
+/// [`STEP`], ending exactly on `p2`.
+fn append_span(out: &mut Vec<Point>, [p0, p1, p2, p3]: [Point; 4]) {
+    let gap = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
+    let knot = |a: Point, b: Point| gap(a, b).sqrt().max(1e-3);
+    let t1 = knot(p0, p1);
+    let t2 = t1 + knot(p1, p2);
+    let t3 = t2 + knot(p2, p3);
+    let steps = (gap(p1, p2) / STEP).ceil().clamp(1.0, 32.0) as usize;
+    for step in 1..steps {
+        let t = t1 + (t2 - t1) * step as f32 / steps as f32;
+        let mix = |a: Point, b: Point, ta: f32, tb: f32| {
+            let w = (t - ta) / (tb - ta);
+            Point::new(a.x + (b.x - a.x) * w, a.y + (b.y - a.y) * w)
+        };
+        let (a1, a2, a3) = (mix(p0, p1, 0.0, t1), mix(p1, p2, t1, t2), mix(p2, p3, t2, t3));
+        out.push(mix(mix(a1, a2, 0.0, t2), mix(a2, a3, t1, t3), t1, t2));
     }
-    out.push(points[points.len() - 1]);
+    out.push(p2);
 }
 
 /// Batch reference for the incremental ink path.
 /// A freehand stroke evened out and made dense: pointer positions come
-/// rounded and far apart, which drawn as they are gives a jagged line.
-/// Each point moves toward its neighbours (weights 1, 2, 1), twice, then
-/// quadratic curves through the midpoints are sampled, so the ink is drawn
-/// as a smooth curve. The ends stay where they are.
+/// rounded, which drawn as they are gives a bumpy line, and far apart
+/// at speed, which drawn straight gives corners. Points are settled
+/// without shrinking loops, then joined by curves through each of them,
+/// so the ink stays on the pointer's path.
 pub fn smooth(points: &[Point]) -> Vec<Point> {
-    let mut points = points.to_vec();
     if points.len() < 3 {
-        return points;
+        return points.to_vec();
     }
-    smooth_interior(&mut points);
-    let mut dense = vec![points[0]];
-    append_quad_arcs(&mut dense, &points, 1);
+    let settled = settle(points);
+    let mut dense = vec![settled[0]];
+    for k in 0..settled.len() - 1 {
+        append_span(&mut dense, span(&settled, k));
+    }
     dense
 }
 
@@ -680,6 +716,9 @@ pub(super) struct LiveStroke {
     pub id: String,
     samples: Vec<Point>,
     provisional: bool,
+    settled: Vec<Point>,
+    /// Where each settled point falls in `curve`.
+    starts: Vec<usize>,
     pub curve: Vec<Point>,
 }
 
@@ -689,6 +728,8 @@ impl LiveStroke {
             id: new_id(),
             samples: vec![point],
             provisional: false,
+            settled: vec![point],
+            starts: vec![0],
             curve: vec![point],
         }
     }
@@ -709,27 +750,33 @@ impl LiveStroke {
         }
         let n = self.samples.len();
         if n < 3 {
+            self.settled.clone_from(&self.samples);
             self.curve.clone_from(&self.samples);
+            self.starts = (0..n).collect();
             return;
         }
 
-        // Two passes of [1,2,1] affect two neighbours. Each quadratic
-        // also uses the adjacent midpoints. Rebuild at most four arcs,
-        // with three extra samples of context at the start of the window.
-        let first = n.saturating_sub(5).max(1);
-        let offset = first.saturating_sub(3);
-        let mut tip = [Point::default(); 8];
-        let tip = &mut tip[..n - offset];
-        tip.copy_from_slice(&self.samples[offset..]);
-        smooth_interior(tip);
-        self.curve.truncate(1 + (first - 1) * CURVE_STEPS);
-        append_quad_arcs(&mut self.curve, tip, first - offset);
+        // A changed tip moves settled points up to REACH back. Settling
+        // from REACH further back reproduces the earlier ones exactly.
+        // Each curve span also uses one settled point on either side.
+        let dirty = n.saturating_sub(1 + REACH);
+        let window = dirty.saturating_sub(REACH);
+        self.settled.truncate(dirty);
+        self.settled
+            .extend_from_slice(&settle(&self.samples[window..])[dirty - window..]);
+        let first = dirty.saturating_sub(2);
+        self.curve.truncate(self.starts[first] + 1);
+        self.starts.truncate(first + 1);
+        for k in first..n - 1 {
+            append_span(&mut self.curve, span(&self.settled, k));
+            self.starts.push(self.curve.len() - 1);
+        }
     }
 
-    /// A replaced or removed provisional endpoint can change the last
-    /// four arcs. Keep the final endpoint and those arcs out of the cache.
+    /// The next sample, or a removed provisional one, can rebuild the
+    /// curve from REACH + 4 settled points back. Keep that out of the cache.
     pub fn stable_segments(&self) -> usize {
-        self.curve.len().saturating_sub(18)
+        self.starts[self.samples.len().saturating_sub(REACH + 4)]
     }
 
     pub fn finish(self, sketch: bool, style: Style) -> Annotation {
@@ -804,7 +851,7 @@ mod tests {
         let smooth = smooth(&stairs);
         assert_eq!(smooth.first(), stairs.first());
         assert_eq!(smooth.last(), stairs.last());
-        assert!(smooth.len() > stairs.len() * 3, "made dense");
+        assert!(smooth.len() > stairs.len() * 2, "made dense");
         // Away from the ends, the line is close to the diagonal y = x - 1.
         for point in &smooth[20..smooth.len() - 20] {
             assert!((point.y - (point.x - 1.0)).abs() < 1.0, "{point:?}");

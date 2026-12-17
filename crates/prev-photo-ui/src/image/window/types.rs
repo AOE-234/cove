@@ -204,8 +204,8 @@ pub enum Message {
     Edit(Edit),
     PreviewRendered(usize, u64, u64, Option<Handle>),
     PreviewAllocated(usize, u64, u64, Option<Allocation>),
-    FullRendered(usize, u64, u64, Arc<Frame>, Handle),
-    FullAllocated(usize, u64, u64, Arc<Frame>, Option<Allocation>),
+    FullRendered(usize, u64, u64, Arc<Frame>, Handle, Handle),
+    FullAllocated(usize, u64, u64, Arc<Frame>, Handle, Option<Allocation>),
     /// An animation frame of an image is on the GPU.
     FrameAllocated(usize, u64, usize, Option<Allocation>),
     AutosaveDue(usize, u64),
@@ -226,6 +226,7 @@ pub enum Message {
     SharePrepared(chrome::ShareOrigin, Result<chrome::ShareCopy, String>),
     BarPressed,
     Tips(bool),
+    MoreTips(bool),
     CopyImage,
     Copied(Option<PathBuf>, Result<Frame, String>),
     CopySvg,

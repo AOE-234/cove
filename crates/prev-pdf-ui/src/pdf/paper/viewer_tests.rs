@@ -454,3 +454,118 @@ fn sharpen_worker_tiles_restore_exactly_at_the_same_zoom() {
     apply(&mut v, restored);
     assert!(tile(&v) == orig && std::fs::read(path).unwrap() == bytes);
 }
+
+mod review_321 {
+    use super::*;
+    use crate::pdf::markup::{Shape, Tool};
+
+    fn profile() -> Vec<u8> {
+        std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap()
+    }
+
+    fn wide_fill() -> Vec<u8> {
+        fixture::assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R /Resources << /ColorSpace << /Wide [/ICCBased 5 0 R] >> >> >>".to_vec(),
+            fixture::stream_object("", b"/Wide cs 0.8 0.4 0.2 scn 0 0 300 300 re f"),
+            fixture::stream_object("/N 3", &profile()),
+        ])
+    }
+
+    /// Draw a magnifier over a page that is one flat Display P3 colour, save,
+    /// reopen the saved file. Magnified flat colour must equal the page.
+    #[test]
+    fn review_321_magnifier_saves_the_pages_own_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.pdf");
+        std::fs::write(&path, wide_fill()).unwrap();
+        let (handle, ready) = DocumentHandle::open(Arc::new(MupdfEngine), path);
+        let Opened::Ready(info) = flatten(block_on(ready)).unwrap() else {
+            panic!("locked")
+        };
+        let mut viewer = PdfViewer::new(handle, info, RenderPool::new(1));
+        viewer.live_text_enabled = false;
+        let display = flatten(block_on(viewer.handle.display(0))).unwrap();
+        viewer.displays.insert(0, display);
+        let first = outputs(viewer.schedule());
+        apply(&mut viewer, first);
+        viewer.edit.tool = Tool::Shape(Shape::Loupe);
+        let (x, y) = viewer.layout.to_document(0, Point::new(90., 90.)).unwrap();
+        let press = viewer.editing_press(x, y, 1).expect("press");
+        apply(&mut viewer, outputs(press));
+        let (x, y) = viewer
+            .layout
+            .to_document(0, Point::new(210., 210.))
+            .unwrap();
+        assert!(viewer.editing_drag(x, y));
+        let release = viewer.editing_release(x, y).expect("release");
+        apply(&mut viewer, outputs(release));
+        let out = std::env::var("REVIEW_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| dir.path().to_path_buf());
+        let saved_path = out.join("magnifier-saved.pdf");
+        let dest = saved_path.clone();
+        flatten(block_on(viewer.handle.save(Box::new(move |bytes| {
+            std::fs::write(dest, bytes).map_err(|err| err.to_string())
+        }))))
+        .unwrap();
+        let saved = MupdfEngine.open(&saved_path).unwrap();
+        assert_eq!(
+            saved.annotations(0).unwrap().len(),
+            1,
+            "one magnifier saved"
+        );
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 300,
+        };
+        let bitmap = saved.display(0).unwrap().render(1., area).unwrap();
+        let at = |x: usize, y: usize| bitmap.pixels[(y * 300 + x) * 4..][..3].to_vec();
+        let (page, magnified) = (at(20, 20), at(150, 150));
+        println!("REVIEW page colour {page:?}  magnifier colour {magnified:?}");
+        assert!(
+            page.iter()
+                .zip(&magnified)
+                .all(|(a, b)| a.abs_diff(*b) <= 3),
+            "page {page:?} but the saved magnifier holds {magnified:?}"
+        );
+    }
+
+    /// A tiled pattern drawn for the screen first must not change what a
+    /// later copy, export or print of the same page gets.
+    #[test]
+    fn review_321_pattern_tiles_do_not_carry_screen_colours_into_copies() {
+        let pdf = fixture::assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R /Resources << /Pattern << /P1 6 0 R >> >> >>".to_vec(),
+            fixture::stream_object("", b"/Pattern cs /P1 scn 0 0 300 300 re f"),
+            fixture::stream_object("/N 3", &profile()),
+            fixture::stream_object(
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 20] /XStep 20 /YStep 20 /Resources << /ColorSpace << /Wide [/ICCBased 5 0 R] >> >>",
+                b"/Wide cs 0.8 0.4 0.2 scn 0 0 20 20 re f",
+            ),
+        ]);
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 300,
+        };
+        let at = |b: &Bitmap| b.pixels[(150 * 300 + 150) * 4..][..3].to_vec();
+        let fresh = MupdfEngine.open_bytes(&pdf).unwrap();
+        let portable = at(&fresh.display(0).unwrap().render(1., area).unwrap());
+        drop(fresh);
+        let doc = MupdfEngine.open_bytes(&pdf).unwrap();
+        let display = doc.display(0).unwrap();
+        let screen = at(&display.render_for_display(1., area).unwrap());
+        let after = at(&display.render(1., area).unwrap());
+        println!(
+            "REVIEW pattern: portable {portable:?}  screen {screen:?}  portable after screen {after:?}"
+        );
+        assert_eq!(after, portable);
+    }
+}

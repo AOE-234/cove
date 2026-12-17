@@ -621,11 +621,13 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
         sheets.insert(to, moved);
         let ack = reply(viewer.move_pages(&[from], if to == 0 { 0 } else { 3 }));
         assert!(deliver(&mut viewer, ack) == 1 && viewer.target_pages() == [to]);
+        assert_eq!(viewer.undo_state().title(false), "Undo Move Pages");
         history.push(sheets.clone());
 
         for _ in 0..1 + rng.usize(3) {
             let ack = reply(viewer.rotate_pages(1));
             assert_eq!(deliver(&mut viewer, ack), 1);
+            assert_eq!(viewer.undo_state().title(false), "Undo Rotate Pages");
             let s = &mut sheets[to];
             for pt in &mut s.stroke {
                 *pt = Point::new(s.size.height - pt.y, pt.x);
@@ -642,6 +644,7 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
             before: None,
         }));
         assert_eq!(deliver(&mut viewer, ack), 1);
+        assert_eq!(viewer.undo_state().title(false), "Undo Crop Pages");
         for pt in &mut s.stroke {
             pt.x -= dx;
             pt.y -= dy;
@@ -652,6 +655,7 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
         viewer.pick_page(remove, Pick::Only);
         let ack = reply(viewer.remove_pages());
         assert_eq!(deliver(&mut viewer, ack), 1);
+        assert_eq!(viewer.undo_state().title(false), "Undo Delete Pages");
         sheets.remove(remove);
         history.push(sheets.clone());
         check(&viewer, &dir, &sheets);
@@ -663,6 +667,6 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
             step(&mut viewer, EditMessage::Redo);
             check(&viewer, &dir, after);
         }
-        assert!(!viewer.edit.history.can_redo());
+        assert!(viewer.edit.history.labels().redo.is_none());
     }
 }

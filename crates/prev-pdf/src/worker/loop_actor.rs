@@ -71,6 +71,7 @@ impl DocumentThread {
 
     fn edit(&mut self, page: usize, edit: Edit) -> Result<Edited> {
         let mut removed = None;
+        let mut other_pages = Vec::new();
         match &edit {
             Edit::Add(annotation, content) => {
                 self.document
@@ -95,30 +96,16 @@ impl DocumentThread {
                 })?;
                 self.document.restore_annotation(page, object)?;
             }
-            Edit::SetField { id, value } => self.document.set_field(page, *id, value)?,
+            Edit::SetField { id, value } => other_pages = self.document.set_field(page, *id, value)?,
         }
-        self.displays.remove(&page);
-        self.recent.retain(|recent| *recent != page);
+        other_pages.retain(|&p| p != page);
+        self.displays.retain(|p, _| *p != page && !other_pages.contains(p));
+        self.recent.retain(|p| self.displays.contains_key(p));
         let snapshot = self.display(page).and_then(|display| {
-            Ok(EditedPage {
-                display,
-                markup: self.markup(page)?,
-            })
+            self.markup(page).map(|markup| EditedPage { display, markup })
         });
-        // Radio groups and checkboxes can have widgets on other pages.
-        // Keep ordinary text entry local. If the snapshot failed, play safe.
-        if let Edit::SetField { id, .. } = edit {
-            use crate::annotation::FieldKind;
-            let field = snapshot
-                .as_ref()
-                .ok()
-                .and_then(|saved| saved.markup.fields.iter().find(|field| field.id == id));
-            if field.is_none_or(|f| matches!(f.kind, FieldKind::Radio | FieldKind::Checkbox)) {
-                self.displays.retain(|&other, _| other == page);
-                self.recent.retain(|&other| other == page);
-            }
-        }
         Ok(Edited {
+            other_pages,
             page,
             snapshot,
             removed,

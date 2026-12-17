@@ -32,40 +32,38 @@ impl PdfViewer {
         Arc::clone(&self.pool)
     }
 
-    /// Refreshes this viewer (used by a split-view reference pane) after the
-    /// primary viewer edits annotations or restructures pages on the shared
-    /// `DocumentHandle`.
-    pub fn sync_external_mutation(&mut self, info: DocumentInfo) -> Task<PdfMessage> {
-        self.epoch = self.epoch.wrapping_add(1);
-        self.info = info;
-        if self.info.page_sizes.is_empty() {
-            return Task::none();
+    /// The reference pane follows edits, but only page operations change its layout.
+    pub fn sync_external_mutation(&mut self, owner: &Self) -> Task<PdfMessage> {
+        if self.epoch == owner.epoch {
+            for (&page, &order) in &owner.edits_shown {
+                self.invalidate_page(page, order);
+            }
+            return if self.enhancements == owner.enhancements {
+                self.schedule()
+            } else {
+                self.display_enhancements(owner.enhancements.clone())
+            };
         }
-        self.current = self.current.min(self.info.page_sizes.len() - 1);
-        for (ticket, _) in self.tiles_in_flight.drain().map(|(_, v)| v) {
-            ticket.cancel();
-        }
-        self.serial_in_flight.clear();
-        self.ahead_in_flight.clear();
+        self.epoch = owner.epoch;
+        self.enhancements.clone_from(&owner.enhancements);
+        self.thumbnails_waiting.clear();
+        self.edits_shown.clone_from(&owner.edits_shown);
+        self.info.clone_from(&owner.info);
+        self.clear_pictures();
         self.cancel_text_requests();
         self.displays.clear();
         self.display_use.clear();
+        self.markup.clear();
         self.thumbnail_pages.clear();
-        self.displays_requested.clear();
-        self.previews.clear();
-        self.previews_requested.clear();
-        self.previews_stale.clear();
-        self.tiles.clear();
-        self.tile_bytes = 0;
-        for page in 0..self.info.page_sizes.len() {
-            let entry = self.generations.entry(page).or_insert(0);
-            *entry = entry.wrapping_add(1);
+        if self.info.page_sizes.is_empty() {
+            return Task::none();
+        }
+        self.current = self.current.min(self.page_count() - 1);
+        for page in 0..self.page_count() {
+            *self.generations.entry(page).or_default() += 1;
         }
         self.relayout(self.current);
-        let max_x = (self.layout.content.width - self.view.width).max(0.0);
-        let max_y = (self.layout.content.height - self.view.height).max(0.0);
-        self.view.x = self.view.x.clamp(0.0, max_x);
-        self.view.y = self.view.y.clamp(0.0, max_y);
+        self.view = self.clamped_view(self.view.x, self.view.y);
         self.settle_across();
         self.schedule()
     }
@@ -154,6 +152,7 @@ impl PdfViewer {
             paper_mode: PaperMode::Original,
             pictures: Ticket::new(),
             previews: HashMap::new(),
+            overviews: Default::default(),
             previews_requested: HashMap::new(),
             previews_stale: HashSet::new(),
             thumbnails_waiting: HashSet::new(),
@@ -250,6 +249,7 @@ impl PdfViewer {
             alive: self.alive.clone(),
             pages: self.epoch,
             pictures: None,
+            read: None,
         };
         Task::perform(future, move |result| {
             PdfMessage::Fresh(revision, Box::new(message(result)))
@@ -258,6 +258,7 @@ impl PdfViewer {
 
     pub(super) fn picture<T: Send + 'static>(
         &self,
+        read: Option<usize>,
         future: impl std::future::Future<Output = T> + Send + 'static,
         message: impl FnOnce(T) -> PdfMessage + Send + 'static,
     ) -> Task<PdfMessage> {
@@ -265,6 +266,7 @@ impl PdfViewer {
             alive: self.alive.clone(),
             pages: self.epoch,
             pictures: Some(self.pictures.clone()),
+            read: read.map(|p| (p, self.edits_shown.get(&p).copied().unwrap_or_default())),
         };
         Task::perform(future, move |result| {
             PdfMessage::Fresh(revision, Box::new(message(result)))
@@ -327,7 +329,8 @@ impl PdfViewer {
         for page in changed {
             *self.generations.entry(page).or_default() += 1;
             if let Some(display) = self.displays.get(&page).cloned() {
-                tasks.push(self.refresh_preview(page, &display));
+                self.previews_stale.insert(page);
+                tasks.push(self.request_preview(page, &display, 2));
                 if self.peek.as_ref().is_some_and(|peek| peek.page == page) {
                     tasks.push(self.render_peek(&display));
                 }
@@ -348,6 +351,14 @@ impl PdfViewer {
         iced::Color::from_rgb8(r, g, b)
     }
 
+    /// Lay a freshly opened file out in `mode` before anything is drawn.
+    pub(in crate::pdf) fn start_in(&mut self, mode: ViewMode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.relayout(0);
+        }
+    }
+
     /// Inherit the choice before scheduling a fresh split or reloaded page.
     pub fn init_paper_mode(&mut self, mode: PaperMode) {
         debug_assert!(self.previews_requested.is_empty() && self.tiles_in_flight.is_empty());
@@ -356,13 +367,9 @@ impl PdfViewer {
         }
     }
 
-    /// Replace only cached pictures. Do not advance page or edit generations,
-    /// discard a pending edit, restart Find, or invalidate an OCR request.
-    pub fn set_paper_mode(&mut self, mode: PaperMode) -> Task<PdfMessage> {
-        if self.paper_mode == mode || self.edit.image_mode {
-            return Task::none();
-        }
-        self.paper_mode = mode;
+    fn clear_pictures(&mut self) {
+        self.displays_requested.clear();
+        self.markup_requested.clear();
         self.pictures.cancel();
         self.pictures = Ticket::new();
         for (_, (ticket, _)) in self.tiles_in_flight.drain() {
@@ -373,8 +380,19 @@ impl PdfViewer {
         self.tiles.clear();
         self.tile_bytes = 0;
         self.previews.clear();
+        self.overviews = Default::default();
         self.previews_requested.clear();
         self.previews_stale.clear();
+    }
+
+    /// Replace only cached pictures. Do not advance page or edit generations,
+    /// discard a pending edit, restart Find, or invalidate an OCR request.
+    pub fn set_paper_mode(&mut self, mode: PaperMode) -> Task<PdfMessage> {
+        if self.paper_mode == mode || self.edit.image_mode {
+            return Task::none();
+        }
+        self.paper_mode = mode;
+        self.clear_pictures();
         self.edit.forget_kept_lift();
         // A placed mark's move has already been sent to the document.
         // Its temporary patch must not cover the freshly chosen paper.

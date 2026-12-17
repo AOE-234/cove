@@ -82,7 +82,7 @@ catalog! {
         Action::Tool(ToolKey::Area), "select-area", "Select Area";
         Action::Tool(ToolKey::Redact), "redact", "Mark for Redaction";
         Action::Crop, "crop", "Crop";
-        Action::ShowMarkup, "markup", "Show Markup";
+        Action::ShowMarkup, "markup", "Show Markup Toolbar";
     ]
     READING => [
         Action::Find, "find", "Find";
@@ -151,15 +151,15 @@ catalog! {
         Action::SelectTab(7), "select-tab-7", "Select Tab 7";
         Action::SelectTab(8), "select-tab-8", "Select Tab 8";
         Action::Rename, "rename", "Rename";
-        Action::RevealInFinder, "reveal-in-finder", "Reveal in Finder";
+        Action::RevealInFinder, "reveal-in-finder", "Show in Finder";
         Action::Print, "print", "Print";
         Action::Export, "export", "Export";
         Action::RotateLeft, "rotate-left", "Rotate Left";
         Action::RotateRight, "rotate-right", "Rotate Right";
         Action::AdjustColor, "adjust-color", "Adjust Color";
         Action::ResizeImage, "resize-image", "Resize Image";
-        Action::FlipHorizontal, "flip-horizontal", "Flip Horizontally";
-        Action::FlipVertical, "flip-vertical", "Flip Vertically";
+        Action::FlipHorizontal, "flip-horizontal", "Flip Horizontal";
+        Action::FlipVertical, "flip-vertical", "Flip Vertical";
         Action::InsertPagesFromFile, "insert-file", "Insert Pages from File";
         Action::InsertBlankPage, "insert-blank-page", "Insert Blank Page";
         Action::EditMarkdown, "edit-markdown", "Edit Markdown";

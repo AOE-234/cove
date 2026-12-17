@@ -347,8 +347,16 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
         0,
         old.clone(),
         frame_handle(&old),
+        frame_handle(&old),
     ));
-    let _ = win.update(Message::FullAllocated(0, previous_load, 0, old, None));
+    let _ = win.update(Message::FullAllocated(
+        0,
+        previous_load,
+        0,
+        old.clone(),
+        frame_handle(&old),
+        None,
+    ));
     assert!(win.shown().unwrap().preview_running);
     assert!(win.shown().unwrap().frames_pending.contains(&3));
     assert_eq!(win.shown().unwrap().image.width, 64);

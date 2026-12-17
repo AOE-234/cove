@@ -213,7 +213,7 @@ fn drawn(viewer: &PdfViewer) -> (Vec<(Id, u64)>, usize, usize, bool) {
         total += tiles.len();
         missing += tiles.iter().filter(|tile| tile.is_none()).count();
         if tiles.iter().any(Option::is_none) {
-            if let Some(preview) = viewer.previews.get(&page) {
+            if let Some(preview) = viewer.page_preview(page) {
                 images.push((preview.id(), bytes(preview)));
             }
             let points_to_pixels = viewer.render_scale() / viewer.device_scale;
@@ -365,7 +365,7 @@ fn drive(
                 let with_display = pages
                     .iter()
                     .filter(|page| {
-                        viewer.page_tiles_ready(**page) || viewer.previews.contains_key(page)
+                        viewer.page_tiles_ready(**page) || viewer.page_preview(**page).is_some()
                     })
                     .count();
                 eprintln!(
@@ -539,7 +539,16 @@ pub fn deep_zoom(dir: &Path) {
         let set_zoom = |window: &mut Window, zoom| {
             window.apply(vec![Message::Viewer(PdfMessage::Zoom(Zoom::To(zoom)))]);
             settle(window, cursor, Duration::from_millis(600));
-            assert!((window.window.viewer().unwrap().layout.zoom - zoom).abs() < 0.01);
+            let viewer = window.window.viewer().unwrap();
+            assert!((viewer.layout.zoom - zoom).abs() < 0.01);
+            let pages = viewer.page_count();
+            let ready = (0..pages).filter(|&p| viewer.page_preview(p).is_some()).count();
+            let mut pictures = prev::memory_budget::Inventory::default();
+            prev::memory_budget::Cache::inventory(viewer, &mut pictures, true);
+            println!(
+                "{file} at {:.0}% after 600 ms: whole pages {ready}/{pages}, viewer CPU pictures {} bytes",
+                zoom * 100.0, pictures.cpu()
+            );
         };
         for zoom in [4.0, 6.0] {
             set_zoom(&mut window, zoom);

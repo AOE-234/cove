@@ -604,12 +604,12 @@ fn walkthrough_photo_sharpen_undo_close_preserves_original_png() {
     let original = Sha256::digest(std::fs::read(&path).unwrap());
     let (mut driver, id) = Driver::new().with_file(&path);
     let doc = driver.prev.doc(id);
-    assert!(!driver.images(id).unwrap().can_undo_current());
+    assert!(driver.images(id).unwrap().undo_state().undo.is_none());
     driver.edit_image(doc, image_window::Edit::Sharpen);
-    assert!(driver.images(id).unwrap().can_undo_current());
+    assert!(driver.images(id).unwrap().undo_state().undo.is_some());
     assert_ne!(driver.prev.save_state(doc), SaveState::Saved);
     driver.edit_image(doc, image_window::Edit::Undo);
-    assert!(driver.images(id).unwrap().can_redo_current());
+    assert!(driver.images(id).unwrap().undo_state().redo.is_some());
     let state = driver.prev.save_state(doc);
     driver.close_and_wait(id, LIMIT);
     assert_eq!(Sha256::digest(std::fs::read(&path).unwrap()), original);
@@ -746,3 +746,4 @@ fn pdfkit_renders_saved_ink_and_rectangle_in_color() {
         );
     }
 }
+mod undo;

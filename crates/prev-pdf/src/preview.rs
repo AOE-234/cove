@@ -41,7 +41,7 @@ pub fn pdf_bytes(
     let list = page.to_display_list(true).ok()?;
     {
         let dev = mupdf::Device::from_pixmap(&pix).ok()?;
-        list.run(
+        list.run_for_display(
             &dev,
             &matrix,
             mupdf::Rect::new(0., 0., width as f32, height as f32),

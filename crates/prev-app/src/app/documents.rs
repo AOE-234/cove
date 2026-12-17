@@ -133,6 +133,13 @@ impl Prev {
         let _ = pdf.set_live_text_enabled(self.settings.live_text_ocr);
         pdf.set_selection_pill_enabled(self.settings.selection_pill);
         let _ = pdf.set_width_margins(self.settings.width_margins);
+        pdf.set_fresh_defaults(
+            self.fresh_paper(),
+            match self.settings.pdf_layout {
+                settings::PdfLayout::OnePage => prev::pdf::layout::ViewMode::Continuous,
+                settings::PdfLayout::TwoPages => prev::pdf::layout::ViewMode::TwoPages,
+            },
+        );
         self.apply_shell_prefs(pdf);
         pdf.set_toolbar_settings(&self.settings);
     }
@@ -153,8 +160,19 @@ impl Prev {
             self.settings.markdown_full_width,
         );
         document.set_selection_pill_enabled(self.settings.selection_pill);
+        document.paper = self.fresh_paper();
         self.apply_shell_prefs(&mut document);
         (document, loading)
+    }
+
+    /// Settings → Reading's Default Paper.
+    fn fresh_paper(&self) -> prev::pdf::PaperMode {
+        use prev::pdf::PaperMode;
+        match self.settings.default_paper {
+            settings::DefaultPaper::Original => PaperMode::Original,
+            settings::DefaultPaper::Night => PaperMode::Night,
+            settings::DefaultPaper::Hearth => PaperMode::Hearth,
+        }
     }
 
     pub fn open_file_in(
@@ -445,14 +463,65 @@ impl Prev {
                 message: pick.map(|pick| Message::WindowMenu(id, Some(pick))),
             }
         };
-        let rows = move || match window.menu.as_ref().map(|menu| &menu.target) {
-            Some(WindowMenuTarget::Start(_)) => vec![
-                item(
-                    Icon::FileOpen,
-                    prev::fl!("app-start-menu-open"),
-                    None,
-                    Some(WindowPick::Open),
+        // The ways to open the files picked on Start together,
+        // the saved one marked with the Return key that also uses it.
+        let several = move |count: usize, verb: bool| {
+            use settings::OpenSeveral::{SeparateWindows, SplitView, Tabs};
+            [
+                (
+                    Icon::Stacks,
+                    Tabs,
+                    if verb {
+                        prev::fl!("app-start-menu-open-tabs")
+                    } else {
+                        prev::fl!("app-start-open-in-tabs")
+                    },
                 ),
+                (
+                    Icon::TwoPager,
+                    SplitView,
+                    if verb {
+                        prev::fl!("app-start-menu-open-split")
+                    } else {
+                        prev::fl!("app-start-open-in-split")
+                    },
+                ),
+                (
+                    Icon::OpenInNew,
+                    SeparateWindows,
+                    if verb {
+                        prev::fl!("app-start-menu-open-windows")
+                    } else {
+                        prev::fl!("app-start-open-in-windows")
+                    },
+                ),
+            ]
+            .map(|(icon, how, label)| {
+                item(
+                    icon,
+                    label,
+                    (how == self.settings.open_several).then(|| "↩".to_owned()),
+                    (how != SplitView || count == 2).then_some(WindowPick::OpenSeveral(how)),
+                )
+            })
+            .into_iter()
+            .collect::<Vec<_>>()
+        };
+        let picked = self.start_several(id).unwrap_or_default();
+        let rows = move || match window.menu.as_ref().map(|menu| &menu.target) {
+            Some(WindowMenuTarget::StartSeveral) => several(picked.len(), false),
+            Some(WindowMenuTarget::Start(target)) => {
+                let open = if picked.contains(&target.path) {
+                    several(picked.len(), true)
+                } else {
+                    vec![item(
+                        Icon::FileOpen,
+                        prev::fl!("app-start-menu-open"),
+                        None,
+                        Some(WindowPick::Open),
+                    )]
+                };
+                open.into_iter().chain([
                 item(
                     Icon::FolderOpen,
                     prev::fl!("app-start-menu-reveal"),
@@ -472,7 +541,9 @@ impl Prev {
                     None,
                     Some(WindowPick::Trash),
                 ),
-            ],
+                ])
+                .collect()
+            }
             Some(WindowMenuTarget::Tab(doc)) => vec![
                 item(
                     Icon::Close,
@@ -489,12 +560,13 @@ impl Prev {
             ],
             None => Vec::new(),
         };
-        ui::reading::context_menu(
+        ui::reading::context_menu_escape(
             body,
             window.menu.as_ref().map(|menu| menu.at),
             rows,
             220.,
             Message::WindowMenu(id, None),
+            Message::WindowMenuEscape(id),
         )
     }
 
@@ -525,6 +597,7 @@ impl Prev {
                 }
                 match pick {
                     WindowPick::Open => self.update_inner(target.open(id)),
+                    WindowPick::OpenSeveral(how) => self.start_open_several(id, Some(how)),
                     WindowPick::Reveal => {
                         recents_macos::reveal(&target.path);
                         Task::none()
@@ -534,6 +607,10 @@ impl Prev {
                     WindowPick::CloseTab | WindowPick::CloseOtherTabs => Task::none(),
                 }
             }
+            WindowMenuTarget::StartSeveral => match pick {
+                WindowPick::OpenSeveral(how) => self.start_open_several(id, Some(how)),
+                _ => Task::none(),
+            },
             WindowMenuTarget::Tab(doc) => {
                 // Only a tab still in this window.
                 if !window.tabs.iter().any(|tab| tab.id == doc) {

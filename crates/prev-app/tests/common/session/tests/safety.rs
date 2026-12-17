@@ -69,7 +69,7 @@ fn sleeping(name: &str) -> (tempfile::TempDir, Driver, PathBuf, window::Id, DocI
         .unwrap();
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &path);
+    let window = owner(&mut d, &path);
     let doc = d.prev.tab_showing(&path).unwrap();
     assert!(d.prev.session.sleeping.contains_key(&doc));
     d.send(Message::WindowFocused(window));
@@ -277,7 +277,7 @@ fn reduced_photo_groups_stay_restricted_across_discovery_quit_sleep_and_reopen()
     let (_root, mut d, store, first, second) = reduced_group(false);
     check_group(&mut d, &first, &second);
     for _ in 0..2 {
-        let window = owner(&d, &first);
+        let window = owner(&mut d, &first);
         quit(&mut d, window);
         let saved = fs::read_to_string(&store).unwrap();
         assert!(saved.contains("one.svg") && !saved.contains("two.svg"));
@@ -296,7 +296,7 @@ fn reduced_photo_groups_stay_restricted_across_discovery_quit_sleep_and_reopen()
 
     // 2. Sleeping reduced group remembers restriction before first view.
     let (_root, mut d, store, first, second) = reduced_group(true);
-    let window = owner(&d, &first);
+    let window = owner(&mut d, &first);
     assert!(
         d.prev
             .session
@@ -314,7 +314,7 @@ fn reduced_photo_groups_stay_restricted_across_discovery_quit_sleep_and_reopen()
     let front = first.with_file_name("another.pdf");
     sample(&front);
     let other = d.open(&front);
-    let window = owner(&d, &first);
+    let window = owner(&mut d, &first);
     d.send(Message::WindowFocused(window));
     d.send(Message::Perform(window, Action::CloseWindow));
     assert!(d.run_until(LIMIT, |d| d.prev.tab_showing(&first).is_none()));
@@ -335,12 +335,12 @@ fn reduced_photo_groups_stay_restricted_across_discovery_quit_sleep_and_reopen()
             && d.prev.tab_showing(&first).is_some()
             && d.prev.session.photos.is_empty()
     }));
-    let w = owner(&d, &first);
+    let w = owner(&mut d, &first);
     quit(&mut d, w);
     sample(&second);
     let mut d = launch(&store, vec![]);
     loaded(&mut d);
-    let window = owner(&d, &first);
+    let window = owner(&mut d, &first);
     assert!(d.run_until(LIMIT, |d| {
         d.images(window).is_some_and(|i| i.folder_browsing())
     }));
@@ -384,7 +384,7 @@ fn partial_session_failures_only_restrict_same_folder_photo_replacements() {
         for turn in 0..2 {
             let mut d = launch(&store, vec![]);
             loaded(&mut d);
-            let window = owner(&d, &first);
+            let window = owner(&mut d, &first);
             assert_eq!(
                 d.images(window).unwrap().folder_discovery_requested(),
                 can_browse,

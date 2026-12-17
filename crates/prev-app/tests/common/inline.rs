@@ -64,7 +64,7 @@ mod tests {
             }),
             Kind::Reading
         );
-        let (markup, _) = PdfWindow::open_image_markup(path.clone());
+        let (markup, _) = PdfWindow::open_image_markup(path.clone(), None);
         assert_eq!(
             kind_of(Document {
                 pdf: Some(Box::new(markup)),

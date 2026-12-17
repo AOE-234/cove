@@ -161,6 +161,8 @@ impl Prev {
             trash_notes: Vec::new(),
             #[cfg(headless)]
             trash_landed: Vec::new(),
+            #[cfg(headless)]
+            revealed: Vec::new(),
             storage_drafts: Default::default(),
             storage_editing: None,
             storage_errors: Default::default(),
@@ -176,6 +178,7 @@ impl Prev {
             agents: agents::Agents::default(),
             settings_tab: settings_view::SettingsTab::default(),
             shortcut_editor: shortcut_editor::Editor::default(),
+            more_general_options: false,
             more_reading_options: false,
             accent_picker: None,
             model_form: assistant::ModelForm::default(),
@@ -183,6 +186,9 @@ impl Prev {
         };
         // The first picture already moves, or does not, as the settings say.
         ui::motion::set_reduced(prev.motion_off());
+        iced::widget::scrollable::set_touch_source(scroll_touch);
+        winit::platform::scroll_touch::clear_buttons();
+        iced::widget::scrollable::set_button_source(winit::platform::scroll_touch::button_down);
         prev
     }
 
@@ -366,5 +372,18 @@ impl Prev {
             self.picture_budget.fit(&mut caches);
         }
         Task::batch(tasks)
+    }
+}
+
+/// Where the scroll being handled comes from, as macOS said, so documents
+/// stretch at their ends under the fingers but not under a wheel.
+fn scroll_touch() -> iced::widget::scrollable::Touch {
+    use iced::widget::scrollable::Touch;
+    use winit::platform::scroll_touch::Touch as Mac;
+    match winit::platform::scroll_touch::touch() {
+        Mac::Wheel => Touch::Wheel,
+        Mac::Fingers => Touch::Fingers,
+        Mac::Coasting => Touch::Coasting,
+        Mac::Lifted => Touch::Lifted,
     }
 }

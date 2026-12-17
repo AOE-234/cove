@@ -130,22 +130,9 @@ impl MarkdownWindow {
             Action::Save if self.edit.active || self.edit.is_dirty() => {
                 self.update(Message::SaveEdit)
             }
-            Action::Undo | Action::Redo
-                if self.edit.active
-                    && if matches!(action, Action::Undo) {
-                        self.edit.can_undo()
-                    } else {
-                        self.edit.can_redo()
-                    } =>
-            {
-                if !self.take_edit_access() {
-                    return Some(Task::none());
-                }
-                if matches!(action, Action::Undo) {
-                    self.edit.undo();
-                } else {
-                    self.edit.redo();
-                }
+            Action::Undo | Action::Redo if self.undo_state().available(action == Action::Redo) => {
+                self.file_edits.acquire();
+                self.edit.replay(action == Action::Redo);
                 self.release_if_clean();
                 if self.edit.pane == edit::EditPane::Split {
                     self.sync_preview_from_buffer()

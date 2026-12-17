@@ -177,6 +177,8 @@ mod grid;
 mod list;
 mod still_life;
 mod toolbar;
+#[cfg(feature = "public-updates")]
+mod update_button;
 
 use grid::cover_tile;
 pub(super) use grid::grid_name_fits;
@@ -220,6 +222,7 @@ pub fn page<'a>(
             } else {
                 let selected = selected.map(|f| f.path.as_path());
                 let layout = Layout::new(view, size.width);
+                let picking = start.picking();
                 let mut rows = column![].spacing(if view == StartView::Grid {
                     layout.gap - RING_INSET
                 } else {
@@ -240,22 +243,33 @@ pub fn page<'a>(
                             start.picked.contains(&file.path)
                         };
                         let returns = chosen && cursor && start.picked.len() <= 1;
+                        // The selection circle shows on the card
+                        // under the pointer, and on every card while files
+                        // are picked, when a plain click picks too.
+                        let pick = Message::StartPick(id, file.path.clone(), super::Pick::Circle);
+                        let circle = (picking || start.hovered.as_deref() == Some(&file.path))
+                            .then(|| Circle {
+                                picked: picking && start.picked.contains(&file.path),
+                                pick: pick.clone(),
+                            });
+                        let click = if picking { pick } else { target.clone().open(id) };
                         let tile = match view {
                             StartView::Grid => cover_tile(
                                 file,
                                 pictures.of(file),
                                 layout,
                                 (chosen, returns),
-                                hover,
-                                pressed,
-                                target.clone().open(id),
+                                (hover, pressed),
+                                circle,
+                                click,
                             ),
                             StartView::List => list_row(
                                 file,
                                 pictures.of(file),
                                 layout.width,
                                 (chosen, returns),
-                                target.clone().open(id),
+                                circle,
+                                click,
                             ),
                         };
                         recent_target(id, file, target, tile, modifiers, view == StartView::Grid, cursor)
@@ -302,14 +316,18 @@ pub fn page<'a>(
                 })
                 .into()
             };
-            column![
-                space().height(18),
-                container(heading).padding([0.0, SIDE]),
-                space().height(12),
-                content,
-                space().height(12)
-            ]
-            .height(Fill)
+            // A click on empty space lets go of the files picked.
+            mouse_area(
+                column![
+                    space().height(18),
+                    container(heading).padding([0.0, SIDE]),
+                    space().height(12),
+                    content,
+                    space().height(12)
+                ]
+                .height(Fill),
+            )
+            .on_press(Message::StartLetGo(id))
             .into()
         };
         let _ = title_bar;
@@ -321,7 +339,9 @@ pub fn page<'a>(
                     id,
                     recent.is_empty(),
                     size.width,
-                    start.scrolled > 0.5
+                    start.scrolled > 0.5,
+                    start.picked_shown(recent).len(),
+                    toolbar::choices_at(size),
                 ),
             ]
             .width(Fill)
@@ -395,11 +415,57 @@ fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// A recent file's selection circle.
+#[derive(Clone)]
+struct Circle {
+    picked: bool,
+    pick: Message,
+}
+
+/// The selection circle, `size` points across: a quiet outline, or the
+/// accent with a check mark once picked. A click on it picks the file
+/// without opening it.
+fn selection_circle<'a>(circle: Circle, size: f32) -> Element<'a, Message> {
+    let picked = circle.picked;
+    let mark: Element<'a, Message> = if picked {
+        icon::icon(Icon::Check, (size * 0.66).round())
+            .style(|theme| text::Style {
+                color: Some(bar::accent_badge(theme).1),
+            })
+            .into()
+    } else {
+        space().into()
+    };
+    button(container(mark).center(size))
+        .width(size)
+        .height(size)
+        .padding(0)
+        .on_press(circle.pick)
+        .style(move |theme, status| {
+            let p = Palette::new(theme);
+            let over = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let (fill, border) = if picked {
+                let accent = bar::accent_badge(theme).0;
+                (accent, edge(size / 2.0, 1.5, accent))
+            } else {
+                let ring = p.ink.scale_alpha(if over { 0.85 } else { 0.55 });
+                (p.card.scale_alpha(0.92), edge(size / 2.0, 1.5, ring))
+            };
+            button::Style {
+                background: Some(fill.into()),
+                border,
+                shadow: shadow(p.chip_shadow, 1.0, 3.0),
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
 fn recent_target<'a>(
     id: window::Id,
     file: &RecentFile,
     target: Target,
-    (tile, hidden): (Element<'a, Message>, bool),
+    tile: Element<'a, Message>,
     modifiers: keyboard::Modifiers,
     grid: bool,
     current: bool,
@@ -422,16 +488,12 @@ fn recent_target<'a>(
         .width(Fill)
         .height(Fill)
     ];
-    if hidden && !ui::component::tooltips_suppressed() {
-        bar::file_reveal(
-            tile,
-            file.name(),
-            Some(file.folder()),
-            bar::FilePlacement::Below,
-        )
-    } else {
-        tile.into()
+    // Every recent file shows where it lives on hover.
+    if ui::component::tooltips_suppressed() {
+        return tile.into();
     }
+    let (location, missing) = bar::open_menu::recent_detail(&file.path);
+    bar::recent_reveal(tile, file.name(), location, missing, bar::FilePlacement::Below)
 }
 
 struct RecentPress {

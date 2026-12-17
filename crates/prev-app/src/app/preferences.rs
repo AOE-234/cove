@@ -47,6 +47,16 @@ impl Prev {
         self.reset_storage_drafts();
     }
 
+    /// The folder Settings ▸ Storage's Show in Finder shows: the one holding
+    /// the settings file, reading places and recents.
+    pub fn storage_folder(&self) -> Option<PathBuf> {
+        self.settings_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(prev_store::paths::data_dir)
+    }
+
     /// Where prev keeps its files. Each path can be typed, then applied
     /// with Enter or Apply, or chosen with the folder dialog.
     pub(super) fn storage_view(&self) -> Element<'_, Message> {
@@ -101,6 +111,10 @@ impl Prev {
             _ => prev::fl!("settings-storage-note-no-path"),
         };
         rows.push(ui::styled(note, Type::BodySmall).style(style::on_surface_variant))
+            .push(
+                ui::button(ButtonKind::Tonal, prev::fl!("settings-storage-show-in-finder"))
+                    .on_press(Message::ShowStorageInFinder),
+            )
             .into()
     }
 

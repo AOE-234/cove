@@ -1,3 +1,5 @@
+mod jumps;
+
 use super::*;
 use iced::futures::{StreamExt, executor::block_on};
 use prev_pdf::mupdf_engine::MupdfEngine;
@@ -194,6 +196,7 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
             alive: old.alive.clone(),
             pages: old.epoch,
             pictures: None,
+            read: None,
         },
         Box::new(PdfMessage::DisplayReady(0, Some(SharedDisplay(old_disp)))),
     );
@@ -1033,6 +1036,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
     let waiting = v.copy_selection();
     assert!(v.pending_copy.is_some() && v.texts_requested.contains_key(&2));
     let edited = prev_pdf::worker::Edited {
+        other_pages: Vec::new(),
         page: 2,
         snapshot: Ok(prev_pdf::worker::EditedPage {
             display: v.displays[&2].clone(),
@@ -1383,7 +1387,7 @@ fn history_selection_drag_pen_overlay_and_coalesced_erase_flushing() {
             panic!()
         };
         let _ = v.update(msg);
-        assert!(v.edit.history.can_undo() == undo && v.edit.history.can_redo() == !undo);
+        assert!(v.edit.history.labels().undo.is_some() == undo && v.edit.history.labels().redo.is_some() != undo);
     }
 
     // 4. Coalesced erase flushes deferred refresh on trailing error, reverse replies, and preserves active preview receiver.

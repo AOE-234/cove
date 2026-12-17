@@ -493,9 +493,10 @@ impl ImageWindow {
                 continue;
             }
             shown.levels_pending.insert(level);
-            let Some(full) = shown.image.full.clone() else {
+            let Some((Handle::Rgba { pixels, .. }, _)) = shown.image.frames.first() else {
                 break;
             };
+            let full = pixels.clone();
             let (width, height) = (shown.image.width, shown.image.height);
             let generation = shown.shown_generation;
             tasks.push(Task::perform(

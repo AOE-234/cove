@@ -435,6 +435,14 @@ impl PdfWindow {
         self.restore_place = place;
     }
 
+    /// The paper and layout this file starts with when it opens on its own,
+    /// not as another view of an open file. The layout is used only when
+    /// no remembered place, the file's or its folder's, says otherwise.
+    pub fn set_fresh_defaults(&mut self, paper: PaperMode, layout: ViewMode) {
+        self.fresh_paper = paper;
+        self.fresh_layout = layout;
+    }
+
     /// Snapshot without consuming the ordinary reading-place or sidebar change.
     pub fn session_place(&self) -> Option<prev_store::places::Place> {
         let Some(viewer) = self.viewer() else {
@@ -570,11 +578,8 @@ impl PdfWindow {
         self.viewer().map(|v| v.layout.zoom)
     }
 
-    /// Whether an edit can be undone, and redone.
-    pub fn can_undo(&self) -> (bool, bool) {
-        self.viewer().map_or((false, false), |v| {
-            (v.edit.history.can_undo(), v.edit.history.can_redo())
-        })
+    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
+        self.viewer().map(PdfViewer::undo_state).unwrap_or_default()
     }
 
     /// Zooms to `zoom` around the middle of the view.

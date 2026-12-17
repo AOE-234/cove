@@ -178,9 +178,8 @@ impl Prev {
         }
         match &window.active_tab().content {
             // Escape lets go of files picked first.
-            Content::Start(start) if start.picked.len() > 1 => {
-                let start = self.start_mut(id).unwrap();
-                start.picked.clear();
+            Content::Start(start) if start.picking() => {
+                self.start_mut(id).unwrap().let_go();
                 Task::none()
             }
             Content::Start(start) if !start.query.is_empty() => {

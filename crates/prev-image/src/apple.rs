@@ -1,6 +1,6 @@
 //! ImageIO supplies full-resolution HEIC, AVIF and camera RAW images, and
-//! quick previews of phone photos. Both paths draw in the image's own RGB
-//! colour space so a Display P3 photo keeps its colour numbers.
+//! quick previews of phone photos. The full-resolution decode always
+//! keeps source RGB. Display copies can use the main monitor's profile.
 //! The thumbnail transform turns previews upright. Full images are turned
 //! once here, before any edit, in the same way as other still photos.
 
@@ -122,6 +122,30 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
+    static kCGColorSpaceSRGB: CFTypeRef;
+    fn CGDisplayCopyColorSpace(display: u32) -> CFTypeRef;
+    fn CGColorSpaceCreateWithName(name: CFTypeRef) -> CFTypeRef;
+    fn CGColorSpaceIsWideGamutRGB(space: CFTypeRef) -> bool;
+    fn CGColorSpaceCreateWithICCData(data: CFTypeRef) -> CFTypeRef;
+    fn CGDataProviderCreateWithData(
+        info: *mut c_void,
+        data: *const c_void,
+        size: usize,
+        release: Option<unsafe extern "C" fn(*mut c_void, *const c_void, usize)>,
+    ) -> CFTypeRef;
+    fn CGImageCreate(
+        width: usize,
+        height: usize,
+        bits: usize,
+        pixel_bits: usize,
+        row: usize,
+        space: CFTypeRef,
+        info: u32,
+        provider: CFTypeRef,
+        decode: *const f64,
+        interpolate: bool,
+        intent: c_int,
+    ) -> CFTypeRef;
     fn CGDisplayCopyDisplayMode(display: u32) -> CFTypeRef;
     fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
@@ -361,7 +385,7 @@ pub(crate) fn decode(bytes: &Arc<Vec<u8>>, format: ImageFormat) -> crate::decode
     {
         return Err(invalid());
     }
-    let mut frame = draw(&image).ok_or_else(invalid)?;
+    let mut frame = draw(&image, Colours::Own).ok_or_else(invalid)?;
     // SAFETY: check the requested image after drawing triggers lazy decoding.
     if unsafe { CGImageSourceGetStatusAtIndex(source.source.0, source.index) }
         != CG_IMAGE_STATUS_COMPLETE
@@ -376,6 +400,7 @@ pub(crate) fn decode(bytes: &Arc<Vec<u8>>, format: ImageFormat) -> crate::decode
     }
     Ok(Decoded {
         frames: vec![frame],
+        display_profile: DisplayProfile::from_image(&image),
     })
 }
 
@@ -389,6 +414,10 @@ pub(crate) fn profile(bytes: &[u8]) -> Option<Vec<u8>> {
     let (width, height, _) = properties(&source)?;
     check_size(width, height).ok()?;
     let image = primary(&source)?;
+    profile_of(&image)
+}
+
+fn profile_of(image: &Owned) -> Option<Vec<u8>> {
     // SAFETY: the image owns the borrowed space, and the copied CFData
     // owns its byte range until it has been copied into the result.
     unsafe {
@@ -406,12 +435,115 @@ pub(crate) fn profile(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// The editor and writer keep source RGB. Only a wide-gamut photo needs
+/// separate pixels for the untagged Metal surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayProfile(Arc<Vec<u8>>);
+
+impl DisplayProfile {
+    pub(crate) fn from_icc(icc: Vec<u8>) -> Option<Self> {
+        let icc = Arc::new(icc);
+        let data = held(&icc)?;
+        // SAFETY: data and its backing bytes outlive the colour space.
+        let space = Owned::new(unsafe { CGColorSpaceCreateWithICCData(data.0) })?;
+        unsafe { CGColorSpaceIsWideGamutRGB(space.0) }.then_some(Self(icc))
+    }
+
+    fn from_image(image: &Owned) -> Option<Self> {
+        // SAFETY: the image owns the borrowed space.
+        let space = unsafe { CGImageGetColorSpace(image.0) };
+        if space.is_null() || !unsafe { CGColorSpaceIsWideGamutRGB(space) } {
+            return None;
+        }
+        Some(Self(Arc::new(profile_of(image)?)))
+    }
+
+    pub fn convert(&self, frame: &Frame) -> Option<Frame> {
+        self.drawn(frame, Colours::Display)
+    }
+
+    /// Packed opaque RGB, for the screen tiles of a photo's markup page.
+    pub fn convert_rgb(&self, rgb: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+        let pixels = rgb.as_chunks::<3>().0.iter();
+        let frame = Frame {
+            width,
+            height,
+            pixels: pixels.flat_map(|&[r, g, b]| [r, g, b, 255]).collect(),
+            delay: Duration::ZERO,
+        };
+        let shown = self.convert(&frame)?.pixels;
+        Some(shown.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect())
+    }
+
+    /// The same colours as sRGB numbers, for formats Macs read only as sRGB.
+    pub(crate) fn to_srgb(&self, frame: &Frame) -> Option<Frame> {
+        self.drawn(frame, Colours::Srgb)
+    }
+
+    fn drawn(&self, frame: &Frame, colours: Colours) -> Option<Frame> {
+        let (w, h) = (frame.width as usize, frame.height as usize);
+        let row = w.checked_mul(4)?;
+        if row.checked_mul(h)? != frame.pixels.len() || w == 0 || h == 0 {
+            return None;
+        }
+        let data = held(&self.0)?;
+        // SAFETY: the provider borrows exactly h rows of immutable straight
+        // RGBA (alpha last). The synchronous draw finishes and all providers
+        // and images are dropped before the borrowed frame leaves scope.
+        unsafe {
+            let space = Owned::new(CGColorSpaceCreateWithICCData(data.0))?;
+            let provider = Owned::new(CGDataProviderCreateWithData(
+                std::ptr::null_mut(),
+                frame.pixels.as_ptr().cast(),
+                frame.pixels.len(),
+                None,
+            ))?;
+            let image = Owned::new(CGImageCreate(
+                w,
+                h,
+                8,
+                32,
+                row,
+                space.0,
+                3,
+                provider.0,
+                std::ptr::null(),
+                false,
+                1,
+            ))?;
+            draw(&image, colours)
+        }
+    }
+}
+
+/// Which colour numbers `draw` writes.
+#[derive(Clone, Copy)]
+enum Colours {
+    Own,
+    /// The main monitor's, for a wide-gamut image on the untagged surface.
+    Display,
+    Srgb,
+}
+
 /// A copy of the photo in `bytes` (a file's contents, read once by the
 /// caller so that prev's own decoder can be given the very same bytes),
 /// upright, whose longer side is `longest(size)` pixels at most, where
 /// `size` is the whole photo's upright size; `None` when ImageIO cannot
 /// make one.
 pub fn copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Option<Copy> {
+    scaled_copy(bytes, longest, Colours::Own)
+}
+
+/// A fitted copy for display only. Never feed this back into the editor.
+pub fn display_copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Option<Copy> {
+    scaled_copy(bytes, longest, Colours::Display)
+}
+
+fn scaled_copy(
+    bytes: &Arc<Vec<u8>>,
+    longest: impl FnOnce((u32, u32)) -> u32,
+    colours: Colours,
+) -> Option<Copy> {
     let source = open(bytes)?;
     let (width, height, orientation) = properties(&source)?;
     let size = if orientation >= 5 {
@@ -448,7 +580,7 @@ pub fn copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Op
     let image = Owned::new(unsafe {
         CGImageSourceCreateThumbnailAtIndex(source.source.0, source.index, options.0)
     })?;
-    let frame = draw(&image)?;
+    let frame = draw(&image, colours)?;
     Some(Copy { frame, size })
 }
 
@@ -482,11 +614,10 @@ pub unsafe fn copy_thumbnail(image: *const c_void, bounds: (u32, u32)) -> Option
     if size.0 > bounds.0 as usize || size.1 > bounds.1 as usize {
         return None;
     }
-    draw(&image)
+    draw(&image, Colours::Display)
 }
 
-/// The image's pixels as RGBA in its own colour space: no colour matching.
-fn draw(image: &Owned) -> Option<Frame> {
+fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
     // SAFETY: `image` is a valid CGImage; the colour space is borrowed.
     let (width, height, space) = unsafe {
         (
@@ -504,6 +635,18 @@ fn draw(image: &Owned) -> Option<Frame> {
         return None;
     }
     check_size(u32::try_from(width).ok()?, u32::try_from(height).ok()?).ok()?;
+    // SAFETY: the source space is live. Keep the destination space until
+    // after the bitmap context is released.
+    let destination = unsafe {
+        match colours {
+            Colours::Display if CGColorSpaceIsWideGamutRGB(space) => {
+                Owned::new(CGDisplayCopyColorSpace(CGMainDisplayID()))
+            }
+            Colours::Srgb => Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
+            _ => None,
+        }
+    };
+    let space = destination.as_ref().map_or(space, |d| d.0);
     let row = width.checked_mul(4)?;
     let mut pixels = vec![0u8; row.checked_mul(height)?];
     // SAFETY: `pixels` holds `height` rows of `row` bytes and outlives the
@@ -520,7 +663,7 @@ fn draw(image: &Owned) -> Option<Frame> {
         )
     })?;
     // SAFETY: the context and image are valid; the copy blend mode writes
-    // the image's pixels as they are, at their own size.
+    // image at its own size, matching colours only for the display copy.
     unsafe {
         CGContextSetBlendMode(context.0, CG_BLEND_MODE_COPY);
         CGContextSetInterpolationQuality(context.0, CG_INTERPOLATION_NONE);

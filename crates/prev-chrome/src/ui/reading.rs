@@ -17,7 +17,7 @@ pub mod cascade;
 pub mod controls;
 pub mod document;
 pub mod split;
-pub use document::{ASSISTANT_SYMBOL, ContextRow, context_menu, measure};
+pub use document::{ASSISTANT_SYMBOL, ContextRow, context_menu, context_menu_escape, measure};
 mod glyphs;
 mod metrics;
 pub mod open_menu;
@@ -244,6 +244,59 @@ pub fn file_reveal<'a, M: 'a>(
         });
     popover::file_card(control, card, placement)
 }
+/// A recent file's hover card, on the warm hover-help paper
+///: its full name, then where it lives as Finder's path bar
+/// reads, then a quiet note when it can no longer be found.
+pub fn recent_reveal<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    name: String,
+    location: String,
+    missing: bool,
+    placement: FilePlacement,
+) -> Element<'a, M> {
+    let quiet = |line: String, glyph: crate::ui::Icon| {
+        iced::widget::row![
+            container(crate::ui::icon::icon(glyph, 12).style(|t: &Theme| text::Style {
+                color: Some(tip_hint(t)),
+            }))
+            .padding(iced::Padding {
+                top: 1.,
+                ..iced::Padding::ZERO
+            }),
+            text(line)
+                .size(12)
+                .font(crate::ui::font::TEXT)
+                .shaping(text::Shaping::Advanced)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .style(|t| text::Style {
+                    color: Some(tip_hint(t)),
+                }),
+        ]
+        .spacing(5)
+    };
+    let filename = text(name)
+        .size(12.5)
+        .font(iced::Font {
+            weight: iced::font::Weight::Medium,
+            ..crate::ui::font::TEXT
+        })
+        .shaping(text::Shaping::Advanced)
+        .wrapping(text::Wrapping::WordOrGlyph);
+    let mut lines = iced::widget::column![filename, quiet(location, crate::ui::Icon::FolderOpen)]
+        .spacing(4);
+    if missing {
+        lines = lines.push(quiet(
+            "Can’t be found. It may have been moved or deleted.".to_owned(),
+            crate::ui::Icon::Warning,
+        ));
+    }
+    let card = container(lines)
+        .max_width(FILE_CARD_WIDTH)
+        .padding([7, 10])
+        .style(crate::ui::style::tooltip);
+    popover::file_card(control, card, placement)
+}
+
 pub use crate::title_bar_macos::BUTTONS_END as NATIVE_BUTTON_ROOM;
 
 pub fn glyph_button<'a, M: Clone + 'a>(

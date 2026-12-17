@@ -3,6 +3,7 @@
 
 mod navigation;
 mod ocr;
+mod overview;
 mod render;
 mod search;
 mod selection;
@@ -190,7 +191,7 @@ impl PageDisplay for Timed {
     fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
         let started = Instant::now();
         let cpu = thread_cpu_time();
-        let bitmap = self.display.render(scale, area);
+        let bitmap = self.display.render_for_display(scale, area);
         let took = started.elapsed();
         let took = cpu
             .and_then(|start| thread_cpu_time()?.checked_sub(start))
@@ -295,6 +296,7 @@ pub struct Revision {
     alive: Ticket,
     pages: u64,
     pictures: Option<Ticket>,
+    read: Option<(usize, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +310,7 @@ pub enum PdfMessage {
     DisplayReady(usize, Option<SharedDisplay>),
     /// A page's preview, drawn from the page at this markup generation.
     PreviewReady(usize, u32, Option<Handle>),
+    OverviewsReady(Vec<(usize, u32, Handle)>),
     /// A tile drawn, or not, for the request with this ticket.
     TileReady(TileKey, Ticket, Option<(Handle, usize)>),
     /// A page's text, read from this parsed page.
@@ -686,6 +689,7 @@ pub struct PdfViewer {
     /// edits. Tiles and previews have individual queue tickets.
     pictures: Ticket,
     pub previews: HashMap<usize, Handle>,
+    overviews: overview::Overviews,
     previews_requested: HashMap<usize, PendingPreview>,
     /// Pages holding a rotated stand-in preview until the worker returns a fresh render.
     previews_stale: HashSet<usize>,

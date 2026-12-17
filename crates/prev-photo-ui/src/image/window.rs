@@ -17,6 +17,7 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, Padding, Task};
 use prev_image::ImageFormat;
+use prev_image::apple::DisplayProfile;
 use prev_image::decode::{Frame, decode_owned};
 use prev_image::edit::{ColorAdjust, Operation};
 use prev_image::encode::SaveFormat;
@@ -30,7 +31,6 @@ use crate::bg::spawn;
 use super::view::{self, Fit, Placement, ZOOM_STEP};
 use crate::dialog;
 use crate::i18n::Describe;
-use crate::pdf::viewer::editing::EditMessage;
 use crate::pdf::viewer::{PdfMessage, Zoom};
 use crate::pdf::window::{self as pdf_window, PdfWindow};
 use crate::shortcuts::Action;
@@ -41,6 +41,7 @@ use crate::ui::resize::{Drag, Width};
 use crate::ui::{self, Icon, Type, icon, style};
 
 mod chrome;
+pub use chrome::tips_sheet;
 mod dnd;
 mod early;
 mod folder;
@@ -102,8 +103,10 @@ pub struct LoadedImage {
     pub height: u32,
     /// Raster frames with their delays; empty for SVG.
     frames: Vec<(Handle, Duration)>,
-    /// First frame pixels, for editing and making downscaled copies.
+    /// Original colour numbers for editing and writing. Display handles
+    /// share these bytes unless the source uses a wide RGB profile.
     full: Option<Bytes>,
+    profile: Option<DisplayProfile>,
     svg: Option<Svg>,
     /// Exact UTF-8 source captured at load time for `Copy SVG Source`, so
     /// copying never reads a later on-disk replacement.

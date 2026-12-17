@@ -12,6 +12,7 @@ use crate::ui::reading::{self as bar, Glyph, document as doc, laser, popover, re
 use crate::ui::{self, Icon};
 
 mod editor;
+pub use editor::tips_sheet;
 mod outline;
 mod selection;
 mod toolbar;
@@ -921,7 +922,12 @@ impl MarkdownWindow {
             }
             Message::Tips(open) => {
                 self.tips = open;
+                self.tips_more = false;
                 self.overflow = false;
+                Task::none()
+            }
+            Message::MoreTips(more) => {
+                self.tips_more = more;
                 Task::none()
             }
             _ => unreachable!(),

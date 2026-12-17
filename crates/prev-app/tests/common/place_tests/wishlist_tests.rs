@@ -374,15 +374,15 @@ fn file_save_undo_and_redo_are_available_for_markdown_typing() {
     ]);
     assert!(md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
     let st = md.prev.menu_state();
-    assert!(st.save && st.enabled_for("save") && st.undo && !st.redo);
+    assert!(st.save && st.enabled_for("save") && st.edits.undo.is_some() && st.edits.redo.is_none());
 
     md.deliver(vec![Message::External(External::Menu(Action::Undo))]);
     assert!(!md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
     let st = md.prev.menu_state();
-    assert!(st.redo && st.enabled_for("redo") && !st.undo && !st.save);
+    assert!(st.edits.redo.is_some() && st.enabled_for("redo") && st.edits.undo.is_none() && !st.save);
     md.deliver(vec![Message::External(External::Menu(Action::Redo))]);
     assert!(md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
-    assert!(md.prev.menu_state().undo && !md.prev.menu_state().redo);
+    assert!(md.prev.menu_state().edits.undo.is_some() && md.prev.menu_state().edits.redo.is_none());
 
     md.held = Some(Held::new());
     md.deliver(vec![Message::External(External::Menu(Action::Save))]);
