@@ -401,7 +401,7 @@
       </div>
       <div class="panel">
         <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg> Private &amp; built in the open</h2>
-        <p>Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads.</p>
+        <p>Your documents stay on your Mac as you read and edit. The Cove app has no accounts, no tracking, and no automatic uploads.</p>
         <p>Anyone can see <a href="https://github.com/AOE-234/cove">Cove’s code on GitHub</a>. GitHub automatically builds current releases from that code.</p>
         <details>
           <summary>When does Cove use the internet?</summary>
@@ -815,7 +815,8 @@
   <script>
     (() => {
       if (location.origin !== 'https://aoe-234.github.io' || location.pathname !== '/cove/' ||
-          window.top !== window || document.prerendering || document.visibilityState === 'prerender') return;
+          window.top !== window || document.prerendering || document.visibilityState === 'prerender' ||
+          navigator.webdriver) return;
 
       function toggle() {
         if (location.hash !== '#toggle-goatcounter') return false;
@@ -850,7 +851,8 @@
           endpoint: 'https://aoe234.goatcounter.com/count', no_onload: true, no_events: true
         };
         const script = document.createElement('script');
-        script.src = 'https://gc.zgo.at/count.js';
+        // The reviewed copy of GoatCounter's count.js (ISC) is served from this site, not from its host.
+        script.src = 'count.js';
         script.referrerPolicy = 'no-referrer';
         script.onload = () => {
           if (!counter.get_data || !enabled()) return;

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 const html = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
 const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m => m[1].includes('goatcounter'))[1];
 const site = 'https://aoe-234.github.io/cove/';
-function visit(url, { frame, prerender, skip, blocked } = {}) {
+function visit(url, { frame, prerender, skip, blocked, webdriver } = {}) {
   const location = new URL(url);
   const hits = [];
   const window = { addEventListener() {} };
@@ -22,7 +22,7 @@ function visit(url, { frame, prerender, skip, blocked } = {}) {
     visibilityState: 'visible', prerendering: prerender, referrer: 'https://example.org/private?secret',
     addEventListener() {}, removeEventListener() {}, createElement: () => ({}),
     head: { append(script) {
-      assert.equal(script.src, 'https://gc.zgo.at/count.js');
+      assert.equal(script.src, 'count.js');
       const gc = window.goatcounter;
       assert.equal(gc.endpoint, 'https://aoe234.goatcounter.com/count');
       assert.ok(gc.no_onload && gc.no_events);
@@ -31,7 +31,7 @@ function visit(url, { frame, prerender, skip, blocked } = {}) {
       script.onload();
     } }
   };
-  runInNewContext(code, { window, document, location, get, quick, localStorage, URL,
+  runInNewContext(code, { window, document, location, get, quick, localStorage, URL, navigator: { webdriver },
     history: { replaceState() {} }, alert() {} });
   return { window, hits, get, quick, skip };
 }
@@ -39,7 +39,7 @@ function visit(url, { frame, prerender, skip, blocked } = {}) {
 for (const url of ['file:///cove/', 'http://localhost/cove/', 'http://127.0.0.1/cove/',
                    'https://example.org/cove/', site + 'preview', site.replace('https:', 'http:')])
   assert.equal(visit(url).window.goatcounter, undefined);
-for (const options of [{ frame: true }, { prerender: true }, { skip: 't' }, { blocked: true }])
+for (const options of [{ frame: true }, { prerender: true }, { skip: 't' }, { blocked: true }, { webdriver: true }])
   assert.equal(visit(site, options).window.goatcounter, undefined);
 const toggle = site + '#toggle-goatcounter';
 assert.equal(visit(toggle).skip, 't');
