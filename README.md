@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.23-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.23 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.24 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.23-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.24-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -48,11 +48,12 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 
 ### Privacy
 
-Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. Cove doesn't send crash reports. By default, public builds check GitHub Releases for newer versions without sending your documents or usage data, and you can turn this off in Settings → General.
+Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. Cove doesn’t send crash reports. By default, public releases check GitHub for updates without sending your documents, usage data, or user or device identifiers. You can turn this off in Settings → General → Updates.
 
 <details>
 <summary>When does Cove use the internet?</summary>
 
+- **Updates.** Cove downloads updates from GitHub in the background and verifies them before installation. Click ↻ on Start to check now. When an update is ready, you can restart or let Cove install it when you quit.
 - **Assistant.** Opening the optional Assistant’s settings can contact a service on your Mac or online, even before you finish setup. When you chat, your chosen service receives the file name, selected text, and other document content.
 - **Links.** Drop a link to an image or PDF into Cove and it downloads the file from that website. Links you click and web searches open in your usual browser or app.
 - **Mac features.** macOS handles printing, sharing, and Look Up. The download does not include the optional tool for letting other apps control Cove.
@@ -64,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.23-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.23-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.24-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.23-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.24-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -112,14 +113,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.23
+## What's new in 0.14.24
 
-- **Read a few lines or cross a long PDF.** The mouse wheel starts gently and picks up speed only when you keep spinning quickly.
-- **Mark up pages faster.** Pen settings, erasing, and drawing on photos respond sooner. Colored PDF pen strokes and rectangles also appear in color in macOS Preview.
-- **Right-click either PDF pane** to open its menu immediately. Move the pointer over a different submenu to open it. When dragging from Finder, the green plus follows the pointer.
-- **Keep your place.** Bookmarks follow moved pages, and the Go menu tells you whether you’re adding or removing a bookmark.
-- **Check photo notes before exporting.** Cove warns you that the image will include the icons without the note text. Use **Text** to put the words directly on the photo.
-- **A smaller Mac-only app** uses macOS to open HEIC and AVIF photos. See the [release notes](CHANGELOG.md) for the list of image formats that are no longer supported.
+**Install 0.14.24 by hand to get automatic updates.** Cove now uses a new signing certificate, so macOS may ask once more for access to your folders.
+
+- Click ↻ beside the gear on Start to check for updates. A coral dot means an update is ready. Restart now or let Cove install it when you quit.
+- Hover over a recent file to see its folder. Pick two files on Start and choose Open Both → In Split View to compare them.
+- Check the Edit menu to see what Undo will change in the active PDF, photo, or Markdown file.
+- Jump through a PDF at high zoom and see a preview while the page sharpens. Type in a form without a white flash. Scroll past the end with the trackpad and the page springs back.
+- Draw smoother pen strokes and see truer colors in photos and PDFs. Laser Pointer marks fade smoothly, and right-click submenus stay open as you move into them.
 
 ---
 
@@ -145,7 +147,7 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.23 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.24 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 
@@ -177,6 +179,8 @@ cargo build --release --locked -p prev
 # Build a self-contained Apple Silicon Cove.app and .dmg
 PREV_PRODUCTION=1 packaging/macos/bundle.sh --arch arm64 --dmg
 ```
+
+Automatic updates are only enabled in the official download. The build commands above leave them off.
 
 Internal crate names and the bundled executable name remain `prev`. Release builds store settings and version backups in `~/Library/Application Support/prev`; development builds use `~/Library/Application Support/prev-dev`.
 

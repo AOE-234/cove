@@ -4,11 +4,6 @@
 
 Security fixes are applied to the latest Cove release on `main`.
 
-| Version | Supported |
-| ------- | --------- |
-| 0.9.x   | Yes       |
-| < 0.9   | No        |
-
 ## Reporting a Vulnerability
 
 Please report suspected security vulnerabilities privately using **GitHub Private Vulnerability Reporting**:
@@ -21,7 +16,7 @@ Please do not open public GitHub issues for unpatched vulnerabilities. Reports a
 
 ## Security & Trust Notes
 
-- **Local-first design:** Cove reads and writes documents locally on your Mac. It does not include telemetry, analytics, or automatic background phone-home checks.
+- **Privacy.** Cove reads and writes documents on your Mac. By default, public releases check GitHub for updates and download them in the background. Cove sends no documents, usage data, or user or device identifiers with these requests. Turn off **Automatically check for updates** in **Settings → General → Updates**.
 - **File safety:** PDFs are validated before replacing originals, atomic writes are used, and external file replacements are detected so newer files are not silently overwritten.
-- **Code signing:** Prebuilt `.dmg` releases are signed with Cove’s own certificate and do not have Apple notarization. Public builds verify a separate Ed25519 signature on the update manifest before downloading a package. You can verify the SHA-256 checksum published on each GitHub Release or build directly from source (`packaging/macos/bundle.sh`).
-- **Third-party libraries:** Cove builds on [prev](https://github.com/scrambletoolsllc/prev), [MuPDF](https://mupdf.com), and a decode-only bundled `libheif` (licenses listed in `docs/THIRD-PARTY.md`).
+- **Code signing:** Starting with 0.14.24, prebuilt `.dmg` releases are signed with Cove’s own certificate and do not have Apple notarization. Public builds verify a separate Ed25519 signature on the update manifest before downloading a package. You can verify the SHA-256 checksum published on each GitHub Release or build directly from source (`packaging/macos/bundle.sh`).
+- **Third-party libraries:** Cove builds on [prev](https://github.com/scrambletoolsllc/prev) and [MuPDF](https://mupdf.com) (licenses listed in `docs/THIRD-PARTY.md`).

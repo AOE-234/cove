@@ -2,6 +2,34 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.24 (2026-12-17)
+
+### Get future updates in Cove
+
+**Install 0.14.24 by hand.** This is the first release with automatic updates. Quit the old version and drag the new Cove into Applications to replace it. Because Cove now uses a new signing certificate, macOS may ask once more for access to your folders.
+
+- **Check for updates on Start.** Click **↻** beside the gear. A coral dot means an update is ready. Click the arrow to choose **Restart** or **Later**. Cove can also install the update when you quit.
+- Public releases check GitHub and download updates in the background. Cove verifies each update before installing it. To turn this off, go to **Settings → General → Updates**, just above **More…**.
+
+### Open the right files together
+
+- **See where a file lives.** Hover over a recent file to see its full name and folder, so you can tell two copies apart.
+- **Select several files on Start** using the circles on their cards, then open them in tabs or separate windows. With two files selected, choose **Open Both → In Split View** to compare them. Set your preferred way to open files in **Settings → General**.
+- **Find the essentials in Cove Tips.** Start with four everyday tips and choose **More Tips** for the rest. In **Settings → Reading**, choose your default paper and open **More…** to set the PDF page layout. **Show in Finder** in Storage opens Cove’s data folder.
+
+### Read without losing sight of the page
+
+- **Jump through a PDF at high zoom.** A quick preview keeps the page visible while the details sharpen. Filling in a grade no longer flashes the page white, and copies of the same form field refresh together in Split View.
+- **Choose how much space surrounds a PDF.** Medium is the new default margin. In Fit Width, pages sit evenly between the sidebar and the scroll bar.
+- **Feel the end of a document.** Scroll past either end of a PDF, Markdown file, or Settings with the trackpad and the view stretches and springs back. A mouse wheel stops at the edge. Reduce Motion turns off the stretch.
+
+### Mark up a file and undo edits
+
+- **Check the Edit menu before you undo.** Undo and Redo name the next change and follow the active PDF, photo, or Markdown file. One photo eraser sweep takes one Undo. Markdown groups typing by word or pause.
+- **Draw smoother pen strokes** on PDFs and photos, even around tight loops. Laser Pointer marks fade smoothly when you pause and start again.
+- **See truer colors** in wide-color photos and PDFs. Cove matches colors to your Mac’s display and keeps embedded RGB profiles in supported photo formats. Saving a WebP image preserves transparency.
+- Right-click submenus stay open as you move diagonally into them and switch when you point to a different row.
+
 ## 0.14.23 (2026-12-16)
 
 This release brings together the changes since 0.14.11.
