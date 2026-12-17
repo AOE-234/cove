@@ -410,6 +410,11 @@
           <p><strong>Mac features.</strong> macOS handles printing, sharing, and Look Up. The download does not include the optional tool for letting other apps control Cove.</p>
         </details>
         <details>
+          <summary>What does this website count?</summary>
+          <p>Cove’s website uses GoatCounter to count page views and Download clicks and see which sites sent visitors here. These counts use no cookies and store no personal data, browser details, screen size or location.</p>
+          <p><a href="#toggle-goatcounter">Turn counting off in this browser</a>. Use the same link to turn it back on.</p>
+        </details>
+        <details>
           <summary>Verify the download in Terminal (optional)</summary>
           <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.23-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
           <div class="command"><code>shasum -a 256 -c Cove-0.14.23-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
@@ -806,6 +811,66 @@
             event.clientY < box.top || event.clientY > box.bottom) dialog.close();
       };
     });
+  </script>
+  <script>
+    (() => {
+      if (location.origin !== 'https://aoe-234.github.io' || location.pathname !== '/cove/' ||
+          window.top !== window || document.prerendering || document.visibilityState === 'prerender') return;
+
+      function toggle() {
+        if (location.hash !== '#toggle-goatcounter') return false;
+        try {
+          const resume = localStorage.getItem('skipgc') === 't';
+          if (resume) localStorage.removeItem('skipgc');
+          else localStorage.setItem('skipgc', 't');
+          history.replaceState(null, '', location.pathname + location.search);
+          alert(resume ? 'Visit counting is back on for this browser.' : 'Visit counting is off for this browser.');
+        } catch {
+          alert('This browser could not save your choice. This visit won’t count.');
+        }
+        return true;
+      }
+      function enabled() {
+        try { return !localStorage.getItem('skipgc') && location.hash !== '#toggle-goatcounter' }
+        catch { return false }
+      }
+      window.addEventListener('hashchange', toggle);
+      if (toggle() || !enabled()) return;
+
+      function start() {
+        if (document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', start);
+        if (!enabled()) return;
+        let referrer = '';
+        try {
+          const from = new URL(document.referrer);
+          if (['http:', 'https:'].includes(from.protocol)) referrer = from.origin;
+        } catch {}
+        const counter = window.goatcounter = {
+          endpoint: 'https://aoe234.goatcounter.com/count', no_onload: true, no_events: true
+        };
+        const script = document.createElement('script');
+        script.src = 'https://gc.zgo.at/count.js';
+        script.referrerPolicy = 'no-referrer';
+        script.onload = () => {
+          if (!counter.get_data || !enabled()) return;
+          // Allow only these fields. The default payload includes screen width and query text.
+          counter.get_data = ({ path, event }) => ({ p: path, e: event, r: referrer });
+          counter.count({ path: '/cove/' });
+          const version = get.href.match(/\/Cove-([\d.]+)-arm64\.dmg$/);
+          if (!version) return;
+          for (const link of [get, quick]) {
+            link.addEventListener('click', () => {
+              if (enabled() && link.href === get.href)
+                counter.count({ path: 'download-dmg-' + version[1], event: true });
+            });
+          }
+        };
+        document.head.append(script);
+      }
+      document.addEventListener('visibilitychange', start);
+      start();
+    })();
   </script>
 </body>
 </html>

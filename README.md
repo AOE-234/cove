@@ -59,6 +59,8 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 
 </details>
 
+Cove’s website uses GoatCounter to count page views and Download clicks and see which sites sent visitors here. These counts use no cookies and store no personal data, browser details, screen size or location. [Turn counting off in this browser](https://aoe-234.github.io/cove/#toggle-goatcounter). Use the same link to turn it back on.
+
 ### Verify your download
 
 <details>
