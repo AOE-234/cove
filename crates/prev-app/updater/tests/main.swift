@@ -45,7 +45,7 @@ let old = try inspect(app)
 let archive = root.appendingPathComponent("trial.zip")
 try run("/usr/bin/ditto",["-c","-k","--keepParent",source.path,archive.path])
 let zip = try Data(contentsOf:archive)
-let valid:[String:Any] = ["version":after.version,"build":after.build,"minimum":"15.0","arch":"arm64","tag":"v0.14.24",
+let valid:[String:Any] = ["version":after.version,"build":after.build,"minimum":"26.0","arch":"arm64","tag":"v0.14.24",
  "bundle":bundleID,"signer":"fixture","zip":"Cove-0.14.24-arm64.zip","channel":"stable","length":zip.count,"sha256":zip.digest,"expires":expiry]
 let body = try JSONSerialization.data(withJSONObject:valid)
 let sig = try key.signature(for:body)
@@ -81,7 +81,7 @@ for (name,data) in [("manifest",body),("signature",sig),("archive",zip)] {
 var calls = 0
 func prepare(_ enabled: Bool) throws -> Ticket? {
     try stageRelease(stage:stage,running:before,old:old,keys:keys,enabled:{enabled},archiveName:"TrialUpdate.app",
-                     inspect:{ url, minimum in try require(minimum=="15.0"); return try inspect(url) }) { address, limit in
+                     inspect:{ url, minimum in try require(minimum=="26.0"); return try inspect(url) }) { address, limit in
         calls += 1
         let file = address.hasSuffix(".sig") ? "signature" : address.hasSuffix(".zip") ? "archive" : "manifest"
         return try Transfer(limit,enabled:{enabled}).fetch(URL(string:server+"/"+file)!)

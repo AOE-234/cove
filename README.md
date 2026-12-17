@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.24 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <sub>v0.14.24 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 

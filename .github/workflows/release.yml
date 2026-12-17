@@ -24,7 +24,7 @@ concurrency:
 jobs:
   release:
     if: ${{ !github.event.deleted }}
-    runs-on: macos-15
+    runs-on: macos-26
     environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
       contents: write
@@ -130,7 +130,7 @@ jobs:
           jq -n --arg version "$version" --arg build "$build" --arg tag "$TAG" --arg zip "$zip" \
             --arg signer "$signer" --arg sha256 "$(shasum -a 256 "$zip" | cut -d' ' -f1)" \
             --argjson length "$(stat -f %z "$zip")" --argjson expires "$(date -v+90d +%s)" \
-            '{channel:"stable",version:$version,build:$build,minimum:"15.0",arch:"arm64",tag:$tag,zip:$zip,
+            '{channel:"stable",version:$version,build:$build,minimum:"26.0",arch:"arm64",tag:$tag,zip:$zip,
               length:$length,sha256:$sha256,bundle:"io.github.aoe234.cove",signer:$signer,expires:$expires}' > cove-update.json
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "ZIP=$zip" >> "$GITHUB_ENV"

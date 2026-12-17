@@ -6,7 +6,7 @@ All notable changes to **Cove** are listed here. Cove is built on [prev](https:/
 
 ### Get future updates in Cove
 
-**Install 0.14.24 by hand.** This is the first release with automatic updates. Quit the old version and drag the new Cove into Applications to replace it. Because Cove now uses a new signing certificate, macOS may ask once more for access to your folders.
+**Install 0.14.24 by hand.** This is the first release with automatic updates. Quit the old version and drag the new Cove into Applications to replace it. Because Cove now uses a new signing certificate, macOS may ask once more for access to your folders. Cove now needs macOS 26 or later.
 
 - **Check for updates on Start.** Click **↻** beside the gear. A coral dot means an update is ready. Click the arrow to choose **Restart** or **Later**. Cove can also install the update when you quit.
 - Public releases check GitHub and download updates in the background. Cove verifies each update before installing it. To turn this off, go to **Settings → General → Updates**, just above **More…**.
