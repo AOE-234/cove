@@ -122,6 +122,13 @@ pub fn encode_with_matte(
         }
         SaveFormat::WebP => image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?,
         SaveFormat::Png => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)?,
+        // An opaque photo is written as 24-bit BMP with the original 40-byte
+        // header, the layout every BMP reader takes. macOS 15's ImageIO
+        // (Preview, Finder) cannot open the 32-bit V4 layout used for alpha.
+        SaveFormat::Bmp if frame.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255) => {
+            flatten_onto(&image, matte)
+                .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Bmp)?;
+        }
         SaveFormat::Bmp => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Bmp)?,
         SaveFormat::Tiff => {
             write_tiff(&image, &mut out).map_err(|error| EncodeError(error.to_string()))?;
@@ -184,37 +191,16 @@ pub(crate) fn bmp_profile(file: &[u8]) -> Option<&[u8]> {
 
 /// ImageIO cannot open a BMP that embeds a profile and reads every BMP as
 /// sRGB, so a wide-colour photo's BMP carries sRGB numbers instead.
-fn bmp_in_srgb(mut out: Vec<u8>, profile: Option<&[u8]>) -> Vec<u8> {
+fn bmp_in_srgb(out: Vec<u8>, profile: Option<&[u8]>) -> Vec<u8> {
     let Some(profile) = profile.and_then(|p| crate::apple::DisplayProfile::from_icc(p.to_vec()))
     else {
         return out;
     };
-    // Only the 32-bit BGRA layout after a V4 header that our encoder writes.
-    let field = |at: usize| u32::from_le_bytes([out[at], out[at + 1], out[at + 2], out[at + 3]]);
-    if out.len() < 122 || field(10) != 122 || field(14) != 108 || out[28..30] != [32, 0] {
-        return out;
-    }
-    let (width, height) = (field(18), (field(22) as i32).unsigned_abs());
-    let pixels = out[122..].as_chunks_mut::<4>().0;
-    if pixels.len() as u64 != u64::from(width) * u64::from(height) {
-        return out;
-    }
-    let frame = Frame {
-        width,
-        height,
-        pixels: pixels
-            .iter()
-            .flat_map(|&[b, g, r, a]| [r, g, b, a])
-            .collect(),
-        delay: std::time::Duration::ZERO,
-    };
-    let Some(srgb) = profile.to_srgb(&frame) else {
-        return out;
-    };
-    for (pixel, &[r, g, b, a]) in pixels.iter_mut().zip(srgb.pixels.as_chunks::<4>().0) {
-        *pixel = [b, g, r, a];
-    }
-    out
+    crate::decode::decode(&out, ImageFormat::Bmp)
+        .ok()
+        .and_then(|decoded| profile.to_srgb(decoded.frames.first()?))
+        .and_then(|srgb| encode(&srgb, SaveFormat::Bmp).ok())
+        .unwrap_or(out)
 }
 
 /// Copies EXIF, the ICC color profile and XMP from `original` into
@@ -327,6 +313,14 @@ mod tests {
                 .max();
             assert!(worst <= Some(1), "{format:?} differs by {worst:?}");
         }
+        let mut clear = frame();
+        clear.pixels[3] = 0;
+        let bmp = encode(&clear, SaveFormat::Bmp).unwrap();
+        assert_eq!(
+            decode(&bmp, ImageFormat::Bmp).unwrap().frames[0],
+            clear,
+            "alpha kept"
+        );
     }
 
     #[test]
@@ -514,6 +508,11 @@ mod tests {
                 .frames
                 .remove(0);
             let bmp = carry_metadata(&original, encode(&frame, SaveFormat::Bmp).unwrap());
+            // Opaque, so 24-bit after the 40-byte header every reader takes.
+            assert_eq!(
+                (&bmp[14..18], &bmp[28..30]),
+                (&[40, 0, 0, 0][..], &[24, 0][..])
+            );
             let opened = crate::apple::copy(&std::sync::Arc::new(bmp), |(w, h)| w.max(h))
                 .unwrap_or_else(|| panic!("ImageIO cannot open the {profile} BMP"));
             let pixel = &opened.frame.pixels[..3];

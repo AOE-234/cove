@@ -683,9 +683,10 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
         d.send(Message::Moved(window, Some(iced::Point::ORIGIN)));
         d.send(Message::ModeKnown(window, window::Mode::Fullscreen));
         quit(&mut d, window);
-        let groups = saved::Store::new(Some(store)).begin().unwrap();
+        // Read what Quit wrote. begin() would rewrite the store under its lock.
+        let saved: toml::Table = toml::from_str(&fs::read_to_string(&store).unwrap()).unwrap();
         assert_eq!(
-            groups[0].frame,
+            saved["windows"][0]["frame"].clone().try_into().ok(),
             Some(Frame {
                 width: 964.,
                 height: 709.,
