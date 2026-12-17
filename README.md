@@ -48,7 +48,7 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 
 ### Privacy
 
-Your documents stay on your Mac as you read and edit. The Cove app has no accounts, no tracking, and no automatic uploads. It doesn’t send crash reports or check for updates on its own.
+Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. It doesn’t send crash reports or check for updates on its own.
 
 <details>
 <summary>When does Cove use the internet?</summary>
@@ -58,8 +58,6 @@ Your documents stay on your Mac as you read and edit. The Cove app has no accoun
 - **Mac features.** macOS handles printing, sharing, and Look Up. The download does not include the optional tool for letting other apps control Cove.
 
 </details>
-
-Cove’s website uses GoatCounter to count page views and Download clicks and see which sites sent visitors here. These counts use no cookies and store no personal data, browser details, screen size or location. [Turn counting off in this browser](https://aoe-234.github.io/cove/#toggle-goatcounter). Use the same link to turn it back on.
 
 ### Verify your download
 
