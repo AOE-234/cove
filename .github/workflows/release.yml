@@ -69,6 +69,15 @@ jobs:
           rustup toolchain install stable --profile minimal
           brew install cmake ninja qpdf poppler libheif pdftk-java
 
+      # Signing problems show up here, in minutes, not after the long build.
+      - name: Check the release signing
+        env:
+          CERTIFICATE: ${{ secrets.COVE_SIGNING_P12 }}
+          PASSWORD: ${{ secrets.COVE_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          source packaging/macos/release-signing.sh
+
       - name: Test the locked workspace
         env:
           RUST_TEST_THREADS: '4'
@@ -91,21 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           ruby -rbase64 -e 'keys = ENV.fetch("COVE_UPDATE_KEYS").split(","); abort unless keys.uniq.size == 2 && keys.size == 2 && keys.all? { |k| Base64.strict_decode64(k).size == 32 }'
-          export PREV_SIGN_IDENTITY=-
-          signer=practice
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            export PREV_SIGN_KEYCHAIN="$RUNNER_TEMP/cove.keychain-db"
-            export PREV_SIGN_KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
-            trap 'security delete-keychain "$PREV_SIGN_KEYCHAIN"; rm -f "$RUNNER_TEMP/signing.p12"' EXIT
-            security create-keychain -p "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN"
-            security unlock-keychain -p "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN"
-            printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/signing.p12"
-            security import "$RUNNER_TEMP/signing.p12" -k "$PREV_SIGN_KEYCHAIN" -P "$PASSWORD" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN" >/dev/null
-            export PREV_SIGN_IDENTITY='Cove Release Signing'
-            signer=$(security find-certificate -c "$PREV_SIGN_IDENTITY" -p "$PREV_SIGN_KEYCHAIN" | openssl x509 -outform DER | shasum -a 256 | cut -d' ' -f1)
-          fi
-          unset CERTIFICATE PASSWORD
+          source packaging/macos/release-signing.sh
           packaging/macos/bundle.sh --arch arm64 --dmg --out "$RUNNER_TEMP/cove-release"
           cd "$RUNNER_TEMP/cove-release"
           image="Cove-${TAG#v}-arm64.dmg"
