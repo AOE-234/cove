@@ -7,6 +7,7 @@ pub(crate) mod context_macos;
 pub mod export;
 pub mod history;
 pub mod layout;
+mod live_text;
 pub mod markup;
 pub mod ocr;
 pub mod overlay;

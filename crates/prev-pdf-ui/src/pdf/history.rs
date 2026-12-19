@@ -2,8 +2,8 @@
 //! strictly in order, so the page numbers each one holds are right again
 //! by the time it is undone.
 
-use std::sync::Arc;
 use prev_chrome::undo::{Label, UndoState};
+use std::sync::Arc;
 
 use prev_pdf::annotation::{Annotation, Removed, StampContent};
 use prev_pdf::engine::{CropBox, RemovedPage};
@@ -382,7 +382,9 @@ impl History {
         };
         log.next += 1;
         log.done.push((entry, change));
-        let Changes { undone, detached, .. } = &mut *log;
+        let Changes {
+            undone, detached, ..
+        } = &mut *log;
         for (obsolete, _) in undone.drain(..) {
             detached.remove(&obsolete.number);
         }

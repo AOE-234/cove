@@ -267,7 +267,8 @@ impl MarkdownWindow {
         let Some(choice) = self.export.clone() else {
             return Task::none();
         };
-        let Some(format) = crate::picture_export::format_for_choice(&choice.format, &choice.quality)
+        let Some(format) =
+            crate::picture_export::format_for_choice(&choice.format, &choice.quality)
         else {
             return Task::none();
         };

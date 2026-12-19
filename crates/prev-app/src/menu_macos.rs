@@ -207,8 +207,7 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
             crate::post(crate::External::Updates(crate::app::updates::Event::Act));
             return;
         }
-        let Some(action) = menu_action(name)
-        else {
+        let Some(action) = menu_action(name) else {
             return;
         };
         if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -219,8 +218,9 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
 
 fn menu_action(id: &str) -> Option<Action> {
     if let Some(key) = id.strip_prefix("markup-tool-") {
-        return shortcuts::NAMES.iter().find_map(|&(a, n)|
-            (key == n && matches!(a, Action::Tool(_))).then_some(a));
+        return shortcuts::NAMES
+            .iter()
+            .find_map(|&(a, n)| (key == n && matches!(a, Action::Tool(_))).then_some(a));
     }
     ACTIONS
         .iter()
@@ -263,6 +263,10 @@ const ACTIONS: &[(&str, Action)] = &[
     ("reveal", Action::RevealInFinder),
     ("move-to-trash", Action::MoveToTrash),
     ("export", Action::Export),
+    (
+        "export-flattened",
+        Action::Page(PageAction::ExportFlattened),
+    ),
     ("print", Action::Print),
     ("undo", Action::Undo),
     ("redo", Action::Redo),
@@ -394,7 +398,8 @@ fn native_accelerator(binding: &shortcuts::Binding) -> Option<Accelerator> {
     // AppKit resolves key equivalents before the focused field sees text.
     // This includes Shift+letter and all key-only tab aliases. Option by
     // itself also composes text on macOS, so route it through iced.
-    if !binding.command() && !binding.control() && (!binding.alt() || binding.character().is_some()) {
+    if !binding.command() && !binding.control() && (!binding.alt() || binding.character().is_some())
+    {
         return None;
     }
     let mut modifiers = Modifiers::empty();
@@ -532,8 +537,12 @@ mod shortcut_tests;
 pub fn update_item(title: &str, enabled: bool) {
     ITEMS.with_borrow(|items| {
         if let Some(item) = items.get("updates") {
-            if item.text() != title { item.set_text(title); }
-            if item.is_enabled() != enabled { item.set_enabled(enabled); }
+            if item.text() != title {
+                item.set_text(title);
+            }
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
         }
     });
 }

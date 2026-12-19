@@ -84,7 +84,8 @@ impl PdfViewer {
     /// changes the transparency of the whole page.
     pub(in crate::pdf) fn tiles_to_render(&self, page: usize, area: &Area) -> Vec<PixelRect> {
         let mut tiles = layout::visible_tiles(area, &self.view, self.device_scale);
-        let bounds = self.pending_paint(page)
+        let bounds = self
+            .pending_paint(page)
             .filter_map(|o| o.min_generation.map(|_| o.annotation.rect))
             .reduce(|a, b| a.union(&b));
         if let Some(b) = bounds {
@@ -112,7 +113,9 @@ impl PdfViewer {
 
         self.texts_requested.retain(|page, ticket| {
             let keep = wanted_pages.contains(page)
-                || self.pending_copy.is_some_and(|copy| copy.includes_page(*page));
+                || self
+                    .pending_copy
+                    .is_some_and(|copy| copy.includes_page(*page));
             if !keep {
                 ticket.cancel();
             }
@@ -170,7 +173,12 @@ impl PdfViewer {
             let known = cost.slow();
             // Let the first tiles measure an unknown document. Once a scan
             // is detected, show the next preview before its parallel tiles.
-            let preview = order as u32 + if known.is_none() && !self.slow_pages { 17 } else { 0 };
+            let preview = order as u32
+                + if known.is_none() && !self.slow_pages {
+                    17
+                } else {
+                    0
+                };
             tasks.push(self.request_preview(page, &display, preview));
             tasks.push(self.request_text(page, &display));
             if self.should_auto_ocr(page) {
@@ -411,7 +419,10 @@ impl PdfViewer {
     /// all of them, to keep those already drawn or on their way; those to
     /// request, nearest to the view first, each with its page and place;
     /// and the pages ahead not yet parsed.
-    #[expect(clippy::type_complexity, reason = "Return requested tiles, upcoming jobs and page priorities together")]
+    #[expect(
+        clippy::type_complexity,
+        reason = "Return requested tiles, upcoming jobs and page priorities together"
+    )]
     pub(super) fn plan_ahead(
         &self,
         wanted: &HashSet<TileKey>,

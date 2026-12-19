@@ -3,8 +3,8 @@ use crate::app::save_tests::{
     Driver, field_on_disk, fill, form_in_folder, form_pdf, protect_pdf, replace_on_disk,
 };
 use crate::app::session_tests::{paths, reopen, three_tabs};
-use prev::pdf::viewer::{PdfMessage, Zoom};
 use crate::app::tab_open::OpenFrom;
+use prev::pdf::viewer::{PdfMessage, Zoom};
 use std::fs;
 use std::time::Duration;
 
@@ -147,11 +147,15 @@ fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
     d.add(task);
     loaded(&mut d);
     let window = owner(&mut d, &notes);
-    let task = d.prev.open_from(vec![exam.clone()], OpenFrom::Strip(window));
+    let task = d
+        .prev
+        .open_from(vec![exam.clone()], OpenFrom::Strip(window));
     d.add(task);
     loaded(&mut d);
     assert_eq!(owner(&mut d, &exam), window);
-    assert!(d.run_until(LIMIT, |d| d.pdf(window).is_some_and(|pdf| pdf.viewer().is_some())));
+    assert!(d.run_until(LIMIT, |d| {
+        d.pdf(window).is_some_and(|pdf| pdf.viewer().is_some())
+    }));
     d.edit(window, fill(&exam, "97"));
     quit(&mut d, window);
     assert_eq!(field_on_disk(&exam, "name").value, "97");

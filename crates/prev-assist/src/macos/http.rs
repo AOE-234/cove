@@ -1,6 +1,9 @@
 //! Foundation owns the serial callback queue. Only owned bytes, headers and
 //! error codes cross over to the conversation worker.
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS NSURLSession / Foundation Objective-C APIs for native HTTPS streaming"
+)]
 
 use crate::Problem;
 use block2::DynBlock;

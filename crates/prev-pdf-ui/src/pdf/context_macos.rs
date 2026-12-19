@@ -35,7 +35,9 @@ use crate::ui::reading::{self as bar, document as doc};
 
 type Message = super::window::Message;
 
-use bar::context_menu::{self as context, look_up_label, measure, row_icon, row_need, MIN_WIDTH, MAX_WIDTH};
+use bar::context_menu::{
+    self as context, MAX_WIDTH, MIN_WIDTH, look_up_label, measure, row_icon, row_need,
+};
 pub(super) use context::secondary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,7 +340,10 @@ impl MenuEntry {
     /// Every command the entry offers, its submenu's included.
     pub(super) fn picks(&self) -> Vec<MenuPick> {
         match self {
-            Self::Item { id, enabled: true, .. } | Self::Check { id, .. } => vec![*id],
+            Self::Item {
+                id, enabled: true, ..
+            }
+            | Self::Check { id, .. } => vec![*id],
             Self::Item { .. } | Self::Divider => Vec::new(),
             Self::Submenu { items, .. } => items.iter().flat_map(Self::picks).collect(),
             Self::Tiles(tiles) => tiles.iter().filter(|c| c.enabled).map(|c| c.id).collect(),

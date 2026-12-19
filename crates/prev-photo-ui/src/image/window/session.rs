@@ -37,7 +37,10 @@ impl ImageWindow {
             if !item.visited {
                 return None;
             }
-            Some((item.path.as_path(), item.known_revision.as_ref()?.snapshot()?))
+            Some((
+                item.path.as_path(),
+                item.known_revision.as_ref()?.snapshot()?,
+            ))
         })
     }
 
@@ -61,7 +64,9 @@ impl ImageWindow {
 
     /// Has the filmstrip accepted a thumbnail for this item?
     pub fn has_thumbnail(&self, index: usize) -> bool {
-        self.items.get(index).is_some_and(|item| item.thumbnail.is_some())
+        self.items
+            .get(index)
+            .is_some_and(|item| item.thumbnail.is_some())
     }
 
     pub(super) fn photo_position_of(&self, target: usize) -> Option<usize> {
@@ -87,7 +92,9 @@ impl ImageWindow {
     /// which after folder discovery is not the order of `Message::Select`'s
     /// item numbers: use `index_of` or `index_at` to get one of those.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.order.iter().map(|&index| self.items[index].path.as_path())
+        self.order
+            .iter()
+            .map(|&index| self.items[index].path.as_path())
     }
 
     /// The item number `Message::Select` takes for `path`, matched by its

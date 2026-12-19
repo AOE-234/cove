@@ -75,6 +75,9 @@ paths with `sharpen_with_a_clipped_pattern_keeps_the_icon_and_other_use_intact`.
 
 ## mupdf 0.8.0 (the Rust wrapper around MuPDF)
 
+In `src/pdf/widget.rs`, `request_appearance` exposes MuPDF's request for a
+permanent form appearance. Local appearances disappear when the file closes.
+
 Copied from crates.io (source, examples, manifest, licence and readme; its
 10 MB of test files are left out) and wired in with `[patch.crates-io]` in
 the root `Cargo.toml`. Original archive SHA-256:
@@ -115,6 +118,13 @@ another app truncates the file. The allocator in `mupdf-sys/wrapper/buffer.c`
 catches MuPDF allocation exceptions before returning to Rust. On upgrades,
 check that `fz_open_buffer` still retains the buffer and rerun the signed
 PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
+
+In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list
+beside the Windows one. Without it MuPDF finds no font for Chinese, Japanese
+or Korean text whose font the PDF only names, and draws nothing. There is no
+such list in `load_fallback_font` on purpose: what that finds is copied whole
+into the file when a styled text box is saved, about 20 MB. Run
+`cargo test -p prev-pdf --test pdf_editing korean` to check.
 
 ## smithay-clipboard 0.7.3
 

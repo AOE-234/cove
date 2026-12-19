@@ -137,9 +137,7 @@ pub fn search<'a, Message: Clone + 'a>(
     Element::new(FocusWatch {
         field: field.into(),
         focused: focus.is_some_and(|(focused, _)| focused),
-        on_change: focus.map(|(_, message)| {
-            Box::new(message) as Box<dyn Fn(bool) -> Message + 'a>
-        }),
+        on_change: focus.map(|(_, message)| Box::new(message) as Box<dyn Fn(bool) -> Message + 'a>),
         search: Some(SearchState { keys, nonempty }),
         on_press: None,
     })
@@ -305,9 +303,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message
 }
 
 /// Keep the exact text-field drawing without registering a focus target.
-pub fn display<'a, Message: 'a>(
-    field: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
+pub fn display<'a, Message: 'a>(field: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     Element::new(Display(field.into()))
 }
 

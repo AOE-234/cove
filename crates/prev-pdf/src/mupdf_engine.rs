@@ -474,8 +474,18 @@ impl Document for MupdfDocument {
         Ok(())
     }
 
+    fn has_form(&self) -> bool {
+        self.document
+            .catalog()
+            .and_then(|c| c.get_dict("AcroForm"))
+            .ok()
+            .flatten()
+            .and_then(|f| f.get_dict("Fields").ok().flatten())
+            .is_some_and(|f| f.len().unwrap_or(0) > 0)
+    }
+
     fn fields(&self, page: usize) -> Result<Vec<Field>> {
-        mupdf_annotations::read_fields(&self.load_pdf_page(page)?)
+        mupdf_annotations::read_fields(&self.document, &self.load_pdf_page(page)?)
     }
 
     fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>> {
@@ -795,7 +805,10 @@ impl PageDisplay for MupdfPage {
     fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
         self.enhanced.get(edits, || {
             let (list, bytes) = crate::sharpen::enhanced(&self.list, self.bounds, edits)?;
-            Ok((Arc::new(Self::new(list, self.bounds, self.transparent)), bytes))
+            Ok((
+                Arc::new(Self::new(list, self.bounds, self.transparent)),
+                bytes,
+            ))
         })
     }
     fn size(&self) -> Size {
@@ -1055,6 +1068,7 @@ pub(crate) fn rgb_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod text_order_tests {
     use super::*;
 

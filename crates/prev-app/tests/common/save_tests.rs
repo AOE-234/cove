@@ -397,7 +397,9 @@ fn image_share_writes_pending_edit_and_leaves_subsequent_autosave_delay_intact()
         driver.edit_image(driver.prev.doc(id), image_window::Edit::RotateRight);
         driver.run_for(Duration::from_millis(100));
         assert_eq!(image_size(&path), expected_after_share);
-        driver.run_for(Duration::from_millis(600));
+        assert!(driver.run_until(LIMIT, |d| {
+            d.images(id).unwrap().share_status().permits(true)
+        }));
         assert_eq!(image_size(&path), expected_after_wait);
     }
 }
@@ -745,5 +747,44 @@ fn pdfkit_renders_saved_ink_and_rectangle_in_color() {
             "{file:?} PDFKit pen {blue:?}, rectangle {red:?}"
         );
     }
+}
+#[test]
+fn perform_save_writes_grade_immediately_to_intended_same_named_pdf() {
+    let dir = crate::app::test_folder();
+    let a_dir = dir.path().join("student-a");
+    let b_dir = dir.path().join("student-b");
+    std::fs::create_dir_all(&a_dir).unwrap();
+    std::fs::create_dir_all(&b_dir).unwrap();
+    let path_a = a_dir.join("Homework.pdf");
+    let path_b = b_dir.join("Homework.pdf");
+    std::fs::write(&path_a, fixture::form_fixture()).unwrap();
+    std::fs::write(&path_b, fixture::form_fixture()).unwrap();
+    let b_before = std::fs::read(&path_b).unwrap();
+
+    // Long autosave delay (60 s): Message::Perform(Action::Save) must write immediately,
+    // not sit silently until autosave fires.
+    let mut driver = Driver::timed(60_000);
+    let win_a = driver.open(&path_a);
+    let _win_b = driver.open(&path_b);
+    driver.edit(win_a, note("Perform Save Grade"));
+    assert!(driver.run_until(LIMIT, |d| {
+        d.pdf(win_a).is_some_and(|p| {
+            !p.has_unsaved_in_flight_edits() && p.save_state() == prev::saving::SaveState::Owed
+        })
+    }));
+    assert!(
+        notes_on_disk(&path_a).is_empty(),
+        "autosave should not have fired yet"
+    );
+    driver.send(Message::Perform(win_a, Action::Save));
+    assert!(
+        driver.run_until(Duration::from_secs(5), |d| {
+            d.pdf(win_a)
+                .is_some_and(|p| p.save_state() == prev::saving::SaveState::Saved)
+        }),
+        "Message::Perform(Action::Save) did not save immediately"
+    );
+    assert_eq!(notes_on_disk(&path_a), ["Perform Save Grade"]);
+    assert_eq!(std::fs::read(&path_b).unwrap(), b_before);
 }
 mod undo;

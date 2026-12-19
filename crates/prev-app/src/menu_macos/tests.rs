@@ -8,7 +8,10 @@ use super::*;
 fn the_share_menu_opens_below_its_button_and_inside_the_window() {
     let bar = Some(54.);
     // Room to the right: from the button's left edge, below the bar.
-    assert_eq!(share_menu_origin((400., 27.), 1200., 240., bar), (384., 54.));
+    assert_eq!(
+        share_menu_origin((400., 27.), 1200., 240., bar),
+        (384., 54.)
+    );
     // Near the right edge (the audit's case, 91 points past it): it
     // opens leftwards and ends at the button's right edge.
     let (x, y) = share_menu_origin((1150., 22.), 1200., 240., bar);
@@ -18,8 +21,14 @@ fn the_share_menu_opens_below_its_button_and_inside_the_window() {
     let (x, _) = share_menu_origin((150., 27.), 300., 280., bar);
     assert_eq!(x, 8.);
     // A press below the bar (a context menu) opens at the pointer.
-    assert_eq!(share_menu_origin((500., 300.), 1200., 240., bar), (500., 300.));
-    assert_eq!(share_menu_origin((500., 20.), 1200., 240., None), (500., 20.));
+    assert_eq!(
+        share_menu_origin((500., 300.), 1200., 240., bar),
+        (500., 300.)
+    );
+    assert_eq!(
+        share_menu_origin((500., 20.), 1200., 240., None),
+        (500., 20.)
+    );
 }
 
 #[test]
@@ -43,8 +52,14 @@ fn commands_moved_from_the_pdf_toolbar_keep_their_mac_menu_bindings() {
         ("go-to-page", Action::GoToPage),
         ("first-page", Action::FirstPage),
         ("last-page", Action::LastPage),
-        ("margins-medium", Action::Layout(Layout::Margins(WidthMargins::Medium))),
-        ("margins-extra-wide", Action::Layout(Layout::Margins(WidthMargins::ExtraWide))),
+        (
+            "margins-medium",
+            Action::Layout(Layout::Margins(WidthMargins::Medium)),
+        ),
+        (
+            "margins-extra-wide",
+            Action::Layout(Layout::Margins(WidthMargins::ExtraWide)),
+        ),
         ("customize-toolbar", Action::CustomizeToolbar),
         ("tips", Action::Tips),
     ] {

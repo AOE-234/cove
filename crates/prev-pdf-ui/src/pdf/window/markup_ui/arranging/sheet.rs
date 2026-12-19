@@ -68,7 +68,9 @@ impl PdfWindow {
                 grab_pill(face, radius, selected == Some(slot.item))
             };
             // 1. Live 40 pt markup strip at the top (y = 0..40)
-            let mut strip = Row::new().align_y(Center);
+            let mut strip = Row::new()
+                .align_y(Center)
+                .push(self.strip_pointers(viewer, false));
             let mut slot_iter = fit.slots.iter().enumerate().peekable();
             while let Some((index, &slot)) = slot_iter.next() {
                 if index > 0 {

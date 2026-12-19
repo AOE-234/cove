@@ -22,7 +22,10 @@ impl PdfViewer {
         let origin_page = self.current.min(self.page_count().saturating_sub(1));
         self.search = SearchState {
             query: query.clone(),
-            preview: self.search.preview.filter(|_| select_first && !query.trim().is_empty()),
+            preview: self
+                .search
+                .preview
+                .filter(|_| select_first && !query.trim().is_empty()),
             sections: sections::Sections::new(&self.info.outline),
             select_first,
             origin_page,
@@ -58,7 +61,9 @@ impl PdfViewer {
         }
         let ticket = Ticket::new();
         self.search.ticket = Some(ticket.clone());
-        let events = self.handle.search_in_view(Some(self.alive.clone()), origin_page, query, ticket);
+        let events =
+            self.handle
+                .search_in_view(Some(self.alive.clone()), origin_page, query, ticket);
         Task::run(events, move |event| {
             PdfMessage::SearchEvent(generation, event)
         })
@@ -93,7 +98,10 @@ impl PdfViewer {
         let existing = self.search.matches.range(self.search.page_range(page));
         let fresh: Vec<Hit> = hits
             .into_iter()
-            .map(|hit| Hit { from_ocr: true, ..hit })
+            .map(|hit| Hit {
+                from_ocr: true,
+                ..hit
+            })
             .filter(|hit| !existing.clone().any(|(_, found)| found.same_place(hit)))
             .collect();
         if fresh.is_empty() {
@@ -110,7 +118,10 @@ impl PdfViewer {
     /// word on the nearest earlier page. Called with at least one match.
     fn first_known_match(&self) -> usize {
         let origin = self.search.origin_page;
-        let forward = self.search.matches.partition_point(|(page, _)| *page < origin);
+        let forward = self
+            .search
+            .matches
+            .partition_point(|(page, _)| *page < origin);
         if forward < self.search.matches.len() {
             forward
         } else {
@@ -279,7 +290,11 @@ impl PdfViewer {
         };
         // NeedsReading arrives in the worker's search order. Keep that
         // order and consider only the pages it actually flagged.
-        let candidates: Vec<usize> = self.search.to_read.iter().copied()
+        let candidates: Vec<usize> = self
+            .search
+            .to_read
+            .iter()
+            .copied()
             .filter(|page| {
                 !self.ocr_pages.contains(page)
                     && !self.ocr_forced_native.contains(page)
@@ -308,9 +323,9 @@ impl PdfViewer {
                     // Every candidate reports one outcome, even if the page
                     // is already readable or a display or Vision request fails.
                     let read = || {
-                        let display = prev_pdf::worker::flatten(
-                            iced::futures::executor::block_on(handle.display(page)),
-                        )
+                        let display = prev_pdf::worker::flatten(iced::futures::executor::block_on(
+                            handle.display(page),
+                        ))
                         .ok()?;
                         if cancelled() {
                             return None;
@@ -378,7 +393,10 @@ impl PdfViewer {
         })
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Keep the OCR search request tied to its page, generation and cancellation ticket")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the OCR search request tied to its page, generation and cancellation ticket"
+    )]
     pub(super) fn search_ocr_page(
         &mut self,
         generation: u64,
@@ -506,7 +524,8 @@ impl PdfViewer {
             .x
             .clamp((right + inset - self.view.width).min(x - inset), x - inset);
         self.scroll_to(left, y - self.view.height / 3.0);
-        if !continuing && (before != self.view || previous_arrangement != self.layout.page_area(page))
+        if !continuing
+            && (before != self.view || previous_arrangement != self.layout.page_area(page))
             && let Some(here) = here
         {
             self.record_jump(here);
@@ -527,7 +546,9 @@ impl PdfViewer {
     pub fn page_matches(&self, page: usize) -> impl Iterator<Item = (Rect, bool)> + '_ {
         let range = self.search.page_range(page);
         let start = range.start;
-        self.search.matches.range(range)
+        self.search
+            .matches
+            .range(range)
             .enumerate()
             .flat_map(move |(offset, (_, hit))| {
                 let current = self.search.current == Some(start + offset);

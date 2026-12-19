@@ -256,9 +256,11 @@ pub fn recent_reveal<'a, M: 'a>(
 ) -> Element<'a, M> {
     let quiet = |line: String, glyph: crate::ui::Icon| {
         iced::widget::row![
-            container(crate::ui::icon::icon(glyph, 12).style(|t: &Theme| text::Style {
-                color: Some(tip_hint(t)),
-            }))
+            container(
+                crate::ui::icon::icon(glyph, 12).style(|t: &Theme| text::Style {
+                    color: Some(tip_hint(t)),
+                })
+            )
             .padding(iced::Padding {
                 top: 1.,
                 ..iced::Padding::ZERO
@@ -282,8 +284,8 @@ pub fn recent_reveal<'a, M: 'a>(
         })
         .shaping(text::Shaping::Advanced)
         .wrapping(text::Wrapping::WordOrGlyph);
-    let mut lines = iced::widget::column![filename, quiet(location, crate::ui::Icon::FolderOpen)]
-        .spacing(4);
+    let mut lines =
+        iced::widget::column![filename, quiet(location, crate::ui::Icon::FolderOpen)].spacing(4);
     if missing {
         lines = lines.push(quiet(
             "Can’t be found. It may have been moved or deleted.".to_owned(),

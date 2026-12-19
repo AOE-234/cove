@@ -254,3 +254,6 @@ fn a_grade_typed_over_and_saved_leaves_only_the_new_grade_in_the_file() {
     values.sort();
     assert_eq!(values, ["Ada-two", "Grade-new-88"]);
 }
+
+mod boxes;
+mod keyboard;

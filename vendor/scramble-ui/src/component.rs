@@ -544,7 +544,7 @@ pub fn dialog<'a, Message: Clone + 'a>(
         opaque(
             container(container(card).width(Length::Fixed(DIALOG_WIDTH)))
                 .center(Fill)
-            .style(style::scrim)
+                .style(style::scrim)
         )
     ]
     .into()
@@ -823,19 +823,36 @@ pub fn outline_row<'a, Message: Clone + 'a>(
             (true, true) => Icon::ChevronLeft,
             (true, false) => Icon::ChevronRight,
         };
-        parts.push(button::custom(Kind::Text, icon::icon(icon, 16))
-            .unpadded().width(18).height(24.).on_press(toggle).into());
+        parts.push(
+            button::custom(Kind::Text, icon::icon(icon, 16))
+                .unpadded()
+                .width(18)
+                .height(24.)
+                .on_press(toggle)
+                .into(),
+        );
     }
     let title = text(label)
         .font(Type::LabelLarge.font(false))
         .size(size)
-        .line_height(iced::advanced::text::LineHeight::Absolute(iced::Pixels(line_height)))
+        .line_height(iced::advanced::text::LineHeight::Absolute(iced::Pixels(
+            line_height,
+        )))
         .shaping(text::Shaping::Advanced)
         .wrapping(text::Wrapping::None);
-    let content = container(title).padding([0, 6]).width(Fill)
+    let content = container(title)
+        .padding([0, 6])
+        .width(Fill)
         .align_x(if rtl { iced::Right } else { iced::Left });
-    parts.push(button::custom(Kind::Place, content)
-        .unpadded().selected(selected).width(Fill).height(height).on_press_maybe(on_press).into());
+    parts.push(
+        button::custom(Kind::Place, content)
+            .unpadded()
+            .selected(selected)
+            .width(Fill)
+            .height(height)
+            .on_press_maybe(on_press)
+            .into(),
+    );
     if rtl {
         parts.reverse();
     }

@@ -1,6 +1,9 @@
 //! The system generator owns the request during generation. Only copied
 //! pixels leave its callback, including if the worker has already timed out.
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS QuickLookThumbnailing Objective-C FFI for Start thumbnails"
+)]
 
 use super::*;
 use block2::RcBlock;

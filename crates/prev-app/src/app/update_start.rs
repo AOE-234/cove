@@ -284,6 +284,16 @@ impl Prev {
         }) {
             return Task::none();
         }
+        if self.document_keyboard_available(doc)
+            && let Some(command) = self.pdf_mut(doc).and_then(|pdf| {
+                pdf.field_key(
+                    &Key::Named(keyboard::key::Named::Escape),
+                    Modifiers::empty(),
+                )
+            })
+        {
+            return self.with_pdf(doc, |pdf| pdf.update(command));
+        }
         if let Some(viewer) = self.pdf_mut(doc).and_then(|pdf| pdf.viewer()) {
             viewer.release_hand();
         }

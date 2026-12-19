@@ -4,46 +4,59 @@ impl PdfViewer {
     pub fn update(&mut self, message: PdfMessage) -> Task<PdfMessage> {
         let previous = self.view;
         let page_count = self.page_count();
-        let retry_steps = self.search.pending_steps != 0 && matches!(
-            &message,
-            PdfMessage::SearchEvent(
-                _,
-                SearchEvent::Matches { .. } | SearchEvent::Progress { .. } | SearchEvent::Finished
-            )
-                | PdfMessage::SearchOcrPage { .. }
-                | PdfMessage::SearchOcrPatch { .. }
-                | PdfMessage::SearchOcrFinished(_)
-                | PdfMessage::Fresh(..)
-        );
-        let may_focus = retry_steps || (self.search.select_first
-            && self.search.current.is_none()
-            && !self.search.matches.is_empty()
-            && matches!(&message, PdfMessage::SearchEvent(_, SearchEvent::Progress { .. })));
-        let reading_input = !self.edit.image_mode
-            && (may_focus || matches!(
+        let retry_steps = self.search.pending_steps != 0
+            && matches!(
                 &message,
-                PdfMessage::UserViewChanged(_)
-                    | PdfMessage::Zoom(_)
-                    | PdfMessage::SetMode(_)
-                    | PdfMessage::GoTo { .. }
-                    | PdfMessage::Show { .. }
-                    | PdfMessage::Back
-                    | PdfMessage::Forward
-                    | PdfMessage::FollowLink(_)
-                    | PdfMessage::OpenPeek
-                    | PdfMessage::Release { .. }
-                    | PdfMessage::NextPage
-                    | PdfMessage::PreviousPage
-                    | PdfMessage::ScrollBy { .. }
-                    | PdfMessage::Pan { .. }
-                    | PdfMessage::ChooseMatch { .. }
-                    | PdfMessage::NextMatch
-                    | PdfMessage::PreviousMatch
-                    | PdfMessage::SearchEvent(_, SearchEvent::Matches { .. })
-            ));
+                PdfMessage::SearchEvent(
+                    _,
+                    SearchEvent::Matches { .. }
+                        | SearchEvent::Progress { .. }
+                        | SearchEvent::Finished
+                ) | PdfMessage::SearchOcrPage { .. }
+                    | PdfMessage::SearchOcrPatch { .. }
+                    | PdfMessage::SearchOcrFinished(_)
+                    | PdfMessage::Fresh(..)
+            );
+        let may_focus = retry_steps
+            || (self.search.select_first
+                && self.search.current.is_none()
+                && !self.search.matches.is_empty()
+                && matches!(
+                    &message,
+                    PdfMessage::SearchEvent(_, SearchEvent::Progress { .. })
+                ));
+        let reading_input = !self.edit.image_mode
+            && (may_focus
+                || matches!(
+                    &message,
+                    PdfMessage::UserViewChanged(_)
+                        | PdfMessage::Zoom(_)
+                        | PdfMessage::SetMode(_)
+                        | PdfMessage::GoTo { .. }
+                        | PdfMessage::Show { .. }
+                        | PdfMessage::Back
+                        | PdfMessage::Forward
+                        | PdfMessage::FollowLink(_)
+                        | PdfMessage::OpenPeek
+                        | PdfMessage::Release { .. }
+                        | PdfMessage::NextPage
+                        | PdfMessage::PreviousPage
+                        | PdfMessage::ScrollBy { .. }
+                        | PdfMessage::Pan { .. }
+                        | PdfMessage::ChooseMatch { .. }
+                        | PdfMessage::NextMatch
+                        | PdfMessage::PreviousMatch
+                        | PdfMessage::SearchEvent(_, SearchEvent::Matches { .. })
+                ));
         let before_place = reading_input.then(|| self.reading_place()).flatten();
         let restoring = self.place_to_restore.is_some();
+        let reply = matches!(message, PdfMessage::Fresh(..));
         let mut task = self.handle_message(message);
+        // Nothing covers the old words but a picture of the page without
+        // them. One that failed waits for something else to happen.
+        if !reply && self.edit.text.is_some() {
+            task = Task::batch([task, self.typing_background()]);
+        }
         if retry_steps && self.search.pending_steps != 0 {
             task = Task::batch([task, self.step_match(0)]);
         }
@@ -130,7 +143,10 @@ impl PdfViewer {
                 self.displays_requested.remove(&page);
                 let display = Arc::clone(self.displays.entry(page).or_insert(display));
                 self.touch_display(page);
-                let copy_text = if self.pending_copy.is_some_and(|copy| copy.includes_page(page)) {
+                let copy_text = if self
+                    .pending_copy
+                    .is_some_and(|copy| copy.includes_page(page))
+                {
                     self.request_text(page, &display)
                 } else {
                     Task::none()
@@ -179,7 +195,11 @@ impl PdfViewer {
                 // A cancelled worker can still deliver an answer, including
                 // a failure, after the same page has been requested again.
                 if let Some(ticket) = ticket {
-                    if !self.texts_requested.get(&page).is_some_and(|t| t.is(&ticket)) {
+                    if !self
+                        .texts_requested
+                        .get(&page)
+                        .is_some_and(|t| t.is(&ticket))
+                    {
                         return Task::none();
                     }
                     self.texts_requested.remove(&page);
@@ -321,10 +341,8 @@ impl PdfViewer {
                 self.pointed = Some((page, rect, id));
                 self.reveal(page, rect);
                 let shown = Task::perform(
-                    crate::bg::spawn(move || {
-                        std::thread::sleep(Duration::from_secs_f32(seconds))
-                    }),
-                    move |_| PdfMessage::PointDone(id),
+                    crate::bg::delay(Duration::from_secs_f32(seconds)),
+                    move |()| PdfMessage::PointDone(id),
                 );
                 Task::batch([self.schedule(), shown])
             }
@@ -403,12 +421,19 @@ impl PdfViewer {
             PdfMessage::Editing(message) => self.editing(message),
             PdfMessage::SearchChanged(query) => self.start_search(query, true),
             PdfMessage::SearchEvent(generation, event) => self.search_event(generation, event),
-            PdfMessage::ChooseMatch { generation, page, hit } => {
+            PdfMessage::ChooseMatch {
+                generation,
+                page,
+                hit,
+            } => {
                 if generation != self.search.generation || self.page_change_pending() {
                     return Task::none();
                 }
-                let Some(index) = self.search.page_range(page)
-                    .find(|&i| self.search.matches[i].1.quads == hit.quads) else {
+                let Some(index) = self
+                    .search
+                    .page_range(page)
+                    .find(|&i| self.search.matches[i].1.quads == hit.quads)
+                else {
                     return Task::none();
                 };
                 let preview = self.search.preview;

@@ -4,7 +4,10 @@
 //! The thumbnail transform turns previews upright. Full images are turned
 //! once here, before any edit, in the same way as other still photos.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS ImageIO, CoreGraphics, and ColorSync C APIs for hardware photo decode and colour matching"
+)]
 
 use std::ffi::{c_int, c_long, c_void};
 use std::sync::Arc;
@@ -472,7 +475,14 @@ impl DisplayProfile {
             delay: Duration::ZERO,
         };
         let shown = self.convert(&frame)?.pixels;
-        Some(shown.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect())
+        Some(
+            shown
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|&[r, g, b, _]| [r, g, b])
+                .collect(),
+        )
     }
 
     /// The same colours as sRGB numbers, for formats Macs read only as sRGB.
@@ -753,6 +763,7 @@ fn grid_difference(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests {
     use super::*;
     use std::path::Path;

@@ -108,7 +108,7 @@ mark_table! {
     Text => (Text, "reading-text", Text, Text, ToolMenu::Options(Menu::TextOptions), Some(Tool::TextBox), "Add a text box to the page."),
     Shape => (Shape, "reading-shape", Shape, Shape, ToolMenu::Legacy(Menu::Shapes), None, "Choose a shape to draw."),
     Note => (Note, "markup-tool-note", Note, Note, ToolMenu::Options(Menu::NoteOptions), Some(Tool::Note), "Click the page where you want to leave a note."),
-    Sign => (Sign, "markup-tool-sign", Sign, Signature, ToolMenu::Legacy(Menu::Signatures), None, "Choose or create a signature."),
+    Sign => (Sign, "markup-tool-sign", Sign, Signature, ToolMenu::Legacy(Menu::Signatures), None, "Choose a signature or a quick stamp."),
     Redact => (Redact, "markup-tool-redact", Redact, Redact, ToolMenu::Options(Menu::RedactOptions), Some(Tool::Redact), "Mark an area to remove when you apply redactions."),
 }
 
@@ -116,7 +116,10 @@ impl Mark {
     pub(super) fn active(self, viewer: &PdfViewer) -> bool {
         matches!(
             (self, viewer.edit.tool),
-            (Pen, Tool::Sketch) | (Highlight, Tool::Highlight(_)) | (Shape, Tool::Shape(_))
+            (Pen, Tool::Sketch)
+                | (Highlight, Tool::Highlight(_))
+                | (Shape, Tool::Shape(_))
+                | (Sign, Tool::Stamp(_))
         ) || self.tool(viewer) == Some(viewer.edit.tool)
     }
 
@@ -310,6 +313,7 @@ impl PdfWindow {
         let row = Row::new()
             .align_y(Center)
             .push(space().width(left - arranging::START))
+            .push(self.strip_pointers(viewer, true))
             .push(row)
             .push(space::horizontal())
             .push(anchored_popover(

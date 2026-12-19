@@ -7,6 +7,29 @@ use prev_pdf::geometry::{Point, Rect};
 pub use crate::ui::reading::actions::Shape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickStamp {
+    Check,
+    Cross,
+    Date,
+}
+
+impl QuickStamp {
+    pub(super) fn text(self) -> String {
+        use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
+        match self {
+            Self::Check => "✓".into(),
+            Self::Cross => "✕".into(),
+            Self::Date => NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+                &NSDate::date(),
+                NSDateFormatterStyle::MediumStyle,
+                NSDateFormatterStyle::NoStyle,
+            )
+            .to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     /// Selects text, annotations and form fields.
     Select,
@@ -16,6 +39,7 @@ pub enum Tool {
     Draw,
     Eraser,
     Shape(Shape),
+    Stamp(QuickStamp),
     TextBox,
     Highlight(TextMarkup),
     Note,
@@ -27,7 +51,7 @@ impl Tool {
     /// Whether the tool stays on after one use, so repeated grading or
     /// annotation stays fluid until Esc or Select is chosen.
     pub fn is_sticky(self) -> bool {
-        !matches!(self, Tool::Select)
+        !matches!(self, Tool::Select | Tool::Stamp(_))
     }
 }
 
@@ -52,9 +76,35 @@ pub const HANDLE_PIXELS: f32 = 8.0;
 pub const DEFAULT_SHAPE: f32 = 100.0;
 pub const NOTE_SIZE: f32 = NOTE_ICON;
 
+/// The frame drawn around a text box, at `per_pixel` points to the pixel.
+pub fn text_frame(text: &Annotation, per_pixel: f32) -> Rect {
+    let rect = text.snug_text();
+    let beside = if text.style.color.is_some() { 8. } else { 9. } * per_pixel;
+    let (above, below) = text_room(text, text.style.font_size, per_pixel);
+    Rect::new(
+        rect.x0 - beside,
+        rect.y0 - above,
+        rect.x1 + beside,
+        rect.y1 + below,
+    )
+}
+
+/// How far the frame is above and below the rect of `text` with its words at
+/// `size`, for as much room over the first line and under the last as beside
+/// them. The box keeps some of its own there, which counts towards that.
+pub(super) fn text_room(text: &Annotation, size: f32, per_pixel: f32) -> (f32, f32) {
+    if text.style.color.is_some() {
+        return (8. * per_pixel, 8. * per_pixel);
+    }
+    let least = 2. * per_pixel;
+    let above = 8. * per_pixel + 0.07 * size;
+    let below = 6. * per_pixel - 0.05 * size - (0.2 * size).max(4.);
+    (above.max(least), below.max(least))
+}
+
 /// The box the selection draws and the handles resize: an annotation's
 /// own outline, which a thick line straddles, as a drawing app frames a
-/// shape; for a note, just its icon.
+/// shape; for a note, just its icon; for text, what its words fill.
 pub fn frame(annotation: &Annotation) -> Rect {
     let rect = annotation.rect;
     match annotation.kind {
@@ -64,6 +114,7 @@ pub fn frame(annotation: &Annotation) -> Rect {
             rect.x0 + rect.width().min(NOTE_ICON),
             rect.y0 + rect.height().min(NOTE_ICON),
         ),
+        Kind::FreeText => annotation.snug_text(),
         _ => annotation.frame(),
     }
 }
@@ -263,11 +314,11 @@ fn within_reach(point: Point, target: Point, reach: f32) -> Option<f32> {
     (dx.abs() <= reach && dy.abs() <= reach).then_some(dx * dx + dy * dy)
 }
 
-/// The handle of a selected annotation under `point`. `handle` is the
-/// handle size in points at the current zoom. Where the reach of two
-/// handles overlaps, on a short line or a small box, the one nearest the
-/// pointer wins.
-pub fn hit_handle(annotation: &Annotation, point: Point, handle: f32) -> Option<Handle> {
+/// The handle of a selected annotation under `point`, at `per_pixel`
+/// points to the pixel. Where the reach of two handles overlaps, on a short
+/// line or a small box, the one nearest the pointer wins.
+pub fn hit_handle(annotation: &Annotation, point: Point, per_pixel: f32) -> Option<Handle> {
+    let handle = HANDLE_PIXELS * per_pixel;
     if let Kind::Line { start, end, .. } = annotation.kind {
         let ends = [(Handle::LineStart, start), (Handle::LineEnd, end)];
         if let Some((nearest, _)) = ends
@@ -279,12 +330,18 @@ pub fn hit_handle(annotation: &Annotation, point: Point, handle: f32) -> Option<
         }
         return hits(annotation, point, handle / 2.0).then_some(Handle::Body);
     }
-    if resizable(annotation)
-        && let Some(edge) = hit_edge(frame(annotation), point, handle)
-    {
+    let around = match annotation.kind {
+        Kind::FreeText => text_frame(annotation, per_pixel),
+        _ => frame(annotation),
+    };
+    let edge = match annotation.kind {
+        Kind::FreeText => hit_side(around, point, per_pixel),
+        _ => hit_edge(around, point, handle),
+    };
+    if let Some(edge) = edge.filter(|_| resizable(annotation)) {
         return Some(edge);
     }
-    expand(frame(annotation), handle / 2.0)
+    expand(around, handle / 2.0)
         .contains(point)
         .then_some(Handle::Body)
 }
@@ -293,6 +350,37 @@ pub fn hit_handle(annotation: &Annotation, point: Point, handle: f32) -> Option<
 /// where a small box brings their reach together.
 pub fn hit_edge(rect: Rect, point: Point, handle: f32) -> Option<Handle> {
     nearest_edge(rect, point, handle, handle_positions())
+}
+
+/// The corner or side of a text box's frame under `point`, anywhere along
+/// its line: 9 pixels out, and as far in at the corners but less along the
+/// sides, where the words are.
+pub fn hit_side(rect: Rect, point: Point, per_pixel: f32) -> Option<Handle> {
+    const REACH: f32 = 9.;
+    if !expand(rect, REACH * per_pixel).contains(point) {
+        return None;
+    }
+    let side = |at: f32, low: f32, high: f32, inside: f32| {
+        // The nearer one, in a box too small to have both.
+        if at - low <= (inside * per_pixel).min((high - low) / 2.) {
+            -1
+        } else if high - at <= inside * per_pixel {
+            1
+        } else {
+            0
+        }
+    };
+    let on = |inside| {
+        (
+            side(point.x, rect.x0, rect.x1, inside),
+            side(point.y, rect.y0, rect.y1, inside),
+        )
+    };
+    let (x, y) = match on(REACH) {
+        corner @ (-1 | 1, -1 | 1) => corner,
+        _ => on(4.),
+    };
+    (x != 0 || y != 0).then_some(Handle::Edge { x, y })
 }
 
 /// The corner handle of `rect` under `point`, for a box that resizes from
@@ -659,13 +747,22 @@ fn settle(raw: &[Point]) -> Vec<Point> {
 /// The four points that shape the curve from `points[k]` to `points[k + 1]`.
 /// Past either end, the stroke carries straight on.
 fn span(points: &[Point], k: usize) -> [Point; 4] {
-    let beyond = |end: Point, inner: Point| Point::new(2.0 * end.x - inner.x, 2.0 * end.y - inner.y);
+    let beyond =
+        |end: Point, inner: Point| Point::new(2.0 * end.x - inner.x, 2.0 * end.y - inner.y);
     let last = points.len() - 1;
     [
-        if k == 0 { beyond(points[0], points[1]) } else { points[k - 1] },
+        if k == 0 {
+            beyond(points[0], points[1])
+        } else {
+            points[k - 1]
+        },
         points[k],
         points[k + 1],
-        if k + 2 <= last { points[k + 2] } else { beyond(points[last], points[last - 1]) },
+        if k + 2 <= last {
+            points[k + 2]
+        } else {
+            beyond(points[last], points[last - 1])
+        },
     ]
 }
 
@@ -685,7 +782,11 @@ fn append_span(out: &mut Vec<Point>, [p0, p1, p2, p3]: [Point; 4]) {
             let w = (t - ta) / (tb - ta);
             Point::new(a.x + (b.x - a.x) * w, a.y + (b.y - a.y) * w)
         };
-        let (a1, a2, a3) = (mix(p0, p1, 0.0, t1), mix(p1, p2, t1, t2), mix(p2, p3, t2, t3));
+        let (a1, a2, a3) = (
+            mix(p0, p1, 0.0, t1),
+            mix(p1, p2, t1, t2),
+            mix(p2, p3, t2, t3),
+        );
         out.push(mix(mix(a1, a2, 0.0, t2), mix(a2, a3, t1, t3), t1, t2));
     }
     out.push(p2);
@@ -1059,12 +1160,9 @@ mod tests {
             },
             rect(0.0, 0.0, 10.0, 0.0),
         );
+        assert_eq!(hit_handle(&line, pt(9.0, 1.0), 1.0), Some(Handle::LineEnd));
         assert_eq!(
-            hit_handle(&line, pt(9.0, 1.0), HANDLE_PIXELS),
-            Some(Handle::LineEnd)
-        );
-        assert_eq!(
-            hit_handle(&line, pt(1.0, 0.0), HANDLE_PIXELS),
+            hit_handle(&line, pt(1.0, 0.0), 1.0),
             Some(Handle::LineStart)
         );
         // Outside every reach there is still nothing to take.

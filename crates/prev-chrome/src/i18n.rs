@@ -516,7 +516,10 @@ mod tests {
         assert!(drop_kinds.contains("SVGs"), "{drop_kinds}");
 
         let usage = crate::fl!("usage-help");
-        assert!(usage.contains("Markdown") && usage.contains("SVGs"), "{usage}");
+        assert!(
+            usage.contains("Markdown") && usage.contains("SVGs"),
+            "{usage}"
+        );
 
         let assistant = crate::fl!("settings-assistant-panel-detail");
         assert!(!assistant.contains("this PDF"), "{assistant}");

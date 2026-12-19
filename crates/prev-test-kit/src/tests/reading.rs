@@ -595,6 +595,16 @@ pub fn held(app: &mut App, opening: Task<Message>) {
     app.hold(opening);
 }
 
+/// Rests the pointer on `at` in `app` until its hover help opens.
+pub fn hover_until_tip(app: &mut App, at: iced::Point) {
+    app.pointer = mouse::Cursor::Available(at);
+    let moved = app.pass(&[Event::Mouse(mouse::Event::CursorMoved { position: at })]);
+    app.deliver(moved);
+    let now = Instant::now() + Duration::from_millis(650);
+    let opened = app.pass(&[Event::Window(window::Event::RedrawRequested(now))]);
+    app.deliver(opened);
+}
+
 pub fn render_app_rgba(app: &mut App, theme: Theme) -> (u32, u32, Vec<u8>) {
     render_top_rgba(app, theme, app.size.height)
 }

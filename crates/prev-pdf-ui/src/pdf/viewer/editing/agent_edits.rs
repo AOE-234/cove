@@ -1,9 +1,36 @@
 use super::*;
 
 impl PdfViewer {
+    pub(super) fn place_stamp(
+        &mut self,
+        page: usize,
+        image: Arc<Bitmap>,
+        subject: String,
+        contents: String,
+        width: f32,
+        at: Option<(f32, f32)>,
+    ) -> Task<PdfMessage> {
+        let size = self.info.page_sizes[page];
+        let ratio = image.height as f32 / image.width.max(1) as f32;
+        let width = width.min(size.width * 0.6).min(size.height * 0.6 / ratio);
+        let rect = self.placed(page, width, width * ratio, at);
+        let mut annotation = Annotation::new(new_id(), Kind::Stamp, rect);
+        annotation.subject = Some(subject);
+        annotation.contents = contents;
+        self.edit.tool = Tool::Select;
+        let content = StampContent::Image {
+            image,
+            round: false,
+            border: None,
+        };
+        self.add(page, annotation, Some(content))
+    }
+
     pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
-        if self.page_change_pending() || self.edit.text.is_some()
-            || self.edit.field.is_some() || self.edit.circle.is_some()
+        if self.page_change_pending()
+            || self.edit.text.is_some()
+            || self.edit.field_changed()
+            || self.edit.circle.is_some()
         {
             return Default::default();
         }
@@ -13,7 +40,7 @@ impl PdfViewer {
     pub(in crate::pdf::viewer) fn editing(&mut self, message: EditMessage) -> Task<PdfMessage> {
         match message {
             EditMessage::Agent(edit) => match *edit {
-                AgentEdit::Add { page, annotation } => self.add(page, annotation, None, false),
+                AgentEdit::Add { page, annotation } => self.add(page, annotation, None),
                 AgentEdit::Change {
                     page,
                     before,
@@ -24,7 +51,7 @@ impl PdfViewer {
                     page,
                     annotation,
                     content,
-                } => self.add(page, annotation, Some(content), false),
+                } => self.add(page, annotation, Some(content)),
                 AgentEdit::Field { page, field, value } => self.set_field(page, &field, value),
                 AgentEdit::Pages(change) => self.change_pages(change),
                 AgentEdit::MovePages { moving, to } => self.move_pages(&moving, to),
@@ -33,7 +60,7 @@ impl PdfViewer {
                 self.release_hand();
                 self.edit.drag = None;
                 let circle = self.finish_circle_erase();
-                let commit = Task::batch([circle, self.commit_text()]);
+                let commit = Task::batch([circle, self.commit_text(), self.commit_field()]);
                 self.edit.favorite_text = None;
                 self.edit.tool = tool;
                 if let Tool::Highlight(style) = tool {
@@ -92,17 +119,15 @@ impl PdfViewer {
                 let mut after = before.clone();
                 change.apply(&mut after.style);
                 if after.kind == Kind::FreeText {
-                    after.rect = fit_text(&after);
+                    self.refitted(page, &mut after, before.has_spare_height());
                 }
                 self.change(page, before, after, None, None)
             }
             EditMessage::ToolSetting(setting, activate) => self.set_tool_setting(setting, activate),
             EditMessage::Delete => {
-                if self.edit.text.as_ref().is_some_and(|edit| {
-                    (edit.fresh && edit.annotation.kind == Kind::Note) || edit.unwritten_box
-                }) {
+                if self.edit.text.as_ref().is_some_and(|edit| edit.fresh) {
                     self.edit.text = None;
-                    self.edit.text_clean_snapshot = None;
+                    self.edit.open = OpenText::default();
                     self.edit.selected = None;
                     return Task::none();
                 }
@@ -114,7 +139,7 @@ impl PdfViewer {
                 };
                 self.edit.selected = None;
                 self.edit.text = None;
-                self.edit.text_clean_snapshot = None;
+                self.edit.open = OpenText::default();
                 self.remove(page, annotation)
             }
             EditMessage::Deselect => {
@@ -123,7 +148,6 @@ impl PdfViewer {
                 let field = self.commit_field();
                 self.edit.selected = None;
                 self.edit.area = None;
-                self.edit.choice = None;
                 self.edit.drag = None;
                 self.edit.tool = Tool::Select;
                 Task::batch([commit, field, circle])
@@ -134,6 +158,8 @@ impl PdfViewer {
                     return Task::none();
                 }
                 self.edit.selected = None;
+                self.edit.field = None;
+                self.edit.pending_tab = None;
                 // Drop stale previews before applying the history step.
                 self.edit.lift = None;
                 self.edit.lift_kept = None;
@@ -147,27 +173,40 @@ impl PdfViewer {
                         .collect::<Vec<_>>(),
                 )
             }
+            EditMessage::CustomSize(input) => {
+                self.edit.open.menu = Some(TextMenu::Size(input));
+                self.edit.open.hover = None;
+                Task::none()
+            }
+            EditMessage::TextMenu(menu) => {
+                self.edit.open.menu = menu;
+                self.edit.open.hover = None;
+                Task::none()
+            }
+            EditMessage::TextHover(choice) => {
+                self.edit.open.hover = choice;
+                Task::none()
+            }
+            EditMessage::ToggleWrap | EditMessage::BoxStyle(_) | EditMessage::TextRun(_) => {
+                self.edit.open.menu = None;
+                let Some((page, before)) = self.typing_box() else {
+                    return Task::none();
+                };
+                self.search.cancel_pending_jump();
+                let after = self.restyled(page, &before, &message);
+                self.change_typing_box(before, after)
+            }
             EditMessage::TextAction(action) => {
+                self.edit.open.menu = None;
                 if let Some(edit) = self.edit.text.as_mut() {
                     let edits = action.is_edit();
                     edit.content.perform(action);
                     if edits {
                         // Typing can resume after Next, without a new canvas press.
                         self.search.cancel_pending_jump();
-                        self.edit.text_clean_snapshot = None;
+                        self.edit.open.clean = None;
                         edit.runs = prev_pdf::rich::retext(&edit.runs, &edit.content.text());
                     }
-                }
-                Task::none()
-            }
-            EditMessage::TextRun(change) => {
-                if let Some(edit) = self.edit.text.as_mut()
-                    && let Some(range) = crate::pdf::rich_editor::selection(&edit.content)
-                {
-                    self.search.cancel_pending_jump();
-                    self.edit.text_clean_snapshot = None;
-                    edit.runs =
-                        prev_pdf::rich::restyle(&edit.runs, &edit.content.text(), range, change);
                 }
                 Task::none()
             }
@@ -180,7 +219,7 @@ impl PdfViewer {
                     .as_ref()
                     .is_some_and(|edit| edit.annotation.kind == Kind::Note)
                 {
-                    self.edit.note_colors_open = !self.edit.note_colors_open;
+                    self.edit.open.colors_open = !self.edit.open.colors_open;
                 }
                 Task::none()
             }
@@ -191,10 +230,10 @@ impl PdfViewer {
                     .as_mut()
                     .filter(|edit| edit.annotation.kind == Kind::Note)
                 {
-                    self.edit.note_colors_open = false;
+                    self.edit.open.colors_open = false;
                     let current = edit.annotation.style.color;
                     if current.unwrap_or(Rgb::CREAM_CORAL) != color {
-                        let original = *self.edit.note_color_before.get_or_insert(current);
+                        let original = *self.edit.open.color_before.get_or_insert(current);
                         edit.annotation.style.color =
                             if original.unwrap_or(Rgb::CREAM_CORAL) == color {
                                 original
@@ -221,9 +260,10 @@ impl PdfViewer {
                 {
                     let cleaned = clean_note_title(&title);
                     edit.title = cleaned.clone();
-                    self.edit.note_title_content = text_editor::Content::with_text(&cleaned);
+                    self.edit.open.title = text_editor::Content::with_text(&cleaned);
                     self.edit
-                        .note_title_content
+                        .open
+                        .title
                         .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
                 }
                 Task::none()
@@ -243,64 +283,63 @@ impl PdfViewer {
                             self.search.cancel_pending_jump();
                             let change = match change {
                                 Edit::Paste(text) => {
-                                    let cleaned = text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+                                    let cleaned = text
+                                        .chars()
+                                        .filter(|c| !matches!(c, '\r' | '\n'))
+                                        .collect();
                                     Edit::Paste(Arc::new(cleaned))
                                 }
                                 other => other,
                             };
-                            self.edit.note_title_content.perform(Action::Edit(change));
-                            let raw = self.edit.note_title_content.text();
+                            self.edit.open.title.perform(Action::Edit(change));
+                            let raw = self.edit.open.title.text();
                             let body = raw.trim_end_matches('\n');
                             let clamped = clean_note_title(body);
                             if clamped != body {
-                                self.edit.note_title_content =
-                                    text_editor::Content::with_text(&clamped);
+                                self.edit.open.title = text_editor::Content::with_text(&clamped);
                                 self.edit
-                                    .note_title_content
+                                    .open
+                                    .title
                                     .perform(Action::Move(Motion::DocumentEnd));
                             }
                             edit.title = clamped;
                         }
                         other => {
-                            self.edit.note_title_content.perform(other);
+                            self.edit.open.title.perform(other);
                         }
                     }
                 }
                 Task::none()
             }
             EditMessage::FieldInput(value) => {
-                if let Some(edit) = self.edit.field.as_mut() {
-                    self.search.cancel_pending_jump();
-                    edit.value = value;
+                self.field_input(value);
+                Task::none()
+            }
+            EditMessage::FieldAction(action) => {
+                self.field_action(action);
+                Task::none()
+            }
+            EditMessage::TabField(back) => self.tab_field(back),
+            EditMessage::FoundField(token, target) => {
+                if self.edit.pending_tab.as_ref() == Some(&token) {
+                    self.edit.pending_tab = None;
+                    if let Some(target) = target {
+                        let (page, field) = *target;
+                        return self.reveal_field(page, field);
+                    }
                 }
                 Task::none()
             }
-            EditMessage::CommitField => self.commit_field(),
-            EditMessage::Choose(value) => {
-                let Some((page, field)) = self.edit.choice.take() else {
-                    return Task::none();
-                };
-                self.set_field(page, &field, value)
-            }
-            EditMessage::CloseChoice => {
-                self.edit.choice = None;
+            EditMessage::StepChoice(back) => {
+                self.step_choice(back);
                 Task::none()
             }
+            EditMessage::ToggleField => self.toggle_field(),
+            EditMessage::CommitField => self.commit_field(),
+            EditMessage::Choose(value) => self.choose_field(value),
             EditMessage::PlaceStamp { image, subject } => {
                 let page = self.current.min(self.page_count().saturating_sub(1));
-                let size = self.info.page_sizes[page];
-                let width = SIGNATURE_WIDTH.min(size.width * 0.6);
-                let height = width * image.height as f32 / image.width.max(1) as f32;
-                let rect = self.placed(page, width, height, None);
-                let mut annotation = Annotation::new(new_id(), Kind::Stamp, rect);
-                annotation.subject = Some(subject);
-                self.edit.tool = Tool::Select;
-                let content = StampContent::Image {
-                    image,
-                    round: false,
-                    border: None,
-                };
-                self.add(page, annotation, Some(content), false)
+                self.place_stamp(page, image, subject, String::new(), SIGNATURE_WIDTH, None)
             }
             EditMessage::PasteImage(image, at) => self.paste_image(image, at, None),
             EditMessage::PasteText(text, at) => self.paste_text(text, at, None),
@@ -338,7 +377,7 @@ impl PdfViewer {
                     border: Some((LOUPE_BORDER, LOUPE_BORDER_WIDTH)),
                 };
                 match before {
-                    None => self.add(page, annotation, Some(content), false),
+                    None => self.add(page, annotation, Some(content)),
                     Some(before) => self.change(page, before, annotation, None, Some(content)),
                 }
             }

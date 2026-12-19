@@ -119,7 +119,10 @@ impl PdfWindow {
         }
     }
 
-    pub(in crate::pdf::window) fn thumbnails_viewport_moved(&mut self, point: Point) -> Task<Message> {
+    pub(in crate::pdf::window) fn thumbnails_viewport_moved(
+        &mut self,
+        point: Point,
+    ) -> Task<Message> {
         self.thumbnail_viewport_pointer = Some(point);
         let Some(drag) = self.thumbnail_drag.as_mut() else {
             return Task::none();
@@ -342,7 +345,6 @@ impl PdfWindow {
             .as_ref()
             .is_some_and(|drag| drag.started.is_some() && drag.pages.contains(&page))
     }
-
 }
 
 /// Pages are in increasing order. A contiguous run stays put when dropped

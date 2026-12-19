@@ -3,8 +3,8 @@
 mod keyboard;
 mod model;
 
-pub use model::{BarLayout, FullLayout, Layout};
 pub(crate) use model::Item;
+pub use model::{BarLayout, FullLayout, Layout};
 
 use super::fullscreen;
 use super::{BarScale, Glyph, LEFT, OrdinaryBar, RIGHT};
@@ -341,7 +341,6 @@ impl Customizing {
         }
         changed
     }
-
 }
 
 pub(super) struct Placement {
@@ -363,7 +362,11 @@ pub(super) struct Zones {
     pub search_start: f32,
 }
 
-pub(super) fn place_zones<const WIDE: bool>(fit: &OrdinaryBar, layout: &BarLayout<WIDE>, scale: BarScale) -> Zones {
+pub(super) fn place_zones<const WIDE: bool>(
+    fit: &OrdinaryBar,
+    layout: &BarLayout<WIDE>,
+    scale: BarScale,
+) -> Zones {
     let place = |zone, x: &mut f32| {
         layout
             .zone(zone)

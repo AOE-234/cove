@@ -16,6 +16,7 @@ use crate::geometry::{Point, Quad, Rect};
 use crate::rich;
 
 mod appearance;
+mod forms;
 mod read;
 mod write;
 

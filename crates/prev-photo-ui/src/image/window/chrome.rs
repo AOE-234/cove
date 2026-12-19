@@ -841,25 +841,52 @@ pub fn tips_sheet(svg: bool) -> bar::modal::TipSheet {
         };
     }
     let (glyph, icon) = (TipIcon::Glyph, TipIcon::Icon);
-    let zoom = tip!(glyph(Glyph::ZoomIn), "tips-zoom", "tips-zoom-buttons").keys(&[Action::ZoomIn, Action::ZoomOut]);
-    let reading = (crate::fl!("tips-group-reading"), vec![
-        tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
-        tip!(glyph(Glyph::Split), "tips-split", "tips-split-line").keys(&[Action::ToggleSplitView]),
-        tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line").keys(&[Action::LaserPointer]),
-    ]);
+    let zoom = tip!(glyph(Glyph::ZoomIn), "tips-zoom", "tips-zoom-buttons")
+        .keys(&[Action::ZoomIn, Action::ZoomOut]);
+    let reading = (
+        crate::fl!("tips-group-reading"),
+        vec![
+            tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
+            tip!(glyph(Glyph::Split), "tips-split", "tips-split-line")
+                .keys(&[Action::ToggleSplitView]),
+            tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line")
+                .keys(&[Action::LaserPointer]),
+        ],
+    );
     if svg {
         return TipSheet {
             everyday: vec![
-                tip!(icon(Icon::Draft), "tips-backdrop", "tips-backdrop-line").keys(&[Action::CycleBackdrop(false)]),
+                tip!(icon(Icon::Draft), "tips-backdrop", "tips-backdrop-line")
+                    .keys(&[Action::CycleBackdrop(false)]),
                 zoom,
-                tip!(icon(Icon::ContentCopy), "tips-copy-png", "tips-copy-png-line"),
-                tip!(icon(Icon::GridOn), "tips-pixel-grid", "tips-pixel-grid-line").keys(&[Action::PixelGrid]),
+                tip!(
+                    icon(Icon::ContentCopy),
+                    "tips-copy-png",
+                    "tips-copy-png-line"
+                ),
+                tip!(
+                    icon(Icon::GridOn),
+                    "tips-pixel-grid",
+                    "tips-pixel-grid-line"
+                )
+                .keys(&[Action::PixelGrid]),
             ],
             groups: vec![
-                (crate::fl!("tips-group-files"), vec![
-                    tip!(icon(Icon::ContentCopy), "tips-copy-svg", "tips-copy-svg-line"),
-                    tip!(icon(Icon::FileExport), "tips-export-png", "tips-export-png-line"),
-                ]),
+                (
+                    crate::fl!("tips-group-files"),
+                    vec![
+                        tip!(
+                            icon(Icon::ContentCopy),
+                            "tips-copy-svg",
+                            "tips-copy-svg-line"
+                        ),
+                        tip!(
+                            icon(Icon::FileExport),
+                            "tips-export-png",
+                            "tips-export-png-line"
+                        ),
+                    ],
+                ),
                 reading,
             ],
         };
@@ -868,16 +895,38 @@ pub fn tips_sheet(svg: bool) -> bar::modal::TipSheet {
         everyday: vec![
             tip!(glyph(Glyph::Sidebar), "tips-browse", "tips-browse-line").caps(&["←", "→"]),
             zoom,
-            tip!(icon(Icon::Crop), "tips-image-tools", "tips-image-tools-line"),
-            tip!(glyph(Glyph::Pen), "tips-photo-markup", "tips-photo-markup-line").keys(&[Action::ShowMarkup]),
+            tip!(
+                icon(Icon::Crop),
+                "tips-image-tools",
+                "tips-image-tools-line"
+            ),
+            tip!(
+                glyph(Glyph::Pen),
+                "tips-photo-markup",
+                "tips-photo-markup-line"
+            )
+            .keys(&[Action::ShowMarkup]),
         ],
         groups: vec![
-            (crate::fl!("tips-group-editing"), vec![
-                tip!(icon(Icon::Tune), "tips-adjust-color", "tips-adjust-color-line").keys(&[Action::AdjustColor]),
-                tip!(icon(Icon::AspectRatio), "tips-resize", "tips-resize-line"),
-                tip!(icon(Icon::History), "tips-versions", "tips-versions-line").keys(&[Action::Inspector]),
-                tip!(icon(Icon::LocationOff), "tips-location", "tips-location-line"),
-            ]),
+            (
+                crate::fl!("tips-group-editing"),
+                vec![
+                    tip!(
+                        icon(Icon::Tune),
+                        "tips-adjust-color",
+                        "tips-adjust-color-line"
+                    )
+                    .keys(&[Action::AdjustColor]),
+                    tip!(icon(Icon::AspectRatio), "tips-resize", "tips-resize-line"),
+                    tip!(icon(Icon::History), "tips-versions", "tips-versions-line")
+                        .keys(&[Action::Inspector]),
+                    tip!(
+                        icon(Icon::LocationOff),
+                        "tips-location",
+                        "tips-location-line"
+                    ),
+                ],
+            ),
             reading,
         ],
     }

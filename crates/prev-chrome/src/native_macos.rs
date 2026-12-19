@@ -1,6 +1,9 @@
 //! AppKit menu items and file URLs shared by the File submenus.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit Objective-C FFI for native menus, dialogs, and window helpers"
+)]
 
 use std::path::Path;
 

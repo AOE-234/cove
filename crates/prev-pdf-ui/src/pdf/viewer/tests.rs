@@ -1387,7 +1387,10 @@ fn history_selection_drag_pen_overlay_and_coalesced_erase_flushing() {
             panic!()
         };
         let _ = v.update(msg);
-        assert!(v.edit.history.labels().undo.is_some() == undo && v.edit.history.labels().redo.is_some() != undo);
+        assert!(
+            v.edit.history.labels().undo.is_some() == undo
+                && v.edit.history.labels().redo.is_some() != undo
+        );
     }
 
     // 4. Coalesced erase flushes deferred refresh on trailing error, reverse replies, and preserves active preview receiver.
@@ -1400,7 +1403,7 @@ fn history_selection_drag_pen_overlay_and_coalesced_erase_flushing() {
             Rect::new(48., y - 4., 152., y + 4.),
         );
         ann.style.line_width = 2.;
-        if let Some(mut s) = iced_runtime::task::into_stream(v.add(0, ann, None, false)) {
+        if let Some(mut s) = iced_runtime::task::into_stream(v.add(0, ann, None)) {
             while let Some(a) = block_on(s.next()) {
                 if let iced_runtime::Action::Output(m) = a {
                     let _ = v.update(m);

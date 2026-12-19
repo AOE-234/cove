@@ -53,28 +53,6 @@ impl Recents {
         Some(catalog)
     }
 
-    fn lock_file(&self) -> io::Result<Option<std::fs::File>> {
-        let Some(path) = &self.path else {
-            return Ok(None);
-        };
-        // Before anything is made, even the folder or the lock file.
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let lock_path = path.with_extension("lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(lock_path)?;
-        // The window thread can be here before the Close timer even starts.
-        // Leave the catalog intact if another process is still updating it.
-        file.try_lock().map_err(io::Error::from)?;
-        Ok(Some(file))
-    }
-
     fn write(&self, catalog: &Catalog) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
@@ -108,7 +86,7 @@ impl Recents {
         if self.path.is_none() || file.as_os_str().is_empty() {
             return Ok(());
         }
-        let _lock = self.lock_file()?;
+        let _lock = crate::catalog_lock(self.path.as_deref())?;
         let mut merged = Vec::with_capacity(LIMIT);
         merged.push(file.to_path_buf());
         if let Some(existing) = self.path.as_deref().and_then(Self::read_disk) {
@@ -129,7 +107,7 @@ impl Recents {
         if self.path.is_none() {
             return Ok(());
         }
-        let _lock = self.lock_file()?;
+        let _lock = crate::catalog_lock(self.path.as_deref())?;
         let Some(mut catalog) = self.path.as_deref().and_then(Self::read_disk) else {
             return Ok(());
         };
@@ -142,7 +120,7 @@ impl Recents {
         if self.path.is_none() {
             return Ok(());
         }
-        let _lock = self.lock_file()?;
+        let _lock = crate::catalog_lock(self.path.as_deref())?;
         self.write(&Catalog::default())
     }
 
@@ -186,9 +164,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recent.toml");
         let store = Recents::new(Some(path.clone()));
-        let [old, new, keep, other] =
-            ["one/Report.md", "one/Reviewed.md", "two/Report.md", "Later.png"]
-                .map(|p| dir.path().join(p));
+        let [old, new, keep, other] = [
+            "one/Report.md",
+            "one/Reviewed.md",
+            "two/Report.md",
+            "Later.png",
+        ]
+        .map(|p| dir.path().join(p));
         for name in [&old, &keep, &new, &other] {
             store.note(name).unwrap();
         }

@@ -53,7 +53,10 @@ fn undo_done_save_and_reopen_keep_exact_markdown() {
     };
     let line = format!("{}\n", "A line for grading. ".repeat(5));
     let original = format!("# 中文 🧪\r\n{}\n", line.repeat(repeats));
-    eprintln!("Markdown round trip covering {} original bytes", original.len());
+    eprintln!(
+        "Markdown round trip covering {} original bytes",
+        original.len()
+    );
     std::fs::write(&path, &original).unwrap();
     let mut window = loaded(&path);
     let _ = window.update(Message::ToggleEdit);
@@ -87,8 +90,7 @@ fn a_failed_reload_does_not_empty_a_readable_document() {
     std::fs::write(&path, "# original").unwrap();
     let mut window = loaded(&path);
     std::fs::remove_file(&path).unwrap();
-    let mut stream =
-        iced_runtime::task::into_stream(window.update(Message::FileChanged)).unwrap();
+    let mut stream = iced_runtime::task::into_stream(window.update(Message::FileChanged)).unwrap();
     let Some(iced_runtime::Action::Output(reply)) = block_on(stream.next()) else {
         panic!("missing reload reply");
     };

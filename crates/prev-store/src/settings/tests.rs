@@ -416,13 +416,20 @@ fn open_several_survives_a_reload_and_older_files_open_in_tabs() {
         let saved = std::fs::read_to_string(&path).unwrap();
         match word {
             Some(word) => assert!(saved.contains(&format!("open-several = \"{word}\""))),
-            None => assert!(!saved.contains("open-several"), "the default stays unwritten"),
+            None => assert!(
+                !saved.contains("open-several"),
+                "the default stays unwritten"
+            ),
         }
         let read = Settings::load_from(&path).unwrap();
         assert!(read.open_several == choice && !read.open_in_tabs);
     }
     for unknown in ["\"in-a-grid\"", "3"] {
-        std::fs::write(&path, format!("open-several = {unknown}\nopen-in-tabs = false\n")).unwrap();
+        std::fs::write(
+            &path,
+            format!("open-several = {unknown}\nopen-in-tabs = false\n"),
+        )
+        .unwrap();
         let read = Settings::load_from(&path).unwrap();
         assert!(read.open_several == OpenSeveral::Tabs && !read.open_in_tabs);
     }
@@ -437,10 +444,21 @@ fn default_paper_and_pdf_layout_survive_a_reload_and_older_files_keep_today() {
     let path = dir.path().join("prev.toml");
     std::fs::write(&path, "open-in-tabs = false\n").unwrap();
     let mut s = Settings::load_from(&path).unwrap();
-    assert_eq!((s.default_paper, s.pdf_layout), (DefaultPaper::Original, PdfLayout::OnePage));
+    assert_eq!(
+        (s.default_paper, s.pdf_layout),
+        (DefaultPaper::Original, PdfLayout::OnePage)
+    );
     for (paper, layout, words) in [
-        (DefaultPaper::Night, PdfLayout::TwoPages, Some(("night", "two-pages"))),
-        (DefaultPaper::Hearth, PdfLayout::TwoPages, Some(("hearth", "two-pages"))),
+        (
+            DefaultPaper::Night,
+            PdfLayout::TwoPages,
+            Some(("night", "two-pages")),
+        ),
+        (
+            DefaultPaper::Hearth,
+            PdfLayout::TwoPages,
+            Some(("hearth", "two-pages")),
+        ),
         (DefaultPaper::Original, PdfLayout::OnePage, None),
     ] {
         s.default_paper = paper;
@@ -467,7 +485,10 @@ fn default_paper_and_pdf_layout_survive_a_reload_and_older_files_keep_today() {
         )
         .unwrap();
         let read = Settings::load_from(&path).unwrap();
-        assert_eq!((read.default_paper, read.pdf_layout), (DefaultPaper::Original, PdfLayout::OnePage));
+        assert_eq!(
+            (read.default_paper, read.pdf_layout),
+            (DefaultPaper::Original, PdfLayout::OnePage)
+        );
         assert!(!read.open_in_tabs);
     }
 }

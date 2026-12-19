@@ -365,3 +365,38 @@ fn markup_undo_redo_and_immediate_close_only_change_the_visible_report() {
         }
     }
 }
+
+mod signatures;
+
+#[test]
+fn flattened_copy_includes_open_field_without_writing_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("form.pdf");
+    let copy = dir.path().join("flat.pdf");
+    let original = crate::pdf::test_fixtures::form_fixture();
+    std::fs::write(&source, &original).unwrap();
+    let (mut pdf, open) = PdfWindow::open(source.clone());
+    let _ = pdf.update(test_output(open));
+    pdf.viewer_mut().unwrap().edit.field = Some(FieldEdit {
+        page: 0,
+        field: name_field(&source),
+        value: "Ada".into(),
+    });
+    let _ = pdf
+        .shortcut(crate::shortcuts::Action::Page(PageAction::ExportFlattened))
+        .unwrap();
+    let target = ExportMessage::Target(Ok(Some(copy.clone())));
+    let _ = super::tests::all_outputs(pdf.update(Message::Export(target)));
+    let output = MupdfEngine.open(&copy).unwrap();
+    assert!(output.fields(0).unwrap().is_empty());
+    let text = std::process::Command::new("pdftotext")
+        .arg(&copy)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&text.stdout).contains("Ada"));
+    assert!(
+        std::fs::read(&source).unwrap() == original,
+        "export changed source"
+    );
+}

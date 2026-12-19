@@ -423,7 +423,10 @@ mod tooltip_tests {
     /// light and dark, in Cove's tones and the plain system neutrals.
     #[test]
     fn tooltip_is_a_warm_raised_card_with_readable_text() {
-        let seeds = [crate::scheme::DEFAULT_SEED, Color::from_rgb8(0xD9, 0x6A, 0x4F)];
+        let seeds = [
+            crate::scheme::DEFAULT_SEED,
+            Color::from_rgb8(0xD9, 0x6A, 0x4F),
+        ];
         for seed in seeds {
             for dark in [false, true] {
                 for (cove, tone) in [
@@ -446,11 +449,17 @@ mod tooltip_tests {
                     let lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
                     if dark {
                         assert!(lum < 0.3, "{case}: a dark card in dark mode");
-                        assert!(ink.r > 0.8 && ink.g > 0.8 && ink.b > 0.8, "{case}: light ink");
+                        assert!(
+                            ink.r > 0.8 && ink.g > 0.8 && ink.b > 0.8,
+                            "{case}: light ink"
+                        );
                     } else {
                         assert_ne!(fill, scheme.inverse_surface, "{case}: inverted card");
                         assert!(lum > 0.9, "{case}: a light card in light mode");
-                        assert!(ink.r < 0.2 && ink.g < 0.2 && ink.b < 0.2, "{case}: dark ink");
+                        assert!(
+                            ink.r < 0.2 && ink.g < 0.2 && ink.b < 0.2,
+                            "{case}: dark ink"
+                        );
                     }
                 }
             }

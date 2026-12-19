@@ -307,12 +307,7 @@ impl Prev {
     /// The person answered warning `ticket`: Move to Trash or Cancel, and
     /// whether they ticked "Don't ask again". Cancel changes nothing, the
     /// setting included.
-    pub fn trash_answered(
-        &mut self,
-        ticket: u64,
-        agreed: bool,
-        dont_ask: bool,
-    ) -> Task<Message> {
+    pub fn trash_answered(&mut self, ticket: u64, agreed: bool, dont_ask: bool) -> Task<Message> {
         let Some(question) = self.trash_questions.remove(&ticket) else {
             return Task::none();
         };

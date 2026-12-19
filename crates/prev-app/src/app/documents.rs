@@ -521,28 +521,29 @@ impl Prev {
                         Some(WindowPick::Open),
                     )]
                 };
-                open.into_iter().chain([
-                item(
-                    Icon::FolderOpen,
-                    prev::fl!("app-start-menu-reveal"),
-                    shortcuts::label(Action::RevealInFinder),
-                    Some(WindowPick::Reveal),
-                ),
-                ContextRow::Divider,
-                item(
-                    Icon::Remove,
-                    prev::fl!("app-start-menu-remove"),
-                    None,
-                    Some(WindowPick::Remove),
-                ),
-                item(
-                    Icon::Delete,
-                    "Move to Trash".to_owned(),
-                    None,
-                    Some(WindowPick::Trash),
-                ),
-                ])
-                .collect()
+                open.into_iter()
+                    .chain([
+                        item(
+                            Icon::FolderOpen,
+                            prev::fl!("app-start-menu-reveal"),
+                            shortcuts::label(Action::RevealInFinder),
+                            Some(WindowPick::Reveal),
+                        ),
+                        ContextRow::Divider,
+                        item(
+                            Icon::Remove,
+                            prev::fl!("app-start-menu-remove"),
+                            None,
+                            Some(WindowPick::Remove),
+                        ),
+                        item(
+                            Icon::Delete,
+                            "Move to Trash".to_owned(),
+                            None,
+                            Some(WindowPick::Trash),
+                        ),
+                    ])
+                    .collect()
             }
             Some(WindowMenuTarget::Tab(doc)) => vec![
                 item(

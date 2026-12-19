@@ -54,10 +54,19 @@ pub fn action<'a, M: Clone + 'a>(
     binding: Action,
     message: Option<M>,
 ) -> Element<'a, M> {
-    doc::menu_row(icon, label, &shortcuts::label(binding).unwrap_or_default(), message)
+    doc::menu_row(
+        icon,
+        label,
+        &shortcuts::label(binding).unwrap_or_default(),
+        message,
+    )
 }
 
-pub fn command<'a, M: Clone + 'a>(icon: Icon, label: impl Into<String>, message: M) -> Element<'a, M> {
+pub fn command<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl Into<String>,
+    message: M,
+) -> Element<'a, M> {
     doc::menu_row(icon, label, "", Some(message))
 }
 
@@ -100,9 +109,25 @@ pub fn view_row<'a, M: Clone + 'a>(
     print: Option<M>,
 ) -> Element<'a, M> {
     let submenu = open.then(|| {
-        let share = doc::menu_row(Icon::Upload, doc::without_ellipsis(&crate::fl!("reading-share")), "", share);
-        let print = action(Icon::Print, doc::without_ellipsis(&crate::fl!("reading-print")), Action::Print, print);
-        doc::menu(column(view_share_print_submenu(view(), vec![], share, print, doc::divider)))
+        let share = doc::menu_row(
+            Icon::Upload,
+            doc::without_ellipsis(&crate::fl!("reading-share")),
+            "",
+            share,
+        );
+        let print = action(
+            Icon::Print,
+            doc::without_ellipsis(&crate::fl!("reading-print")),
+            Action::Print,
+            print,
+        );
+        doc::menu(column(view_share_print_submenu(
+            view(),
+            vec![],
+            share,
+            print,
+            doc::divider,
+        )))
     });
     doc::menu_submenu_row(
         Icon::FitScreen,
@@ -124,11 +149,19 @@ pub fn measure(label: &str, size: f32) -> f32 {
 
 pub fn row_need(label: &str, hint: &str) -> f32 {
     // Sides, icon and gaps, then at least 14 pt before a shortcut.
-    50. + measure(label, 12.) + if hint.is_empty() { 0. } else { 14. + measure(hint, bar::MENU_SHORTCUT_SIZE) }
+    50. + measure(label, 12.)
+        + if hint.is_empty() {
+            0.
+        } else {
+            14. + measure(hint, bar::MENU_SHORTCUT_SIZE)
+        }
 }
 
 pub fn row_icon<'a, M: 'a>(icon: Icon) -> Element<'a, M> {
-    container(doc::menu_icon(icon)).width(15).center_x(15).into()
+    container(doc::menu_icon(icon))
+        .width(15)
+        .center_x(15)
+        .into()
 }
 
 /// The PDF menu never wraps its shortcut. Other document rows retain normal wrapping.
@@ -142,15 +175,20 @@ pub fn row<'a, M: Clone + 'a>(
     let enabled = message.is_some();
     let mut hint = text(hint)
         .size(bar::MENU_SHORTCUT_SIZE)
-        .style(move |t| text::Style { color: Some(doc::row_hint(t, enabled)) });
+        .style(move |t| text::Style {
+            color: Some(doc::row_hint(t, enabled)),
+        });
     if nowrap {
         hint = hint.wrapping(text::Wrapping::None);
     }
-    bar::more::menu_row(doc::menu_icon(icon), label, hint, false).on_press_maybe(message).into()
+    bar::more::menu_row(doc::menu_icon(icon), label, hint, false)
+        .on_press_maybe(message)
+        .into()
 }
 
 pub fn secondary(button: iced::mouse::Button, modifiers: iced::keyboard::Modifiers) -> bool {
-    button == iced::mouse::Button::Right || (button == iced::mouse::Button::Left && modifiers.control())
+    button == iced::mouse::Button::Right
+        || (button == iced::mouse::Button::Left && modifiers.control())
 }
 
 /// A transparent layer above editable controls. Capture a secondary press even
@@ -176,7 +214,9 @@ pub fn capture<'a, M: 'a>(
             if let Event::Keyboard(keyboard::Event::ModifiersChanged(next)) = event {
                 *state = Some(*next);
             }
-            let Event::Mouse(mouse::Event::ButtonPressed(button)) = event else { return None };
+            let Event::Mouse(mouse::Event::ButtonPressed(button)) = event else {
+                return None;
+            };
             if !secondary(*button, state.unwrap_or(self.initial)) {
                 return None;
             }
@@ -197,5 +237,8 @@ pub fn capture<'a, M: 'a>(
             Vec::new()
         }
     }
-    canvas(Capture { initial, pick }).width(Fill).height(Fill).into()
+    canvas(Capture { initial, pick })
+        .width(Fill)
+        .height(Fill)
+        .into()
 }

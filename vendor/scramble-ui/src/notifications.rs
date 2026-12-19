@@ -1,6 +1,9 @@
 //! Install one process-wide observer per preference. Only the main queue
 //! touches TIS, AppKit or the subscriber lists, even during startup.
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS NSWorkspace/NSNotificationCenter Objective-C FFI for Reduce Motion observation"
+)]
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;

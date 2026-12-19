@@ -58,23 +58,23 @@ impl MarkdownWindow {
             &[EditPane::Source, EditPane::Preview]
         };
         let chosen = panes.iter().position(|&pane| pane == effective_pane);
-        let switcher_box = container(bar::pill::track(segs, panes.len(), chosen)).padding(2).style(|t| {
-            let s = ui::Scheme::of(t);
-            container::Style::default()
-                .background(s.tab_well)
-                .border(iced::border::rounded(8))
-        });
+        let switcher_box = container(bar::pill::track(segs, panes.len(), chosen))
+            .padding(2)
+            .style(|t| {
+                let s = ui::Scheme::of(t);
+                container::Style::default()
+                    .background(s.tab_well)
+                    .border(iced::border::rounded(8))
+            });
         let switcher: Element<'_, Message> = if effective_pane == EditPane::Split {
             let next = self.split_orientation.toggled();
             let (sym, tip) = match self.split_orientation {
-                prev_store::settings::SplitOrientation::Vertical => (
-                    "rectangle.split.1x2",
-                    "Switch to Top & Bottom Split",
-                ),
-                prev_store::settings::SplitOrientation::Horizontal => (
-                    "rectangle.split.2x1",
-                    "Switch to Side by Side Split",
-                ),
+                prev_store::settings::SplitOrientation::Vertical => {
+                    ("rectangle.split.1x2", "Switch to Top & Bottom Split")
+                }
+                prev_store::settings::SplitOrientation::Horizontal => {
+                    ("rectangle.split.2x1", "Switch to Side by Side Split")
+                }
             };
             let flip = bar::hover(
                 button(
@@ -512,8 +512,8 @@ impl MarkdownWindow {
 /// Markdown's tips: four everyday ones first, the rest behind More Tips.
 pub fn tips_sheet() -> bar::modal::TipSheet {
     use crate::shortcuts::Action;
-    use bar::modal::{Tip, TipIcon, TipSheet};
     use bar::Glyph;
+    use bar::modal::{Tip, TipIcon, TipSheet};
     macro_rules! tip {
         ($icon:expr, $title:literal, $line:literal) => {
             Tip::new($icon, crate::fl!($title), crate::fl!($line))
@@ -522,28 +522,58 @@ pub fn tips_sheet() -> bar::modal::TipSheet {
     let (glyph, icon) = (TipIcon::Glyph, TipIcon::Icon);
     TipSheet {
         everyday: vec![
-            tip!(icon(Icon::TextFields), "tips-text-size", "tips-text-size-line").keys(&[Action::ZoomIn, Action::ZoomOut]),
+            tip!(
+                icon(Icon::TextFields),
+                "tips-text-size",
+                "tips-text-size-line"
+            )
+            .keys(&[Action::ZoomIn, Action::ZoomOut]),
             tip!(glyph(Glyph::Search), "tips-find", "tips-find-line").keys(&[Action::Find]),
             tip!(glyph(Glyph::Sidebar), "tips-outline", "tips-outline-line"),
-            tip!(glyph(Glyph::Pen), "tips-edit-markdown", "tips-edit-markdown-line").keys(&[Action::EditMarkdown]),
+            tip!(
+                glyph(Glyph::Pen),
+                "tips-edit-markdown",
+                "tips-edit-markdown-line"
+            )
+            .keys(&[Action::EditMarkdown]),
         ],
         groups: vec![
-            (crate::fl!("tips-group-reading"), vec![
-                tip!(icon(Icon::AutoStories), "tips-width", "tips-width-line"),
-                tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
-                tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
-                tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line"),
-                tip!(glyph(Glyph::Assistant), "tips-ask", "tips-ask-line"),
-                tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line").keys(&[Action::LaserPointer]),
-            ]),
-            (crate::fl!("tips-group-moving"), vec![
-                tip!(glyph(Glyph::Back), "tips-back", "tips-back-line").keys(&[Action::Back, Action::Forward]),
-                tip!(glyph(Glyph::Split), "tips-split", "tips-split-line").keys(&[Action::ToggleSplitView]),
-            ]),
-            (crate::fl!("tips-group-files"), vec![
-                tip!(icon(Icon::ContentCopy), "tips-copy-markdown", "tips-copy-markdown-line"),
-                tip!(icon(Icon::FileExport), "tips-export-image", "tips-export-image-line"),
-            ]),
+            (
+                crate::fl!("tips-group-reading"),
+                vec![
+                    tip!(icon(Icon::AutoStories), "tips-width", "tips-width-line"),
+                    tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
+                    tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
+                    tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line"),
+                    tip!(glyph(Glyph::Assistant), "tips-ask", "tips-ask-line"),
+                    tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line")
+                        .keys(&[Action::LaserPointer]),
+                ],
+            ),
+            (
+                crate::fl!("tips-group-moving"),
+                vec![
+                    tip!(glyph(Glyph::Back), "tips-back", "tips-back-line")
+                        .keys(&[Action::Back, Action::Forward]),
+                    tip!(glyph(Glyph::Split), "tips-split", "tips-split-line")
+                        .keys(&[Action::ToggleSplitView]),
+                ],
+            ),
+            (
+                crate::fl!("tips-group-files"),
+                vec![
+                    tip!(
+                        icon(Icon::ContentCopy),
+                        "tips-copy-markdown",
+                        "tips-copy-markdown-line"
+                    ),
+                    tip!(
+                        icon(Icon::FileExport),
+                        "tips-export-image",
+                        "tips-export-image-line"
+                    ),
+                ],
+            ),
         ],
     }
 }

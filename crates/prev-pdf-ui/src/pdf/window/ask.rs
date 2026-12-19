@@ -49,7 +49,7 @@ impl Capture {
         figure: Option<Figure>,
     ) -> bool {
         if viewer.edit.text.is_some()
-            || viewer.edit.field.is_some()
+            || viewer.edit.typing_field()
             || viewer.edit.area.is_some()
             || viewer.selection_contains(x, y)
         {
@@ -72,7 +72,7 @@ impl Capture {
     ) -> Option<Self> {
         if !viewer.handle.figure_access().0
             || viewer.edit.text.is_some()
-            || viewer.edit.field.is_some()
+            || viewer.edit.typing_field()
             || viewer.page_change_pending()
         {
             return None;

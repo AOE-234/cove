@@ -137,10 +137,7 @@ fn ui_invariant_tab_plus_keeps_pointer_and_pin_until_recent_file_is_chosen() {
     let strip = app.window().strip.bounds.get().unwrap();
     let plus = iced::Point::new(strip.x + strip.width - 20., strip.y + 16.);
     toolbar_click(&mut app, plus);
-    assert_eq!(
-        app.window().strip.plus_menu,
-        tabs::PlusMenu::Pinned
-    );
+    assert_eq!(app.window().strip.plus_menu, tabs::PlusMenu::Pinned);
     let row = label_bounds(&mut app, "Feedback.pdf").unwrap().center();
     move_pointer(&mut app, row);
     assert!(matches!(
@@ -148,10 +145,7 @@ fn ui_invariant_tab_plus_keeps_pointer_and_pin_until_recent_file_is_chosen() {
         mouse::Interaction::Idle | mouse::Interaction::Pointer
     ));
     app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    assert_eq!(
-        app.window().strip.plus_menu,
-        tabs::PlusMenu::Pinned
-    );
+    assert_eq!(app.window().strip.plus_menu, tabs::PlusMenu::Pinned);
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     finish(&mut app);
     assert_eq!(
@@ -297,7 +291,13 @@ fn macos_major() -> Option<u32> {
         .arg("-productVersion")
         .output()
         .ok()?;
-    String::from_utf8(out.stdout).ok()?.trim().split('.').next()?.parse().ok()
+    String::from_utf8(out.stdout)
+        .ok()?
+        .trim()
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
 }
 
 pub(super) fn reference_mac(name: &str, pictures: &str) -> bool {

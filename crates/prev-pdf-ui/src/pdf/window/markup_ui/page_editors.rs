@@ -1,130 +1,11 @@
 use super::{column, *};
+use crate::pdf::live_text::{self, LINE_HEIGHT, page_face};
 
-/// Room between the editor's frame and its text, in pixels: more than the
-/// frame is wide, so the frame stays clear of the text.
-const EDITOR_PAD: f32 = 3.0;
+/// Space for the caret at the right edge of a line.
+const EDITOR_PAD: f32 = 2.0;
 
-/// The spacing of a text box's lines, in sizes, as MuPDF lays them out.
-const LINE_HEIGHT: f32 = 1.2;
-
-/// Where MuPDF puts a plain text box's first baseline, in sizes below the
-/// top of its text.
-const MUPDF_PLAIN_BASELINE: f32 = 0.8;
-
-/// The ascent of MuPDF's own Helvetica, URW's Nimbus Sans, in sizes: the
-/// first baseline of the rich text it lays out as HTML.
-const MUPDF_SANS_ASCENT: f32 = 0.729;
-
-/// The system font a text box is typed in, matching the one the page is
-/// drawn in, and its ascent in sizes: the editor puts its first baseline
-/// that far below the top, with the rest of the line below it.
-struct Face {
-    font: iced::Font,
-    ascent: f32,
-}
-
-/// The page fonts' look-alikes on macOS.
-fn page_face(font: Font) -> Face {
-    // Measured on macOS 26 against MuPDF's drawing: the editor's first
-    // baseline falls 0.11 sizes above the fonts' ascents there.
-    let (name, ascent) = match font {
-        Font::Helvetica => ("Helvetica", 0.66),
-        Font::Times => ("Times", 0.64),
-        Font::Courier => ("Courier", 0.644),
-    };
-    Face {
-        font: iced::Font::with_name(name),
-        ascent,
-    }
-}
-
-/// The height of the bar over a text box being typed in.
-pub(super) const TEXT_RUN_BAR_HEIGHT: f32 = 40.0;
-pub(super) const TEXT_RUN_BAR_MARGIN: f32 = 8.0;
-const TEXT_RUN_BAR_GAP: f32 = 4.0;
-
-/// Exact outer width of `text_run_bar()` so viewport clamping keeps every
-/// color swatch (including the rightmost Red swatch) unclipped.
-pub(super) fn text_run_bar_width() -> f32 {
-    let swatches = 1 + SWATCHES.len();
-    let items = 3 + swatches;
-    8.0 + 2.0 * 40.0 + 9.0 + swatches as f32 * component::SWATCH_WIDTH + (items - 1) as f32 * 2.0
-}
-
-pub(super) fn text_run_bar_position(
-    field_x: f32,
-    field_y: f32,
-    field_height: f32,
-    viewport: iced::Size,
-) -> (f32, f32) {
-    let width = text_run_bar_width();
-    let max_x = (viewport.width - width - TEXT_RUN_BAR_MARGIN).max(0.0);
-    let min_x = TEXT_RUN_BAR_MARGIN.min(max_x);
-    let x = field_x.clamp(min_x, max_x);
-    let above = field_y - TEXT_RUN_BAR_HEIGHT - TEXT_RUN_BAR_GAP;
-    let max_y = (viewport.height - TEXT_RUN_BAR_HEIGHT - TEXT_RUN_BAR_MARGIN).max(0.0);
-    let y = if above >= TEXT_RUN_BAR_MARGIN {
-        above.min(max_y)
-    } else {
-        let below = field_y + field_height + TEXT_RUN_BAR_GAP;
-        if below <= max_y {
-            below
-        } else {
-            above.clamp(0.0, max_y)
-        }
-    };
-    (x, y)
-}
-
-/// Bold, italic and colors for the selected text of the box being typed
-/// in; a swatch without a color gives the text back the box's own.
-fn text_run_bar<'a>() -> Element<'a, Message> {
-    let change = |change| edit(EditMessage::TextRun(change));
-    // Tooltips go above: below, they would cover the text.
-    let tool = |glyph, label, message| {
-        component::tip_above(ui::icon_button(glyph).on_press(message), label)
-    };
-    let mut bar = row![
-        tool(
-            Icon::FormatBold,
-            crate::fl!("markup-text-bold"),
-            change(RunChange::Bold)
-        ),
-        tool(
-            Icon::FormatItalic,
-            crate::fl!("markup-text-italic"),
-            change(RunChange::Italic)
-        ),
-        component::toolbar_divider(),
-        component::tip_above(
-            component::swatch(None, false, change(RunChange::Color(None))),
-            crate::fl!("markup-text-box-color"),
-        ),
-    ]
-    .spacing(2)
-    .align_y(Center);
-    for (color, _) in SWATCHES.iter() {
-        bar = bar.push(component::swatch(
-            Some(to_color(*color)),
-            false,
-            change(RunChange::Color(Some(*color))),
-        ));
-    }
-    container(bar)
-        .height(TEXT_RUN_BAR_HEIGHT)
-        .padding([0, 4])
-        .align_y(Center)
-        .style(|theme: &Theme| {
-            let scheme = Scheme::of(theme);
-            iced::widget::container::Style {
-                background: Some(scheme.chrome.into()),
-                border: iced::border::rounded(shape::LARGE),
-                shadow: crate::ui::elevation::shadow(&scheme, 2),
-                ..Default::default()
-            }
-        })
-        .into()
-}
+mod text_bar;
+pub(super) use text_bar::*;
 
 impl PdfWindow {
     /// Editors floating over the page: a text box or note being typed, a
@@ -165,7 +46,7 @@ impl PdfWindow {
                 let title_id = self.note_title_id.clone();
                 return Some(
                     responsive(move |size| {
-                        let colors_open = viewer.edit.note_colors_open;
+                        let colors_open = viewer.edit.open.colors_open;
                         let editor = text_editor(&edit.content)
                             .id(editor_id.clone())
                             .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
@@ -191,7 +72,7 @@ impl PdfWindow {
                         mouse_area(placed(
                             opaque(note_card(
                                 editor,
-                                &viewer.edit.note_title_content,
+                                &viewer.edit.open.title,
                                 title_id.clone(),
                                 annotation.style.color.unwrap_or(Rgb::CREAM_CORAL),
                                 colors_open,
@@ -204,13 +85,18 @@ impl PdfWindow {
                     .into(),
                 );
             }
-            let origin = to_view(
-                edit.page,
-                prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
-            )?;
-            let face = page_face(annotation.style.font);
-            let font = face.font;
-            let text_color = to_color(annotation.style.text_color);
+            // The bar stays by the box as it is, whatever the pointer tries.
+            let (_, kept) = viewer.typing_box()?;
+            let (_, annotation) = viewer.shown_box()?;
+            let corner = |rect: prev_pdf::geometry::Rect| {
+                to_view(edit.page, prev_pdf::geometry::Point::new(rect.x0, rect.y0))
+            };
+            let origin = corner(annotation.rect)?;
+            let card = viewer.typing_frame(&kept);
+            let card_at = corner(card)?;
+            let font = page_face(annotation.style.font).font;
+            let paper = viewer.paper_mode();
+            let text_color = live_text::ink(annotation.style.text_color, paper);
             // The editor's text sits where the page draws it: inside
             // twice the border, as MuPDF insets it, with its lines 1.2
             // sizes apart and its first baseline where MuPDF's falls.
@@ -221,53 +107,57 @@ impl PdfWindow {
                 0.0
             };
             let inset = 2.0 * border * scale;
-            // Rich text is laid out as HTML, which places its first
-            // line as the editor does, by the font's ascent; plain
-            // text at a fixed 0.8 sizes. (Measured: the box and its
-            // editor then fall within a pixel of each other.)
-            let page_baseline = if prev_pdf::rich::is_styled(&edit.runs) {
-                MUPDF_SANS_ASCENT
+            let drop = live_text::drop(&annotation) * size;
+            let wrapping = if annotation.style.wrap_width.is_some()
+                && annotation.rect.width() < viewer.info.page_sizes[edit.page].width
+            {
+                text::Wrapping::None
             } else {
-                MUPDF_PLAIN_BASELINE
+                text::Wrapping::WordOrGlyph
             };
-            let drop = (page_baseline - face.ascent) * size;
+            // The editor ends with the card, so the grip there is free, while
+            // its words still wrap at the width of the box.
+            let field_end =
+                EDITOR_PAD - (annotation.rect.width() - annotation.snug_text().width()) * scale;
             let field_width =
-                (annotation.rect.width() * scale - 2.0 * inset).max(0.0) + 2.0 * EDITOR_PAD;
+                (annotation.rect.width() * scale - 2.0 * inset).max(0.0) + EDITOR_PAD + field_end;
             let field_height =
-                (annotation.rect.height() * scale).max(size * LINE_HEIGHT + 2.0 * EDITOR_PAD);
-            let field_pos = (
-                origin.0 + inset - EDITOR_PAD,
-                origin.1 + inset - EDITOR_PAD + drop,
-            );
+                (annotation.rect.height() * scale - 2. * inset).max(size * LINE_HEIGHT);
+            let field_pos = (origin.0 + inset - EDITOR_PAD, origin.1 + inset + drop);
             let editor_id = self.text_editor_id.clone();
             return Some(
                 responsive(move |viewport| {
-                    let lines = crate::pdf::rich_editor::Lines::new(&edit.runs, font);
+                    // A box taller than the window scrolls inside the editor.
+                    let room = if card_at.1 < TEXT_RUN_BAR_HEIGHT + text_bar::GAP {
+                        (viewport.height
+                            - card_at.1.max(0.)
+                            - TEXT_RUN_BAR_HEIGHT
+                            - text_bar::GAP
+                            - TEXT_RUN_BAR_MARGIN)
+                            .max(0.)
+                    } else {
+                        f32::INFINITY
+                    };
+                    let around = (card.height() - kept.rect.height()) * scale;
+                    let field_height = field_height.min((room - around).max(0.));
+                    let card_height = (card.height() * scale).min(room);
+                    let lines = crate::pdf::rich_editor::Lines::new(&annotation.runs, font, paper);
                     let editor = text_editor(&edit.content)
                         .id(editor_id.clone())
                         .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
                         .key_binding(|press| {
-                            // Ctrl+B and Ctrl+I style the selection, as in a
-                            // word processor; other keys do what they always do.
+                            use iced::keyboard::Key;
+                            use iced::widget::text_editor::Binding;
+                            // Command-B and Command-I style the selection, as
+                            // in a word processor.
                             let change = match press.key.as_ref() {
-                                iced::keyboard::Key::Character("b")
-                                    if press.modifiers.command() =>
-                                {
-                                    Some(RunChange::Bold)
+                                Key::Character("b") if press.modifiers.command() => RunChange::Bold,
+                                Key::Character("i") if press.modifiers.command() => {
+                                    RunChange::Italic
                                 }
-                                iced::keyboard::Key::Character("i")
-                                    if press.modifiers.command() =>
-                                {
-                                    Some(RunChange::Italic)
-                                }
-                                _ => None,
+                                _ => return Binding::from_key_press(press),
                             };
-                            match change {
-                                Some(change) => Some(iced::widget::text_editor::Binding::Custom(
-                                    Message::Edit(EditMessage::TextRun(change)),
-                                )),
-                                None => iced::widget::text_editor::Binding::from_key_press(press),
-                            }
+                            Some(Binding::Custom(Message::Edit(EditMessage::TextRun(change))))
                         })
                         .highlight_with::<crate::pdf::rich_editor::RunHighlighter>(
                             lines,
@@ -277,100 +167,178 @@ impl PdfWindow {
                         editor
                             .font(font)
                             .size(size)
+                            .wrapping(wrapping)
                             .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
-                            .padding(EDITOR_PAD)
-                            .height(Length::Shrink)
+                            .padding(iced::Padding {
+                                top: 0.,
+                                right: field_end,
+                                bottom: 0.,
+                                left: EDITOR_PAD,
+                            })
+                            .height(field_height)
                             .style(move |theme: &Theme, _status| {
                                 let scheme = Scheme::of(theme);
                                 iced::widget::text_editor::Style {
-                                    background: Color::WHITE.into(),
-                                    border: iced::Border {
-                                        color: scheme.primary,
-                                        width: 2.0,
-                                        radius: 2.0.into(),
-                                    },
+                                    background: Color::TRANSPARENT.into(),
+                                    border: iced::Border::default(),
                                     placeholder: scheme.outline,
                                     value: text_color,
-                                    selection: crate::ui::faded(scheme.primary, 0.3),
+                                    // By the paper, which is white in the dark theme too.
+                                    selection: if paper == crate::pdf::PaperMode::Original {
+                                        Color::from_rgb8(0xff, 0xd0, 0xc4)
+                                    } else {
+                                        scheme.primary.scale_alpha(0.4)
+                                    },
                                 }
                             }),
                     )
                     .width(field_width);
-                    let bar_pos =
-                        text_run_bar_position(field_pos.0, field_pos.1, field_height, viewport);
-                    stack![
-                        placed(field.into(), field_pos),
-                        placed(text_run_bar(), bar_pos),
-                    ]
-                    .into()
+                    let bar = text_bar::Bar::new(viewer, &kept, viewport);
+                    let at = text_run_bar_position(
+                        card_at.0,
+                        card_at.1,
+                        card_height,
+                        bar.width,
+                        viewport,
+                    );
+                    let mut layers =
+                        stack![placed(field.into(), field_pos), placed(bar.controls(), at)];
+                    if let Some(menu) = &viewer.edit.open.menu {
+                        let (choices, at) = bar.choices(menu, at, card_at.1, card_height);
+                        layers = layers.push(placed(choices, at));
+                    }
+                    layers.into()
                 })
                 .into(),
             );
         }
-        if let Some(edit) = &viewer.edit.field {
-            let field = &edit.field;
-            let origin = to_view(
-                edit.page,
-                prev_pdf::geometry::Point::new(field.rect.x0, field.rect.y0),
-            )?;
-            let size = if field.font_size > 0.0 {
-                field.font_size
-            } else {
-                (field.rect.height() * 0.65).clamp(8.0, 14.0)
-            };
-            let secure = matches!(field.kind, FieldKind::Text { password: true, .. });
-            let input = text_input("", &edit.value)
+        let edit = viewer.edit.field.as_ref()?;
+        let field = &edit.field;
+        if matches!(field.kind, FieldKind::Checkbox | FieldKind::Radio) {
+            return None;
+        }
+        let origin = to_view(
+            edit.page,
+            prev_pdf::geometry::Point::new(field.rect.x0, field.rect.y0),
+        )?;
+        let size = viewer.edit.field_size * scale;
+        let face = page_face(field.font);
+        let width = field.rect.width() * scale;
+        let height = field.rect.height() * scale;
+        let pad = field.padding * scale;
+        let border = |theme: &Theme| iced::Border {
+            color: Scheme::of(theme).primary,
+            width: 2.0,
+            radius: 2.0.into(),
+        };
+        if matches!(
+            field.kind,
+            FieldKind::Text {
+                multiline: true,
+                password: false
+            }
+        ) {
+            let input = text_editor(&viewer.edit.field_content)
+                .id(self.field_input_id.clone())
+                .on_action(|action| Message::Edit(EditMessage::FieldAction(action)))
+                .font(face.font)
+                .size(size)
+                .line_height(iced::widget::text::LineHeight::Relative(1.116))
+                .wrapping(iced::widget::text::Wrapping::Word)
+                .width(width)
+                .height(height)
+                .padding(iced::Padding {
+                    top: pad + size * (1.322 - face.baseline),
+                    bottom: 0.,
+                    left: pad,
+                    right: pad,
+                })
+                .style(move |theme: &Theme, _| text_editor::Style {
+                    background: Color::WHITE.into(),
+                    border: border(theme),
+                    value: Color::BLACK,
+                    ..note_editor_style(theme, text_editor::Status::Active)
+                });
+            return Some(placed(input.into(), origin));
+        }
+        let label = if !viewer.edit.choice_open
+            && matches!(field.kind, FieldKind::Choice { editable: true, .. })
+        {
+            &edit.value
+        } else {
+            field.label(&edit.value)
+        };
+        let input = if matches!(
+            field.kind,
+            FieldKind::Choice {
+                editable: false,
+                ..
+            }
+        ) {
+            container(text(label).font(face.font).size(size).color(Color::BLACK))
+                .style(move |theme| iced::widget::container::Style {
+                    background: Some(Color::WHITE.into()),
+                    border: border(theme),
+                    ..Default::default()
+                })
+                .padding([0., pad])
+                .width(width)
+                .height(height)
+                .align_y(Center)
+                .into()
+        } else {
+            let input = text_input("", label)
                 .id(self.field_input_id.clone())
                 .on_input(|value| Message::Edit(EditMessage::FieldInput(value)))
                 .on_submit(Message::Edit(EditMessage::CommitField))
-                .secure(secure)
-                .size(size * scale)
-                .padding([0.0, 2.0 * scale])
-                .width(field.rect.width() * scale)
-                .style(|theme: &Theme, _| {
+                .secure(matches!(field.kind, FieldKind::Text { password: true, .. }))
+                .font(face.font)
+                .size(size)
+                .line_height(iced::widget::text::LineHeight::Relative(1.))
+                .padding([0.0, pad])
+                .width(width)
+                .style(move |theme: &Theme, _| {
                     let scheme = Scheme::of(theme);
                     iced::widget::text_input::Style {
                         background: Color::WHITE.into(),
-                        border: iced::Border {
-                            color: scheme.primary,
-                            width: 2.0,
-                            radius: 2.0.into(),
-                        },
+                        border: border(theme),
                         icon: scheme.on_surface_variant,
                         placeholder: scheme.outline,
                         value: Color::BLACK,
                         selection: crate::ui::faded(scheme.primary, 0.3),
                     }
                 });
-            let input = container(input)
-                .height(field.rect.height() * scale)
-                .align_y(Center);
-            return Some(placed(input.into(), origin));
-        }
-        if let Some((page, field)) = &viewer.edit.choice {
-            let FieldKind::Choice { options, .. } = &field.kind else {
-                return None;
-            };
-            let origin = to_view(
-                *page,
-                prev_pdf::geometry::Point::new(field.rect.x0, field.rect.y1),
-            )?;
+            container(input).height(height).align_y(Center).into()
+        };
+        let mut layers = stack![placed(input, origin)];
+        if viewer.edit.choice_open
+            && let FieldKind::Choice { options, .. } = &field.kind
+        {
             let menu = dropdown::surface(
                 options
                     .iter()
                     .map(|option| {
                         Entry::item(
-                            option.as_str(),
-                            Message::Edit(EditMessage::Choose(option.clone())),
+                            option.label.as_str(),
+                            Message::Edit(EditMessage::Choose(option.value.clone())),
                         )
-                        .checked(field.value == *option)
+                        .checked(edit.value == option.value)
                     })
                     .collect(),
-                (field.rect.width() * scale).max(160.0),
+                width.max(160.0),
             );
-            return Some(placed(menu, (origin.0, origin.1 + 2.0)));
+            let below = origin.1 + height + 2.;
+            let x = origin.0.min(viewer.view.width - width.max(160.));
+            layers = if viewer.view.height - below < 104. && origin.1 > 104. {
+                layers.push(placed(
+                    container(menu).align_bottom(origin.1 - 2.).into(),
+                    (x, 0.),
+                ))
+            } else {
+                layers.push(placed(menu, (x, below)))
+            };
         }
-        None
+        Some(layers.into())
     }
 }
 

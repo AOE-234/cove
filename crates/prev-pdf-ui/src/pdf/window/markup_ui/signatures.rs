@@ -24,6 +24,24 @@ impl PdfWindow {
         entries.push(
             Entry::item(crate::fl!("signature-create"), Message::NewSignature).icon(Icon::Add),
         );
+        if !self.image_mode {
+            use crate::pdf::markup::QuickStamp;
+            entries.push(Entry::divider());
+            entries.push(Entry::heading(crate::fl!("stamp-title")));
+            for (stamp, icon, label) in [
+                (QuickStamp::Check, Icon::Check, crate::fl!("stamp-check")),
+                (QuickStamp::Cross, Icon::Close, crate::fl!("stamp-cross")),
+                (
+                    QuickStamp::Date,
+                    Icon::CalendarToday,
+                    crate::fl!("stamp-date"),
+                ),
+            ] {
+                entries.push(
+                    Entry::item(label, edit(EditMessage::SetTool(Tool::Stamp(stamp)))).icon(icon),
+                );
+            }
+        }
         entries
     }
 

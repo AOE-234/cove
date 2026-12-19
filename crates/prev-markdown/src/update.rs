@@ -51,7 +51,8 @@ impl MarkdownWindow {
             Message::Loaded(Ok((source, disk_id))) => {
                 // A watcher can echo our own save. Refresh the preview but preserve the editor.
                 let same = self.edit.disk_identity.as_ref() == Some(&disk_id)
-                    && *self.edit.saved_text == source && !self.edit.confirm_show_theirs;
+                    && *self.edit.saved_text == source
+                    && !self.edit.confirm_show_theirs;
                 if self.edit.is_dirty() && !self.edit.confirm_show_theirs {
                     self.edit.external_change |= !same;
                     return Task::none();
@@ -64,7 +65,8 @@ impl MarkdownWindow {
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
                 if !same {
-                    self.edit.reset_from_disk(Arc::clone(&source), Some(disk_id));
+                    self.edit
+                        .reset_from_disk(Arc::clone(&source), Some(disk_id));
                     self.file_edits.release();
                 }
                 self.source = source;

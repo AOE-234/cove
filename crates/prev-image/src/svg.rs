@@ -160,13 +160,9 @@ impl Svg {
         };
         let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let needs_fonts = document.descendants().any(|node| {
-            node.is_element()
-                && node
-                    .tag_name()
-                    .name()
-                    .eq_ignore_ascii_case("text")
-        });
+        let needs_fonts = document
+            .descendants()
+            .any(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case("text"));
         let options = usvg::Options {
             resources_dir: None,
             fontdb: if needs_fonts { fonts() } else { empty_fonts() },
@@ -229,8 +225,9 @@ impl Svg {
         let (width, height) = self.size();
         let pixel_width = (width * scale).ceil().max(1.0) as u32;
         let pixel_height = (height * scale).ceil().max(1.0) as u32;
-        let mut pixmap = tiny_skia::Pixmap::new(pixel_width, pixel_height)
-            .ok_or_else(|| DecodeError::TooLarge(Some("this drawing is too large to render".into())))?;
+        let mut pixmap = tiny_skia::Pixmap::new(pixel_width, pixel_height).ok_or_else(|| {
+            DecodeError::TooLarge(Some("this drawing is too large to render".into()))
+        })?;
         resvg::render(
             &self.tree,
             tiny_skia::Transform::from_scale(scale, scale),
@@ -313,10 +310,15 @@ impl Svg {
             return Err(too_large());
         }
         let rows = (MAX_REGION_PIXELS / u64::from(width)) as u32;
-        let rows = rows.checked_sub(2 * BLEED).filter(|&n| n != 0).ok_or_else(too_large)?;
+        let rows = rows
+            .checked_sub(2 * BLEED)
+            .filter(|&n| n != 0)
+            .ok_or_else(too_large)?;
         let stride = width as usize * 4;
         let mut pixels = Vec::new();
-        pixels.try_reserve_exact(area as usize * 4).map_err(|_| too_large())?;
+        pixels
+            .try_reserve_exact(area as usize * 4)
+            .map_err(|_| too_large())?;
         for first in (0..height).step_by(rows as usize) {
             let top = first.saturating_sub(BLEED);
             let end = (first + rows).min(height);
@@ -327,7 +329,12 @@ impl Svg {
                 &strip.pixels[(first - top) as usize * stride..(end - top) as usize * stride],
             );
         }
-        Ok(Frame { width, height, pixels, delay: Duration::ZERO })
+        Ok(Frame {
+            width,
+            height,
+            pixels,
+            delay: Duration::ZERO,
+        })
     }
 
     /// Renders the drawing uniformly fitted and centred inside an exact
@@ -444,6 +451,7 @@ impl Ink {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests {
     use super::*;
 
@@ -564,14 +572,19 @@ mod tests {
             <rect x="801.5" width="1240" height="3000"/>
             </g></svg>"#,
             None,
-        ).unwrap();
+        )
+        .unwrap();
         let (width, height) = (5120, 2880);
         let view = svg.render_viewport(2., 1000, 800, width, height).unwrap();
         let reference = svg.render_region(2., 1000, 800, width, 1).unwrap();
         assert_eq!(view.pixels.len(), width as usize * height as usize * 4);
         assert_eq!(&reference.pixels[500 * 4..501 * 4], &[255, 0, 0, 102]);
         assert_eq!(&reference.pixels[501 * 4..502 * 4], &[0, 0, 0, 0]);
-        assert!(view.pixels.chunks_exact(width as usize * 4).all(|row| row == reference.pixels));
+        assert!(
+            view.pixels
+                .chunks_exact(width as usize * 4)
+                .all(|row| row == reference.pixels)
+        );
         assert!(svg.render_viewport(2., 0, 0, u32::MAX, u32::MAX).is_err());
     }
 

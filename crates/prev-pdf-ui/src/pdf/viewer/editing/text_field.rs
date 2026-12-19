@@ -5,7 +5,12 @@ impl PdfViewer {
         let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
         annotation.style.color = Some(self.edit.note_color());
         annotation.subject = Some("Note".into());
-        self.open_text(page, &annotation);
+        self.open_fresh(page, &annotation);
+    }
+
+    /// Opens one that is not in the document yet.
+    fn open_fresh(&mut self, page: usize, annotation: &Annotation) {
+        self.open_text(page, annotation);
         if let Some(edit) = &mut self.edit.text {
             edit.fresh = true;
         }
@@ -20,22 +25,23 @@ impl PdfViewer {
         if note {
             self.open_new_note(page, centered(point, markup::NOTE_SIZE, markup::NOTE_SIZE));
         } else {
-            let style = self.edit.text_style;
-            let rect = Rect::new(
-                point.x,
-                point.y,
-                point.x + 200.,
-                point.y + style.font_size * 1.4 + 8.,
-            );
-            let mut annotation = Annotation::new(new_id(), Kind::FreeText, rect);
-            annotation.style = style;
-            annotation.subject = Some("Text Box".into());
-            self.open_text(page, &annotation);
-            if let Some(edit) = &mut self.edit.text {
-                edit.fresh = true;
-                edit.unwritten_box = true;
-            }
+            self.open_new_box(page, point, None);
         }
+    }
+
+    /// A new text box from `start` to `end`, or as wide as one starts out.
+    pub(super) fn open_new_box(&mut self, page: usize, start: Point, end: Option<Point>) {
+        let end = end.unwrap_or(Point::new(start.x + prev_pdf::NEW_TEXT_WIDTH, start.y));
+        let mut annotation = self.new_text(markup::normalized(start, end));
+        annotation.rect = annotation.fitted_text(self.info.page_sizes[page]);
+        self.open_fresh(page, &annotation);
+    }
+
+    fn new_text(&self, rect: Rect) -> Annotation {
+        let mut annotation = Annotation::new(new_id(), Kind::FreeText, rect);
+        annotation.style = self.edit.text_style;
+        annotation.subject = Some("Text Box".into());
+        annotation
     }
 
     /// Marks the selected text for redaction, one mark per line.
@@ -52,12 +58,7 @@ impl PdfViewer {
                 continue;
             };
             for rect in text.highlight(range) {
-                tasks.push(self.add(
-                    page,
-                    redaction(rect, self.edit.tools.redact_fill),
-                    None,
-                    false,
-                ));
+                tasks.push(self.add(page, redaction(rect, self.edit.tools.redact_fill), None));
             }
         }
         self.replace_selection(None);
@@ -97,39 +98,19 @@ impl PdfViewer {
                 }
                 .into(),
             );
-            tasks.push(self.add(page, annotation, None, false));
+            tasks.push(self.add(page, annotation, None));
         }
         self.replace_selection(None);
         Task::batch(tasks)
     }
 
     pub(super) fn press_field(&mut self, page: usize, field: Field) -> Task<PdfMessage> {
-        match &field.kind {
-            FieldKind::Text { .. } => {
-                self.edit.field = Some(FieldEdit {
-                    page,
-                    value: field.value.clone(),
-                    field,
-                });
-                Task::none()
-            }
-            FieldKind::Checkbox => {
-                let value = if field.is_on() {
-                    "Off".to_owned()
-                } else {
-                    field.on_value.clone().unwrap_or_else(|| "Yes".into())
-                };
-                self.set_field(page, &field, value)
-            }
-            FieldKind::Radio => match field.on_value.clone() {
-                Some(value) if !field.is_on() => self.set_field(page, &field, value),
-                _ => Task::none(),
-            },
-            FieldKind::Choice { .. } => {
-                self.edit.choice = Some((page, field));
-                Task::none()
-            }
-            FieldKind::Signature | FieldKind::Button => Task::none(),
+        let activate = matches!(field.kind, FieldKind::Checkbox | FieldKind::Radio);
+        self.focus_field(page, field);
+        if activate {
+            self.toggle_field()
+        } else {
+            Task::none()
         }
     }
 
@@ -139,7 +120,7 @@ impl PdfViewer {
         field: &Field,
         value: String,
     ) -> Task<PdfMessage> {
-        if value == field.value {
+        if field.read_only || value == field.value {
             return Task::none();
         }
         let entry = self.edit.history.record(Change::Field {
@@ -162,14 +143,14 @@ impl PdfViewer {
     }
 
     pub(super) fn commit_field(&mut self) -> Task<PdfMessage> {
+        self.edit.pending_tab = None;
         let Some(edit) = self.edit.field.take() else {
             return Task::none();
         };
+        self.edit.last_field = Some((edit.page, edit.field.id));
         self.set_field(edit.page, &edit.field, edit.value)
     }
 
-    /// Opens the text of a note or text box for typing. Returns whether
-    /// the annotation has text to edit.
     /// Immediately applies a new colour to a single note annotation as one
     /// undoable document edit (keeping contents, title and position intact).
     pub(in crate::pdf) fn set_note_color_loaded(
@@ -197,19 +178,24 @@ impl PdfViewer {
         self.change(page, before, after, None, None)
     }
 
+    /// Opens the text of a note or text box for typing. Returns whether
+    /// the annotation has text to edit.
     pub(in crate::pdf) fn open_text(&mut self, page: usize, annotation: &Annotation) -> bool {
         if !matches!(annotation.kind, Kind::FreeText | Kind::Note) {
             return false;
         }
         let content = text_editor::Content::with_text(&annotation.contents);
         let title = note_title(annotation).to_owned();
-        self.edit.note_title_content = text_editor::Content::with_text(&title);
-        self.edit.note_colors_open = false;
-        self.edit.note_color_before = None;
+        self.edit.open = OpenText {
+            title: text_editor::Content::with_text(&title),
+            tall: annotation.kind == Kind::FreeText && annotation.has_spare_height(),
+            clean: Some(content.text()),
+            ..Default::default()
+        };
         self.edit
-            .note_title_content
+            .open
+            .title
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-        self.edit.text_clean_snapshot = Some(content.text());
         self.edit.selected = Some((page, annotation.id.clone()));
         self.edit.text = Some(TextEdit {
             page,
@@ -218,95 +204,357 @@ impl PdfViewer {
             runs: annotation.runs.clone(),
             fresh: false,
             title,
-            unwritten_box: false,
         });
         true
     }
 
+    /// Opens the text of `annotation` with the caret where a text box was
+    /// clicked.
+    pub(super) fn open_text_at(
+        &mut self,
+        page: usize,
+        annotation: &Annotation,
+        point: Point,
+    ) -> bool {
+        let opened = self.open_text(page, annotation);
+        if let Some(edit) = self.edit.text.as_mut()
+            && annotation.kind == Kind::FreeText
+        {
+            let before = &annotation.contents[..caret_at(annotation, point)];
+            let line = before.matches('\n').count();
+            let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1);
+            let length = edit.content.line(line).map_or(0, |line| line.text.len());
+            edit.content.move_to(text_editor::Cursor {
+                position: text_editor::Position {
+                    line,
+                    column: column.min(length),
+                },
+                selection: None,
+            });
+        }
+        opened
+    }
+
+    /// The text box `text` with its side or corner at `x`, `y` moved `by` so
+    /// much. While it is typed in its words keep their size, and it is never
+    /// shorter than they are. Once it is only chosen, they grow and shrink to
+    /// fill it.
+    pub(super) fn resized_text(
+        &self,
+        page: usize,
+        text: &Annotation,
+        (x, y): (i8, i8),
+        by: (f32, f32),
+    ) -> Annotation {
+        /// The stretch of a drag, in pixels, over which the words of a box
+        /// with room to spare come to fill it, rather than jump there.
+        const FILL: f32 = 40.;
+        let mut after = text.clone();
+        if by == (0., 0.) {
+            return after;
+        }
+        let size = self.info.page_sizes[page];
+        let typing = self.edit.text.is_some();
+        // Until its width is chosen, a box being typed in follows its words.
+        let sideways = x != 0 && by.0 != 0.;
+        let mut from = if sideways || !typing {
+            text.snug_text()
+        } else {
+            text.rect
+        };
+        if !typing {
+            // Other programs save boxes shorter than Cove needs.
+            from.y1 = from.y1.max(from.y0 + text.fitted_text(size).height());
+        }
+        after.rect = markup::resized(from, x, y, by.0, by.1, self.shift);
+        if !typing {
+            let per_pixel = self.points_per_pixel();
+            let was = text.style.font_size;
+            let (above, below) = markup::text_room(text, was, per_pixel);
+            // The frame stays where it is put while the words change size.
+            let within = |rect: Rect, at: f32| {
+                let (over, under) = markup::text_room(text, at, per_pixel);
+                Rect::new(
+                    rect.x0,
+                    (rect.y0 - above + over).max(0.),
+                    rect.x1,
+                    (rect.y1 + below - under).min(size.height),
+                )
+            };
+            let target = after.rect;
+            let full = text.filling_size(|at| within(target, at));
+            let filled = (was / text.filling_size(|at| within(from, at))).min(1.);
+            let left = 1. - (by.0.hypot(by.1) / (FILL * per_pixel)).min(1.);
+            let now = full * (1. + (filled - 1.) * left);
+            after.style.font_size = (now * 100.).floor() / 100.;
+            after.rect = within(target, after.style.font_size);
+        }
+        if sideways || !typing {
+            after.keep_text_width();
+            if let Some(width) = &mut after.style.wrap_width {
+                *width = after.rect.width();
+            }
+        }
+        // What it grows for its words, it grows away from the pointer's side.
+        let target = after.rect;
+        after.rect = after.fitted_text(size);
+        if x < 0 {
+            let width = after.rect.width();
+            after.rect.x0 = (target.x1 - width).max(0.);
+            after.rect.x1 = after.rect.x0 + width;
+        }
+        if y < 0 {
+            let height = after.rect.height();
+            after.rect.y0 = (target.y1 - height).max(0.);
+            after.rect.y1 = after.rect.y0 + height;
+        }
+        after
+    }
+
+    /// The rect of `text` for its words as they are now: as tall as they
+    /// are, unless it was made taller.
+    pub(super) fn refitted(&self, page: usize, text: &mut Annotation, tall: bool) {
+        if !tall {
+            text.rect.y1 = text.rect.y0;
+        }
+        text.rect = text.fitted_text(self.info.page_sizes[page]);
+    }
+
+    pub(in crate::pdf) fn typing_box(&self) -> Option<(usize, Annotation)> {
+        let edit = self
+            .edit
+            .text
+            .as_ref()
+            .filter(|e| e.annotation.kind == Kind::FreeText)?;
+        let mut draft = edit.annotation.clone();
+        let mut tall = self.edit.open.tall;
+        if let Some((_, preview)) = self.preview()
+            && preview.id == draft.id
+        {
+            draft = preview;
+            tall = true;
+        }
+        draft.contents = edit.content.text();
+        draft.runs.clone_from(&edit.runs);
+        self.refitted(edit.page, &mut draft, tall);
+        Some((edit.page, draft))
+    }
+
+    /// The box as it is drawn: with the choice under the pointer, if any.
+    pub fn shown_box(&self) -> Option<(usize, Annotation)> {
+        let (page, draft) = self.typing_box()?;
+        Some(match &self.edit.open.hover {
+            Some(choice) if self.edit.open.menu.is_some() => {
+                (page, self.restyled(page, &draft, choice))
+            }
+            _ => (page, draft),
+        })
+    }
+
+    /// `draft` with a `BoxStyle`, `TextRun` or `ToggleWrap` made to it.
+    pub(super) fn restyled(
+        &self,
+        page: usize,
+        draft: &Annotation,
+        choice: &EditMessage,
+    ) -> Annotation {
+        let mut after = draft.clone();
+        let mut tall = self.edit.open.tall;
+        match *choice {
+            EditMessage::BoxStyle(change) => change.apply(&mut after.style),
+            EditMessage::TextRun(change) => {
+                let selected = self
+                    .edit
+                    .text
+                    .as_ref()
+                    .and_then(|edit| crate::pdf::rich_editor::selection(&edit.content));
+                // With nothing selected, a choice is for the whole box.
+                let (range, change) = match (selected, change) {
+                    (Some(range), change) => (range, change),
+                    (None, prev_pdf::rich::RunChange::Color(Some(color))) => {
+                        after.style.text_color = color;
+                        (
+                            0..draft.contents.len(),
+                            prev_pdf::rich::RunChange::Color(None),
+                        )
+                    }
+                    (None, change) => (0..draft.contents.len(), change),
+                };
+                after.runs = styled(prev_pdf::rich::restyle(
+                    &draft.runs,
+                    &draft.contents,
+                    range,
+                    change,
+                ));
+            }
+            _ => {
+                if let Some(width) = after.style.wrap_width.take() {
+                    after.rect.x1 = after.rect.x0 + width;
+                } else {
+                    after.style.wrap_width = Some(after.rect.width());
+                }
+                tall = false;
+            }
+        }
+        self.refitted(page, &mut after, tall);
+        after
+    }
+
+    pub(super) fn change_typing_box(
+        &mut self,
+        before: Annotation,
+        after: Annotation,
+    ) -> Task<PdfMessage> {
+        let Some(edit) = self.edit.text.as_mut() else {
+            return Task::none();
+        };
+        if before == after {
+            return Task::none();
+        }
+        let steps = &mut self.edit.open.steps;
+        if steps.is_empty() && !edit.fresh {
+            steps.push(edit.annotation.clone());
+        }
+        if !before.contents.is_empty() && steps.last() != Some(&before) {
+            steps.push(before);
+        }
+        if !after.contents.is_empty() {
+            steps.push(after.clone());
+        }
+        self.edit.open.tall = after.has_spare_height();
+        edit.runs.clone_from(&after.runs);
+        edit.annotation = after;
+        self.edit.open.clean = None;
+        Task::none()
+    }
+
+    // Only the editor paints its intermediate states. Sending them to the
+    // page mid-gesture would leave old words outside a narrower box.
+    fn commit_box(&mut self, edit: TextEdit, open: OpenText, body: String) -> Task<PdfMessage> {
+        let mut steps = open.steps;
+        let page = edit.page;
+        if !edit.fresh && steps.is_empty() {
+            steps.push(edit.annotation.clone());
+        }
+        if body.trim().is_empty() {
+            self.drop_typed_lift(&edit.annotation);
+            self.edit.selected = None;
+            return if edit.fresh {
+                Task::none()
+            } else {
+                self.remove(page, steps.remove(0))
+            };
+        }
+        let mut last = edit.annotation;
+        last.contents = body;
+        last.runs = styled(edit.runs);
+        self.refitted(page, &mut last, open.tall);
+        // Until the page shows it, over the page without what it was.
+        let generation = self.generation(page);
+        if let Some(lift) = self.edit.lift.as_mut().filter(|lift| lift.id == last.id) {
+            lift.generation = generation;
+            lift.placed = Some(last.rect);
+            lift.reshaped = Some(last.clone());
+        }
+        if steps.last() != Some(&last) {
+            steps.push(last);
+        }
+        // Only the final box goes to the PDF. Undo still visits each
+        // gesture, including any typing between two formatting changes.
+        let mut sent = Sent::plain(self);
+        if edit.fresh {
+            self.edit.selected = None;
+            sent.box_entries
+                .push(self.edit.history.record(Change::Added {
+                    page,
+                    annotation: steps[0].clone(),
+                    content: None,
+                    removed: None,
+                }));
+        }
+        for pair in steps.windows(2) {
+            sent.box_entries
+                .push(self.edit.history.record(Change::Updated {
+                    page,
+                    before: Box::new(pair[0].clone()),
+                    after: Box::new(pair[1].clone()),
+                    content_before: None,
+                    content_after: None,
+                }));
+        }
+        sent.entry = sent.box_entries.pop();
+        if sent.entry.is_none() {
+            // Nothing changed after all, so no new page is on its way.
+            self.drop_typed_lift(&steps[0]);
+            return Task::none();
+        }
+        let last = steps.pop().expect("the completed box");
+        let write = if edit.fresh {
+            Edit::Add(last, None)
+        } else {
+            Edit::Update(last, None)
+        };
+        self.send(page, write, sent)
+    }
+
+    /// Shows the page itself again where `text` was being typed.
+    fn drop_typed_lift(&mut self, text: &Annotation) {
+        self.edit
+            .lift
+            .take_if(|lift| lift.id == text.id && text.kind == Kind::FreeText);
+    }
+
     pub(super) fn commit_text(&mut self) -> Task<PdfMessage> {
-        let clean_snapshot = self.edit.text_clean_snapshot.take();
-        self.edit.note_colors_open = false;
-        let original_color = self.edit.note_color_before.take();
+        let open = std::mem::take(&mut self.edit.open);
         let Some(edit) = self.edit.text.take() else {
             return Task::none();
         };
         let chosen_color = edit.annotation.style.color;
-        let color_changed = original_color.is_some_and(|before| before != chosen_color);
+        let color_changed = open
+            .color_before
+            .is_some_and(|before| before != chosen_color);
         let title = edit.title.trim();
         let body = edit.content.text();
         let title_changed =
             edit.annotation.kind == Kind::Note && title != note_title(&edit.annotation);
+        let content_changed = open.clean.as_deref() != Some(body.as_str());
         if !edit.fresh
             && !color_changed
             && !title_changed
-            && clean_snapshot.as_deref() == Some(body.as_str())
+            && !content_changed
             && edit.runs == edit.annotation.runs
         {
+            self.drop_typed_lift(&edit.annotation);
             return Task::none();
         }
-        let text = body.trim_end_matches('\n').to_owned();
-        let content_changed = clean_snapshot.as_deref() != Some(body.as_str());
+        if edit.annotation.kind == Kind::FreeText {
+            return self.commit_box(edit, open, body);
+        }
         let mut before = edit.annotation;
-        if let Some(color) = original_color {
+        let mut after = before.clone();
+        if let Some(color) = open.color_before {
             before.style.color = color;
         }
-        let subject = || {
-            if before.kind == Kind::Note && (title_changed || content_changed) {
-                Some(if title.is_empty() { "Note" } else { title }.to_owned())
-            } else {
-                before.subject.clone()
-            }
-        };
-        if (edit.fresh && before.kind == Kind::Note) || edit.unwritten_box {
-            // Only a finished note reaches the document and its undo history.
-            self.edit.selected = None;
-            if text.trim().is_empty() && title.is_empty() {
-                return Task::none();
-            }
-            let subject = subject();
-            let mut note = before;
-            note.subject = subject;
-            note.contents = text;
-            note.style.color = chosen_color;
-            note.runs = prev_pdf::rich::retext(&edit.runs, &note.contents);
-            if !prev_pdf::rich::is_styled(&note.runs) {
-                note.runs.clear();
-            }
-            if edit.unwritten_box {
-                note.rect = fit_text(&note);
-            }
-            return self.add(edit.page, note, None, false);
-        }
-        if text.trim().is_empty() && before.kind == Kind::FreeText {
-            // Empty text boxes go away, as in Preview.
-            self.edit.selected = None;
-            return self.remove(edit.page, before);
-        }
-        // The editor kept the runs in step; the trimmed end goes from
-        // them as from the text.
-        let runs = if content_changed {
-            let runs = prev_pdf::rich::retext(&edit.runs, &text);
-            if prev_pdf::rich::is_styled(&runs) {
-                runs
-            } else {
-                Vec::new()
-            }
-        } else {
-            before.runs.clone()
-        };
-        if !color_changed && !title_changed && text == before.contents && runs == before.runs {
-            return Task::none();
-        }
-        let mut after = before.clone();
-        after.runs = runs;
-        after.subject = subject();
-        after.style.color = chosen_color;
         // A title-only edit must leave legacy PDF contents byte-for-byte as read.
         if content_changed {
-            after.contents = text;
+            after.contents = body.trim_end_matches('\n').to_owned();
+            // The editor kept the runs in step; the trimmed end goes from
+            // them as from the text.
+            after.runs = styled(prev_pdf::rich::retext(&edit.runs, &after.contents));
         }
-        if after.kind == Kind::FreeText {
-            after.rect = fit_text(&after);
+        if !edit.fresh && !title_changed && after == before {
+            return Task::none();
+        }
+        if title_changed || content_changed {
+            after.subject = Some(if title.is_empty() { "Note" } else { title }.to_owned());
+        }
+        if edit.fresh {
+            // Only a finished note reaches the document and its undo history.
+            self.edit.selected = None;
+            if after.contents.trim().is_empty() && title.is_empty() {
+                return Task::none();
+            }
+            return self.add(edit.page, after, None);
         }
         self.change(edit.page, before, after, None, None)
     }
@@ -321,7 +569,13 @@ impl PdfViewer {
 
     /// A `width` by `height` rect on `page` centered on `at`, in document
     /// space, or in the middle of what is visible, kept on the page.
-    pub(super) fn placed(&self, page: usize, width: f32, height: f32, at: Option<(f32, f32)>) -> Rect {
+    pub(super) fn placed(
+        &self,
+        page: usize,
+        width: f32,
+        height: f32,
+        at: Option<(f32, f32)>,
+    ) -> Rect {
         let size = self.info.page_sizes[page];
         let (x, y) = at.unwrap_or((
             self.view.x + self.view.width / 2.0,
@@ -372,7 +626,7 @@ impl PdfViewer {
             round: false,
             border: None,
         };
-        self.add(page, annotation, Some(content), false)
+        self.add(page, annotation, Some(content))
     }
 
     pub(super) fn paste_text(
@@ -382,11 +636,9 @@ impl PdfViewer {
         exact: Option<(usize, Point)>,
     ) -> Task<PdfMessage> {
         let page = exact.map_or_else(|| self.paste_page(at), |(page, _)| page);
-        let mut annotation = Annotation::new(new_id(), Kind::FreeText, Rect::default());
-        annotation.style = self.edit.text_style;
-        annotation.subject = Some("Text Box".into());
+        let mut annotation = self.new_text(Rect::default());
         annotation.contents = text.replace("\r\n", "\n").trim_end().to_owned();
-        let fitted = fit_text(&annotation);
+        let fitted = annotation.fitted_text(self.info.page_sizes[page]);
         let size = self.info.page_sizes[page];
         let width = fitted.width().min(size.width * 0.9);
         let height = fitted.height().min(size.height * 0.9);
@@ -394,7 +646,41 @@ impl PdfViewer {
             || self.placed(page, width, height, at),
             |(_, point)| centered(point, width, height),
         );
+        annotation.rect = annotation.fitted_text(size);
         self.edit.tool = Tool::Select;
-        self.add(page, annotation, None, false)
+        self.add(page, annotation, None)
     }
+}
+
+/// `runs`, or none where the box's own style says it all.
+fn styled(runs: Vec<prev_pdf::annotation::TextRun>) -> Vec<prev_pdf::annotation::TextRun> {
+    if prev_pdf::rich::is_styled(&runs) {
+        runs
+    } else {
+        Vec::new()
+    }
+}
+
+/// Where in the words of `text` a click at `point` puts the caret, in bytes.
+fn caret_at(text: &Annotation, point: Point) -> usize {
+    let letters = text.placed_text();
+    let row =
+        (point.y - text.rect.y0) / (crate::pdf::live_text::LINE_HEIGHT * text.style.font_size);
+    let mut row = letters
+        .iter()
+        .skip_while(|l| l.row < row.max(0.) as usize)
+        .take_while(|l| l.row == row.max(0.) as usize)
+        .peekable();
+    if row.peek().is_none() {
+        return text.contents.len();
+    }
+    let x = point.x - text.rect.x0;
+    let mut end = text.contents.len();
+    for letter in row {
+        if x < letter.x + letter.width / 2. || matches!(letter.letter, '\n' | '\r') {
+            return letter.at;
+        }
+        end = letter.at + letter.letter.len_utf8();
+    }
+    end
 }

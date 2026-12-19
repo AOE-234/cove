@@ -542,12 +542,15 @@ pub fn deep_zoom(dir: &Path) {
             let viewer = window.window.viewer().unwrap();
             assert!((viewer.layout.zoom - zoom).abs() < 0.01);
             let pages = viewer.page_count();
-            let ready = (0..pages).filter(|&p| viewer.page_preview(p).is_some()).count();
+            let ready = (0..pages)
+                .filter(|&p| viewer.page_preview(p).is_some())
+                .count();
             let mut pictures = prev::memory_budget::Inventory::default();
             prev::memory_budget::Cache::inventory(viewer, &mut pictures, true);
             println!(
                 "{file} at {:.0}% after 600 ms: whole pages {ready}/{pages}, viewer CPU pictures {} bytes",
-                zoom * 100.0, pictures.cpu()
+                zoom * 100.0,
+                pictures.cpu()
             );
         };
         for zoom in [4.0, 6.0] {

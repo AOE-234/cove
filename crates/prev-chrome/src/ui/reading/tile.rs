@@ -1,6 +1,6 @@
 //! A paint-only layer. The containing iced button still owns the whole hit area.
-use super::*;
 use super::shade::Shading;
+use super::*;
 use iced::advanced::{Clipboard, Renderer as _, Shell, widget::tree};
 use iced::{Event, window};
 
@@ -33,7 +33,12 @@ struct Shaded {
 
 impl Tile {
     /// Whether the pointer is over the tile, and whether it is down on it.
-    fn pointer(&self, pointer: TileState, bounds: Rectangle, cursor: mouse::Cursor) -> (bool, bool) {
+    fn pointer(
+        &self,
+        pointer: TileState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (bool, bool) {
         let pointer = TileState {
             hovered: cursor.is_over(bounds),
             pressed: pointer.pressed,
@@ -152,11 +157,18 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
             };
             renderer.fill_quad(quad, shade.scale_alpha(alpha));
         }
-        if self.ink.is_some() && (self.active || hover > 0.)
-            && let Some(handle) = super::symbols_macos::tinted_sf_symbol_medium("chevron.down", 9., 12, title(theme))
+        if self.ink.is_some()
+            && (self.active || hover > 0.)
+            && let Some(handle) =
+                super::symbols_macos::tinted_sf_symbol_medium("chevron.down", 9., 12, title(theme))
         {
             let r = quad.bounds;
-            let rect = Rectangle { x: r.x + r.width - super::PLATE_X - 11., y: r.center_y() - 6., width: 12., height: 12. };
+            let rect = Rectangle {
+                x: r.x + r.width - super::PLATE_X - 11.,
+                y: r.center_y() - 6.,
+                width: 12.,
+                height: 12.,
+            };
             let shown = if self.active { 1. } else { hover };
             renderer.draw_image(Image::new(handle).opacity(shown), rect, rect);
         }
@@ -236,7 +248,11 @@ pub(super) fn heading_pointer<M>(
             cursor: mouse::Cursor,
         ) -> Option<iced::widget::canvas::Action<M>> {
             let previous = *state;
-            let bounds = Rectangle { width: self.1.name.1 + super::CHEVRON_SPACE, height: self.1.name_baseline + super::PLATE_Y, ..bounds };
+            let bounds = Rectangle {
+                width: self.1.name.1 + super::CHEVRON_SPACE,
+                height: self.1.name_baseline + super::PLATE_Y,
+                ..bounds
+            };
             // A tooltip overlay can hide the cursor from the heading
             // during a redraw. Only real pointer movement clears a hover.
             if cursor.position().is_some() {

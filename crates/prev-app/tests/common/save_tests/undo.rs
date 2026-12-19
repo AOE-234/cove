@@ -48,9 +48,21 @@ fn undo_pin_photo_edit_script() {
         slider(0.3),
         Edit::ColorCommitted,
         Edit::Sharpen,
-    ].into_iter().zip(["Rotate", "Crop", "Adjust Color", "Adjust Color", "Adjust Color", "Sharpen"]) {
+    ]
+    .into_iter()
+    .zip([
+        "Rotate",
+        "Crop",
+        "Adjust Color",
+        "Adjust Color",
+        "Adjust Color",
+        "Sharpen",
+    ]) {
         d.edit_image(doc, edit);
-        assert_eq!(d.prev.menu_state().edits.title(false), format!("Undo {title}"));
+        assert_eq!(
+            d.prev.menu_state().edits.title(false),
+            format!("Undo {title}")
+        );
     }
     for action in [Action::Undo, Action::Undo, Action::Redo] {
         command(&mut d, w, action);
@@ -68,7 +80,10 @@ fn undo_pin_photo_edit_script() {
     };
     assert_eq!(
         [hash(&std::fs::read(&path).unwrap()), hash(&pixels)],
-        ["60869e4bd2067f5d90c39306435ecbbf7d17466b00ccc1ea00453dfcc0f9f926", "aa11afbbd7f4b7d27879e0b79bb31e8089c516d91f01ec4ce765117a80068823"]
+        [
+            "60869e4bd2067f5d90c39306435ecbbf7d17466b00ccc1ea00453dfcc0f9f926",
+            "aa11afbbd7f4b7d27879e0b79bb31e8089c516d91f01ec4ce765117a80068823"
+        ]
     );
 }
 

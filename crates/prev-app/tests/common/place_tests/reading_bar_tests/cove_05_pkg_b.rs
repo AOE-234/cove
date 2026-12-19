@@ -14,6 +14,7 @@ fn click(app: &mut App, label: &str) {
 #[test]
 fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
     let insert = prev::fl!("pages-insert-blank");
+    let below = iced::Point::new(80., 690.);
     for width in [420., 1024.] {
         let mut app = fixture(width);
         app.send_pdf(Pdf::Overflow(Some(Bar::Main)));
@@ -33,7 +34,7 @@ fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
         move_pointer(&mut app, item.center());
         assert!(label_bounds(&mut app, &insert).is_some());
 
-        move_pointer(&mut app, iced::Point::new(80., 640.));
+        move_pointer(&mut app, below);
         assert!(label_bounds(&mut app, &insert).is_none());
         let page_tools = label_bounds(&mut app, "Page Tools").unwrap().center();
         move_pointer(&mut app, page_tools);
@@ -48,7 +49,7 @@ fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
         assert!(label_bounds(&mut app, &insert).is_some());
         move_pointer(&mut app, away_row);
         assert!(label_bounds(&mut app, &insert).is_some());
-        move_pointer(&mut app, iced::Point::new(80., 640.));
+        move_pointer(&mut app, below);
         assert!(label_bounds(&mut app, &insert).is_some());
         for expected in [13, 14] {
             click(&mut app, &insert);

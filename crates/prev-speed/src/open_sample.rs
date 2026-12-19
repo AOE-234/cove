@@ -12,7 +12,10 @@ use prev_image::ImageFormat;
 use prev_pdf::engine::Engine;
 use prev_pdf::mupdf_engine::MupdfEngine;
 
-#[expect(unsafe_code, reason = "Read macOS malloc zone statistics for open sampling")]
+#[expect(
+    unsafe_code,
+    reason = "Read macOS malloc zone statistics for open sampling"
+)]
 fn malloc_in_use() -> usize {
     // SAFETY: Null zone queries aggregate malloc statistics across all zones.
     unsafe {

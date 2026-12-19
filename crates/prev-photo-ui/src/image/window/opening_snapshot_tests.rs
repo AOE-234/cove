@@ -35,9 +35,19 @@ fn pictures_are_still_drawable_after_outside_changes() {
                 Some(svg) => svg.render(2.).unwrap().pixels,
                 None => loaded.full.unwrap().to_vec(),
             };
-            let count = if matches!(source, Source::Svg) { 32 * 16 } else { 16 * 8 };
+            let count = if matches!(source, Source::Svg) {
+                32 * 16
+            } else {
+                16 * 8
+            };
             assert_eq!(pixels.len(), count * 4);
-            assert!(pixels.as_chunks::<4>().0.iter().all(|&rgba| rgba == [255, 0, 0, 255]));
+            assert!(
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&rgba| rgba == [255, 0, 0, 255])
+            );
             assert!(load(&path, source).is_err());
         }
     }

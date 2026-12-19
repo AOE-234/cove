@@ -94,7 +94,11 @@ impl MarkdownWindow {
         // Night and Hearth both scope a dark theme to the reading panes.
         // Reflow can request new diagrams without changing the page sensor.
         self.paper != PaperMode::Original
-            || self.theme.borrow().as_ref().is_some_and(|theme| ui::Scheme::of(theme).dark)
+            || self
+                .theme
+                .borrow()
+                .as_ref()
+                .is_some_and(|theme| ui::Scheme::of(theme).dark)
     }
 
     pub(super) fn request_all_rich(&mut self) -> Task<Message> {

@@ -96,6 +96,14 @@ impl PdfWidget {
             .map(|kind| WidgetType::try_from(kind).unwrap_or(WidgetType::Unknown))
     }
 
+    /// Request an appearance that will be written into the PDF.
+    pub fn request_appearance(&mut self) -> Result<(), Error> {
+        self.annot.ensure_attached()?;
+        // The attached annotation owns its page. This call only sets flags.
+        unsafe { pdf_annot_request_resynthesis(context(), self.annot.inner.as_ptr()) };
+        Ok(())
+    }
+
     pub fn update(&mut self) -> Result<bool, Error> {
         self.annot.ensure_attached()?;
         unsafe {

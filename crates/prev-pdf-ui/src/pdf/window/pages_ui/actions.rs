@@ -85,7 +85,10 @@ impl PdfWindow {
             };
         if matches!(
             action,
-            PageAction::InsertFile | PageAction::Export | PageAction::Redact
+            PageAction::InsertFile
+                | PageAction::Export
+                | PageAction::ExportFlattened
+                | PageAction::Redact
         ) {
             self.close_overflow();
         } else if self.overflow.is_none() {
@@ -129,14 +132,14 @@ impl PdfWindow {
                     Task::perform(dialog::open_files(), Message::InsertChosen),
                 ]);
             }
-            PageAction::Export => {
+            PageAction::Export | PageAction::ExportFlattened => {
                 self.export_dialog = Some(ExportDialog {
                     format: Format::Pdf,
                     dpi: 150.0,
                     quality: 92,
-                    selected_only: viewer.selected_pages.len() > 1,
+                    selected_only: action == PageAction::Export && viewer.selected_pages.len() > 1,
                     reduce: false,
-                    flatten: false,
+                    flatten: action == PageAction::ExportFlattened,
                     encrypt: false,
                     password: String::new(),
                     confirm: String::new(),
@@ -439,6 +442,11 @@ impl PdfWindow {
                 Icon::RemoveSelection,
                 crate::fl!("pages-apply-redactions"),
                 PageAction::Redact,
+            ),
+            item(
+                Icon::FileExport,
+                crate::fl!("pages-export-flattened"),
+                PageAction::ExportFlattened,
             ),
         ]
     }

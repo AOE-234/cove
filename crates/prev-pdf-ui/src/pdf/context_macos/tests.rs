@@ -584,6 +584,7 @@ fn viewer_page_editor_and_single_word_entries() {
         value: "B+".into(),
         field: Field {
             id: 1,
+            owner: 0,
             name: "Grade".into(),
             kind: FieldKind::Text {
                 multiline: false,
@@ -593,6 +594,9 @@ fn viewer_page_editor_and_single_word_entries() {
             value: "B+".into(),
             on_value: None,
             read_only: false,
+            font: Default::default(),
+            padding: 2.,
+            max_len: None,
             font_size: 12.0,
         },
     };
@@ -605,8 +609,15 @@ fn viewer_page_editor_and_single_word_entries() {
         runs: vec![],
         fresh: false,
         title: String::new(),
-        unwritten_box: false,
     };
+    // A ticked box keeps the keyboard, but nothing is being typed in it.
+    let mut ticked = field.clone();
+    ticked.field.kind = FieldKind::Checkbox;
+    viewer.edit.field = Some(ticked);
+    assert_ne!(
+        page_entries(&viewer, false, false).1.text,
+        SelectedText::Empty
+    );
     viewer.edit.field = Some(field);
     let mut note = Some(note);
     for is_note in [false, true] {

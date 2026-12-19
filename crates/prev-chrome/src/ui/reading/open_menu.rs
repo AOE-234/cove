@@ -175,7 +175,11 @@ pub fn finder_location(path: &Path, home: Option<&Path>) -> String {
     let joined = |parts: &[String]| parts.join(" › ");
     if parts.len() > 2 && joined(&parts).chars().count() > ROOM {
         // Keep the outermost folder and as many of the innermost as fit.
-        let mut kept = vec![parts.remove(0), "…".to_owned(), parts.pop().unwrap_or_default()];
+        let mut kept = vec![
+            parts.remove(0),
+            "…".to_owned(),
+            parts.pop().unwrap_or_default(),
+        ];
         while let Some(next) = parts.pop() {
             kept.insert(2, next);
             if joined(&kept).chars().count() > ROOM {
@@ -519,7 +523,10 @@ mod tests {
         let long = at(
             "/samples/home/Documents/Courses 2026/Coastal Survey/Exam Four/Submitted Papers/Second Round/a.pdf",
         );
-        assert!(long.starts_with("Documents › … › ") && long.ends_with("Second Round"), "{long}");
+        assert!(
+            long.starts_with("Documents › … › ") && long.ends_with("Second Round"),
+            "{long}"
+        );
         assert!(long.chars().count() <= 54, "{long}");
         assert!(recent_detail(Path::new("/nowhere/at/all/Gone.pdf")).1);
         assert!(!recent_detail(Path::new("/Volumes/Offline Server/Gone.pdf")).1);

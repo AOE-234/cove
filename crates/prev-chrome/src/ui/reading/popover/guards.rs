@@ -2,7 +2,11 @@ use super::*;
 
 /// The pointer a surface under the cursor shows: at least the arrow, never
 /// hidden and never left to what lies beneath.
-pub(super) fn claim(interaction: mouse::Interaction, cursor: Cursor, surfaces: &[Rectangle]) -> mouse::Interaction {
+pub(super) fn claim(
+    interaction: mouse::Interaction,
+    cursor: Cursor,
+    surfaces: &[Rectangle],
+) -> mouse::Interaction {
     if surfaces.iter().any(|surface| cursor.is_over(*surface)) {
         interaction.max(mouse::Interaction::Idle)
     } else {
@@ -57,9 +61,21 @@ impl<'a, M: 'a> Covered<'a, M> {
 
     /// The pointer this overlay would answer with on its own: what its
     /// content asks for, at least the arrow over its own popover surface.
-    fn own_answer(&self, layout: Layout<'_>, cursor: Cursor, renderer: &iced::Renderer) -> mouse::Interaction {
-        let interaction = self.inner.as_overlay().mouse_interaction(layout, cursor, renderer);
-        if self.own { claim(interaction, cursor, &[layout.bounds()]) } else { interaction }
+    fn own_answer(
+        &self,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let interaction = self
+            .inner
+            .as_overlay()
+            .mouse_interaction(layout, cursor, renderer);
+        if self.own {
+            claim(interaction, cursor, &[layout.bounds()])
+        } else {
+            interaction
+        }
     }
 
     /// The pointer for this menu's own update and drawing: the real one
@@ -70,7 +86,8 @@ impl<'a, M: 'a> Covered<'a, M> {
         match (cursor, self.handback.get()) {
             (Cursor::Unavailable, Some(position)) => {
                 if let Some(report) = &self.report
-                    && self.own_answer(layout, Cursor::Available(position), renderer) == mouse::Interaction::None
+                    && self.own_answer(layout, Cursor::Available(position), renderer)
+                        == mouse::Interaction::None
                 {
                     report.set(Some(position));
                 }
@@ -95,11 +112,20 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Covered<'_, M> {
         cursor: Cursor,
     ) {
         let cursor = self.handed_back(cursor, layout, renderer);
-        self.inner.as_overlay().draw(renderer, theme, style, layout, cursor);
+        self.inner
+            .as_overlay()
+            .draw(renderer, theme, style, layout, cursor);
     }
 
-    fn operate(&mut self, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.inner.as_overlay_mut().operate(layout, renderer, operation);
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.inner
+            .as_overlay_mut()
+            .operate(layout, renderer, operation);
     }
 
     fn update(
@@ -112,7 +138,9 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Covered<'_, M> {
         shell: &mut Shell<'_, M>,
     ) {
         let cursor = self.handed_back(cursor, layout, renderer);
-        self.inner.as_overlay_mut().update(event, layout, cursor, renderer, clipboard, shell);
+        self.inner
+            .as_overlay_mut()
+            .update(event, layout, cursor, renderer, clipboard, shell);
     }
 
     fn mouse_interaction(
@@ -124,7 +152,10 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Covered<'_, M> {
         let interaction = self.own_answer(layout, cursor, renderer);
         if interaction == mouse::Interaction::None
             && let Some(position) = cursor.position()
-            && self.covered.iter().any(|surface| surface.contains(position))
+            && self
+                .covered
+                .iter()
+                .any(|surface| surface.contains(position))
         {
             if let Some(report) = &self.report {
                 report.set(Some(position));

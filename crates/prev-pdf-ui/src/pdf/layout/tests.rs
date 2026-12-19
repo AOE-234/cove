@@ -317,9 +317,7 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
     let fitted_w = layout(ViewMode::Continuous, &[LETTER, LETTER], 0, w_zoom, vp);
     let fitted_p = layout(ViewMode::Continuous, &[LETTER, LETTER], 0, p_zoom, vp);
     assert!(
-        (fitted_w.page_area(0).unwrap().width
-            - ((1000.0 - BAR_RESERVE) * 0.95 - FIT_SLACK))
-            .abs()
+        (fitted_w.page_area(0).unwrap().width - ((1000.0 - BAR_RESERVE) * 0.95 - FIT_SLACK)).abs()
             < 0.01
     );
     assert!(
@@ -462,7 +460,11 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
     );
     // The column is rounded out to whole pixels on each side.
     let want = 1056.0 + 2.0 * Placement::Reading.side_margin(800.0) + BAR_RESERVE;
-    assert!((cont.content.width - want).abs() <= 1.0, "{}", cont.content.width);
+    assert!(
+        (cont.content.width - want).abs() <= 1.0,
+        "{}",
+        cont.content.width
+    );
 
     // 2. Two-page Fit Width, pairing, and shorter-sheet vertical centring in spread.
     for width in [600.0, 1000.0, 1360.0, 2400.0] {
@@ -577,8 +579,11 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
         v.y = l.page_area(7).unwrap().y;
         assert!(l.centre_across(Some(l.shown(&v))) == -moved && l.content.width == narrow);
     }
-    let wide = layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, vp).content.width;
-    let want =
-        LETTER.width * points_to_pixels(2.0) + 2.0 * Placement::Reading.side_margin(vp.width) + BAR_RESERVE;
+    let wide = layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, vp)
+        .content
+        .width;
+    let want = LETTER.width * points_to_pixels(2.0)
+        + 2.0 * Placement::Reading.side_margin(vp.width)
+        + BAR_RESERVE;
     assert!((wide - want).abs() <= 1.0, "{wide} vs {want}");
 }

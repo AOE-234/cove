@@ -14,7 +14,10 @@
 //! the stored list to the limit in force, so every use goes through
 //! [`controller`].
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS NSDocumentController Objective-C FFI for Recent Files"
+)]
 
 use std::cell::{Cell, RefCell};
 use std::fs::Metadata;
@@ -27,8 +30,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSButton, NSDocumentController, NSEvent,
-    NSEventMask, NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSButton, NSDocumentController, NSEvent, NSEventMask,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
 

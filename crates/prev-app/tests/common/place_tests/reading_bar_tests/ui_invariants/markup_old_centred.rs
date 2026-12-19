@@ -20,12 +20,27 @@ fn themes() -> Vec<(&'static str, Theme)> {
     let blue = Color::from_rgb8(0x00, 0x7a, 0xff);
     let yellow = Color::from_rgb8(0xf9, 0xa8, 0x25);
     vec![
-        ("Cove light", theme("Cove", ui::scheme::COVE_SEED, false, true)),
-        ("Cove dark", theme("Cove", ui::scheme::COVE_SEED, true, true)),
-        ("System Blue light", theme("System Blue", blue, false, false)),
+        (
+            "Cove light",
+            theme("Cove", ui::scheme::COVE_SEED, false, true),
+        ),
+        (
+            "Cove dark",
+            theme("Cove", ui::scheme::COVE_SEED, true, true),
+        ),
+        (
+            "System Blue light",
+            theme("System Blue", blue, false, false),
+        ),
         ("System Blue dark", theme("System Blue", blue, true, false)),
-        ("Custom Yellow light", theme("Custom Yellow", yellow, false, false)),
-        ("Custom Yellow dark", theme("Custom Yellow", yellow, true, false)),
+        (
+            "Custom Yellow light",
+            theme("Custom Yellow", yellow, false, false),
+        ),
+        (
+            "Custom Yellow dark",
+            theme("Custom Yellow", yellow, true, false),
+        ),
     ]
 }
 
@@ -34,11 +49,9 @@ fn themes() -> Vec<(&'static str, Theme)> {
 fn marking(width: f32) -> App {
     let mut app = fixture(width);
     app.send_pdf(P::ToggleMarkupBar);
-    app.send_pdf(
-        P::Edit(prev::pdf::viewer::editing::EditMessage::SetTool(
-            prev::pdf::markup::Tool::Draw,
-        )),
-    );
+    app.send_pdf(P::Edit(prev::pdf::viewer::editing::EditMessage::SetTool(
+        prev::pdf::markup::Tool::Draw,
+    )));
     finish(&mut app);
     app.pointer = mouse::Cursor::Unavailable;
     app
@@ -54,6 +67,7 @@ fn probe(app: &mut App, x: f32, y: f32) -> Option<String> {
 
 fn is_tool(m: &str) -> bool {
     m.contains("SetTool")
+        || m == "ChooseReadingHand"
         || m.starts_with("MarkupOption(")
         || m.starts_with("Menu(Some(Shapes")
         || m.starts_with("Menu(Some(Signatures")
@@ -83,9 +97,11 @@ fn runs(app: &mut App) -> Vec<(f32, f32, String)> {
 }
 
 struct Extent {
-    /// The tools' extent, from the first tool's left edge to the last one's
-    /// right edge.
+    /// The row's extent, from Cursor's left edge to the last tool's right
+    /// edge.
     tools: (f32, f32),
+    /// Where the first tool after Cursor and Hand starts.
+    pen: f32,
     count: usize,
     more: (f32, f32),
 }
@@ -95,9 +111,19 @@ fn row(app: &mut App) -> Extent {
     let tools: Vec<_> = runs.iter().filter(|r| is_tool(&r.2)).collect();
     let more: Vec<_> = runs.iter().filter(|r| is_more(&r.2)).collect();
     assert_eq!(more.len(), 1, "one More button: {runs:?}");
-    assert!(!tools.is_empty(), "tools on the row: {runs:?}");
+    assert!(
+        tools.len() > 2
+            && tools[0].2.contains("SetTool(Select)")
+            && tools[1].2 == "ChooseReadingHand",
+        "Cursor and Hand come first at every width: {runs:?}"
+    );
+    assert!(
+        tools[..2].iter().all(|r| (r.1 - r.0 - 28.).abs() <= 0.5),
+        "Cursor and Hand are 28 pt wide: {runs:?}"
+    );
     Extent {
         tools: (tools[0].0, tools[tools.len() - 1].1),
+        pen: tools[2].0,
         count: tools.len(),
         more: (more[0].0, more[0].1),
     }
@@ -141,8 +167,14 @@ fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
             r.more.1,
             width - PAD
         );
-        assert!(r.more.0 - r.tools.1 > 40., "{width}: More stands alone at the edge");
-        assert_eq!(r.count, 8, "{width}: all eight tools show");
+        assert!(
+            r.more.0 - r.tools.1 > 40.,
+            "{width}: More stands alone at the edge"
+        );
+        assert_eq!(
+            r.count, 10,
+            "{width}: Cursor, Hand and all eight tools show"
+        );
         // The old row: each tool shows its name.
         let names = laid_out_labels(&mut app)
             .into_iter()
@@ -164,17 +196,17 @@ fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
                 &img,
                 rgb(ui::reading::tool_sel_fill(&theme)),
                 Rectangle::new(
-                    iced::Point::new(r.tools.0 - 2., ROW_TOP + 2.),
-                    Size::new(r.tools.1 - r.tools.0 + 4., 36.),
+                    iced::Point::new(r.pen - 2., ROW_TOP + 2.),
+                    Size::new(r.tools.1 - r.pen + 4., 36.),
                 ),
                 8,
             )
             .unwrap_or_else(|| panic!("{name} {width}: the selected Pen's tile"));
             assert!(
-                (pen.x - r.tools.0).abs() <= 1.,
-                "{name} {width}: the Pen tile at {} is not the first tool at {}",
+                (pen.x - r.pen).abs() <= 1.,
+                "{name} {width}: the Pen tile at {} is not its tool at {}",
                 pen.x,
-                r.tools.0
+                r.pen
             );
         }
     }
@@ -189,7 +221,9 @@ fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
 fn ui_invariant_markup_row_old_centred_never_meets_more_when_narrow() {
     load_ui_fonts();
     let mut last_count = usize::MAX;
-    for width in [760., 700., 660., 620., 600., 560., 520., 480., 420., 360., 300., 240.] {
+    for width in [
+        760., 700., 660., 620., 600., 560., 520., 480., 420., 360., 300., 240.,
+    ] {
         let mut app = marking(width);
         let r = row(&mut app);
         let gap = r.more.0 - r.tools.1;
@@ -199,7 +233,10 @@ fn ui_invariant_markup_row_old_centred_never_meets_more_when_narrow() {
             "{width}: {} tools {:.1}..{:.1} (centre {centre:.2}), More {:.1}..{:.1}, gap {gap:.1} (floor {floor:.1})",
             r.count, r.tools.0, r.tools.1, r.more.0, r.more.1
         );
-        assert!(r.count <= last_count, "{width}: tools come back as the window narrows");
+        assert!(
+            r.count <= last_count,
+            "{width}: tools come back as the window narrows"
+        );
         last_count = r.count;
         assert!(
             (r.more.1 - (width - PAD)).abs() <= 0.5,
@@ -207,7 +244,11 @@ fn ui_invariant_markup_row_old_centred_never_meets_more_when_narrow() {
             r.more.1,
             width - PAD
         );
-        assert!(r.tools.0 >= PAD - 0.5, "{width}: the tools start at {}", r.tools.0);
+        assert!(
+            r.tools.0 >= PAD - 0.5,
+            "{width}: the tools start at {}",
+            r.tools.0
+        );
         assert!(
             gap >= floor - 0.5 && gap > 0.,
             "{width}: the tools end {gap} pt before More (at least {floor} pt)"

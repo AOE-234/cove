@@ -787,7 +787,17 @@ fn multi_window_quit_and_locked_file_isolation() {
             driver.edit(*id, note(&format!("Grade {i}")));
         }
         driver.send(Message::External(External::Menu(Action::Quit)));
-        driver.run_for(Duration::from_millis(250));
+        // Wait for both writable PDFs to finish saving and the locked PDF's save
+        // to fail, instead of a fixed 250 ms wall-clock wait that flakes under load.
+        assert!(driver.run_until(AMPLE, |d| {
+            d.pdf(windows[0].0)
+                .is_some_and(|p| p.save_state() == prev::saving::SaveState::Saved)
+                && d.pdf(windows[2].0)
+                    .is_some_and(|p| p.save_state() == prev::saving::SaveState::Saved)
+                && d.pdf(windows[1].0)
+                    .is_some_and(|p| p.save_failed() && !p.has_saves_running())
+        }));
+        driver.run_for(Duration::from_millis(50));
         assert!(!driver.exited && driver.prev.windows.len() == 3);
         assert_eq!(notes_on_disk(&windows[0].1), ["Grade 0"]);
         assert_eq!(notes_on_disk(&windows[2].1), ["Grade 2"]);

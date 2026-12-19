@@ -84,7 +84,9 @@ impl MarkdownWindow {
         });
         HistoryEntry {
             path: self.path.clone(),
-            heading: self.current_heading_title().filter(|title| !title.trim().is_empty()),
+            heading: self
+                .current_heading_title()
+                .filter(|title| !title.trim().is_empty()),
             place: ReadingPlace::Measured {
                 y: self.geometry.y,
                 passage,

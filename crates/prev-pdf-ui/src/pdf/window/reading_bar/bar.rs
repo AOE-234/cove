@@ -36,8 +36,18 @@ impl PdfWindow {
             Glyph::TwoPages => Message::ModeSelected(ModeChoice(ViewMode::TwoPages)),
             Glyph::Bookmark | Glyph::Bookmarked => Message::ReadingShortcut(Action::ToggleBookmark),
             Glyph::AddNote => Message::ReadingAddNoteButton,
-            Glyph::Undo => return self.undo_state().undo.map(|_| Message::ReadingShortcut(Action::Undo)),
-            Glyph::Redo => return self.undo_state().redo.map(|_| Message::ReadingShortcut(Action::Redo)),
+            Glyph::Undo => {
+                return self
+                    .undo_state()
+                    .undo
+                    .map(|_| Message::ReadingShortcut(Action::Undo));
+            }
+            Glyph::Redo => {
+                return self
+                    .undo_state()
+                    .redo
+                    .map(|_| Message::ReadingShortcut(Action::Redo));
+            }
             Glyph::Select => Message::Edit(EditMessage::SetTool(crate::pdf::markup::Tool::Select)),
             Glyph::Hand => Message::ChooseReadingHand,
             Glyph::ZoomOut => Message::ReadingShortcut(Action::ZoomOut),
@@ -439,6 +449,48 @@ impl PdfWindow {
         } else {
             self.with_laser_options(control, glyph, true)
         }
+    }
+
+    /// Cursor and Hand at the start of the marking strip, then a thin rule.
+    /// While the strip is being arranged they only hold their place.
+    pub(in crate::pdf::window) fn strip_pointers<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        live: bool,
+    ) -> Element<'a, Message> {
+        let choice = |glyph: Glyph| -> Element<'a, Message> {
+            let face = container(glyph.image()).center_x(Fill).center_y(30.);
+            if !live {
+                return face
+                    .width(28.)
+                    .style(|theme| container::Style::default().color(bar::ink(theme)))
+                    .into();
+            }
+            let selected = Self::reading_active(viewer, glyph);
+            bar::hover(
+                button(face)
+                    .width(28.)
+                    .height(30.)
+                    .padding(0)
+                    .on_press_maybe(self.bar_message(viewer, glyph))
+                    .style(move |theme, status| bar::choice_style(theme, status, selected)),
+                tip(glyph),
+            )
+        };
+        let rule = container(bar::rule().width(1.).height(16.)).padding(iced::Padding {
+            left: 4.,
+            right: 5.,
+            ..iced::Padding::ZERO
+        });
+        iced::widget::row![
+            choice(Glyph::Select),
+            space().width(2.),
+            choice(Glyph::Hand),
+            rule
+        ]
+        .width(super::super::markup_ui::arranging::LEAD)
+        .align_y(Center)
+        .into()
     }
 
     pub(in crate::pdf::window) fn toolbar_at<'a>(

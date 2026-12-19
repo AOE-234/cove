@@ -8,9 +8,9 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
-use crate::ui::reading::paper::{Palette, PaperMode};
 #[cfg(test)]
 use crate::ui::reading::paper::NIGHT;
+use crate::ui::reading::paper::{Palette, PaperMode};
 
 /// Apply the same ink mapping to temporary strokes while a mark is being
 /// made, without changing its stored style or the tool's selected color.

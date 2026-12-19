@@ -631,7 +631,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             state_layer::PRESSED
         } else if state.focused && state.focus_visible {
             state_layer::FOCUSED
-        } else if hovered && !(self.look.kind == Kind::Segment && self.look.selected == Some(true)) {
+        } else if hovered && !(self.look.kind == Kind::Segment && self.look.selected == Some(true))
+        {
             // The chosen part of a switch is already where a click leads.
             state_layer::HOVERED
         } else {

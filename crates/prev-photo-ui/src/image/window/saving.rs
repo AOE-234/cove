@@ -59,9 +59,15 @@ impl ImageWindow {
         // Until decode confirms the file and its editability, Share cannot
         // promise to write these edits or offer the original without them.
         if self.pending_edits.iter().any(|(i, ..)| *i == self.current)
-            || self.shared_files.get(&self.current).is_some_and(|file| file.another_writer())
+            || self
+                .shared_files
+                .get(&self.current)
+                .is_some_and(|file| file.another_writer())
         {
-            return crate::share_macos::ShareStatus { draft: true, ..Default::default() };
+            return crate::share_macos::ShareStatus {
+                draft: true,
+                ..Default::default()
+            };
         }
         let editor = self.shown().and_then(|s| s.editor.as_ref());
         crate::share_macos::ShareStatus {

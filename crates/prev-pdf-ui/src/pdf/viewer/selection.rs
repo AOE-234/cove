@@ -14,7 +14,13 @@ impl PdfViewer {
         self.selection.replace(value)
     }
 
-    pub(super) fn press(&mut self, x: f32, y: f32, clicks: u8, link: Option<LinkTarget>) -> Task<PdfMessage> {
+    pub(super) fn press(
+        &mut self,
+        x: f32,
+        y: f32,
+        clicks: u8,
+        link: Option<LinkTarget>,
+    ) -> Task<PdfMessage> {
         self.press = None;
         self.pressed_link = link;
         // Pressing inside an explicit Area crop box starts dragging it out as
@@ -138,7 +144,11 @@ impl PdfViewer {
         self.current = page;
     }
 
-    pub(super) fn follow_page_link(&mut self, page: usize, point: Option<Point>) -> Task<PdfMessage> {
+    pub(super) fn follow_page_link(
+        &mut self,
+        page: usize,
+        point: Option<Point>,
+    ) -> Task<PdfMessage> {
         let task = self.jump(page, point);
         if page < self.page_count() {
             self.pin_destination(page);
@@ -430,7 +440,10 @@ impl PdfViewer {
     /// The part of `selection` on `page`, from its text.
     fn page_selection_in(&self, selection: TextSelection, page: usize) -> Option<Selection> {
         Self::selection_on_layout(
-            selection, page, self.texts.get(&page)?, &mut self.selection_cache.borrow_mut(),
+            selection,
+            page,
+            self.texts.get(&page)?,
+            &mut self.selection_cache.borrow_mut(),
         )
     }
 
@@ -448,11 +461,7 @@ impl PdfViewer {
             let range = match selection.granularity {
                 Granularity::Word if same_point => text.select_word(selection.anchor.1)?,
                 Granularity::Line if same_point => text.select_line(selection.anchor.1)?,
-                _ => cache.select(
-                    text,
-                    selection.anchor.1,
-                    selection.focus.1,
-                )?,
+                _ => cache.select(text, selection.anchor.1, selection.focus.1)?,
             };
             return (!range.is_empty()).then_some(range);
         }

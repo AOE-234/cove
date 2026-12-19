@@ -38,13 +38,16 @@
 //! elsewhere, by another app or another prev window with the same file
 //! open.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS NSSharingService Objective-C FFI for the Share menu"
+)]
 
-mod services;
 mod menu;
+mod services;
 
-pub use services::*;
 pub use menu::*;
+pub use services::*;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -348,10 +351,7 @@ pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<te
         .document
         .replace(Some((surface, path.to_owned(), ShareStatus::default())));
     let previous_copy = state.photo_copy.replace(Some(folder));
-    present_share_menu(
-        surface,
-        Some(crate::title_bar_macos::PDF_BAR_HEIGHT),
-    );
+    present_share_menu(surface, Some(crate::title_bar_macos::PDF_BAR_HEIGHT));
     state.photo_copy.replace(previous_copy);
     state.document.replace(previous);
     state.listed_url.replace(None);

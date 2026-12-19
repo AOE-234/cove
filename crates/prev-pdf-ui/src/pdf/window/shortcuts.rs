@@ -260,7 +260,7 @@ impl PdfWindow {
         if self.shell.overflow.is_some() {
             return Some(self.update(Message::Overflow(None)));
         }
-        if self.viewer().is_some_and(|v| v.edit.note_colors_open) {
+        if self.viewer().is_some_and(|v| v.edit.open.colors_open) {
             return Some(self.update(Message::Edit(EditMessage::ToggleNoteColors)));
         }
         if self.menu.is_some() {
@@ -282,10 +282,13 @@ impl PdfWindow {
         if self.shell.laser.active {
             return Some(self.update(Message::Laser(laser::Event::SetActive(false))));
         }
+        if self.viewer().is_some_and(|v| v.edit.open.menu.is_some()) {
+            return Some(self.update(Message::Edit(EditMessage::TextMenu(None))));
+        }
         let has_edit = self.viewer().is_some_and(|v| {
             v.edit.text.is_some()
                 || v.edit.field.is_some()
-                || v.edit.choice.is_some()
+                || v.edit.pending_tab.is_some()
                 || v.edit.selected.is_some()
                 || v.edit.tool != super::super::markup::Tool::Select
         });
@@ -338,11 +341,9 @@ impl PdfWindow {
             && self.customizing.is_none()
             && self.markup_customizing.is_none()
             && !self.tips
-            && self.viewer().is_some_and(|viewer| {
-                viewer.edit.field.is_none()
-                    && viewer.edit.choice.is_none()
-                    && !viewer.edit.note_colors_open
-            })
+            && self
+                .viewer()
+                .is_some_and(|viewer| !viewer.edit.open.colors_open)
     }
 
     pub(super) fn search_keys(&self) -> ui::text_field::SearchKeys<Message> {
@@ -555,11 +556,15 @@ impl PdfWindow {
     /// The app checks this before dispatching any printable key, even if
     /// it was rebound to a window command such as New Tab.
     pub fn blocks_shortcut_input(&self) -> bool {
+        self.is_typing_pdf_edit() || self.field_keys_blocked()
+    }
+
+    fn field_keys_blocked(&self) -> bool {
         self.is_customizing()
             || self.tips
             || self.name_popover.is_some()
             || self.search_dropdown_shown()
-            || self.is_typing()
+            || self.editing_bookmark.is_some()
             || self.search_focused
             || self.page_input.is_some()
             || self.editing_note_folder.is_some()
@@ -573,9 +578,51 @@ impl PdfWindow {
             || self.overflow.is_some()
             || self.laser.options_open
             || self.reading.split_options
-            || self
-                .viewer()
-                .is_none_or(|v| v.edit.choice.is_some() || v.edit.note_colors_open)
+            || self.viewer().is_none_or(|v| v.edit.open.colors_open)
+    }
+
+    pub fn field_key(&self, key: &Key, modifiers: Modifiers) -> Option<Message> {
+        use prev_pdf::annotation::FieldKind;
+        let viewer = self.viewer()?;
+        if !matches!(key, Key::Named(_))
+            || self.field_keys_blocked()
+            || self.image_mode
+            || self.slideshow.is_some()
+            || viewer.edit.text.is_some()
+            || viewer.page_change_pending()
+            || viewer.page_count() == 0
+        {
+            return None;
+        }
+        if *key == Key::Named(Named::Tab)
+            && (modifiers.is_empty() || modifiers == Modifiers::SHIFT)
+            && (viewer.info.has_form || viewer.edit.field.is_some())
+            && !self.thumbnail_focus()
+            && viewer.edit.tool == super::super::markup::Tool::Select
+        {
+            return Some(Message::Edit(EditMessage::TabField(modifiers.shift())));
+        }
+        if !modifiers.is_empty() {
+            return None;
+        }
+        let edit = viewer.edit.field.as_ref()?;
+        let command = match (key.as_ref(), &edit.field.kind) {
+            (Key::Named(Named::Escape), _) => EditMessage::CommitField,
+            (
+                Key::Named(Named::Space),
+                FieldKind::Checkbox
+                | FieldKind::Radio
+                | FieldKind::Choice {
+                    editable: false, ..
+                },
+            ) => EditMessage::ToggleField,
+            (Key::Named(n @ (Named::ArrowDown | Named::ArrowUp)), FieldKind::Choice { .. }) => {
+                EditMessage::StepChoice(n == Named::ArrowUp)
+            }
+            (Key::Named(Named::Enter), FieldKind::Choice { .. }) => EditMessage::CommitField,
+            _ => return None,
+        };
+        Some(Message::Edit(command))
     }
 
     fn tool_shortcut(&mut self, action: Action) -> Option<Task<Message>> {
@@ -595,7 +642,7 @@ impl PdfWindow {
                 }
                 Some(self.update(Message::Edit(EditMessage::SetTool(Tool::Select))))
             }
-            Action::Pointer(true) if !self.image_mode => {
+            Action::Pointer(true) => {
                 self.laser.deactivate();
                 let select_task = if self.viewer().is_some_and(|v| v.edit.tool != Tool::Select) {
                     self.update(Message::Edit(EditMessage::SetTool(Tool::Select)))

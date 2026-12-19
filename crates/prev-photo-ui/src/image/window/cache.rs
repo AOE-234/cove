@@ -34,7 +34,9 @@ pub(super) fn frame_handle(frame: &Frame) -> Handle {
 
 /// Tie the bytes to the actual open file. A path checked both before and
 /// after a separate read could briefly have pointed at another document.
-pub(super) fn read_revision(path: &Path) -> std::io::Result<(Vec<u8>, prev_store::atomic::FileIdentity)> {
+pub(super) fn read_revision(
+    path: &Path,
+) -> std::io::Result<(Vec<u8>, prev_store::atomic::FileIdentity)> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let identity = prev_store::atomic::FileIdentity::from_metadata(&file.metadata()?);
@@ -194,23 +196,22 @@ pub(super) fn loaded_raster(
     // Only the selected large still needs both views before its first draw.
     // They read the same immutable decode. Never copy the camera original
     // or fan out the folder's thumbnail queue into extra workers.
-    let ((transparent, thumbnail), reduced) = if level.is_some()
-        && u64::from(width) * u64::from(height) >= LARGE_STILL
-    {
-        std::thread::scope(|scope| {
-            let job = std::thread::Builder::new()
-                .name("prev-image-display".into())
-                .spawn_scoped(scope, reduce);
-            let info = describe();
-            let copy = match job {
-                Ok(handle) => handle.join().ok().flatten(),
-                Err(_) => reduce(),
-            };
-            (info, copy)
-        })
-    } else {
-        (describe(), reduce())
-    };
+    let ((transparent, thumbnail), reduced) =
+        if level.is_some() && u64::from(width) * u64::from(height) >= LARGE_STILL {
+            std::thread::scope(|scope| {
+                let job = std::thread::Builder::new()
+                    .name("prev-image-display".into())
+                    .spawn_scoped(scope, reduce);
+                let info = describe();
+                let copy = match job {
+                    Ok(handle) => handle.join().ok().flatten(),
+                    Err(_) => reduce(),
+                };
+                (info, copy)
+            })
+        } else {
+            (describe(), reduce())
+        };
     let frames = decoded
         .frames
         .into_iter()
@@ -271,11 +272,12 @@ pub(super) fn thumbnail_of(frame: &Frame) -> Handle {
 }
 
 pub(super) fn downscale(pixels: &[u8], width: u32, height: u32, divisor: u32) -> Option<Handle> {
-    if divisor == 2 && let Some(resized) = half::resize(pixels, width, height) {
+    if divisor == 2
+        && let Some(resized) = half::resize(pixels, width, height)
+    {
         return Some(resized);
     }
-    let buffer =
-        ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(width, height, pixels)?;
+    let buffer = ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(width, height, pixels)?;
     let small = ::image::imageops::resize(
         &buffer,
         (width / divisor).max(1),
@@ -313,17 +315,26 @@ impl crate::memory_budget::Cache for ImageWindow {
         let neighbors = self.fitted_neighbors();
         for (index, item) in self.items.iter().enumerate() {
             if let Some(markup) = item.markup.as_ref() {
-                markup.window.inventory(pictures, active && index == self.current);
+                markup
+                    .window
+                    .inventory(pictures, active && index == self.current);
             }
             if let Some(early) = &item.early {
                 pictures.keep(&early.handle);
             }
             let selected = index == self.current;
-            let protected = selected || markup::keeps(item) || item.save_failed
-                || item.markup_starting || item.reloading_after_revert || self.metadata_running > 0
+            let protected = selected
+                || markup::keeps(item)
+                || item.save_failed
+                || item.markup_starting
+                || item.reloading_after_revert
+                || self.metadata_running > 0
                 || self.pending_edits.iter().any(|(i, ..)| *i == index)
                 || self.saves_running.iter().any(|(i, ..)| *i == index)
-                || self.chrome.filmstrip_context.is_some_and(|(i, _)| i == index)
+                || self
+                    .chrome
+                    .filmstrip_context
+                    .is_some_and(|(i, _)| i == index)
                 || self.restoring.is_some_and(|(i, _)| i == index)
                 || matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some());
             let used = self.thumbnail_used.get(&index).copied().unwrap_or_default();
@@ -335,22 +346,33 @@ impl crate::memory_budget::Cache for ImageWindow {
                 }
             }
             if let Some(fitted) = &item.fitted {
-                let priority = if protected || (active && neighbors.iter().take(2).any(|&i| i == index)) {
-                    Priority::Visible
-                } else if active {
-                    Priority::Prefetch
-                } else {
-                    Priority::Background
-                };
+                let priority =
+                    if protected || (active && neighbors.iter().take(2).any(|&i| i == index)) {
+                        Priority::Visible
+                    } else if active {
+                        Priority::Prefetch
+                    } else {
+                        Priority::Background
+                    };
                 pictures.add(&fitted.handle, priority, used);
             }
-            let ItemState::Loaded(shown) = &item.state else { continue };
+            let ItemState::Loaded(shown) = &item.state else {
+                continue;
+            };
             // Edits, animations, and the current picture are indivisible.
             // An ordinary speculative still may be decoded again on demand.
             let disposable = !protected && shown.image.frames.len() == 1;
             for (handle, _) in &shown.image.frames {
                 if disposable {
-                    pictures.add(handle, if active { Priority::Prefetch } else { Priority::Background }, used);
+                    pictures.add(
+                        handle,
+                        if active {
+                            Priority::Prefetch
+                        } else {
+                            Priority::Background
+                        },
+                        used,
+                    );
                 } else {
                     pictures.keep(handle);
                 }
@@ -366,14 +388,20 @@ impl crate::memory_budget::Cache for ImageWindow {
                 pictures.protected_bytes(editor.protected_bytes());
             }
             if let Some(frame) = &shown.edited
-                && shown.image.full.as_ref().is_none_or(|full| full.as_ptr() != frame.pixels.as_ptr())
+                && shown
+                    .image
+                    .full
+                    .as_ref()
+                    .is_none_or(|full| full.as_ptr() != frame.pixels.as_ptr())
             {
                 pictures.protected_bytes(frame.pixels.len());
             }
             if let Some((_, handle)) = &shown.reduced {
                 pictures.keep(handle);
             }
-            for allocation in shown.levels.values()
+            for allocation in shown
+                .levels
+                .values()
                 .chain(shown.frame_allocations.values())
                 .chain(shown.full_allocation.iter())
                 .chain(shown.preview.iter().map(|(_, allocation)| allocation))
@@ -397,13 +425,18 @@ impl crate::memory_budget::Cache for ImageWindow {
             if let Some(markup) = item.markup.as_mut() {
                 markup.window.release(victims);
             }
-            if item.fitted.as_ref().is_some_and(|f| victims.contains(&f.handle.id())) {
+            if item
+                .fitted
+                .as_ref()
+                .is_some_and(|f| victims.contains(&f.handle.id()))
+            {
                 item.fitted = None;
                 self.prefetch_limited = true;
             }
             if let ItemState::Loaded(shown) = &mut item.state {
                 for slot in 0..2 {
-                    if shown.svg_tile[slot].as_ref()
+                    if shown.svg_tile[slot]
+                        .as_ref()
                         .is_some_and(|tile| victims.contains(&tile.allocation.handle().id()))
                     {
                         shown.discard_svg_tile(slot);
@@ -412,12 +445,20 @@ impl crate::memory_budget::Cache for ImageWindow {
                 }
             }
             if let ItemState::Loaded(shown) = &item.state
-                && shown.image.frames.first().is_some_and(|(h, _)| victims.contains(&h.id()))
+                && shown
+                    .image
+                    .frames
+                    .first()
+                    .is_some_and(|(h, _)| victims.contains(&h.id()))
             {
                 item.state = ItemState::Waiting;
                 self.prefetch_limited = true;
             }
-            if item.thumbnail.as_ref().is_some_and(|h| victims.contains(&h.id())) {
+            if item
+                .thumbnail
+                .as_ref()
+                .is_some_and(|h| victims.contains(&h.id()))
+            {
                 item.thumbnail = None;
                 item.early_tried = false;
                 item.thumbnail_early = false;

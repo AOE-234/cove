@@ -375,7 +375,11 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     finish(&mut app);
     let saved = Settings::load_from(&path).unwrap();
     assert_eq!(
-        (saved.scroll_speed, saved.linked_scroll_mode, saved.width_margins),
+        (
+            saved.scroll_speed,
+            saved.linked_scroll_mode,
+            saved.width_margins
+        ),
         (
             ScrollSpeed::Fast,
             LinkedScrollMode::MatchPagePosition,
@@ -821,14 +825,22 @@ mod wheel_bursts {
     fn wheel_flicks_with_regrips_reach_top_gear_on_the_clock() {
         // A notched wheel is spun in flicks, lifting the finger between them.
         // macOS already sends several lines per report on a hard flick.
-        for (lines, n, step, lift) in
-            [(3., 6, 0.0125, 0.25), (2., 10, 0.020, 0.25), (3., 6, 0.0125, 0.33)]
-        {
+        for (lines, n, step, lift) in [
+            (3., 6, 0.0125, 0.25),
+            (2., 10, 0.020, 0.25),
+            (3., 6, 0.0125, 0.33),
+        ] {
             let flick = Delta::LineDelta(0., -lines);
             let (_, at_3_5) = strokes(flick, n, step, lift, 3.5, 3.5);
             let (_, at_7) = strokes(flick, n, step, lift, 7.5, 7.);
-            assert!(at_3_5 >= 2.5, "{n}x{lines} lines, {lift} s lifts: {at_3_5}x at 3.5 s");
-            assert!(at_7 >= 11.9, "{n}x{lines} lines, {lift} s lifts: {at_7}x at 7 s");
+            assert!(
+                at_3_5 >= 2.5,
+                "{n}x{lines} lines, {lift} s lifts: {at_3_5}x at 3.5 s"
+            );
+            assert!(
+                at_7 >= 11.9,
+                "{n}x{lines} lines, {lift} s lifts: {at_7}x at 7 s"
+            );
         }
     }
 

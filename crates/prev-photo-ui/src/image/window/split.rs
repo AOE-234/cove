@@ -2,7 +2,10 @@ use super::*;
 
 impl ImageWindow {
     pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
-        let Some(orientation) = self.shell.position_reference(action, self.split_pane.is_some()) else {
+        let Some(orientation) = self
+            .shell
+            .position_reference(action, self.split_pane.is_some())
+        else {
             return Task::none();
         };
         self.open_split_view(orientation)
@@ -115,7 +118,10 @@ impl ImageWindow {
         }
     }
 
-    pub(super) fn reading_control(&mut self, control: crate::ui::reading::controls::Control) -> Task<Message> {
+    pub(super) fn reading_control(
+        &mut self,
+        control: crate::ui::reading::controls::Control,
+    ) -> Task<Message> {
         let before = self.reading.locks;
         let task = self.shell.apply_reading(control);
         if !before.zoom && self.reading.locks.zoom {

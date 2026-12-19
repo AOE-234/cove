@@ -15,6 +15,7 @@ pub enum PageAction {
     Crop,
     SelectAll,
     Export,
+    ExportFlattened,
     /// Asks before applying redactions.
     Redact,
 }

@@ -84,7 +84,7 @@ impl PdfWindow {
         if self.pending_note_colors > 0 {
             self.pending_exports_after_note_colors
                 .push((export, target));
-            return self.save_everything();
+            return self.commit_typing();
         }
         self.run_export_with(export, target)
     }
@@ -98,11 +98,13 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();
         }
-        // Edits the file lacks go in first: the document thread takes the
-        // save before the export, so the file and the copy both hold them.
-        // Text being typed goes into the document even when the file is
-        // not written, so the copy holds it.
-        let save = self.save_everything();
+        // Like Print, flatten the in-memory edits without forcing a write
+        // to the editable original. Its normal autosave remains independent.
+        let save = if export.format == Format::Pdf && export.flatten {
+            self.commit_typing()
+        } else {
+            self.save_everything()
+        };
         let original = self.path.clone();
         let State::Ready(viewer) = &self.state else {
             return save;

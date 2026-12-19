@@ -181,8 +181,11 @@ fn tooltip_closes_on_press_until_the_pointer_leaves() {
         tip.0
     };
     let moved = |position| Event::Mouse(mouse::Event::CursorMoved { position });
-    let redraw_after =
-        |ms| Event::Window(window::Event::RedrawRequested(Instant::now() + Duration::from_millis(ms)));
+    let redraw_after = |ms| {
+        Event::Window(window::Event::RedrawRequested(
+            Instant::now() + Duration::from_millis(ms),
+        ))
+    };
     assert!(!run(&mut view, moved(inside), inside));
     assert!(run(&mut view, redraw_after(500), inside));
     assert!(!run(

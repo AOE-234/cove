@@ -275,7 +275,10 @@ impl Pill {
 
 /// Add a short folder hint only where the window actually has namesakes.
 /// Group borrowed paths once instead of scanning every tab for every title.
-pub fn distinguish<'a>(pills: &mut [Pill], paths: impl Iterator<Item = Option<&'a std::path::Path>>) {
+pub fn distinguish<'a>(
+    pills: &mut [Pill],
+    paths: impl Iterator<Item = Option<&'a std::path::Path>>,
+) {
     if pills.len() < 2 {
         return;
     }

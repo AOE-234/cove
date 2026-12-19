@@ -12,10 +12,7 @@ use prev_pdf::geometry::Point as PagePoint;
 
 fn on_page(app: &mut App, point: PagePoint) -> iced::Point {
     let (bounds, _, offset) = app.scroller();
-    let (x, y) = app.viewer()
-        .layout
-        .to_document(0, point)
-        .unwrap();
+    let (x, y) = app.viewer().layout.to_document(0, point).unwrap();
     let at = iced::Point::new(bounds.x + x - offset.x, bounds.y + y - offset.y);
     assert!(bounds.contains(at), "{at:?} is outside {bounds:?}");
     at

@@ -181,12 +181,33 @@ impl PdfWindow {
             .push(super::super::super::tips::rule())
             .push(overflow_heading(crate::fl!("markup-more-actions"), 6.0));
         for (symbol, icon, label, action) in [
-            ("arrow.uturn.backward", Icon::Undo, crate::fl!("markup-undo"), Action::Undo),
-            ("arrow.uturn.forward", Icon::Redo, crate::fl!("markup-redo"), Action::Redo),
+            (
+                "arrow.uturn.backward",
+                Icon::Undo,
+                crate::fl!("markup-undo"),
+                Action::Undo,
+            ),
+            (
+                "arrow.uturn.forward",
+                Icon::Redo,
+                crate::fl!("markup-redo"),
+                Action::Redo,
+            ),
         ] {
             let redo = action == Action::Redo;
-            let message = history.available(redo).then_some(Message::ReadingShortcut(action));
-            extra = extra.push(row_item(symbol, icon, label, key_str(action), false, false, message, &history.title(redo)));
+            let message = history
+                .available(redo)
+                .then_some(Message::ReadingShortcut(action));
+            extra = extra.push(row_item(
+                symbol,
+                icon,
+                label,
+                key_str(action),
+                false,
+                false,
+                message,
+                &history.title(redo),
+            ));
         }
         if viewer.edit.selected.is_some() {
             extra = extra.push(row_item(

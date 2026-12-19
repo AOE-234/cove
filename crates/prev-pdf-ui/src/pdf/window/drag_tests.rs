@@ -188,7 +188,6 @@ fn horizontal_page_drags_write_exact_pages_live_grades_and_refuse_unreadable() {
             runs: vec![],
             fresh: false,
             title: String::new(),
-            unwritten_box: false,
         });
         horizontal_drag(&mut w, pages);
         let (exported, file) = prepared(w.drag_pages_out());

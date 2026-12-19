@@ -9,8 +9,9 @@ use crate::harness::{
 };
 
 use futures::executor::block_on;
-use prev_pdf::annotation::FieldKind;
+use prev_pdf::annotation::{Annotation, FieldKind, Kind};
 use prev_pdf::engine::Engine;
+use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{Edit, flatten};
 
@@ -184,4 +185,152 @@ fn a_page_pasted_into_its_own_form_gets_fields_of_its_own() {
         ["", "Off"].contains(&value("size").as_str()),
         "the original page's radio group is untouched: {fields:?}"
     );
+}
+
+/// Text fields, each given as its name, its `/Rect` and anything extra.
+fn text_fields(form: &str, page: &str, fields: &[(&str, &str, &str)]) -> Vec<u8> {
+    let ids: String = (0..fields.len())
+        .map(|i| format!("{} 0 R ", i + 5))
+        .collect();
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << {form} /Fields [{ids}] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>").into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> {page} /Annots [{ids}] >>").into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ];
+    objects.extend(fields.iter().map(|(name, rect, extra)| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /T ({name}) /Rect [{rect}] {extra} >>"
+        )
+        .into_bytes()
+    }));
+    assemble_pdf(&objects)
+}
+
+#[test]
+fn tab_order_follows_each_row_even_when_its_boxes_are_a_little_uneven() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = text_fields(
+        "",
+        "",
+        &[
+            ("date", "400 701 500 721", "/FT /Tx"),
+            ("course", "72 660 200 680", "/FT /Tx"),
+            ("name", "72 700 300 720", "/FT /Tx"),
+            ("section", "400 661 500 681", "/FT /Tx"),
+        ],
+    );
+    let (handle, _, _) = open_handle(&dir, "Review.pdf", &form);
+    let names: Vec<_> = cove_fields(&handle, 0)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["name", "date", "course", "section"]);
+}
+
+#[test]
+fn a_tick_box_without_its_own_picture_still_asks_readers_to_draw_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (extra, asks) in [
+        ("", true),
+        ("/AP << /N << /Yes 4 0 R /Off 4 0 R >> >>", false),
+    ] {
+        let form = text_fields(
+            "/NeedAppearances true",
+            "",
+            &[
+                ("name", "72 700 300 720", "/FT /Tx"),
+                ("done", "72 660 92 680", &format!("/FT /Btn {extra}")),
+            ],
+        );
+        let (handle, _, path) = open_handle(&dir, "Review.pdf", &form);
+        set_field(&handle, 0, "name", "Sample");
+        set_field(&handle, 0, "done", "Yes");
+        save_handle(&handle, &path);
+        assert_eq!(
+            qpdf_whole_file(&path).contains("/NeedAppearances true"),
+            asks
+        );
+    }
+}
+
+#[test]
+fn a_new_entry_replaces_the_styled_copy_of_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = text_fields(
+        "",
+        "",
+        &[(
+            "grade",
+            "72 700 300 720",
+            "/FT /Tx /Ff 33554432 /V (Old) /RV (<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>Old</p></body>)",
+        )],
+    );
+    let (handle, _, path) = open_handle(&dir, "Review.pdf", &form);
+    set_field(&handle, 0, "grade", "94");
+    save_handle(&handle, &path);
+    let out = std::process::Command::new("pdftotext")
+        .arg(&path)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "94");
+}
+
+#[test]
+fn a_new_entry_replaces_the_styled_copy_kept_by_each_place_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = "/RV (<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>Old</p></body>)";
+    let form = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [6 0 R 7 0 R] >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /FT /Tx /Ff 33554432 /T (grade) /V (Old) /Kids [6 0 R 7 0 R] >>".to_vec(),
+        format!("<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /Parent 5 0 R /Rect [72 700 300 720] {old} >>").into_bytes(),
+        format!("<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /Parent 5 0 R /Rect [72 600 300 620] {old} >>").into_bytes(),
+    ]);
+    let (handle, _, path) = open_handle(&dir, "Review.pdf", &form);
+    set_field(&handle, 0, "grade", "94");
+    save_handle(&handle, &path);
+    let out = std::process::Command::new("pdftotext")
+        .arg(&path)
+        .arg("-")
+        .output()
+        .unwrap();
+    let shown: Vec<_> = std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(shown, ["94", "94"]);
+}
+
+#[test]
+fn windows_line_breaks_count_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = text_fields(
+        "",
+        "",
+        &[(
+            "comments",
+            "72 600 300 660",
+            "/FT /Tx /Ff 4096 /DA (/Helv 0 Tf 0 g)",
+        )],
+    );
+    let (handle, _, _) = open_handle(&dir, "Review.pdf", &form);
+    let field = prev_pdf::worker::flatten(block_on(handle.markup(0)))
+        .unwrap()
+        .fields
+        .remove(0);
+    let lines = "one\ntwo\nthree\nfour\nfive";
+    assert_eq!(
+        field.text_size(&lines.replace('\n', "\r\n")),
+        field.text_size(lines)
+    );
+    let height = |text: &str| {
+        let mut mark = Annotation::new("box", Kind::FreeText, Rect::new(20., 20., 220., 30.));
+        mark.contents = text.into();
+        mark.fitted_text(Size::new(612., 792.)).height()
+    };
+    assert_eq!(height(&lines.replace('\n', "\r\n")), height(lines));
 }

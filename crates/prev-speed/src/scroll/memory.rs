@@ -113,7 +113,10 @@ impl Gpu {
 }
 
 /// Only for attributing retained pages in this headless diagnostic process.
-#[expect(unsafe_code, reason = "Read system allocator statistics for the benchmark")]
+#[expect(
+    unsafe_code,
+    reason = "Read system allocator statistics for the benchmark"
+)]
 fn heap_sample(stage: &str) {
     // SAFETY: Apple's malloc.h specifies a null zone for the sum across
     // zones. The function initializes the entire malloc_statistics_t.
@@ -130,7 +133,10 @@ fn heap_sample(stage: &str) {
     );
 }
 
-#[expect(unsafe_code, reason = "Release unused allocator pages for the benchmark")]
+#[expect(
+    unsafe_code,
+    reason = "Release unused allocator pages for the benchmark"
+)]
 fn release_free_heap() -> usize {
     unsafe extern "C" {
         fn malloc_zone_pressure_relief(zone: *mut libc::malloc_zone_t, goal: usize) -> usize;
@@ -142,7 +148,10 @@ fn release_free_heap() -> usize {
 
 /// macOS's physical footprint includes compressed memory. It is distinct
 /// from resident set size and from Metal's live device allocations.
-#[expect(unsafe_code, reason = "Query the benchmark process footprint with Mach")]
+#[expect(
+    unsafe_code,
+    reason = "Query the benchmark process footprint with Mach"
+)]
 fn footprint() -> u64 {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
     // SAFETY: V2 selects exactly the output structure allocated above. The OS
@@ -262,7 +271,8 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 }
                 pump(&mut w, cursor);
                 g.present(&mut w);
-                let mut caches: Vec<(&mut dyn prev::memory_budget::Cache, bool)> = held.iter_mut()
+                let mut caches: Vec<(&mut dyn prev::memory_budget::Cache, bool)> = held
+                    .iter_mut()
                     .chain(std::iter::once(&mut w))
                     .map(|p| (&mut p.window as &mut dyn prev::memory_budget::Cache, true))
                     .collect();

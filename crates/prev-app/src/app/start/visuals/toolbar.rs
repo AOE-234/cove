@@ -232,7 +232,12 @@ pub(super) fn toolbar<'a>(
             + bar::text_ink("Cove", 15.0, bar::name_font()).map_or(36.0, |(_, right)| right);
         let controls = width - 10.0 - 30.0 - 8.0 - 60.0;
         #[cfg(feature = "public-updates")]
-        let controls = controls - if super::update_button::shown() { 38.0 } else { 0.0 };
+        let controls = controls
+            - if super::update_button::shown() {
+                38.0
+            } else {
+                0.0
+            };
         let shift = (mark_end + controls) / 2.0 - width / 2.0;
         let centered_search = container(ui::drag_region::no_drag(iced::widget::opaque(search(
             id,

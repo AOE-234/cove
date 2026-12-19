@@ -7,6 +7,9 @@ impl<Message> PageCanvas<'_, Message> {
         if self.backdrop.is_some() {
             return None;
         }
+        if let Some((_, _, handle, _)) = viewer.typing_handle(x, y) {
+            return Some(handle_interaction(handle));
+        }
         match viewer.edit.tool {
             Tool::Select => {}
             Tool::Highlight(_) => return Some(mouse::Interaction::Text),
@@ -44,7 +47,7 @@ impl<Message> PageCanvas<'_, Message> {
         let per_pixel = 1.0 / super::super::layout::points_to_pixels(viewer.layout.zoom);
         if let Some((page, annotation)) = viewer.selected_annotation() {
             let point = viewer.layout.to_page(page, x, y)?;
-            match markup::hit_handle(annotation, point, markup::HANDLE_PIXELS * per_pixel) {
+            match markup::hit_handle(annotation, point, per_pixel) {
                 Some(Handle::Body) if markup::movable(annotation) => {
                     return Some(mouse::Interaction::Idle);
                 }
@@ -118,7 +121,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         // same size. Reconcile it with any position carried from another pane.
         let restoring = self.viewer.place_to_restore.is_some()
             && matches!(event, Event::Window(window::Event::RedrawRequested(_)));
-        if (state.reported_view != Some(view) || restoring) && view.width > 0.0 && view.height > 0.0 {
+        if (state.reported_view != Some(view) || restoring) && view.width > 0.0 && view.height > 0.0
+        {
             state.reported_view = Some(view);
             // The scroller reports precise offsets, including resizes, on redraw.
             // Keep the canvas report for fitting content and for a changed
@@ -143,9 +147,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             let pane = Rectangle::new(bounds.position(), viewport.size());
             let was = state.pages.pane(pane);
-            if state.pages.advance(self.viewer, view, pane, self.panels, *now)
+            if state
+                .pages
+                .advance(self.viewer, view, pane, self.panels, *now)
                 || was != state.pages.pane(pane)
             {
+                shell.request_redraw();
+            }
+            state.pointed_box = Outline::pointed(self.viewer, cursor, bounds, viewport);
+            let pointed = state.pointed_box.as_ref();
+            if Outline::follow(&mut state.outlines, self.viewer, pointed, *now) {
                 shell.request_redraw();
             }
         } else if glide::takes_hold(event) && state.pages.land() {
@@ -180,13 +191,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 state.pointer = Some(*position);
+                if Outline::pointed(self.viewer, cursor, bounds, viewport) != state.pointed_box {
+                    shell.request_redraw();
+                }
                 let over = cursor.is_over(*viewport);
                 // A pinch zooms only over the page, not lists and sliders.
                 // The scroller translates its own cursor and marks it as
                 // unavailable over its neighbor. That pane's bounds and the
                 // original move both use window coordinates.
                 winit::platform::pinch::set_zooms(
-                    over || self.pinch_peer.is_some_and(|rect| rect.get().contains(*position)),
+                    over || self
+                        .pinch_peer
+                        .is_some_and(|rect| rect.get().contains(*position)),
                 );
                 // The Eraser hides the OS cursor over pages and draws its own
                 // custom ring/circle in `draw`, so every pointer move must
@@ -205,8 +221,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         let (dx, dy) = to_document(pos);
                         let under = self.viewer.layout.hit(dx, dy).and_then(|(page, pt)| {
                             let markup = self.viewer.markup.get(&page)?;
-                            let per_pixel =
-                                1.0 / super::super::layout::points_to_pixels(self.viewer.layout.zoom);
+                            let per_pixel = 1.0
+                                / super::super::layout::points_to_pixels(self.viewer.layout.zoom);
                             let note = markup.hit(pt, markup::HIT_SLOP * per_pixel)?;
                             (note.kind == Kind::Note).then(|| (page, note.id.clone()))
                         });
@@ -232,6 +248,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             // Positions from before may be in another scale, or stale.
             Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Rescaled(_)) => {
                 state.pointer = None;
+                if state.pointed_box.is_some() {
+                    shell.request_redraw();
+                }
                 if state.eraser_was_over {
                     state.eraser_was_over = false;
                     shell.request_redraw();
@@ -658,9 +677,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         let bounds = layout.bounds();
         let view = visible_area(bounds, viewport);
         let pane = Rectangle::new(bounds.position(), viewport.size());
-        state
-            .pages
-            .painted_at(self.viewer, view, pane, self.panels);
+        state.pages.painted_at(self.viewer, view, pane, self.panels);
         self.viewer.drawn_pictures.borrow_mut().clear();
         let Some(passes) = state.pages.painted(self.viewer, view, pane) else {
             let viewer = self.viewer;
@@ -679,7 +696,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     })
                 })
                 .collect();
-            self.draw_pages(tree, renderer, theme, bounds, cursor, viewport, &pages, true);
+            self.draw_pages(
+                tree, renderer, theme, bounds, cursor, viewport, &pages, true,
+            );
             return;
         };
         // While a panel comes or goes the pages show in all of the room it
@@ -694,7 +713,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             renderer.with_layer(shown, |renderer| {
                 iced::advanced::graphics::afterimage::with_alpha(alpha, || {
                     self.draw_pages(
-                        tree, renderer, theme, bounds, cursor, &shown, &pages, pass == last,
+                        tree,
+                        renderer,
+                        theme,
+                        bounds,
+                        cursor,
+                        &shown,
+                        &pages,
+                        pass == last,
                     );
                 });
             });

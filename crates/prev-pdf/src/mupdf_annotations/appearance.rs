@@ -619,6 +619,19 @@ fn set_appearance(
         .map_err(engine_error)?;
     form.dict_put("BBox", number_array(document, &[0.0, 0.0, width, height])?)
         .map_err(engine_error)?;
+    // The stamp was drawn upright in view coordinates. Its Rect is already
+    // in PDF page coordinates, so turn the appearance back before fitting it.
+    if annot.r#type().map_err(engine_error)? == PdfAnnotationType::Stamp {
+        let angle = page.rotation().map_err(engine_error)?.rem_euclid(360);
+        if angle != 0 {
+            let m = mupdf::Matrix::new_rotate(angle as f32);
+            form.dict_put(
+                "Matrix",
+                number_array(document, &[m.a, m.b, m.c, m.d, 0., 0.])?,
+            )
+            .map_err(engine_error)?;
+        }
+    }
     form.dict_put("Resources", resources)
         .map_err(engine_error)?;
     let appearance = document

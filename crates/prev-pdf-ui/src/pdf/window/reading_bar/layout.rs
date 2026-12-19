@@ -24,7 +24,11 @@ pub(super) fn progressive_fit<const WIDE: bool>(
                 continue;
             }
             if item == Item::RotateLeft {
-                let pos = trial.right.iter().position(|&i| i == Item::RotateRight).unwrap();
+                let pos = trial
+                    .right
+                    .iter()
+                    .position(|&i| i == Item::RotateRight)
+                    .unwrap();
                 trial.right.insert(pos, item);
             } else if item == Item::Bookmark
                 && let Some(pos) = trial.left.iter().position(|&i| i == Item::AddNote)
@@ -92,7 +96,10 @@ impl OrdinaryBar {
 
     /// As [`Self::fit_zoom`], with a search typed in the field.
     #[cfg(test)]
-    #[expect(clippy::too_many_arguments, reason = "Compare search fit with the title and visible control widths")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Compare search fit with the title and visible control widths"
+    )]
     pub(super) fn fit_search(
         width: f32,
         fullscreen: bool,
@@ -122,11 +129,14 @@ impl OrdinaryBar {
         zoom_allowed: bool,
         searching: Option<SearchSizes>,
     ) -> Self {
-        let fit = |sizes, first| Self::fit_sized(room, layout, keep_visible, zoom_allowed, sizes, first);
+        let fit =
+            |sizes, first| Self::fit_sized(room, layout, keep_visible, zoom_allowed, sizes, first);
         let idle = fit(SearchSizes::IDLE, false);
         // A typed query takes priority over tools, but never replaces an
         // existing search button or moves the field under the keyboard.
-        if let Some(sizes) = searching && idle.search_width > 0. {
+        if let Some(sizes) = searching
+            && idle.search_width > 0.
+        {
             let active = fit(sizes, true);
             if active.search_width > 0. {
                 return active;
@@ -143,7 +153,13 @@ impl OrdinaryBar {
         sizes: SearchSizes,
         search_first: bool,
     ) -> Self {
-        let BarRoom { width, native_inset, scale, natural, title_floor } = room;
+        let BarRoom {
+            width,
+            native_inset,
+            scale,
+            natural,
+            title_floor,
+        } = room;
         // Spend the first extra space on controls. A gentle ramp after
         // 1300 keeps enough room for the next tool as the window grows.
         let wide = ((width - 1300.) / 300.).clamp(0., 1.);
@@ -268,8 +284,7 @@ impl OrdinaryBar {
             && hidden.is_empty()
             && zoom_space(full_name) >= ZOOM_SPACE)
             .then(|| {
-                let (title, search) =
-                    Self::split(zoom_room, natural, title_floor, sizes);
+                let (title, search) = Self::split(zoom_room, natural, title_floor, sizes);
                 // A long name grows past its usual width only while the
                 // spaces keep their room.
                 let rounding = (gap - raw_gap).max(0.) * (layout.tools().count() as f32 + 3.);
@@ -387,7 +402,11 @@ impl OrdinaryBar {
 
     /// Where the space before the name begins: after the window buttons'
     /// room and the visible left-hand tools.
-    pub(super) fn name_start<const WIDE: bool>(&self, layout: &BarLayout<WIDE>, scale: BarScale) -> f32 {
+    pub(super) fn name_start<const WIDE: bool>(
+        &self,
+        layout: &BarLayout<WIDE>,
+        scale: BarScale,
+    ) -> f32 {
         self.leading
             + layout
                 .left

@@ -28,9 +28,9 @@ pub(super) fn need(entries: &[MenuEntry]) -> f32 {
             MenuEntry::Item { id, label, .. } => row_need(label, &id.shortcut()),
             MenuEntry::Check { label, .. } => row_need(label, "✓"),
             // Its name and quiet word, and the chevron; open, its own rows.
-            MenuEntry::Submenu { label, hint, items, .. } => {
-                (row_need(label, hint) + 22.).max(need(items))
-            }
+            MenuEntry::Submenu {
+                label, hint, items, ..
+            } => (row_need(label, hint) + 22.).max(need(items)),
             MenuEntry::Tiles(tiles) => {
                 let widest = tiles
                     .iter()
@@ -41,7 +41,8 @@ pub(super) fn need(entries: &[MenuEntry]) -> f32 {
                     + 4.
             }
             MenuEntry::Colors { .. } => {
-                SWATCH_CELL * (super::super::window::markup_ui::palette::NOTES.len() + 1) as f32 + 12.
+                SWATCH_CELL * (super::super::window::markup_ui::palette::NOTES.len() + 1) as f32
+                    + 12.
             }
             MenuEntry::Divider => 0.,
         })
@@ -49,13 +50,28 @@ pub(super) fn need(entries: &[MenuEntry]) -> f32 {
 }
 
 fn item<'a>(id: MenuPick, label: &str, enabled: bool, shortcut: bool) -> Element<'a, Message> {
-    let keys = if shortcut { id.shortcut() } else { String::new() };
-    context::row(id.icon(), label.to_owned(), keys, enabled.then_some(Message::ContextPick(id)), true)
+    let keys = if shortcut {
+        id.shortcut()
+    } else {
+        String::new()
+    };
+    context::row(
+        id.icon(),
+        label.to_owned(),
+        keys,
+        enabled.then_some(Message::ContextPick(id)),
+        true,
+    )
 }
 
 fn tiles<'a>(choices: &[Choice], inner: f32) -> Element<'a, Message> {
     if !tiles_fit(choices, inner) {
-        return column(choices.iter().map(|c| item(c.id, &c.label, c.enabled, true))).into();
+        return column(
+            choices
+                .iter()
+                .map(|c| item(c.id, &c.label, c.enabled, true)),
+        )
+        .into();
     }
     let strip = row(choices.iter().map(|c| {
         let enabled = c.enabled;
@@ -126,7 +142,8 @@ fn check<'a>(id: MenuPick, label: &str, checked: bool) -> Element<'a, Message> {
         space().width(15).into()
     };
     bar::more::menu_row(doc::menu_icon(id.icon()), label.to_owned(), mark, false)
-        .on_press(Message::ContextPick(id)).into()
+        .on_press(Message::ContextPick(id))
+        .into()
 }
 
 fn entry<'a>(
@@ -139,7 +156,12 @@ fn entry<'a>(
     match &entries[index] {
         MenuEntry::Item { id, label, enabled } => item(*id, label, *enabled, true),
         MenuEntry::Check { id, label, checked } => check(*id, label, *checked),
-        MenuEntry::Submenu { icon, label, hint, items } => {
+        MenuEntry::Submenu {
+            icon,
+            label,
+            hint,
+            items,
+        } => {
             let submenu = (active == Some(index)).then(|| {
                 let rows = column((0..items.len()).map(|i| entry(i, None, items, inner, swatch)));
                 doc::menu_width(rows, inner + 2. * INSET)

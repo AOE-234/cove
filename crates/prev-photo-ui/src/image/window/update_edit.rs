@@ -300,7 +300,9 @@ impl ImageWindow {
             Edit::Redo => editor.change(|stack| stack.redo()),
             Edit::Sharpen => editor.change(|stack| stack.sharpen()),
             Edit::ColorCommitted => true,
-            Edit::Color(adjust) | Edit::Apply(Operation::Color(adjust)) => set_color(editor, adjust),
+            Edit::Color(adjust) | Edit::Apply(Operation::Color(adjust)) => {
+                set_color(editor, adjust)
+            }
             Edit::Apply(operation) => push(editor, operation),
             Edit::ResetColor => set_color(editor, ColorAdjust::default()),
             Edit::ApplySize => {

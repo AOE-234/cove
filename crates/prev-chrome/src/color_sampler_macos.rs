@@ -4,7 +4,10 @@
 //! button in Cove's universal color picker, returning the picked sRGB color or
 //! `None` when the user cancels with Escape.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS NSColorSampler Objective-C FFI for the eyedropper tool"
+)]
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};

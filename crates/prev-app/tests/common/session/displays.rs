@@ -1,6 +1,6 @@
-pub(crate) use prev_app::app::session::displays::*;
 use super::*;
 use iced::{Point, Rectangle};
+pub(crate) use prev_app::app::session::displays::*;
 
 #[test]
 fn frames_stay_in_the_visible_area_when_displays_change() {

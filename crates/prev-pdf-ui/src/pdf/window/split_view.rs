@@ -5,7 +5,10 @@ impl PdfWindow {
         self.split_viewer.is_some()
     }
 
-    pub fn set_width_margins(&mut self, margins: prev_store::settings::WidthMargins) -> Task<Message> {
+    pub fn set_width_margins(
+        &mut self,
+        margins: prev_store::settings::WidthMargins,
+    ) -> Task<Message> {
         if self.image_mode || self.width_margins == margins {
             return Task::none();
         }
@@ -30,7 +33,10 @@ impl PdfWindow {
     }
 
     pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
-        let Some(orientation) = self.shell.position_reference(action, self.split_viewer.is_some()) else {
+        let Some(orientation) = self
+            .shell
+            .position_reference(action, self.split_viewer.is_some())
+        else {
             return Task::none();
         };
         self.open_split_view(orientation)
@@ -78,7 +84,9 @@ impl PdfWindow {
 
     /// One paper choice per PDF, including its optional second view.
     pub(super) fn set_paper(&mut self, mode: super::super::PaperMode) -> Task<Message> {
-        let Some(viewer) = self.viewer_mut() else { return Task::none() };
+        let Some(viewer) = self.viewer_mut() else {
+            return Task::none();
+        };
         if viewer.paper_mode() == mode {
             return Task::none();
         }
@@ -149,8 +157,10 @@ impl PdfWindow {
                     return Task::none();
                 }
                 let generation = self.save_generation;
-                self.pending_redaction_notice =
-                    Some((generation, crate::fl!("pages-redactions-applied", count = count)));
+                self.pending_redaction_notice = Some((
+                    generation,
+                    crate::fl!("pages-redactions-applied", count = count),
+                ));
                 self.write(generation, false)
             }
             // Belt-and-suspenders: split_viewer is read_only, but if any change
@@ -162,9 +172,9 @@ impl PdfWindow {
 
     pub(super) fn sync_split_viewer(&mut self) -> Task<Message> {
         match (&self.state, &mut self.split_viewer) {
-            (State::Ready(viewer), Some(split)) if self.live_reload_pending.is_none() => {
-                split.sync_external_mutation(viewer).map(Message::SplitViewer)
-            }
+            (State::Ready(viewer), Some(split)) if self.live_reload_pending.is_none() => split
+                .sync_external_mutation(viewer)
+                .map(Message::SplitViewer),
             _ => Task::none(),
         }
     }

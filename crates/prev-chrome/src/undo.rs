@@ -15,7 +15,11 @@ pub struct UndoState {
 
 impl UndoState {
     pub fn title(self, redo: bool) -> String {
-        let (verb, label) = if redo { ("redo", self.redo) } else { ("undo", self.undo) };
+        let (verb, label) = if redo {
+            ("redo", self.redo)
+        } else {
+            ("undo", self.undo)
+        };
         let key = match label {
             Some(Label::Step(step)) => format!("{verb}-{step}"),
             Some(Label::Add(mark)) => format!("{verb}-add-{mark}"),
@@ -27,6 +31,10 @@ impl UndoState {
     }
 
     pub fn available(self, redo: bool) -> bool {
-        if redo { self.redo.is_some() } else { self.undo.is_some() }
+        if redo {
+            self.redo.is_some()
+        } else {
+            self.undo.is_some()
+        }
     }
 }

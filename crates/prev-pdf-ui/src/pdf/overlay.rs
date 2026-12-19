@@ -543,19 +543,69 @@ pub fn selection_rect(
     selection_box(frame, origin, size, handles, SELECTION_LINE, &pixels);
 }
 
+/// The line around a text box, in coral: four short corners, whose ends run
+/// on along the sides until they meet as `joined` goes from 0 to 1.
+pub fn text_outline(frame: &mut Frame, origin: iced::Point, size: Size, shown: f32, joined: f32) {
+    const CURVE: f32 = 7.0;
+    const ARM: f32 = 5.0;
+    let stroke = Stroke::default()
+        .with_width(1.25)
+        .with_line_cap(LineCap::Round)
+        .with_color(SELECTION.scale_alpha(shown));
+    let curve = CURVE.min(size.width / 2.0).min(size.height / 2.0);
+    let (right, bottom) = (origin.x + size.width, origin.y + size.height);
+    let arm = |side: f32| {
+        let half = side / 2.0 - curve;
+        let short = ARM.min(half);
+        curve + short + (half - short) * joined
+    };
+    let (along, down) = (arm(size.width), arm(size.height));
+    let path = Path::new(|path| {
+        if joined == 1.0 {
+            path.move_to(iced::Point::new(origin.x + size.width / 2.0, origin.y));
+        }
+        // Clockwise, so that the corners join into one closed line.
+        for (x, y, from, to) in [
+            (right, origin.y, (-1.0, 0.0), (0.0, 1.0)),
+            (right, bottom, (0.0, -1.0), (-1.0, 0.0)),
+            (origin.x, bottom, (1.0, 0.0), (0.0, -1.0)),
+            (origin.x, origin.y, (0.0, 1.0), (1.0, 0.0)),
+        ] {
+            let at = |(dx, dy): (f32, f32), by: f32| iced::Point::new(x + dx * by, y + dy * by);
+            let reach = |(dx, _): (f32, f32)| if dx == 0.0 { down } else { along };
+            if joined < 1.0 {
+                path.move_to(at(from, reach(from)));
+            }
+            path.line_to(at(from, curve));
+            path.quadratic_curve_to(at(from, 0.0), at(to, curve));
+            path.line_to(at(to, reach(to)));
+        }
+        if joined == 1.0 {
+            path.close();
+        }
+    });
+    frame.stroke(&path, stroke);
+}
+
 /// The selection of `annotation`, the same in every theme: a 1 pixel box
-/// in half-transparent blue, red for a redaction mark, and square handles,
-/// 7 pixels across, white with a black border, centred on the box's line.
-/// Everything sits on whole screen pixels, so nothing is blurred by
-/// anti-aliasing. A line annotation has only its two end handles, and one
-/// that cannot be resized only the box. `device_scale` is the window's
-/// pixels per logical pixel.
+/// in half-transparent coral, red for a redaction mark, with coral handles
+/// centred on it: round at the corners, a short bar along each side. The
+/// line sits on whole screen pixels, so it is never blurred by
+/// anti-aliasing. A line annotation has only its two end handles,
+/// and one that cannot be resized only the box. A text box has an outline of
+/// its own. `device_scale` is the window's pixels per logical pixel.
 pub fn selection(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, device_scale: f32) {
     let pixels = Pixels::new(device_scale);
     if let Kind::Line { start, end, .. } = annotation.kind {
         for point in [start, end] {
             let point = mapping.point(point);
-            pixels.handle(frame, pixels.snap(point.x), pixels.snap(point.y));
+            pixels.handle(
+                frame,
+                pixels.snap(point.x),
+                pixels.snap(point.y),
+                HANDLE,
+                HANDLE,
+            );
         }
         return;
     }
@@ -612,14 +662,28 @@ fn selection_box(
                 1 => high,
                 _ => middle,
             };
+            // A round handle at each corner and a bar along each side.
+            let long = |edge: f32| (edge / 3.0).clamp(BAR, BAR_LENGTH);
+            let (width, height) = match (x, y) {
+                (0, _) => (long(right - left), BAR),
+                (_, 0) => (BAR, long(bottom - top)),
+                _ => (HANDLE, HANDLE),
+            };
             pixels.handle(
                 frame,
                 pick(x, left, middle_x, right),
                 pick(y, top, middle_y, bottom),
+                width,
+                height,
             );
         }
     }
 }
+
+/// Across a round handle, and the thickness of a side's bar.
+const HANDLE: f32 = 10.0;
+const BAR: f32 = 8.0;
+const BAR_LENGTH: f32 = 20.0;
 
 /// Whole screen pixels for the selection.
 struct Pixels {
@@ -643,22 +707,25 @@ impl Pixels {
         (value * self.scale).floor() / self.scale
     }
 
-    /// A handle centred on `x`, `y`.
-    fn handle(&self, frame: &mut Frame, x: f32, y: f32) {
-        let one = self.one;
-        let corner = iced::Point::new(x - 3.0 * one, y - 3.0 * one);
-        frame.fill_rectangle(corner, Size::new(7.0 * one, 7.0 * one), Color::BLACK);
-        frame.fill_rectangle(
-            iced::Point::new(corner.x + one, corner.y + one),
-            Size::new(5.0 * one, 5.0 * one),
-            Color::WHITE,
-        );
+    /// A handle `width` by `height`, centred on the line at `x`, `y`.
+    fn handle(&self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
+        let half = self.one / 2.0;
+        for (inset, color) in [(0.0, Color::WHITE), (1.5, SELECTION)] {
+            let size = Size::new(width - 2.0 * inset, height - 2.0 * inset);
+            let corner =
+                iced::Point::new(x + half - size.width / 2.0, y + half - size.height / 2.0);
+            let radius = size.width.min(size.height) / 2.0;
+            frame.fill(&Path::rounded_rectangle(corner, size, radius.into()), color);
+        }
     }
 }
 
-/// The selection line: a blue at half opacity, #9eb3fd over white and
-/// #1f337e over black.
-const SELECTION_LINE: Color = Color::from_rgba(61.0 / 255.0, 103.0 / 255.0, 251.0 / 255.0, 0.5);
+/// Cove's coral, for the selection's line and handles.
+const SELECTION: Color = Color::from_rgb(184.0 / 255.0, 87.0 / 255.0, 59.0 / 255.0);
+const SELECTION_LINE: Color = Color {
+    a: 0.55,
+    ..SELECTION
+};
 
 /// The selection line of a redaction mark: its red at half opacity.
 const REDACTION_LINE: Color = Color::from_rgba(0.85, 0.1, 0.1, 0.5);

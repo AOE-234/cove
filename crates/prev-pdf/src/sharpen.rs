@@ -1,11 +1,11 @@
 //! Per-occurrence image edits. Keep the original resources in the worker's
 //! editing document. Only materialize replacements on a private output.
-mod detail;
 mod cache;
-mod replay;
+mod detail;
 mod diagram;
-pub use cache::{cached_bytes, release_idle};
+mod replay;
 pub(crate) use cache::Cache;
+pub use cache::{cached_bytes, release_idle};
 
 use crate::engine::{Error, Result};
 use mupdf::{Image, Matrix};

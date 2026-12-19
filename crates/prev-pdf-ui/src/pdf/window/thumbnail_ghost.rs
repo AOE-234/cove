@@ -4,9 +4,7 @@ use std::time::Instant;
 
 use iced::advanced::image::{Handle, Image, Renderer as _};
 use iced::advanced::text::{self, Renderer as _};
-use iced::advanced::{
-    Clipboard, Layout, Renderer as _, Shell, Widget, renderer, widget::Tree,
-};
+use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, renderer, widget::Tree};
 use iced::{Element, Event, Point, Rectangle, Renderer, Size, Theme, mouse, window};
 
 use crate::ui::{self, reading as bar};

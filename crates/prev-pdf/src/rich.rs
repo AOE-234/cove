@@ -47,7 +47,7 @@ pub fn to_xhtml(runs: &[TextRun]) -> String {
 pub fn default_style(style: &Style) -> String {
     let family = match style.font {
         Font::Helvetica => "Helvetica",
-        Font::Times => "Times-Roman",
+        Font::Times => "Times",
         Font::Courier => "Courier",
     };
     let align = match style.align {
@@ -91,10 +91,14 @@ pub fn is_styled(runs: &[TextRun]) -> bool {
 /// `runs` carried over to `text`, changed from their text: what is kept
 /// at the start and end keeps its style, and what is new takes the style
 /// of the character before it, or after it at the very start, as typing
-/// does. Without runs there is nothing to carry.
+/// does. An emptied box keeps its first style on an empty run, for what is
+/// typed next. Without runs there is nothing to carry.
 pub fn retext(runs: &[TextRun], text: &str) -> Vec<TextRun> {
-    if runs.is_empty() {
+    let Some(first) = runs.first() else {
         return Vec::new();
+    };
+    if text.is_empty() {
+        return vec![Look::of(first).run(String::new())];
     }
     let looks: Vec<Look> = runs
         .iter()
@@ -113,7 +117,10 @@ pub fn retext(runs: &[TextRun], text: &str) -> Vec<TextRun> {
     let typing = if prefix > 0 {
         looks[prefix - 1]
     } else {
-        looks.get(old.len() - suffix).copied().unwrap_or_default()
+        looks
+            .get(old.len() - suffix)
+            .copied()
+            .unwrap_or_else(|| Look::of(first))
     };
     let mut new_looks = Vec::with_capacity(new.len());
     new_looks.extend_from_slice(&looks[..prefix]);
@@ -157,6 +164,17 @@ pub fn restyle(
     } else {
         runs.to_vec()
     };
+    if text.is_empty() {
+        // Kept on an empty run, for what is typed next.
+        let mut look = runs.first().map(Look::of).unwrap_or_default();
+        match change {
+            RunChange::Bold => look.bold = !look.bold,
+            RunChange::Italic => look.italic = !look.italic,
+            RunChange::Underline => look.underline = !look.underline,
+            RunChange::Color(color) => look.color = color,
+        }
+        return vec![look.run(String::new())];
+    }
     // Each character with its byte offset and style.
     let mut characters: Vec<(usize, char, Look)> = Vec::with_capacity(text.len());
     let mut offset = 0;

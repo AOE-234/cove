@@ -29,12 +29,17 @@ impl MarkdownWindow {
         let panels = panels | u8::from(beside.is_some());
         let page = row![
             slot(beside, Look::FROM_LEFT).settled(),
-            ui::follow::follow(page, panels).backdrop(move |theme| crate::paper_style(paper, theme))
+            ui::follow::follow(page, panels)
+                .backdrop(move |theme| crate::paper_style(paper, theme))
         ]
         .height(Fill);
         let page = mouse_area(page);
         stack![
-            if over { page.on_press(Message::Outline) } else { page },
+            if over {
+                page.on_press(Message::Outline)
+            } else {
+                page
+            },
             slot(above, Look::FROM_LEFT).settled()
         ]
         .into()

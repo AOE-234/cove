@@ -24,6 +24,8 @@ use super::{capsules, *};
 pub(in crate::pdf::window) const HEIGHT: f32 = 40.0;
 pub(super) const START: f32 = 8.0;
 pub(super) const MORE_WIDTH: f32 = 35.0;
+/// Cursor, Hand and their rule lead the row at every width.
+pub(in crate::pdf::window) const LEAD: f32 = 68.0;
 
 /// Where the markup row's tools start when they span `span` points in a
 /// window `width` points wide: centred in the window, but never past the last
@@ -89,12 +91,11 @@ pub(super) struct Fit {
 }
 
 impl Fit {
-    /// Width of the tools on the row, from the first one's left edge to the
-    /// last one's right edge.
+    /// Width of the row, from Cursor's left edge to the last tool's right edge.
     pub fn span(&self) -> f32 {
         self.slots
             .last()
-            .map_or(0., |slot| slot.x + slot.width - START)
+            .map_or(LEAD, |slot| slot.x + slot.width - START)
     }
 
     pub fn new(layout: &MarkupBar, width: f32) -> Self {
@@ -113,7 +114,7 @@ impl Fit {
             })
             .collect();
         let measure = |slots: &mut [Slot], named: bool| {
-            let mut x = START;
+            let mut x = START + LEAD;
             let mut group = None;
             for (position, slot) in slots.iter_mut().enumerate() {
                 let parent = slot.item.parent();

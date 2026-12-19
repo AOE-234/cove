@@ -40,19 +40,19 @@ use std::time::Duration;
 
 use iced::futures::channel::{mpsc, oneshot};
 use iced::widget::image::Handle;
-use iced::widget::{
-    Id, container, markdown, operation, rich_text, scrollable, text,
-};
+use iced::widget::{Id, container, markdown, operation, rich_text, scrollable, text};
 use iced::{Element, Fill, Padding, Task, Theme, padding};
 
 use prev_chrome::filetype::{self, FileKind};
 use prev_chrome::info;
 use prev_chrome::shortcuts::{self, Action};
-use prev_chrome::ui::reading::{self as bar, PaperMode, document as chrome_style, laser, reading_scroll};
+use prev_chrome::ui::reading::{
+    self as bar, PaperMode, document as chrome_style, laser, reading_scroll,
+};
 use prev_chrome::ui::resize::{Drag, Width};
 use prev_chrome::ui::{self, Icon, component, style};
-use prev_chrome::{bg, dialog, drag, fl, memory_budget, picture_export, portal, print, saving};
 use prev_chrome::{ask, lookup_macos, share_macos};
+use prev_chrome::{bg, dialog, drag, fl, memory_budget, picture_export, portal, print, saving};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(700);
 /// Widest the text runs at the normal size; it grows with the text.
@@ -467,11 +467,13 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
         let decoded = percent_decode_path(raw)?;
         let raw_path = PathBuf::from(raw);
         let decoded_path = PathBuf::from(&decoded);
-        return Some(if decoded != raw && raw_path.exists() && !decoded_path.exists() {
-            raw_path
-        } else {
-            decoded_path
-        });
+        return Some(
+            if decoded != raw && raw_path.exists() && !decoded_path.exists() {
+                raw_path
+            } else {
+                decoded_path
+            },
+        );
     }
     if reference.contains("://") || reference.starts_with("mailto:") {
         return None;
@@ -480,11 +482,13 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
     let base = document.parent().unwrap_or(Path::new("."));
     let raw_path = base.join(reference);
     let decoded_path = base.join(&decoded);
-    Some(if decoded != reference && raw_path.exists() && !decoded_path.exists() {
-        raw_path
-    } else {
-        decoded_path
-    })
+    Some(
+        if decoded != reference && raw_path.exists() && !decoded_path.exists() {
+            raw_path
+        } else {
+            decoded_path
+        },
+    )
 }
 
 fn load_image(path: PathBuf) -> Option<Picture> {
@@ -522,11 +526,7 @@ impl MarkdownCacheMemory {
 impl MarkdownWindow {
     /// Read-only breakdown of decoded picture and text buffers held by this window.
     pub fn cache_memory_breakdown(&self) -> MarkdownCacheMemory {
-        let images_bytes = self
-            .images
-            .values()
-            .map(Picture::bytes)
-            .sum();
+        let images_bytes = self.images.values().map(Picture::bytes).sum();
         let mut rich_count = 0;
         let mut rich_bytes = 0;
         for output in self.rich.values() {
@@ -750,7 +750,10 @@ impl MarkdownWindow {
     }
 
     pub fn share_edits_with(&mut self, owner: &Self) {
-        debug_assert_eq!(prev_store::paths::canonical(&self.path), prev_store::paths::canonical(&owner.path));
+        debug_assert_eq!(
+            prev_store::paths::canonical(&self.path),
+            prev_store::paths::canonical(&owner.path)
+        );
         if owner.has_unsaved_edits() || owner.is_saving() {
             owner.file_edits.acquire();
         }
@@ -792,7 +795,10 @@ impl MarkdownWindow {
     }
 
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
-        if self.edit.external_change || self.edit.last_save_failed || self.file_edits.another_writer() {
+        if self.edit.external_change
+            || self.edit.last_save_failed
+            || self.file_edits.another_writer()
+        {
             return crate::share_macos::ShareStatus {
                 draft: true,
                 ..Default::default()
@@ -815,8 +821,10 @@ impl MarkdownWindow {
 
     /// Limit keyboard navigation to the save question in this document.
     pub fn edit_sheet_id(&self) -> Option<&Id> {
-        (self.edit.confirm_show_theirs || self.edit.conflict_sheet || self.edit.pending_leave.is_some())
-            .then_some(&self.edit.sheet_id)
+        (self.edit.confirm_show_theirs
+            || self.edit.conflict_sheet
+            || self.edit.pending_leave.is_some())
+        .then_some(&self.edit.sheet_id)
     }
 
     /// A conflict can cover a pending close. Dismiss only the front question.

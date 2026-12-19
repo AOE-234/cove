@@ -3,6 +3,7 @@ use super::*;
 /// What the UI needs to lay out a document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentInfo {
+    pub has_form: bool,
     pub page_sizes: Vec<Size>,
     pub page_labels: Vec<Option<String>>,
     pub title: Option<String>,

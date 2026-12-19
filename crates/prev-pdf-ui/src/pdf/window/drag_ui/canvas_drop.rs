@@ -5,13 +5,15 @@ impl PdfWindow {
     /// before async file decoding runs, and clears transient hover visuals.
     pub fn take_drop_target(&mut self, x: f32, y: f32, to_panel: bool) -> DropTarget {
         let over_sidebar = self.drops_on_pages(x, y);
-        let at_gap = self.sidebar_drop_gap()
+        let at_gap = self
+            .sidebar_drop_gap()
             .filter(|&gap| over_sidebar && self.thumbnail_gap(y) == Some(gap));
         self.clear_thumbnail_hover();
         let overlay_hover = self.canvas_drop_hover.take();
         let open_card = self.open_card_rect(self.drop_cards.unwrap_or(WindowCards::BOTH));
         self.open_drop_card_bounds.set(iced::Rectangle::default());
-        let add_card = self.add_card_for(overlay_hover.is_some_and(|hover| hover.page_count.is_some()));
+        let add_card =
+            self.add_card_for(overlay_hover.is_some_and(|hover| hover.page_count.is_some()));
         self.add_drop_card_bounds.set(iced::Rectangle::default());
         if self.image_mode || self.rename_in_progress() || !matches!(self.state, State::Ready(_)) {
             if let Some(prev) = self.drag_prev_sidebar.take() {
@@ -39,8 +41,12 @@ impl PdfWindow {
         if let Some(hover) = overlay_hover {
             let point = iced::Point::new(x, y);
             return match hover.card {
-                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => DropTarget::AddToThisPdf,
-                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => DropTarget::OpenInNewTab,
+                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => {
+                    DropTarget::AddToThisPdf
+                }
+                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => {
+                    DropTarget::OpenInNewTab
+                }
                 _ => DropTarget::Cancel,
             };
         }
@@ -75,8 +81,12 @@ impl PdfWindow {
             let open_card = self.open_card_rect(self.drop_cards.unwrap_or(WindowCards::BOTH));
             let add_card = self.add_card_for(hover.page_count.is_some());
             return match hover.card {
-                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => DropTarget::AddToThisPdf,
-                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => DropTarget::OpenInNewTab,
+                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => {
+                    DropTarget::AddToThisPdf
+                }
+                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => {
+                    DropTarget::OpenInNewTab
+                }
                 _ => DropTarget::Cancel,
             };
         }
@@ -161,13 +171,14 @@ impl PdfWindow {
         };
         let point = iced::Point::new(x, y);
         let control = self.drop_cards.is_none() && control;
-        let card = if cards.add && (self.add_card_for(page_count.is_some()).contains(point) || control) {
-            Some(CanvasDropCard::AddToThisPdf)
-        } else if cards.tabs > 0 && self.open_card_rect(cards).contains(point) {
-            Some(CanvasDropCard::OpenInNewTab)
-        } else {
-            None
-        };
+        let card =
+            if cards.add && (self.add_card_for(page_count.is_some()).contains(point) || control) {
+                Some(CanvasDropCard::AddToThisPdf)
+            } else if cards.tabs > 0 && self.open_card_rect(cards).contains(point) {
+                Some(CanvasDropCard::OpenInNewTab)
+            } else {
+                None
+            };
         self.canvas_drop_hover = Some(CanvasDropHover {
             card,
             file_count: info.file_count,
@@ -361,7 +372,10 @@ impl PdfWindow {
     /// the PDF it writes. The drop's pages never go into this document's
     /// file; only its own committed typing is saved to it, by the usual
     /// autosave, as when switching tabs.
-    #[expect(clippy::type_complexity, reason = "Return immediate UI work separately from the deferred PDF bytes")]
+    #[expect(
+        clippy::type_complexity,
+        reason = "Return immediate UI work separately from the deferred PDF bytes"
+    )]
     pub fn export_document(
         &mut self,
     ) -> (
@@ -603,7 +617,6 @@ impl PdfWindow {
             Dropped::Nothing => (Task::none(), Vec::new(), false),
         }
     }
-
 }
 
 /// Whether a file dropped among the pages goes in as pages: a PDF, or an

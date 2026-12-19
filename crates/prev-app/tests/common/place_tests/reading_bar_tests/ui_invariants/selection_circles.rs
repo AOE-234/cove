@@ -142,7 +142,11 @@ fn ui_invariant_316_the_circle_picks_without_opening_and_then_plain_clicks_pick(
         assert!(!opened(&sent), "{view:?}: the circle opens nothing");
         assert_eq!(picked(&app), ["Week 5 Responses.md"], "{view:?}");
         away(&mut app);
-        assert_eq!(circles(&mut app, view).len(), 3, "{view:?}: every card shows one");
+        assert_eq!(
+            circles(&mut app, view).len(),
+            3,
+            "{view:?}: every card shows one"
+        );
         let marks = inspect_geometry(&mut app)
             .texts
             .into_iter()
@@ -211,7 +215,10 @@ fn ui_invariant_316_escape_and_empty_space_let_go_of_the_picks() {
         click(&mut app, circle.center(), Modifiers::empty());
         let field = card(&mut app, "Field Survey");
         let empty = iced::Point::new(field.center_x(), field.y + field.height + 90.);
-        assert!(empty.y < app.window().size.height - 120., "{empty:?} above the Open bar");
+        assert!(
+            empty.y < app.window().size.height - 120.,
+            "{empty:?} above the Open bar"
+        );
         let sent = click(&mut app, empty, Modifiers::empty());
         assert!(!opened(&sent), "{view:?}");
         assert!(picked(&app).is_empty(), "{view:?}: empty space lets go");
@@ -251,7 +258,10 @@ fn ui_invariant_316_command_and_shift_clicks_pick_as_before() {
         assert_eq!(picked(&app).len(), 1, "{view:?}");
         let chosen = picked(&app)[0].clone();
         away(&mut app);
-        assert!(circles(&mut app, view).is_empty(), "{view:?}: arrows show none");
+        assert!(
+            circles(&mut app, view).is_empty(),
+            "{view:?}: arrows show none"
+        );
         let at = card(&mut app, &chosen[..6]);
         hover(&mut app, at.center());
         let circle = circles(&mut app, view)[0];
@@ -276,14 +286,23 @@ fn selection_circle_pictures() {
         let shade = if dark { "dark" } else { "light" };
         let theme = cove_theme(dark);
         for view in [StartView::Grid, StartView::List] {
-            let name = if view == StartView::Grid { "grid" } else { "list" };
+            let name = if view == StartView::Grid {
+                "grid"
+            } else {
+                "list"
+            };
             let mut app = start_in(view);
             app.frame(TITLE_BAR, Size::new(1100., 760.), false);
             let week = card(&mut app, "Week 5");
             hover(&mut app, week.center());
             let circle = circles(&mut app, view)[0];
             if view == StartView::Grid {
-                render_with_theme(&mut app, theme.clone(), &out, &format!("316-circles-hover-{shade}.png"));
+                render_with_theme(
+                    &mut app,
+                    theme.clone(),
+                    &out,
+                    &format!("316-circles-hover-{shade}.png"),
+                );
             }
             click(&mut app, circle.center(), Modifiers::empty());
             let lab = card(&mut app, "Lab Report").center();

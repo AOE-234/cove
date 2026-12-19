@@ -419,7 +419,9 @@ impl Prev {
     fn queue_quit_check(&mut self, tasks: &mut Vec<Task<Message>>) {
         if !self.system_quit_check_queued {
             self.system_quit_check_queued = true;
-            tasks.push(Task::done(Message::SystemQuitReady(self.system_quit_ticket)));
+            tasks.push(Task::done(Message::SystemQuitReady(
+                self.system_quit_ticket,
+            )));
         }
     }
 

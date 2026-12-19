@@ -1,5 +1,8 @@
 /// Pack each locale separately so the loader can request just the files it needs.
-#[allow(clippy::disallowed_methods, reason = "Only create generated assets in Cargo's OUT_DIR")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Only create generated assets in Cargo's OUT_DIR"
+)]
 fn pack_translations() -> std::io::Result<()> {
     use std::fs;
     use std::io::Write;
@@ -39,6 +42,9 @@ fn pack_translations() -> std::io::Result<()> {
 
 fn main() {
     // Let direct dependants select the same platform adapters as this crate.
-    println!("cargo::metadata=headless={}", cfg!(feature = "test-support"));
+    println!(
+        "cargo::metadata=headless={}",
+        cfg!(feature = "test-support")
+    );
     pack_translations().expect("pack Fluent translations");
 }

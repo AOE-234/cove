@@ -188,7 +188,9 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Track<'a, M> {
         let pill = self.rest(layout).map(|rest| state.shown(rest - origin));
         state.last.set(pill);
         let sliding = state.from.is_some();
-        if (sliding || self.solid) && let Some(pill) = pill {
+        if (sliding || self.solid)
+            && let Some(pill) = pill
+        {
             let look = (self.pill)(theme);
             renderer.fill_quad(
                 renderer::Quad {

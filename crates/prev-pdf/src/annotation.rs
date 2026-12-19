@@ -79,7 +79,7 @@ pub enum Align {
 }
 
 /// The standard fonts a text box can use; every PDF viewer has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Font {
     #[default]
     Helvetica,
@@ -161,6 +161,8 @@ pub struct Style {
     pub font_size: f32,
     pub text_color: Rgb,
     pub align: Align,
+    /// While wrapping is off, remember the width to restore when it is turned on.
+    pub wrap_width: Option<f32>,
 }
 
 impl Default for Style {
@@ -175,6 +177,7 @@ impl Default for Style {
             font_size: 14.0,
             text_color: Rgb::BLACK,
             align: Align::Left,
+            wrap_width: None,
         }
     }
 }
@@ -389,6 +392,12 @@ pub(crate) struct RemovedEntries {
 pub struct Removed(pub(crate) Box<RemovedEntries>);
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum FieldKind {
     Text {
         multiline: bool,
@@ -398,8 +407,9 @@ pub enum FieldKind {
     Radio,
     /// A drop-down menu (`combo`) or list, with its choices.
     Choice {
-        options: Vec<String>,
+        options: Vec<ChoiceOption>,
         combo: bool,
+        editable: bool,
     },
     Signature,
     Button,
@@ -410,6 +420,9 @@ pub enum FieldKind {
 pub struct Field {
     /// The widget's object number, stable while the document is open.
     pub id: i32,
+    /// The object holding the value, shared by the buttons of one question
+    /// and by copies of one entry.
+    pub owner: i32,
     pub name: String,
     pub kind: FieldKind,
     pub rect: Rect,
@@ -418,9 +431,25 @@ pub struct Field {
     pub on_value: Option<String>,
     pub read_only: bool,
     pub font_size: f32,
+    pub font: Font,
+    pub padding: f32,
+    pub max_len: Option<usize>,
 }
 
 impl Field {
+    pub fn fillable(&self) -> bool {
+        !matches!(self.kind, FieldKind::Button | FieldKind::Signature) && !self.read_only
+    }
+
+    pub fn label<'a>(&'a self, value: &'a str) -> &'a str {
+        if let FieldKind::Choice { options, .. } = &self.kind
+            && let Some(option) = options.iter().find(|o| o.value == value)
+        {
+            return &option.label;
+        }
+        value
+    }
+
     pub fn is_on(&self) -> bool {
         self.on_value.as_deref() == Some(self.value.as_str())
     }

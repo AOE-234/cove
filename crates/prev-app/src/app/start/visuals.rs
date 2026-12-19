@@ -252,7 +252,11 @@ pub fn page<'a>(
                                 picked: picking && start.picked.contains(&file.path),
                                 pick: pick.clone(),
                             });
-                        let click = if picking { pick } else { target.clone().open(id) };
+                        let click = if picking {
+                            pick
+                        } else {
+                            target.clone().open(id)
+                        };
                         let tile = match view {
                             StartView::Grid => cover_tile(
                                 file,
@@ -272,7 +276,15 @@ pub fn page<'a>(
                                 click,
                             ),
                         };
-                        recent_target(id, file, target, tile, modifiers, view == StartView::Grid, cursor)
+                        recent_target(
+                            id,
+                            file,
+                            target,
+                            tile,
+                            modifiers,
+                            view == StartView::Grid,
+                            cursor,
+                        )
                     });
                     rows = rows.push(row(tiles).spacing(24.0 - 2.0 * RING_INSET));
                 }
@@ -493,7 +505,13 @@ fn recent_target<'a>(
         return tile.into();
     }
     let (location, missing) = bar::open_menu::recent_detail(&file.path);
-    bar::recent_reveal(tile, file.name(), location, missing, bar::FilePlacement::Below)
+    bar::recent_reveal(
+        tile,
+        file.name(),
+        location,
+        missing,
+        bar::FilePlacement::Below,
+    )
 }
 
 struct RecentPress {
@@ -527,10 +545,7 @@ impl canvas::Program<Message> for RecentPress {
         // resting pointer sends none, so the keys keep the ring.
         if let Event::Mouse(Mouse::CursorMoved { .. }) = event {
             return (!self.current && cursor.is_over(bounds)).then(|| {
-                canvas::Action::publish(Message::StartPointed(
-                    self.id,
-                    self.target.path.clone(),
-                ))
+                canvas::Action::publish(Message::StartPointed(self.id, self.target.path.clone()))
             });
         }
         let Event::Mouse(Mouse::ButtonPressed(button)) = event else {

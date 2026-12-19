@@ -15,6 +15,7 @@ futures-channel = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 mupdf = { version = "0.8", default-features = false, features = ["base14-fonts", "html", "system-fonts"] }
 roxmltree = "0.21"
+unicode-linebreak = "0.1"
 unicode-normalization = "0.1"
 
 [dev-dependencies]

@@ -513,7 +513,7 @@ fn cove_05_pkg_b_clear_context_text_and_paste_order() {
         assert!(
             text.annotation.kind == Kind::FreeText
                 && (text.annotation.rect.x0, text.annotation.rect.y0) == (pt.x, pt.y)
-                && text.unwritten_box
+                && text.fresh
         );
         let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
             iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(
@@ -669,4 +669,393 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
         }
         assert!(viewer.edit.history.labels().redo.is_none());
     }
+}
+
+#[test]
+fn narrowed_text_box_keeps_its_width_after_typing_and_reopening() {
+    use iced::widget::text_editor::{Action, Edit};
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    let mut mark = Annotation::new(
+        "feedback",
+        Kind::FreeText,
+        Rect::new(470., 760., 580., 790.),
+    );
+    mark.style.color = None;
+    let added = agent(
+        &mut viewer,
+        AgentEdit::Add {
+            page: 0,
+            annotation: mark.clone(),
+        },
+    );
+    deliver(&mut viewer, added);
+    viewer.open_text(0, &mark);
+    let words = "Check the last line of the calculation and include the units.";
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(Action::Edit(
+        Edit::Paste(Arc::new(words.into())),
+    ))));
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    let saved = &page.annotations[0];
+    assert_eq!(saved.contents, words);
+    assert_eq!(saved.rect.width(), 110.);
+    assert!(saved.rect.height() >= 4. * 14. && saved.rect.y1 <= 800.);
+}
+
+#[test]
+fn each_typing_handle_resizes_and_one_undo_restores_the_typed_box() {
+    use crate::pdf::markup::{handle_point, handle_positions};
+    use iced::widget::text_editor::{Action, Edit};
+    for (hx, hy) in handle_positions() {
+        let (_dir, mut viewer) = super::tests::navigation_pdf();
+        let mut mark = Annotation::new(
+            "feedback",
+            Kind::FreeText,
+            Rect::new(140., 100., 310., 180.),
+        );
+        mark.style.color = None;
+        let added = agent(
+            &mut viewer,
+            AgentEdit::Add {
+                page: 0,
+                annotation: mark.clone(),
+            },
+        );
+        deliver(&mut viewer, added);
+        viewer.open_text(0, &mark);
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(Action::Edit(
+            Edit::Paste(Arc::new("Keep the units".into())),
+        ))));
+        let p = handle_point(viewer.typing_frame(&viewer.typing_box().unwrap().1), hx, hy);
+        let (x, y) = viewer.layout.to_document(0, p).unwrap();
+        let _ = viewer.update(PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        });
+        let end = Point::new(p.x + 20. * hx as f32, p.y + 20. * hy as f32);
+        let (x, y) = viewer.layout.to_document(0, end).unwrap();
+        let _ = viewer.update(PdfMessage::Drag { x, y });
+        let (_, draft) = viewer.preview().unwrap();
+        let at = handle_point(viewer.typing_frame(&draft), hx, hy);
+        assert!((at.x - end.x).abs() < 0.01 && (at.y - end.y).abs() < 0.01);
+        let _ = viewer.update(PdfMessage::Release { x, y });
+        step(&mut viewer, EditMessage::CommitText);
+        step(&mut viewer, EditMessage::Undo);
+        let page = flatten(block_on(viewer.handle.markup(0))).unwrap();
+        assert_eq!(page.annotations[0].rect, mark.rect);
+        assert_eq!(page.annotations[0].contents, "Keep the units");
+    }
+}
+
+#[test]
+fn one_box_write_preserves_each_gesture_and_rejects_all_steps_on_failure() {
+    use editing::StyleChange;
+    use iced::widget::text_editor::{Action, Edit};
+    use prev_pdf::annotation::Font;
+    for missing in [false, true] {
+        let (_dir, mut viewer) = super::tests::navigation_pdf();
+        if missing {
+            viewer.open_text(
+                0,
+                &Annotation::new("missing", Kind::FreeText, Rect::new(10., 10., 210., 38.)),
+            );
+        } else {
+            let _ = viewer.update(PdfMessage::Editing(EditMessage::CreateContextText {
+                page: 0,
+                point: Point::new(10., 10.),
+                note: false,
+            }));
+        }
+        for action in [
+            EditMessage::TextAction(Action::Edit(Edit::Paste(Arc::new(
+                "Explain your work.".into(),
+            )))),
+            EditMessage::BoxStyle(StyleChange::Font(Font::Times)),
+            EditMessage::BoxStyle(StyleChange::FontSize(18.)),
+            EditMessage::ToggleWrap,
+        ] {
+            let _ = viewer.update(PdfMessage::Editing(action));
+        }
+        let msg = reply(viewer.update(PdfMessage::Editing(EditMessage::CommitText)));
+        assert_eq!(deliver(&mut viewer, msg), usize::from(!missing));
+        if missing {
+            assert!(!viewer.undo_state().available(false));
+            continue;
+        }
+        let check = |viewer: &PdfViewer, font, size, wrap| {
+            let page = flatten(block_on(viewer.handle.markup(0))).unwrap();
+            let mark = &page.annotations[0];
+            assert_eq!(mark.contents, "Explain your work.");
+            assert_eq!(
+                (mark.style.font, mark.style.font_size, mark.style.wrap_width),
+                (font, size, wrap)
+            );
+        };
+        check(&viewer, Font::Times, 18., Some(200.));
+        for (font, size) in [
+            (Font::Times, 18.),
+            (Font::Times, 14.),
+            (Font::Helvetica, 14.),
+        ] {
+            step(&mut viewer, EditMessage::Undo);
+            check(&viewer, font, size, None);
+        }
+        step(&mut viewer, EditMessage::Undo);
+        assert!(
+            flatten(block_on(viewer.handle.markup(0)))
+                .unwrap()
+                .annotations
+                .is_empty()
+        );
+        for _ in 0..4 {
+            step(&mut viewer, EditMessage::Redo);
+        }
+        check(&viewer, Font::Times, 18., Some(200.));
+    }
+}
+
+fn paste(words: &str) -> EditMessage {
+    use iced::widget::text_editor::{Action, Edit};
+    EditMessage::TextAction(Action::Edit(Edit::Paste(Arc::new(words.into()))))
+}
+
+#[test]
+fn bold_words_typed_while_a_handle_is_held_are_saved() {
+    use iced::widget::text_editor::{Action, Motion};
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    for edit in [
+        EditMessage::CreateContextText {
+            page: 0,
+            point: Point::new(60., 60.),
+            note: false,
+        },
+        paste("Keep the units"),
+        EditMessage::TextAction(Action::SelectAll),
+        EditMessage::TextRun(prev_pdf::rich::RunChange::Bold),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    let typed = viewer.typing_box().unwrap().1;
+    let grip = crate::pdf::markup::handle_point(viewer.typing_frame(&typed), 1, 0);
+    let (x, y) = viewer.layout.to_document(0, grip).unwrap();
+    let _ = viewer.update(PdfMessage::Press {
+        x,
+        y,
+        clicks: 1,
+        link: None,
+    });
+    for edit in [
+        EditMessage::TextAction(Action::Move(Motion::DocumentEnd)),
+        paste(" and show every step"),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    let x = x - 20.;
+    let _ = viewer.update(PdfMessage::Drag { x, y });
+    let _ = viewer.update(PdfMessage::Release { x, y });
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    let mark = &page.annotations[0];
+    let styled: String = mark.runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(mark.contents, "Keep the units and show every step");
+    assert_eq!(styled, mark.contents);
+    assert!(mark.rect.width() < typed.rect.width());
+}
+
+#[test]
+fn restyling_a_box_hides_its_old_words_after_another_box_was_deleted() {
+    use editing::StyleChange;
+    let (_dir, mut viewer) = super::tests::navigation_pdf();
+    for (id, y) in [("first", 20.), ("second", 120.)] {
+        let mut mark = Annotation::new(id, Kind::FreeText, Rect::new(20., y, 220., y + 28.));
+        mark.contents = "Keep the units".into();
+        let edit = AgentEdit::Add {
+            page: 0,
+            annotation: mark,
+        };
+        let added = agent(&mut viewer, edit);
+        deliver(&mut viewer, added);
+    }
+    for id in ["first", "second"] {
+        let mark = viewer.annotation(0, id).unwrap().clone();
+        viewer.open_text(0, &mark);
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::BoxStyle(
+            StyleChange::FontSize(10.),
+        )));
+        assert_eq!(viewer.edit.lift.as_ref().unwrap().id, id);
+        if id == "first" {
+            step(&mut viewer, EditMessage::Delete);
+        }
+    }
+}
+
+/// Letter shortcuts and Escape wait while a note's colors show, so those
+/// must go with the note.
+#[test]
+fn deleting_a_note_closes_its_colors() {
+    let (_dir, mut viewer) = super::tests::navigation_pdf();
+    let mut note = Annotation::new("note", Kind::Note, Rect::new(20., 20., 44., 44.));
+    note.contents = "Keep the units".into();
+    let added = agent(
+        &mut viewer,
+        AgentEdit::Add {
+            page: 0,
+            annotation: note.clone(),
+        },
+    );
+    deliver(&mut viewer, added);
+    viewer.open_text(0, &note);
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::ToggleNoteColors));
+    assert!(viewer.edit.open.colors_open);
+    step(&mut viewer, EditMessage::Delete);
+    assert!(!viewer.edit.open.colors_open);
+}
+
+#[test]
+fn an_entry_over_its_limit_can_be_shortened_one_letter_at_a_time() {
+    let (_dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let mut field = flatten(block_on(viewer.handle.markup(0)))
+        .unwrap()
+        .fields
+        .remove(0);
+    field.kind = prev_pdf::annotation::FieldKind::Text {
+        multiline: false,
+        password: false,
+    };
+    field.value = "10000".into();
+    field.max_len = Some(3);
+    viewer.focus_field(0, field);
+    for (typed, kept) in [
+        ("1000", "1000"),
+        ("10009", "1000"),
+        ("100", "100"),
+        ("1009", "100"),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::FieldInput(typed.into())));
+        assert_eq!(viewer.edit.field.as_ref().unwrap().value, kept);
+    }
+}
+
+#[test]
+fn typing_in_a_filled_comment_adds_at_the_end_and_keeps_its_old_line_breaks() {
+    let (_dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let mut field = flatten(block_on(viewer.handle.markup(0)))
+        .unwrap()
+        .fields
+        .remove(0);
+    field.kind = prev_pdf::annotation::FieldKind::Text {
+        multiline: true,
+        password: false,
+    };
+    field.value = "First\rSecond\r\nThird".into();
+    viewer.focus_field(0, field);
+    let EditMessage::TextAction(typing) = paste(".") else {
+        unreachable!()
+    };
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::FieldAction(typing)));
+    let value = &viewer.edit.field.as_ref().unwrap().value;
+    assert_eq!(value.lines().count(), 3, "{value:?}");
+    assert!(value.ends_with("Third."));
+}
+
+/// Two round buttons of one question, and one name written in two places.
+fn shared_answers() -> (TempDir, PdfViewer, Vec<Field>) {
+    let widget = |body: &str| {
+        format!("<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 {body} >>").into_bytes()
+    };
+    let button = |on: &str, x: i32| {
+        widget(&format!(
+            "/Parent 4 0 R /Rect [{x} 700 {} 718] /AS /Off /AP << /N << /{on} 10 0 R /Off 10 0 R >> >>",
+            x + 18
+        ))
+    };
+    let (dir, mut viewer) = open_fixture(fixture::assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 7 0 R] /DA (/Helv 12 Tf 0 g) >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [5 0 R 6 0 R 8 0 R 9 0 R] >>".to_vec(),
+        b"<< /FT /Btn /T (step) /Ff 49152 /V /Off /Kids [5 0 R 6 0 R] >>".to_vec(),
+        button("Revise", 72),
+        button("Complete", 172),
+        b"<< /FT /Tx /T (name) /Kids [8 0 R 9 0 R] >>".to_vec(),
+        widget("/Parent 7 0 R /Rect [72 600 272 620]"),
+        widget("/Parent 7 0 R /Rect [72 500 272 520]"),
+        fixture::stream_object("/Type /XObject /Subtype /Form /BBox [0 0 18 18]", b""),
+    ]));
+    let markup = flatten(block_on(viewer.handle.markup(0))).unwrap();
+    let fields = markup.fields.clone();
+    viewer.markup.insert(0, markup.into());
+    (dir, viewer, fields)
+}
+
+fn answer(viewer: &PdfViewer, field: usize) -> String {
+    let page = flatten(block_on(viewer.handle.markup(0))).unwrap();
+    page.fields[field].value.clone()
+}
+
+#[test]
+fn a_quick_change_of_mind_keeps_the_last_round_button_and_undoes_one_at_a_time() {
+    let (_dir, mut viewer, buttons) = shared_answers();
+    // The page still shows its old answer while each press is on its way.
+    for pressed in [0, 1, 0] {
+        viewer.focus_field(0, buttons[pressed].clone());
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::ToggleField));
+    }
+    assert_eq!(answer(&viewer, 0), "Revise");
+    for before in ["Complete", "Revise", "Off"] {
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::Undo));
+        assert_eq!(answer(&viewer, 0), before);
+    }
+}
+
+#[test]
+fn tab_to_another_copy_of_an_entry_shows_what_was_just_typed() {
+    let (_dir, mut viewer, fields) = shared_answers();
+    viewer.focus_field(0, fields[2].clone());
+    for edit in [
+        EditMessage::FieldInput("Sample".into()),
+        EditMessage::TabField(false),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    let open = viewer.edit.field.as_ref().unwrap();
+    assert_eq!(
+        (open.field.id, open.value.as_str()),
+        (fields[3].id, "Sample")
+    );
+}
+
+#[test]
+fn tab_carries_on_from_the_field_that_saving_closed() {
+    let (_dir, mut viewer, fields) = shared_answers();
+    viewer.focus_field(0, fields[2].clone());
+    for edit in [EditMessage::CommitField, EditMessage::TabField(false)] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    assert_eq!(viewer.edit.field.as_ref().unwrap().field.id, fields[3].id);
+}
+
+#[test]
+fn a_color_chosen_with_nothing_selected_is_for_the_whole_box() {
+    use prev_pdf::rich::RunChange;
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    let blue = prev_pdf::annotation::Rgb::new(0., 0., 1.);
+    for edit in [
+        EditMessage::CreateContextText {
+            page: 0,
+            point: Point::new(60., 60.),
+            note: false,
+        },
+        EditMessage::TextRun(RunChange::Color(Some(blue))),
+        paste("Keep the units"),
+        EditMessage::TextRun(RunChange::Bold),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    let mark = &page.annotations[0];
+    assert_eq!(mark.style.text_color, blue);
+    assert!(mark.runs.iter().all(|run| run.bold), "{:?}", mark.runs);
 }

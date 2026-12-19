@@ -13,14 +13,23 @@ impl PdfViewer {
         }
     }
 
-    pub(super) fn request_text(&mut self, page: usize, display: &Arc<dyn PageDisplay>) -> Task<PdfMessage> {
-        if self.zooming.is_some() || self.texts.contains_key(&page) || self.texts_requested.contains_key(&page) {
+    pub(super) fn request_text(
+        &mut self,
+        page: usize,
+        display: &Arc<dyn PageDisplay>,
+    ) -> Task<PdfMessage> {
+        if self.zooming.is_some()
+            || self.texts.contains_key(&page)
+            || self.texts_requested.contains_key(&page)
+        {
             return Task::none();
         }
         let ticket = Ticket::new();
         self.texts_requested.insert(page, ticket.clone());
         let read_from = SharedDisplay(Arc::clone(display));
-        let receiver = self.pool_for(page).text(Arc::clone(display), TEXT_PRIORITY, ticket.clone());
+        let receiver = self
+            .pool_for(page)
+            .text(Arc::clone(display), TEXT_PRIORITY, ticket.clone());
         self.current(receiver, move |result| {
             PdfMessage::TextReady(
                 page,

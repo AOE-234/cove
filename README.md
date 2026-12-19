@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.24 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.25 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.24-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.25-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -65,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.24-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.25-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.24-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.25-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -113,15 +113,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.24
+## What's new in 0.14.25
 
-**Install 0.14.24 by hand to get automatic updates.** Cove now uses a new signing certificate, so macOS may ask once more for access to your folders.
+If you have 0.14.24, Cove downloads this update for you. If you use an older version, download 0.14.25 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- Click ↻ beside the gear on Start to check for updates. A coral dot means an update is ready. Restart now or let Cove install it when you quit.
-- Hover over a recent file to see its folder. Pick two files on Start and choose Open Both → In Split View to compare them.
-- Check the Edit menu to see what Undo will change in the active PDF, photo, or Markdown file.
-- Jump through a PDF at high zoom and see a preview while the page sharpens. Type in a form without a white flash. Scroll past the end with the trackpad and the page springs back.
-- Draw smoother pen strokes and see truer colors in photos and PDFs. Laser Pointer marks fade smoothly, and right-click submenus stay open as you move into them.
+- Click a text box and its corners join into one thin outline. Drag an edge to make the words bigger or smaller, or click again to type and change the font, size, or color in the menu under it.
+- Fill in forms from the keyboard. Tab goes to the next entry, Space ticks a box, and Return starts a new line in a comment box.
+- In a PDF, use Sign to add a check mark, a cross, or today’s date.
+- Choose File → Export Flattened Copy to save a PDF with your marks and form entries made part of the page. Your own file stays as it is.
+- Read what changed in this version in Settings → General, under Updates.
 
 ---
 
@@ -147,7 +147,7 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.24 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.25 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

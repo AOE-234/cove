@@ -120,7 +120,6 @@ impl Prev {
     }
 }
 
-
 // LaunchServices has no verified editable target for arbitrary applications.
 // Never synthesize a global Paste. Explicit Ask authorizes this clipboard
 // transfer only, and the application path is the launcher's sole argument.

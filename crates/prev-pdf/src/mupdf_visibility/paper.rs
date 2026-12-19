@@ -231,8 +231,7 @@ impl NativeDevice for WatchPaper {
             // A high blue channel can still be nearly black. The brighter
             // paper has luminance 0.02015, so a bar needs 0.16046 for 3:1.
             // Decide once per fill, never per pixel or on the original PDF.
-            let dark = high < 0.48
-                || (chroma > 0.12 && Rgb::new(r, g, b).luminance() < 0.161);
+            let dark = high < 0.48 || (chroma > 0.12 && Rgb::new(r, g, b).luminance() < 0.161);
             if highlight {
                 self.keep(rect, PaintKind::Highlight);
             } else if alpha >= OPAQUE

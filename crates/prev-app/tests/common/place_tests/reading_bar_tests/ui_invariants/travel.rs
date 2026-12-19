@@ -14,6 +14,12 @@ fn check_position(app: &mut App, expected: f32) {
 fn step_history(app: &mut App, action: Action, expected: f32) {
     app.shortcut(action);
     finish(app);
+    // Cross-file Back/Forward loads the target Markdown file asynchronously
+    // before restoring its scroll offset; wait for that load under CPU contention.
+    let started = Instant::now();
+    while (app.offset().y - expected).abs() >= 0.7 && started.elapsed() < Duration::from_secs(10) {
+        finish(app);
+    }
     check_position(app, expected);
 }
 

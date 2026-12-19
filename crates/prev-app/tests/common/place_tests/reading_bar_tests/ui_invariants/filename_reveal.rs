@@ -221,7 +221,11 @@ fn ui_invariant_tab_recents_start_and_photo_sidebar_reveals() {
                 .iter()
                 .all(|(s, _)| !s.contains("/Classwork/") && !s.contains("Modified "))
         );
-        assert!(texts.iter().any(|(s, _)| s.ends_with("Teaching › Classwork")));
+        assert!(
+            texts
+                .iter()
+                .any(|(s, _)| s.ends_with("Teaching › Classwork"))
+        );
         if view == StartView::List {
             assert_eq!(
                 texts.iter().filter(|(s, _)| s == "Field notes.pdf").count(),
@@ -596,7 +600,10 @@ fn hover_card_pictures() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             numbered_packet(&path, &[(612, 792); 1]);
         }
-        recents.push((path.file_name().unwrap().to_string_lossy().into_owned(), path));
+        recents.push((
+            path.file_name().unwrap().to_string_lossy().into_owned(),
+            path,
+        ));
     }
     let doc = app.doc();
     let shots = [
@@ -607,7 +614,10 @@ fn hover_card_pictures() {
         ("315-open-file-key-dark", "Answer Key.pdf", true),
     ];
     for (name, row, dark) in shots {
-        app.prev.pdf_mut(doc).unwrap().set_recent_files(recents.clone());
+        app.prev
+            .pdf_mut(doc)
+            .unwrap()
+            .set_recent_files(recents.clone());
         nested_file_menu(&mut app);
         let at = label_bounds(&mut app, row).unwrap_or_else(|| panic!("missing {row}"));
         hover_until_tip(&mut app, at.center());
@@ -626,7 +636,12 @@ fn hover_card_pictures() {
     app.send(Message::Strip(app.id, StripMessage::PlusTogglePin(doc)));
     let at = label_bounds(&mut app, "Week 5 Responses.pdf").unwrap();
     hover_until_tip(&mut app, at.center());
-    render_with_theme(&mut app, cove_theme(false), &out, "315-tab-plus-recents.png");
+    render_with_theme(
+        &mut app,
+        cove_theme(false),
+        &out,
+        "315-tab-plus-recents.png",
+    );
 
     for view in [StartView::List, StartView::Grid] {
         let mut start = start_listing(&["Answer Key.pdf", "Week 5 Responses.pdf", "Case 4.pdf"]);
@@ -637,6 +652,11 @@ fn hover_card_pictures() {
         start.send(Message::StartView(start.id, view));
         let at = label_bounds(&mut start, "Answer Key.pdf").unwrap();
         hover_until_tip(&mut start, at.center());
-        render_with_theme(&mut start, cove_theme(false), &out, &format!("315-start-{view:?}.png"));
+        render_with_theme(
+            &mut start,
+            cove_theme(false),
+            &out,
+            &format!("315-start-{view:?}.png"),
+        );
     }
 }

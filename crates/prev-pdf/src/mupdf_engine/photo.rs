@@ -95,6 +95,7 @@ impl Background {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests {
     use super::*;
 

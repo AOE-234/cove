@@ -169,6 +169,20 @@ impl font_loader::FontLoader for SystemFontLoader {
         Some(font)
     }
 
+    #[cfg(target_os = "macos")]
+    fn load_cjk_font(&self, _name: &str, ordering: CjkFontOrdering, serif: bool) -> Option<Font> {
+        // Songti and Heiti do not load here. Hiragino Sans GB has the
+        // simplified and the traditional characters, in a smaller file.
+        let name = match (ordering, serif) {
+            (CjkFontOrdering::AdobeCns | CjkFontOrdering::AdobeGb, _) => "HiraginoSansGB-W3",
+            (CjkFontOrdering::AdobeJapan, true) => "HiraMinProN-W3",
+            (CjkFontOrdering::AdobeJapan, false) => "HiraginoSans-W3",
+            (CjkFontOrdering::AdobeKorea, true) => "AppleMyungjo",
+            (CjkFontOrdering::AdobeKorea, false) => "AppleSDGothicNeo-Regular",
+        };
+        self.load_font(name, FontHints::default())
+    }
+
     #[cfg(windows)]
     fn load_cjk_font(&self, _name: &str, ordering: CjkFontOrdering, serif: bool) -> Option<Font> {
         let names: &[&str] = if serif {

@@ -115,10 +115,9 @@ impl PdfWindow {
         self.rename_waits += 1;
         let wait_id = self.rename_waits;
         popover.transition(RenamePhase::WaitingToSettle { target, wait_id });
-        Task::perform(
-            spawn(|| std::thread::sleep(RENAME_SETTLE_TIMEOUT)),
-            move |_| Message::RenameWaitOver(wait_id),
-        )
+        Task::perform(crate::bg::delay(RENAME_SETTLE_TIMEOUT), move |()| {
+            Message::RenameWaitOver(wait_id)
+        })
     }
 
     pub fn waiting_rename_target(&self) -> Option<PathBuf> {

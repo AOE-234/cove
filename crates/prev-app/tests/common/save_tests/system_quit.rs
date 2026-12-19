@@ -860,7 +860,11 @@ mod review_319 {
             assert_ne!(a.parent(), b.parent());
             let (mut d, wa) = Driver::new().with_file(&a);
             let wb = d.open(&b);
-            let (w, target, neighbour) = if into_second { (wb, &b, &a) } else { (wa, &a, &b) };
+            let (w, target, neighbour) = if into_second {
+                (wb, &b, &a)
+            } else {
+                (wa, &a, &b)
+            };
             let untouched = std::fs::read(neighbour).unwrap();
             d.edit(w, note("Grade 97"));
             click_field(&mut d, w, "name");
@@ -873,7 +877,10 @@ mod review_319 {
             ask(&mut d);
             answer(&mut d, true);
             let journal = d.prev.updates.restart_path().unwrap();
-            assert!(d.prev.updates.handoffs.is_empty() && !d.exited, "left before the save");
+            assert!(
+                d.prev.updates.handoffs.is_empty() && !d.exited,
+                "left before the save"
+            );
             assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
             release();
             wait_for(&mut d, "safe exit", |d| d.exited);
@@ -894,7 +901,10 @@ mod review_319 {
                 let (fresh, id) = Driver::new().with_file(p);
                 assert_eq!(fresh.prev.save_state(fresh.prev.doc(id)), SaveState::Saved);
             }
-            println!("ok: typed into {}", if into_second { "second" } else { "first" });
+            println!(
+                "ok: typed into {}",
+                if into_second { "second" } else { "first" }
+            );
         }
     }
 
@@ -942,7 +952,9 @@ mod review_319 {
         release();
         wait_for(&mut d, "cancel", |d| !d.prev.quit_in_progress());
         assert!(!d.exited && !d.prev.updates.restart);
-        wait_for(&mut d, "saved", |d| d.prev.save_state(d.prev.doc(w)) == SaveState::Saved);
+        wait_for(&mut d, "saved", |d| {
+            d.prev.save_state(d.prev.doc(w)) == SaveState::Saved
+        });
         d.run_for(Duration::from_millis(300));
         assert!(!d.exited && d.prev.updates.handoffs.is_empty());
         d.quit_and_wait(w, LIMIT);
@@ -978,8 +990,14 @@ mod review_319 {
                 _ => Message::External(External::Updates(Event::Act)),
             });
             d.run_for(Duration::from_millis(30));
-            assert!(d.prev.updates.questions.is_empty(), "{entry} should not ask");
-            assert!(d.prev.updates.restart && d.prev.updates.handoffs.is_empty() && !d.exited, "{entry}");
+            assert!(
+                d.prev.updates.questions.is_empty(),
+                "{entry} should not ask"
+            );
+            assert!(
+                d.prev.updates.restart && d.prev.updates.handoffs.is_empty() && !d.exited,
+                "{entry}"
+            );
             release();
             wait_for(&mut d, "safe exit", |d| d.exited);
             assert_eq!(d.prev.updates.handoffs, [true], "{entry}");

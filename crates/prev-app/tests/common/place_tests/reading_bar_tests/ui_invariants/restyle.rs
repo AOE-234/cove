@@ -60,7 +60,11 @@ fn laser(dark: bool) -> ([u8; 3], [u8; 3]) {
 fn switch_bounds(app: &mut App, label: &str) -> Option<Rectangle> {
     let mut bounds = label_bounds(app, label)?;
     let point = iced::Point::new(480., 370.);
-    let scrolled = app.scrollers().into_iter().rev().find(|(view, _, _)| view.contains(point));
+    let scrolled = app
+        .scrollers()
+        .into_iter()
+        .rev()
+        .find(|(view, _, _)| view.contains(point));
     if let Some((_, _, scroll)) = scrolled {
         bounds.y -= scroll.y;
     }

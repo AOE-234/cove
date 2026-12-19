@@ -395,12 +395,13 @@ impl PdfViewer {
         self.clear_pictures();
         self.edit.forget_kept_lift();
         // A placed mark's move has already been sent to the document.
-        // Its temporary patch must not cover the freshly chosen paper.
+        // Its temporary patch must not cover the freshly chosen paper, nor
+        // the one behind words being typed, which is made again.
         if self
             .edit
             .lift
             .as_ref()
-            .is_some_and(|lift| lift.placed.is_some())
+            .is_some_and(|lift| lift.placed.is_some() || self.edit.text.is_some())
         {
             self.edit.lift = None;
         }

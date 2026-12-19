@@ -106,7 +106,11 @@ impl SearchRoom {
     /// over the count, which can move down to the next row.
     fn fit<M>(&self, spec: &SearchPillSpec<'_, M>, idle: bool) -> SearchParts {
         if idle {
-            return SearchParts { icon: true, status: false, arrows: false };
+            return SearchParts {
+                icon: true,
+                status: false,
+                arrows: false,
+            };
         }
         let text = self.text_room();
         let width = (measure(spec.query, self.font) + 2.).clamp(36_f32.min(text), text);
@@ -119,7 +123,10 @@ impl SearchRoom {
             used += space;
             true
         };
-        let status = spec.status.as_ref().map(|s| measure(s, self.count) + self.gap);
+        let status = spec
+            .status
+            .as_ref()
+            .map(|s| measure(s, self.count) + self.gap);
         let arrows = spec.arrows.as_ref().map(|_| self.arrows());
         let (status, arrows) = match spec.attach {
             StatusAttach::Below => (reserve(status), reserve(arrows)),
@@ -128,7 +135,11 @@ impl SearchRoom {
                 (reserve(status), arrows)
             }
         };
-        SearchParts { status, arrows, icon: spec.width >= used + Glyph::Search.width_at(self.scale) }
+        SearchParts {
+            status,
+            arrows,
+            icon: spec.width >= used + Glyph::Search.width_at(self.scale),
+        }
     }
 }
 
@@ -142,12 +153,31 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
     pub fn view(self) -> Element<'a, M> {
         let r = self.style.room();
         let scaled = matches!(self.style, SearchStyle::Scaled(_));
-        let idle = if scaled { self.query.is_empty() } else { self.query.trim().is_empty() };
+        let idle = if scaled {
+            self.query.is_empty()
+        } else {
+            self.query.trim().is_empty()
+        };
         let parts = r.fit(&self, idle);
-        let Self { input, width, focused, inert, attach, status, results, arrows, clear, .. } = self;
+        let Self {
+            input,
+            width,
+            focused,
+            inert,
+            attach,
+            status,
+            results,
+            arrows,
+            clear,
+            ..
+        } = self;
         let scale = r.scale;
         // Keep a slot for the magnifier so hiding it never remounts a focused input.
-        let glass = if parts.icon { Glyph::Search.image_at(scale) } else { space().width(0.).into() };
+        let glass = if parts.icon {
+            Glyph::Search.image_at(scale)
+        } else {
+            space().width(0.).into()
+        };
         let mut row = row![glass, input].align_y(Center).spacing(r.gap);
         let mut below = None;
         let reach = |control| ui::reach::reach(control, r.gap / 2., r.height);
@@ -165,11 +195,16 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
             if let Some(line) = status {
                 let mut label = text(line).size(r.count).wrapping(text::Wrapping::None);
                 if scaled || !parts.status {
-                    label = label.style(|t| text::Style { color: Some(bar::ink(t)) });
+                    label = label.style(|t| text::Style {
+                        color: Some(bar::ink(t)),
+                    });
                 }
                 let count = match results {
                     Some(message) => bar::hover(
-                        button(label).padding(0).style(|_, _| button::Style::default()).on_press(message),
+                        button(label)
+                            .padding(0)
+                            .style(|_, _| button::Style::default())
+                            .on_press(message),
                         shortcuts::hint("Show All Results".into(), Action::ShowAllResults),
                     ),
                     None => label.into(),
@@ -188,8 +223,11 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
                     (Icon::KeyboardArrowDown, Action::FindNext, next),
                 ] {
                     let size = if scaled { scale.points(14.) } else { 18. };
-                    let mut arrow =
-                        bar::find_arrow(ui::icon(icon, size).into(), (!inert).then_some(message), scale);
+                    let mut arrow = bar::find_arrow(
+                        ui::icon(icon, size).into(),
+                        (!inert).then_some(message),
+                        scale,
+                    );
                     if scaled && !inert {
                         let name = if action == Action::FindNext {
                             crate::fl!("menu-find-next")
@@ -204,11 +242,16 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
             if let Some(clear) = clear {
                 let glyph = Glyph::ClearSearch;
                 if scaled {
-                    let mut control =
-                        bar::find_arrow(glyph.image_at_opacity(scale, 0.55), (!inert).then_some(clear), scale);
+                    let mut control = bar::find_arrow(
+                        glyph.image_at_opacity(scale, 0.55),
+                        (!inert).then_some(clear),
+                        scale,
+                    );
                     if !inert {
-                        control =
-                            bar::hover(ui::bound::Bound::new(glyph, control), crate::fl!("reading-search-clear"));
+                        control = bar::hover(
+                            ui::bound::Bound::new(glyph, control),
+                            crate::fl!("reading-search-clear"),
+                        );
                     }
                     row = row.push(reach(control));
                 } else {
@@ -246,25 +289,34 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
         } else if inert || has_clear {
             field.into()
         } else {
-            bar::hover(field, shortcuts::hint(crate::fl!("pdf-search"), Action::Find))
+            bar::hover(
+                field,
+                shortcuts::hint(crate::fl!("pdf-search"), Action::Find),
+            )
         });
         let Some(count) = below else { return pill };
         let status = container(count)
-            .width(if scaled { Length::Shrink } else { Length::Fixed(width) })
+            .width(if scaled {
+                Length::Shrink
+            } else {
+                Length::Fixed(width)
+            })
             .height(if scaled { 28. } else { 30. })
             .align_y(Center)
             .padding([0., r.padding])
             .style(move |t| {
-                container::Style::default().background(bar::field(t)).border(iced::Border {
-                    color: bar::search_outline(t),
-                    width: 1.,
-                    radius: iced::border::Radius {
-                        top_left: 0.,
-                        top_right: 0.,
-                        bottom_right: radius,
-                        bottom_left: radius,
-                    },
-                })
+                container::Style::default()
+                    .background(bar::field(t))
+                    .border(iced::Border {
+                        color: bar::search_outline(t),
+                        width: 1.,
+                        radius: iced::border::Radius {
+                            top_left: 0.,
+                            top_right: 0.,
+                            bottom_right: radius,
+                            bottom_left: radius,
+                        },
+                    })
             })
             .into();
         if attach == StatusAttach::Below && !inert {

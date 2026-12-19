@@ -10,7 +10,7 @@ mod state;
 use input::show_lookup_word;
 #[cfg(test)]
 use state::NOTE_KEEP;
-use state::{NoteKeep, State, note_preview};
+use state::{NoteKeep, Outline, State, note_preview};
 
 use super::viewer::HandDrag;
 use iced::advanced::image::{FilterMethod, Image};
@@ -26,6 +26,7 @@ use iced::{
 };
 
 use super::layout::{Area, visible_tiles};
+use super::live_text;
 use super::markup::{self, Handle, Tool};
 use super::overlay::{self, Mapping};
 use super::viewer::{PdfMessage, PdfViewer, Zoom};

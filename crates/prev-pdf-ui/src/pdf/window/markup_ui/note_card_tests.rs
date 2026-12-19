@@ -61,8 +61,8 @@ fn collapsed_notes_fit_four_lines_and_taper_the_last_three_words() {
 #[test]
 fn text_run_bar_stays_inside_right_and_top_viewport_edges() {
     let viewport = iced::Size::new(900.0, 700.0);
-    let width = text_run_bar_width();
-    let (x, y) = text_run_bar_position(720.0, 560.0, 32.0, viewport);
+    let width = 260.;
+    let (x, y) = text_run_bar_position(800.0, 560.0, 32.0, width, viewport);
     assert!(x >= TEXT_RUN_BAR_MARGIN);
     assert!(
         x + width <= viewport.width - TEXT_RUN_BAR_MARGIN + 0.01,
@@ -70,10 +70,12 @@ fn text_run_bar_stays_inside_right_and_top_viewport_edges() {
         x + width,
         viewport.width
     );
-    assert!(y < 560.0);
+    assert!(y > 592.0);
+    let (_, above) = text_run_bar_position(720., 650., 32., width, viewport);
+    assert!(above + TEXT_RUN_BAR_HEIGHT < 650.);
 
-    let (top_x, top_y) = text_run_bar_position(120.0, 12.0, 32.0, viewport);
-    assert_eq!(top_x, 120.0);
+    let (top_x, top_y) = text_run_bar_position(400.0, 12.0, 32.0, width, viewport);
+    assert_eq!(top_x, 400.0, "in line with the card");
     assert!(
         top_y >= 12.0 + 32.0,
         "bar near top edge should flip below the field, got {top_y}"

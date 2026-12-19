@@ -186,7 +186,7 @@ impl PdfWindow {
             return SaveState::Failed;
         }
         let typing =
-            viewer.edit.text.is_some() || viewer.edit.field.is_some() || viewer.circle_edit_owed();
+            viewer.edit.text.is_some() || viewer.edit.field_changed() || viewer.circle_edit_owed();
         if self.save_generation > self.saved_generation
             || viewer.figures_dirty()
             || typing

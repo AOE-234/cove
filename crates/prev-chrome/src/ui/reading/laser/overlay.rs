@@ -31,7 +31,12 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         // its release, belong to the bar, not the Laser.
         // The veil and overlay must agree even if a menu or a change of
         // pane rebuilds the widget tree in the middle of a drag.
-        if self.paused || matches!(event, Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
+        if self.paused
+            || matches!(
+                event,
+                Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            )
+        {
             self.state.bar_hold.set(None);
         }
         if let Some(hold) = self.state.bar_hold.get() {
@@ -60,11 +65,16 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         if let Some(split) = &self.split {
             let point = match event {
                 Mouse(mouse::Event::CursorMoved { position }) => Some(*position),
-                Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) => cursor.land().position(),
+                Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) => {
+                    cursor.land().position()
+                }
                 _ => None,
             };
             if point.is_some_and(|p| bounds.contains(p) && split.control(p)) {
-                if matches!(event, Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
+                if matches!(
+                    event,
+                    Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                ) {
                     self.state.bar_hold.set(Some(Hold::Control));
                 }
                 local.hide();
@@ -96,7 +106,9 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                         && cursor.land().position().is_some_and(on_grab);
                     local.hide();
                     if *button == mouse::Button::Left {
-                        self.state.bar_hold.set(Some(if grips { Hold::Bar } else { Hold::Strip }));
+                        self.state
+                            .bar_hold
+                            .set(Some(if grips { Hold::Bar } else { Hold::Strip }));
                     }
                     if !grips {
                         shell.capture_event();
@@ -110,13 +122,16 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         // A popover can dismiss itself and pass the same press down the stack.
         // Pausing hides the laser, but the document still belongs to it.
         let page_gesture = match event {
-            Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) =>
-                cursor.land().position().is_none_or(|p| bounds.contains(p)),
+            Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) => {
+                cursor.land().position().is_none_or(|p| bounds.contains(p))
+            }
             Mouse(mouse::Event::CursorMoved { position }) => bounds.contains(*position),
             iced::Event::Touch(touch) => {
                 use iced::touch::Event::*;
-                let (FingerPressed { position, .. } | FingerMoved { position, .. }
-                    | FingerLifted { position, .. } | FingerLost { position, .. }) = touch;
+                let (FingerPressed { position, .. }
+                | FingerMoved { position, .. }
+                | FingerLifted { position, .. }
+                | FingerLost { position, .. }) = touch;
                 bounds.contains(*position)
             }
             _ => false,
@@ -193,7 +208,8 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 local.animate(*now, bounds.size(), self.state.dot_radius());
                 local.prune(*now, lifetime);
                 if local.flight.is_some_and(|f| f.moving())
-                    || !local.trail.is_empty() || !local.wake.is_empty()
+                    || !local.trail.is_empty()
+                    || !local.wake.is_empty()
                 {
                     shell.request_redraw();
                 }
@@ -292,8 +308,10 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: Rectangle::new(
-                            Point::new(bounds.x + pos.x - dot_radius * stretch,
-                                bounds.y + pos.y + dot_radius - d / stretch),
+                            Point::new(
+                                bounds.x + pos.x - dot_radius * stretch,
+                                bounds.y + pos.y + dot_radius - d / stretch,
+                            ),
                             Size::new(d * stretch, d / stretch),
                         ),
                         border,
@@ -353,7 +371,9 @@ impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         if cursor.position().is_some_and(|p| over_bar(&self.bars, p))
-            || (self.laser.active && self.laser.bar_hold.get().is_some() && cursor.is_over(layout.bounds()))
+            || (self.laser.active
+                && self.laser.bar_hold.get().is_some()
+                && cursor.is_over(layout.bounds()))
         {
             return mouse::Interaction::Idle;
         }

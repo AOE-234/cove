@@ -15,9 +15,7 @@ use notes_sidebar::{
     FADE, MORE_GAP, collapsed_note, fade_words, note_pin_color, note_row_tint, note_width,
 };
 #[cfg(test)]
-use page_editors::{
-    TEXT_RUN_BAR_HEIGHT, TEXT_RUN_BAR_MARGIN, text_run_bar_position, text_run_bar_width,
-};
+use page_editors::{TEXT_RUN_BAR_HEIGHT, TEXT_RUN_BAR_MARGIN, text_run_bar_position};
 
 use std::sync::Arc;
 pub(super) mod arranging;

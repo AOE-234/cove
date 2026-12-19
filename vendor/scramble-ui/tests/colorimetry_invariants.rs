@@ -409,8 +409,11 @@ fn cove_defaults_keep_the_approved_warm_cream_surfaces() {
             ("tab well", s.tab_well, 0xeae4db, 0x171513),
         ] {
             let rgb: u32 = if dark { night } else { light };
-            assert_eq!(color.into_rgba8(), [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255],
-                "Cove {role}, dark={dark}");
+            assert_eq!(
+                color.into_rgba8(),
+                [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255],
+                "Cove {role}, dark={dark}"
+            );
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Only the divider handles presses in the center strip and the two overlay
 //! rails. Never dispatch a track press into a page (including a passive tab).
 use super::{SplitOrientation, resize};
-use crate::ui::reading::reading_scroll::{self, Kind, Motion};
 use crate::ui::reading as bar;
+use crate::ui::reading::reading_scroll::{self, Kind, Motion};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, renderer};
 use iced::mouse::{self, Cursor};

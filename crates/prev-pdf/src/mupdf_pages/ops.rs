@@ -425,11 +425,16 @@ pub(crate) fn widget_pages(document: &PdfDocument, widgets: &[PdfObject]) -> Res
     }
     let mut pages = Vec::new();
     for widget in widgets {
-        let page = widget.get_dict("P").map_err(engine_error)?
+        let page = widget
+            .get_dict("P")
+            .map_err(engine_error)?
             .and_then(|p| document.lookup_page_number(&p).ok())
             .and_then(|n| usize::try_from(n).ok());
         let Some(page) = page else {
-            let ids = widgets.iter().filter_map(|w| w.as_indirect().ok()).collect();
+            let ids = widgets
+                .iter()
+                .filter_map(|w| w.as_indirect().ok())
+                .collect();
             pages.clear();
             for i in 0..page_count(document)? {
                 let p = document.find_page(i as i32).map_err(engine_error)?;

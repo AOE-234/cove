@@ -59,6 +59,7 @@ icons! {
     BorderColor = 0xe22b, "border_color";
     BrokenImage = 0xe3ad, "broken_image";
     Cable = 0xefe6, "cable";
+    CalendarToday = 0xe935, "calendar_today";
     Cast = 0xe307, "cast";
     CastConnected = 0xe308, "cast_connected";
     ChangeCircle = 0xe2e7, "change_circle";

@@ -474,7 +474,10 @@ impl Prev {
     /// The recent files picked on Start `id` that it shows, when there
     /// are two or more: what Open Both (Open 3, …) opens.
     pub(super) fn start_several(&self, id: window::Id) -> Option<Vec<PathBuf>> {
-        let window = self.windows.get(&id).filter(|window| !window.settings_open)?;
+        let window = self
+            .windows
+            .get(&id)
+            .filter(|window| !window.settings_open)?;
         let Content::Start(start) = &window.active_tab().content else {
             return None;
         };

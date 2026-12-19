@@ -215,7 +215,7 @@ impl PdfWindow {
             }
             Message::EscapeNoteEdit => {
                 self.escape_handled = true;
-                let action = if self.viewer().is_some_and(|v| v.edit.note_colors_open) {
+                let action = if self.viewer().is_some_and(|v| v.edit.open.colors_open) {
                     EditMessage::ToggleNoteColors
                 } else {
                     EditMessage::CommitText
@@ -348,8 +348,8 @@ impl PdfWindow {
                     .copy_selection()
                     .map(Message::Viewer);
                 let hide = Task::perform(
-                    spawn(|| std::thread::sleep(std::time::Duration::from_millis(600))),
-                    move |_| Message::PillCopiedDone(ticket),
+                    crate::bg::delay(std::time::Duration::from_millis(600)),
+                    move |()| Message::PillCopiedDone(ticket),
                 );
                 Task::batch([copy, hide])
             }
@@ -391,11 +391,16 @@ impl PdfWindow {
                 else {
                     return Task::none();
                 };
-                if !self.expanded_bar_shown.get()
-                    || ptr == super::super::viewer::ReadingPointer::Hidden
-                {
+                use super::super::viewer::ReadingPointer;
+                // The Mark up row offers Hand at every width, the bar above
+                // it only in full screen.
+                let hand = if self.markup_bar {
+                    ReadingPointer::KeyHand
+                } else if self.expanded_bar_shown.get() && ptr != ReadingPointer::Hidden {
+                    ReadingPointer::Hand
+                } else {
                     return Task::none();
-                }
+                };
                 self.laser.deactivate();
                 let task = if tool != super::super::markup::Tool::Select {
                     self.update(Message::Edit(EditMessage::SetTool(
@@ -405,9 +410,7 @@ impl PdfWindow {
                     Task::none()
                 };
                 if let Some(viewer) = self.viewer() {
-                    viewer
-                        .reading_pointer
-                        .set(super::super::viewer::ReadingPointer::Hand);
+                    viewer.reading_pointer.set(hand);
                 }
                 task
             }

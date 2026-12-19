@@ -33,10 +33,7 @@ impl Plan {
             return false;
         }
         !self.no_drag_rects.iter().any(|&[rx, ry, rw, rh]| {
-            x >= rx.floor()
-                && x < (rx + rw).ceil()
-                && y >= ry.floor()
-                && y < (ry + rh).ceil()
+            x >= rx.floor() && x < (rx + rw).ceil() && y >= ry.floor() && y < (ry + rh).ceil()
         })
     }
 }

@@ -93,18 +93,23 @@ impl PdfWindow {
         let page_before = viewer.current;
         let view_before = viewer.view;
         let text_before = viewer.edit.text.is_some();
+        let box_press = matches!(message, PdfMessage::Press { .. });
         let field_before = viewer.edit.field.as_ref().map(|field| field.field.id);
         let (tool_before, pointer_before) = (viewer.edit.tool, viewer.reading_pointer.get());
         let open_results = self.sidebar.is_some_and(|s| s != Sidebar::Search)
-            && !self.image_mode && self.slideshow.is_none()
+            && !self.image_mode
+            && self.slideshow.is_none()
             && viewer.search.query.trim().is_empty()
             && matches!(&message, PdfMessage::SearchChanged(q) if !q.trim().is_empty());
         let before_edit = viewer.edits_sent();
         let before_figures = viewer.figure_edits();
-        let was_searching = self.sidebar == Some(Sidebar::Search) && !viewer.search.query.trim().is_empty();
+        let was_searching =
+            self.sidebar == Some(Sidebar::Search) && !viewer.search.query.trim().is_empty();
         let patch = match &message {
             PdfMessage::Edited(_, Ok(edit))
-                if before_edit.checked_sub(1).is_some_and(|n| self.notes_current_at == Some(n))
+                if before_edit
+                    .checked_sub(1)
+                    .is_some_and(|n| self.notes_current_at == Some(n))
                     && viewer.pending_edit_count() == 1
                     && !viewer.page_change_pending()
                     && !viewer.edit.history.shared() =>
@@ -119,10 +124,18 @@ impl PdfWindow {
             .and_then(|(page, previous)| (viewer.generation(page) == previous + 1).then_some(page));
         let figures_changed = viewer.figure_edits() != before_figures;
         let task = if let Some(split) = self.split_viewer.as_mut()
-            && before_edit != viewer.edits_sent() && split.enhancements != viewer.enhancements
+            && before_edit != viewer.edits_sent()
+            && split.enhancements != viewer.enhancements
         {
-            Task::batch([task, split.set_enhancements(viewer.enhancements.clone()).map(Message::SplitViewer)])
-        } else { task };
+            Task::batch([
+                task,
+                split
+                    .set_enhancements(viewer.enhancements.clone())
+                    .map(Message::SplitViewer),
+            ])
+        } else {
+            task
+        };
         if figures_changed
             && matches!(
                 self.shell.notice.as_deref(),
@@ -150,7 +163,9 @@ impl PdfWindow {
             self.sidebar_place = SidebarPlace::Dirty;
         }
         let mut focus = Vec::new();
-        if !text_before && viewer.edit.text.is_some() {
+        if (!text_before || (box_press && viewer.dragged_handle().is_some()))
+            && viewer.edit.text.is_some()
+        {
             focus.push(operation::focus(self.text_editor_id.clone()));
         }
         let field_after = viewer.edit.field.as_ref().map(|field| field.field.id);
@@ -195,7 +210,11 @@ impl PdfWindow {
             }
         }
         let next_insert = self.after_viewer_update();
-        let results = if open_results && self.viewer().is_some_and(|v| !v.search.query.trim().is_empty()) {
+        let results = if open_results
+            && self
+                .viewer()
+                .is_some_and(|v| !v.search.query.trim().is_empty())
+        {
             self.handle(Message::ShowSidebar(Some(Sidebar::Search)))
         } else if cleared {
             self.close_results()
@@ -286,7 +305,7 @@ impl PdfWindow {
                 Task::batch([
                     notes,
                     split_sync,
-                    Task::perform(spawn(move || std::thread::sleep(delay)), move |_| {
+                    Task::perform(crate::bg::delay(delay), move |()| {
                         Message::AutosaveDue(generation)
                     }),
                 ])
@@ -304,8 +323,10 @@ impl PdfWindow {
                     return Task::none();
                 }
                 let generation = self.save_generation;
-                self.pending_redaction_notice =
-                    Some((generation, crate::fl!("pages-redactions-applied", count = count)));
+                self.pending_redaction_notice = Some((
+                    generation,
+                    crate::fl!("pages-redactions-applied", count = count),
+                ));
                 self.write(generation, false)
             }
             Request::DragOut(out) => self.drag_out(out),
@@ -325,7 +346,8 @@ impl PdfWindow {
                     let epoch = viewer.page_map();
                     Task::perform(viewer.handle.outline(), move |result| {
                         Message::OutlineLoaded(
-                            viewer_generation, epoch,
+                            viewer_generation,
+                            epoch,
                             flatten(result).unwrap_or_default(),
                         )
                     })

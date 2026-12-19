@@ -92,10 +92,7 @@ impl PdfViewer {
             return Task::none();
         }
         self.edge_ticking = true;
-        Task::perform(
-            crate::bg::spawn(|| std::thread::sleep(EDGE_TICK)),
-            |_| PdfMessage::EdgeScroll,
-        )
+        Task::perform(crate::bg::delay(EDGE_TICK), |()| PdfMessage::EdgeScroll)
     }
 
     /// One step of scrolling at the edge: the view moves, and the drag
@@ -465,10 +462,7 @@ impl PdfViewer {
             return Task::none();
         }
         self.zoom_timer = true;
-        Task::perform(
-            crate::bg::spawn(move || std::thread::sleep(wait)),
-            |_| PdfMessage::ZoomStill,
-        )
+        Task::perform(crate::bg::delay(wait), |()| PdfMessage::ZoomStill)
     }
 
     /// Once a zoom by steps has been still for [`ZOOM_STILL`]: drops the
@@ -643,7 +637,9 @@ impl PdfViewer {
         })
     }
 
-    pub(in crate::pdf) fn take_reading_place_change(&mut self) -> Option<prev_store::places::Place> {
+    pub(in crate::pdf) fn take_reading_place_change(
+        &mut self,
+    ) -> Option<prev_store::places::Place> {
         self.reading_place_change.take()
     }
 
@@ -804,7 +800,8 @@ impl PdfViewer {
 
     pub(in crate::pdf) fn can_go_back(&self) -> bool {
         !self.back.is_empty()
-            || (!self.edit.image_mode && self.page_count() > 0
+            || (!self.edit.image_mode
+                && self.page_count() > 0
                 && (self.current != 0 || self.view.y >= 0.5 || self.view.x >= 0.5))
     }
 

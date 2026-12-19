@@ -535,6 +535,56 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
     }
 }
 
+/// The empty part of a short text box may lie past the edge of the page. Its
+/// words are still where they were put, on a page turned or cut to size, and
+/// in a flattened copy.
+#[test]
+fn a_text_box_over_the_edge_of_its_page_keeps_its_words_there() {
+    for turn in [0, 90, 180, 270] {
+        let dir = tempfile::tempdir().unwrap();
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /CropBox [50 50 450 450] \
+             /Rotate {turn} /Resources << >> >>"
+        );
+        let file = assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            page.into_bytes(),
+        ]);
+        let (handle, _, _) = open_handle(&dir, "edge.pdf", &file);
+        let mut mark = Annotation::new(new_id(), Kind::FreeText, Rect::new(365., 100., 565., 130.));
+        mark.style.color = None;
+        mark.style.font_size = 14.;
+        mark.contents = "9/10".into();
+        mark.rect = mark.fitted_text(Size::new(400., 400.));
+        assert_eq!(mark.rect.x0, 365.);
+        flatten(block_on(handle.edit(0, Edit::Add(mark, None)))).unwrap();
+        for flat in [false, true] {
+            let copy = dir.path().join(format!("copy-{flat}.pdf"));
+            let options = ExportOptions {
+                flatten: flat,
+                ..Default::default()
+            };
+            export_handle(&handle, options, &copy);
+            let doc = MupdfEngine.open(&copy).unwrap();
+            assert_eq!(doc.annotations(0).unwrap().is_empty(), flat);
+            let dark = |x: i32, width: u32| {
+                let area = PixelRect {
+                    x,
+                    y: 100,
+                    width,
+                    height: 25,
+                };
+                let shown = doc.display(0).unwrap().render(1., area).unwrap();
+                let dark = |c: &&[u8; 4]| c[0] < 110;
+                shown.pixels.as_chunks::<4>().0.iter().filter(dark).count()
+            };
+            assert!(dark(365, 35) > 40, "turned {turn}, flat {flat}");
+            assert_eq!(dark(0, 360), 0, "turned {turn}, flat {flat}");
+        }
+    }
+}
+
 #[test]
 fn exports_encrypt_reduce_flatten_and_lift() {
     let dir = tempfile::tempdir().unwrap();

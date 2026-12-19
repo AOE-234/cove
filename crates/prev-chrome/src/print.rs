@@ -10,8 +10,8 @@ use prev_pdf::PictureDocument;
 pub use prev_pdf::engine::Bitmap;
 pub use prev_pdf::geometry::{Rect, Size};
 
-use crate::i18n::Describe;
 use crate::bg::spawn;
+use crate::i18n::Describe;
 
 const LETTER: Size = Size::new(612.0, 792.0);
 const A4: Size = Size::new(595.0, 842.0);

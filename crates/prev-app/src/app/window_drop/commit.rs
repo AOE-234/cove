@@ -109,9 +109,12 @@ impl Prev {
             return (Task::none(), None);
         };
         let chosen = match drop.spot {
-            Some((spot @ Spot::Edge(..), since)) => drop.chosen && spot
-                .settle(self.settings.edge_split_delay)
-                .is_some_and(|wait| paired::edge_now() >= since + wait),
+            Some((spot @ Spot::Edge(..), since)) => {
+                drop.chosen
+                    && spot
+                        .settle(self.settings.edge_split_delay)
+                        .is_some_and(|wait| paired::edge_now() >= since + wait)
+            }
             _ => drop.chosen,
         };
         if drop.cancelled

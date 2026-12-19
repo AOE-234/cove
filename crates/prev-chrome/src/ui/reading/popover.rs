@@ -126,9 +126,10 @@ impl Aim {
         if self.last() == Some(to) {
             return self.until;
         }
-        let crossing = in_gap && self.last().is_some_and(|from| {
-            heads_into(from, to, anchor) || heads_into(from, to, submenu)
-        });
+        let crossing = in_gap
+            && self
+                .last()
+                .is_some_and(|from| heads_into(from, to, anchor) || heads_into(from, to, submenu));
         self.until = (crossing || self.heading(to, anchor, submenu)).then_some(now + AIM_GRACE);
         self.trail = [self.trail[1], self.trail[2], Some(to)];
         self.until

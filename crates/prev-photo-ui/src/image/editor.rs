@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::i18n::Describe;
 pub use crate::picture_export::*;
-pub use crate::saving::picture::{export, export_with_matte, save_in_place};
 pub(super) use crate::saving::picture::{Revision, export_revision, save_revision};
+pub use crate::saving::picture::{export, export_with_matte, save_in_place};
 use prev_image::decode::Frame;
 use prev_image::edit::{CropRect, EditStack, Operation};
 
@@ -436,7 +436,10 @@ mod tests {
             })
         );
         assert_eq!(
-            EXPORT_FORMATS.iter().map(|(id, ..)| *id).collect::<Vec<_>>(),
+            EXPORT_FORMATS
+                .iter()
+                .map(|(id, ..)| *id)
+                .collect::<Vec<_>>(),
             ["png", "jpeg", "webp", "tiff", "bmp"]
         );
         for retired in ["exr", "tga", "ppm", "pnm", "qoi", "hdr"] {

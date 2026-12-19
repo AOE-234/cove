@@ -5,7 +5,10 @@
 //! that loses the patch fails it at once, where the timing-based store
 //! tests might pass by chance.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls raw mupdf-sys C APIs to verify cross-document store ownership in tests"
+)]
 
 use mupdf_sys::{
     mupdf_drop_base_context, mupdf_new_base_context, pdf_create_document, pdf_drop_document,

@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Clicked) {
     // Over a note or form field being edited, the menu leaves out what
     // acts on the page's selection, which is not the editor's.
-    let editing = viewer.edit.text.is_some() || viewer.edit.field.is_some();
+    let editing = viewer.edit.text.is_some() || viewer.edit.typing_field();
     let area = !editing && viewer.edit.area.is_some();
     // Copy fetches missing pages. Look Up and Highlight need the complete selection.
     let missing = !editing
@@ -74,7 +74,9 @@ impl PageMenuActions {
         };
         let mut groups: Vec<Vec<Entry>> = Vec::new();
         let mut find = context::lookup_search_ask_group(
-            ready.then_some(Item(LookUp, true)), None, ready.then_some(Item(SearchWeb, true)),
+            ready.then_some(Item(LookUp, true)),
+            None,
+            ready.then_some(Item(SearchWeb, true)),
             self.ask.is_some().then_some(Item(Ask, true)),
         );
         if clicked.area {
@@ -126,7 +128,14 @@ impl PageMenuActions {
         use Command::*;
         use Entry::*;
         let mut items = vec![
-            Item(if self.bookmarked { RemoveBookmark } else { Bookmark }, true),
+            Item(
+                if self.bookmarked {
+                    RemoveBookmark
+                } else {
+                    Bookmark
+                },
+                true,
+            ),
             Item(RotateLeft, true),
             Item(RotateRight, true),
         ];
@@ -154,7 +163,9 @@ impl PageMenuActions {
                 Item(ZoomFit, view.fit_page),
             ],
             vec![Item(Back, view.back), Item(Forward, view.forward)],
-            Item(Share, self.share), Item(Print, self.print), || Divider,
+            Item(Share, self.share),
+            Item(Print, self.print),
+            || Divider,
         )
     }
 }
@@ -177,7 +188,10 @@ pub(in crate::pdf) fn page_note_entries(
     annotation: &prev_pdf::annotation::Annotation,
     can_copy: bool,
 ) -> Vec<MenuEntry> {
-    let mut entries = vec![MenuEntry::item(MenuPick::EditNote, crate::fl!("notes-edit"))];
+    let mut entries = vec![MenuEntry::item(
+        MenuPick::EditNote,
+        crate::fl!("notes-edit"),
+    )];
     if can_copy {
         entries.push(MenuEntry::item(
             MenuPick::CopyNote,
@@ -278,7 +292,12 @@ pub(in crate::pdf) fn without_ellipses(entries: Vec<MenuEntry>) -> Vec<MenuEntry
                 label: doc::without_ellipsis(&label),
                 enabled,
             },
-            MenuEntry::Submenu { icon, label, hint, items } => MenuEntry::Submenu {
+            MenuEntry::Submenu {
+                icon,
+                label,
+                hint,
+                items,
+            } => MenuEntry::Submenu {
                 icon,
                 label: doc::without_ellipsis(&label),
                 hint,
@@ -298,7 +317,11 @@ pub(in crate::pdf) fn without_ellipses(entries: Vec<MenuEntry>) -> Vec<MenuEntry
         .collect()
 }
 
-pub(super) fn context_items(entries: Vec<Entry>, text: &str, actions: &PageMenuActions) -> Vec<MenuEntry> {
+pub(super) fn context_items(
+    entries: Vec<Entry>,
+    text: &str,
+    actions: &PageMenuActions,
+) -> Vec<MenuEntry> {
     let label = |command: Command| {
         doc::without_ellipsis(&if command == Command::Ask {
             actions.ask.clone().unwrap_or_default()
@@ -320,13 +343,17 @@ pub(super) fn context_items(entries: Vec<Entry>, text: &str, actions: &PageMenuA
         .into_iter()
         .map(|entry| match entry {
             Entry::Markup => MenuEntry::Tiles(
-                [Command::Highlight, Command::Underline, Command::Strikethrough]
-                    .map(|c| Choice {
-                        id: MenuPick::Page(c),
-                        label: label(c),
-                        enabled: true,
-                    })
-                    .into(),
+                [
+                    Command::Highlight,
+                    Command::Underline,
+                    Command::Strikethrough,
+                ]
+                .map(|c| Choice {
+                    id: MenuPick::Page(c),
+                    label: label(c),
+                    enabled: true,
+                })
+                .into(),
             ),
             Entry::PageTools => MenuEntry::Submenu {
                 icon: Icon::Stacks,
@@ -338,7 +365,11 @@ pub(super) fn context_items(entries: Vec<Entry>, text: &str, actions: &PageMenuA
                 icon: Icon::FitScreen,
                 label: crate::fl!("reading-view-share-print"),
                 hint: String::new(),
-                items: actions.view_share_print(view).into_iter().map(item).collect(),
+                items: actions
+                    .view_share_print(view)
+                    .into_iter()
+                    .map(item)
+                    .collect(),
             },
             other => item(other),
         })

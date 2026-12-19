@@ -207,8 +207,14 @@ fn truncated_and_invalid_inputs_leave_the_original_intact() {
     corpus_tests::isolated(|| {
         crate::app::save_tests::isolate_stores();
         // Dangling annotation. Even a partial recovery must retain a saved note.
-        exercise("locked.pdf", &include_bytes!("documents/locked.pdf")[..1506]);
-        assert!(!exercise("broken.png", &include_bytes!("documents/lab.pdf-cream.png")[..32]));
+        exercise(
+            "locked.pdf",
+            &include_bytes!("documents/locked.pdf")[..1506],
+        );
+        assert!(!exercise(
+            "broken.png",
+            &include_bytes!("documents/lab.pdf-cream.png")[..32]
+        ));
         assert!(!exercise("broken.svg", b"<svg><path"));
         assert!(!exercise("broken.md", b"# Invalid UTF-8\xff"));
     });

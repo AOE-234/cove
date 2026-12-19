@@ -20,7 +20,9 @@ impl Prev {
             return self.with_pdf(id, pdf_window::PdfWindow::close_name_popover);
         }
         if pdf.has_sibling_tabs() {
-            pdf.set_name_popover_error("Close the other tabs for this PDF before renaming it.".into());
+            pdf.set_name_popover_error(
+                "Close the other tabs for this PDF before renaming it.".into(),
+            );
             return Task::none();
         }
         if pdf.save_failed() {

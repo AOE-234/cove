@@ -5,7 +5,10 @@
 
 /// The first language of the keyboard input source in use, from the
 /// Text Input Sources API, which must be asked on the main thread.
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "Calls macOS Carbon Text Input Source C FFI to detect RTL keyboard layouts"
+)]
 pub fn keyboard_right_to_left() -> Option<bool> {
     use std::ffi::{c_char, c_void};
 

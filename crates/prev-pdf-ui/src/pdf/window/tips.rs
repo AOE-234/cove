@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::reading as bar;
-pub(super) use bar::rule;
 use bar::modal::{Tip, TipIcon, TipSheet};
+pub(super) use bar::rule;
 
 impl PdfWindow {
     pub(super) fn show_tips(&mut self, open: bool) -> Task<Message> {
@@ -69,43 +69,91 @@ pub fn sheet() -> TipSheet {
     let (glyph, mark, icon) = (TipIcon::Glyph, TipIcon::Mark, TipIcon::Icon);
     TipSheet {
         everyday: vec![
-            tip!(glyph(Glyph::ZoomIn), "tips-zoom", "tips-zoom-pinch").keys(&[Action::ZoomIn, Action::ZoomOut]),
+            tip!(glyph(Glyph::ZoomIn), "tips-zoom", "tips-zoom-pinch")
+                .keys(&[Action::ZoomIn, Action::ZoomOut]),
             tip!(glyph(Glyph::Pen), "tips-markup", "tips-markup-line").keys(&[Action::ShowMarkup]),
             tip!(glyph(Glyph::Assistant), "tips-ask", "tips-ask-line"),
-            tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line").keys(&[Action::LaserPointer]),
+            tip!(glyph(Glyph::Laser), "tips-laser", "tips-laser-line")
+                .keys(&[Action::LaserPointer]),
         ],
         groups: vec![
-            (crate::fl!("tips-group-reading"), vec![
-                tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line").caps(&["⌃", "⌘", "D"]),
-                tip!(icon(Icon::Link), "tips-peek", "tips-peek-line"),
-                tip!(icon(Icon::Tune), "tips-sharpen", "tips-sharpen-line"),
-                tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
-                tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
-                tip!(glyph(Glyph::Hand), "tips-pan", "tips-pan-line").keys(&[Action::Pointer(true)]),
-            ]),
-            (crate::fl!("tips-group-moving"), vec![
-                tip!(glyph(Glyph::Back), "tips-back", "tips-back-line").keys(&[Action::Back, Action::Forward]),
-                tip!(icon(Icon::Toc), "tips-go-to-page", "tips-go-to-page-line").keys(&[Action::GoToPage]),
-                tip!(glyph(Glyph::Search), "tips-search", "tips-search-line").keys(&[Action::ShowAllResults]),
-                tip!(glyph(Glyph::Bookmark), "tips-bookmark", "tips-bookmark-line").keys(&[Action::ToggleBookmark]),
-                tip!(glyph(Glyph::Sidebar), "tips-sidebar", "tips-sidebar-line"),
-                tip!(glyph(Glyph::Split), "tips-split", "tips-split-line").keys(&[Action::ToggleSplitView]),
-            ]),
-            (crate::fl!("tips-group-grading"), vec![
-                tip!(mark(MarkGlyph::Highlight), "tips-tool-letters", "tips-tool-letters-line"),
-                tip!(icon(Icon::TextFields), "tips-forms", "tips-forms-line"),
-                tip!(mark(MarkGlyph::Sign), "tips-sign", "tips-sign-line"),
-                tip!(icon(Icon::ContentPaste), "tips-stamp", "tips-stamp-line").keys(&[Action::Paste]),
-                tip!(mark(MarkGlyph::Note), "tips-notes", "tips-notes-line").keys(&[Action::NotesSidebar]),
-            ]),
-            (crate::fl!("tips-group-pages"), vec![
-                tip!(icon(Icon::Delete), "tips-delete-pages", "tips-delete-pages-line").caps(&["⌘", "⌫"]),
-                tip!(icon(Icon::FileExport), "tips-drag-pages", "tips-drag-pages-line"),
-                tip!(icon(Icon::FileOpen), "tips-combine", "tips-combine-line"),
-                tip!(icon(Icon::Tune), "tips-toolbar", "tips-toolbar-line"),
-                tip!(icon(Icon::Settings), "tips-shortcuts", "tips-shortcuts-line"),
-                tip!(icon(Icon::Warning), "tips-replaced-file", "tips-replaced-file-line"),
-            ]),
+            (
+                crate::fl!("tips-group-reading"),
+                vec![
+                    tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line")
+                        .caps(&["⌃", "⌘", "D"]),
+                    tip!(icon(Icon::Link), "tips-peek", "tips-peek-line"),
+                    tip!(icon(Icon::Tune), "tips-sharpen", "tips-sharpen-line"),
+                    tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
+                    tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
+                    tip!(glyph(Glyph::Hand), "tips-pan", "tips-pan-line")
+                        .keys(&[Action::Pointer(true)]),
+                ],
+            ),
+            (
+                crate::fl!("tips-group-moving"),
+                vec![
+                    tip!(glyph(Glyph::Back), "tips-back", "tips-back-line")
+                        .keys(&[Action::Back, Action::Forward]),
+                    tip!(icon(Icon::Toc), "tips-go-to-page", "tips-go-to-page-line")
+                        .keys(&[Action::GoToPage]),
+                    tip!(glyph(Glyph::Search), "tips-search", "tips-search-line")
+                        .keys(&[Action::ShowAllResults]),
+                    tip!(
+                        glyph(Glyph::Bookmark),
+                        "tips-bookmark",
+                        "tips-bookmark-line"
+                    )
+                    .keys(&[Action::ToggleBookmark]),
+                    tip!(glyph(Glyph::Sidebar), "tips-sidebar", "tips-sidebar-line"),
+                    tip!(glyph(Glyph::Split), "tips-split", "tips-split-line")
+                        .keys(&[Action::ToggleSplitView]),
+                ],
+            ),
+            (
+                crate::fl!("tips-group-grading"),
+                vec![
+                    tip!(
+                        mark(MarkGlyph::Highlight),
+                        "tips-tool-letters",
+                        "tips-tool-letters-line"
+                    ),
+                    tip!(icon(Icon::TextFields), "tips-forms", "tips-forms-line"),
+                    tip!(mark(MarkGlyph::Sign), "tips-sign", "tips-sign-line"),
+                    tip!(icon(Icon::ContentPaste), "tips-stamp", "tips-stamp-line")
+                        .keys(&[Action::Paste]),
+                    tip!(mark(MarkGlyph::Note), "tips-notes", "tips-notes-line")
+                        .keys(&[Action::NotesSidebar]),
+                ],
+            ),
+            (
+                crate::fl!("tips-group-pages"),
+                vec![
+                    tip!(
+                        icon(Icon::Delete),
+                        "tips-delete-pages",
+                        "tips-delete-pages-line"
+                    )
+                    .caps(&["⌘", "⌫"]),
+                    tip!(
+                        icon(Icon::FileExport),
+                        "tips-drag-pages",
+                        "tips-drag-pages-line"
+                    ),
+                    tip!(icon(Icon::FileOpen), "tips-combine", "tips-combine-line"),
+                    tip!(icon(Icon::Tune), "tips-toolbar", "tips-toolbar-line"),
+                    tip!(
+                        icon(Icon::Settings),
+                        "tips-shortcuts",
+                        "tips-shortcuts-line"
+                    ),
+                    tip!(
+                        icon(Icon::Warning),
+                        "tips-replaced-file",
+                        "tips-replaced-file-line"
+                    ),
+                ],
+            ),
         ],
     }
 }

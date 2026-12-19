@@ -133,8 +133,14 @@ impl PdfWindow {
         items = items
             .push(more.undo_redo(
                 self.undo_state(),
-                (crate::fl!("pdf-undo"), Message::ReadingShortcut(Action::Undo)),
-                (crate::fl!("pdf-redo"), Message::ReadingShortcut(Action::Redo)),
+                (
+                    crate::fl!("pdf-undo"),
+                    Message::ReadingShortcut(Action::Undo),
+                ),
+                (
+                    crate::fl!("pdf-redo"),
+                    Message::ReadingShortcut(Action::Redo),
+                ),
             ))
             .push(commands.help(
                 command_row(
@@ -335,6 +341,9 @@ impl PdfWindow {
                             "Review the marked areas before removing their contents."
                         }
                         PageAction::Export => "Save a separate copy with your changes.",
+                        PageAction::ExportFlattened => {
+                            "Make markup and filled fields part of the pages in a separate PDF."
+                        }
                     },
                     Message::ReadingShortcut(Action::RecognizeText) => {
                         "Find words in a scanned page so you can select and search them."

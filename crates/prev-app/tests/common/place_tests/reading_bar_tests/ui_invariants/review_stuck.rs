@@ -35,8 +35,14 @@ fn case(mut app: App, name: &str, before: Before) -> Result<(), String> {
     finish(&mut app);
     let mut stage = Stage::new(app, true);
     let (bounds, content_bounds, _) = content(&mut stage.app);
-    assert!(content_bounds.height > bounds.height + 300., "{name}: scrolls");
-    let at = iced::Point::new(bounds.x + bounds.width * 0.62, bounds.y + bounds.height * 0.55);
+    assert!(
+        content_bounds.height > bounds.height + 300.,
+        "{name}: scrolls"
+    );
+    let at = iced::Point::new(
+        bounds.x + bounds.width * 0.62,
+        bounds.y + bounds.height * 0.55,
+    );
     let button = match before {
         Before::LeftClick | Before::ControlClickEscape => Some(mouse::Button::Left),
         Before::RightClickEscape | Before::RightClickClickAway | Before::RightClickChooseRow => {
@@ -180,11 +186,27 @@ macro_rules! t {
 }
 t!(review_stuck_pdf_nothing, pdf, Before::Nothing);
 t!(review_stuck_pdf_left_click, pdf, Before::LeftClick);
-t!(review_stuck_pdf_right_click_escape, pdf, Before::RightClickEscape);
-t!(review_stuck_pdf_control_click_escape, pdf, Before::ControlClickEscape);
-t!(review_stuck_pdf_right_click_click_away, pdf, Before::RightClickClickAway);
+t!(
+    review_stuck_pdf_right_click_escape,
+    pdf,
+    Before::RightClickEscape
+);
+t!(
+    review_stuck_pdf_control_click_escape,
+    pdf,
+    Before::ControlClickEscape
+);
+t!(
+    review_stuck_pdf_right_click_click_away,
+    pdf,
+    Before::RightClickClickAway
+);
 t!(review_stuck_md_nothing, markdown, Before::Nothing);
-t!(review_stuck_md_right_click_escape, markdown, Before::RightClickEscape);
+t!(
+    review_stuck_md_right_click_escape,
+    markdown,
+    Before::RightClickEscape
+);
 t!(
     review_stuck_pdf_right_click_choose_add_bookmark,
     pdf,
@@ -207,7 +229,10 @@ fn mid_stretch_right_click(mut app: App, name: &str) {
     let stretched = shift(&settled, &picture(&mut stage), bounds);
     assert!(stretched >= 15, "{name}: stretched only {stretched} pt");
 
-    let at = iced::Point::new(bounds.x + bounds.width * 0.62, bounds.y + bounds.height * 0.55);
+    let at = iced::Point::new(
+        bounds.x + bounds.width * 0.62,
+        bounds.y + bounds.height * 0.55,
+    );
     stage.app.pointer = mouse::Cursor::Available(at);
     stage.frame(vec![
         Event::Mouse(mouse::Event::CursorMoved { position: at }),
@@ -266,7 +291,10 @@ fn review_stuck_pdf_mid_stretch_unfocused_releases_hold() {
     push(&mut stage, grab, Touch::Fingers, &[9.; 18]);
     lift(&mut stage);
     idle(&mut stage, 4);
-    let at = iced::Point::new(bounds.x + bounds.width * 0.62, bounds.y + bounds.height * 0.55);
+    let at = iced::Point::new(
+        bounds.x + bounds.width * 0.62,
+        bounds.y + bounds.height * 0.55,
+    );
     stage.app.pointer = mouse::Cursor::Available(at);
     stage.frame(vec![
         Event::Mouse(mouse::Event::CursorMoved { position: at }),

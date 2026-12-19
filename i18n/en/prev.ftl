@@ -70,7 +70,10 @@ markup-fill-color = Fill color
 markup-text-style = Text style
 markup-text-bold = Bold
 markup-text-italic = Italic
-markup-text-box-color = Box color
+markup-text-box-color = Back to the box’s color
+markup-text-other-size = Other size
+markup-wrap-off = Turn off word wrap
+markup-wrap-on = Turn on word wrap
 markup-delete = Delete
 markup-undo = Undo
 markup-redo = Redo
@@ -135,6 +138,11 @@ markup-copy-stopped = copying stopped
 
 ## Signatures
 
+stamp-title = Quick Stamps
+stamp-check = Checkmark
+stamp-cross = Cross
+stamp-date = Today’s Date
+stamp-failed = Could not draw the stamp.
 signature-menu-empty = No signatures yet.
 signature-delete = Delete signature
 signature-create = Create Signature…
@@ -366,6 +374,7 @@ pages-redact-apply = Apply
 pages-export-title = Export
 pages-export-format = Format
 pages-export-reduce = Reduce file size (images at 150 dpi)
+pages-export-flattened = Flattened Copy…
 pages-export-flatten = Flatten annotations and form fields
 pages-export-flatten-detail = Markup and filled-in fields become part of the pages and can no longer be edited. Redaction marks not yet applied are left out.
 pages-export-encrypt = Encrypt with a password
@@ -855,6 +864,7 @@ menu-open = Open…
 menu-clear-recent = Clear Menu
 menu-close = Close Window
 menu-export = Export…
+menu-export-flattened = Export Flattened Copy…
 menu-share = Share
 menu-print = Print…
 menu-edit = Edit
@@ -906,6 +916,7 @@ menu-bring-all-to-front = Bring All to Front
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = General
+settings-whats-new = What’s New
 settings-tab-reading = Reading
 settings-tab-agents = Agents
 settings-tab-assistant = Assistant

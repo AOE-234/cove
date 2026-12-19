@@ -85,14 +85,13 @@ pub fn dialog<'a, Message: Clone + 'a>(
     page: Element<'a, Message>,
     dialog: Dialog<'a, Message>,
 ) -> Element<'a, Message> {
-    let choices = |options: &[(&'static str, String)],
-                   chosen: &str,
-                   message: fn(&'static str) -> Message| {
-        options
-            .iter()
-            .map(|(id, label)| choice(label, chosen == *id, message(id)))
-            .collect::<Vec<_>>()
-    };
+    let choices =
+        |options: &[(&'static str, String)], chosen: &str, message: fn(&'static str) -> Message| {
+            options
+                .iter()
+                .map(|(id, label)| choice(label, chosen == *id, message(id)))
+                .collect::<Vec<_>>()
+        };
     let is_svg = dialog.svg.is_some();
     let mut body = column![
         super::styled(crate::fl!("export-title"), Type::HeadlineSmall),
@@ -235,11 +234,7 @@ pub fn dialog<'a, Message: Clone + 'a>(
     let card = container(body).padding(24).style(style::dialog);
     iced::widget::stack![
         page,
-        iced::widget::opaque(
-            container(card)
-                .center(Fill)
-                .style(style::scrim)
-        )
+        iced::widget::opaque(container(card).center(Fill).style(style::scrim))
     ]
     .into()
 }

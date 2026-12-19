@@ -236,12 +236,9 @@ mod tests {
         fn walk(items: &[markdown::Item], style: markdown::Style, text: &mut Vec<String>) {
             for item in items {
                 match item {
-                    markdown::Item::Paragraph(t) | markdown::Item::Heading(_, t) => text.push(
-                        t.spans(style)
-                            .iter()
-                            .map(|s| s.text.as_ref())
-                            .collect(),
-                    ),
+                    markdown::Item::Paragraph(t) | markdown::Item::Heading(_, t) => {
+                        text.push(t.spans(style).iter().map(|s| s.text.as_ref()).collect())
+                    }
                     markdown::Item::Table { columns, rows } => {
                         for column in columns {
                             walk(&column.header, style, text);
@@ -306,6 +303,9 @@ mod tests {
             raise_superscripts(r"\text{mol}^{-1}").as_deref(),
             Some(r"\text{mol}\text{⁻¹}")
         );
-        assert_eq!(raise_superscripts(r"G^\circ").as_deref(), Some(r"G\text{°}"));
+        assert_eq!(
+            raise_superscripts(r"G^\circ").as_deref(),
+            Some(r"G\text{°}")
+        );
     }
 }

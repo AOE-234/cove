@@ -3,7 +3,10 @@
 //! others, which takes no clicks and never becomes the key window, so the
 //! window the drag began in goes on following the pointer.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit NSWindow/NSImage FFI to draw the floating tab drag preview"
+)]
 
 use std::cell::RefCell;
 

@@ -7,6 +7,25 @@ impl PdfViewer {
         self.lift_inner(page, annotation, true)
     }
 
+    /// The page without the box being typed in, for behind its words.
+    pub(in crate::pdf::viewer) fn typing_background(&mut self) -> Task<PdfMessage> {
+        let Some(edit) = self.edit.text.as_ref() else {
+            return Task::none();
+        };
+        if self
+            .edit
+            .lift
+            .as_ref()
+            .is_none_or(|lift| lift.id != edit.annotation.id || lift.placed.is_some())
+            && edit.annotation.kind == Kind::FreeText
+            && let Some(original) = self.annotation(edit.page, &edit.annotation.id)
+            && !original.contents.is_empty()
+        {
+            return self.lift_background_only(edit.page, &original.clone());
+        }
+        Task::none()
+    }
+
     /// Lightweight lift for Circle Eraser: renders ONLY the page background
     /// without `annotation` (skipping `alone` completely) and clips to the
     /// visible page region so large zoomed-in strokes never stall.
@@ -26,7 +45,8 @@ impl PdfViewer {
     ) -> Task<PdfMessage> {
         // The same annotation, unchanged, at the same zoom: its images are
         // still good.
-        if render_alone
+        let text = annotation.kind == Kind::FreeText;
+        if (render_alone || text)
             && let Some(kept) = self.edit.lift_kept.take()
             && kept.circle.is_none()
             && kept.page == page
@@ -37,37 +57,33 @@ impl PdfViewer {
             && kept
                 .images
                 .as_ref()
-                .is_none_or(|(_, alone)| alone.is_some())
+                .is_none_or(|(_, alone)| alone.is_some() || !render_alone)
         {
             self.edit.lift = Some(kept);
             return Task::none();
         }
-        let margin = lift_margin(annotation);
-        let rect = annotation.rect;
-        let mut area = Rect::new(
-            rect.x0 - margin,
-            rect.y0 - margin,
-            rect.x1 + margin,
-            rect.y1 + margin,
-        );
-        if !render_alone && let Some(visible) = self.visible_on_page(page, DRAFT_SLACK) {
-            let clipped = Rect::new(
-                area.x0.max(visible.x0),
-                area.y0.max(visible.y0),
-                area.x1.min(visible.x1),
-                area.y1.min(visible.y1),
-            );
+        let mut area = markup::expand(annotation.rect, lift_margin(annotation));
+        // Words that scroll back into view must still be hidden.
+        if !render_alone
+            && !text
+            && let Some(visible) = self.visible_on_page(page, DRAFT_SLACK)
+        {
+            let clipped = area.intersect(&visible);
             if clipped.width() > 0.0 && clipped.height() > 0.0 {
                 area = clipped;
             }
         }
+        let scale = self.render_scale();
+        // Drawn exactly over the pixels it was rendered from, so the page
+        // and the lifted annotation line up when the page takes over.
+        let (pixels, area) = whole_pixels(area, scale);
         self.edit.lift = Some(Lift {
             page,
             id: annotation.id.clone(),
             generation: self.generation(page),
             area,
-            original: rect,
-            scale: self.render_scale(),
+            original: annotation.rect,
+            scale,
             images: None,
             uploaded: None,
             placed: None,
@@ -78,24 +94,6 @@ impl PdfViewer {
             circle: None,
             source: None,
         });
-        let scale = self.render_scale();
-        let pixels = PixelRect {
-            x: (area.x0 * scale).floor() as i32,
-            y: (area.y0 * scale).floor() as i32,
-            width: (area.width() * scale).ceil().max(1.0) as u32 + 1,
-            height: (area.height() * scale).ceil().max(1.0) as u32 + 1,
-        };
-        // Drawn exactly over the pixels it was rendered from, so the page
-        // and the lifted annotation line up when the page takes over.
-        let area = Rect::new(
-            pixels.x as f32 / scale,
-            pixels.y as f32 / scale,
-            (pixels.x + pixels.width as i32) as f32 / scale,
-            (pixels.y + pixels.height as i32) as f32 / scale,
-        );
-        if let Some(lift) = self.edit.lift.as_mut() {
-            lift.area = area;
-        }
         let receiver = self.handle.lift(page, annotation.id.clone());
         let pool = std::sync::Arc::clone(&self.pool);
         let id = annotation.id.clone();
@@ -125,22 +123,39 @@ impl PdfViewer {
         )
     }
 
+    /// The text box being resized, or let go and not yet on the page. Its
+    /// words are drawn as they are, over the page without it.
+    pub(in crate::pdf) fn live_text(&self) -> Option<(usize, Annotation)> {
+        let lift = self.edit.lift.as_ref().filter(|l| l.images.is_some())?;
+        let text = match &lift.reshaped {
+            Some(text) => text.clone(),
+            None if self.edit.text.is_none() && self.reshaping() => self.preview()?.1,
+            None => return None,
+        };
+        live_text::paints(&text).then_some((lift.page, text))
+    }
+
     /// The lift's images and where to draw them on `page`: the page without
     /// the annotation over its old place, and the annotation where the
-    /// pointer has it.
-    pub fn lift_images(&self, page: usize) -> Option<(&ImageHandle, Rect, &ImageHandle, Rect)> {
+    /// pointer has it, unless it is [`Self::live_text`] or being typed in.
+    pub fn lift_images(&self, page: usize) -> Option<(Placed<'_>, Option<Placed<'_>>)> {
         let lift = self
             .edit
             .lift
             .as_ref()
             .filter(|lift| lift.page == page && lift.circle.is_none())?;
+        let typing = self.edit.text.as_ref().is_some_and(|edit| {
+            edit.annotation.kind == Kind::FreeText && edit.annotation.id == lift.id
+        });
         // A press is not a move until the pointer goes somewhere.
-        if lift.placed.is_none() && !self.moving() {
+        if !typing && lift.placed.is_none() && !self.moving() {
             return None;
         }
-        let (without, Some(alone)) = lift.images.as_ref()? else {
-            return None;
-        };
+        let (without, alone) = lift.images.as_ref()?;
+        if typing || self.live_text().is_some() {
+            return Some(((without, lift.area), None));
+        }
+        let alone = alone.as_ref()?;
         let moved = match (&lift.placed, self.preview()) {
             (Some(placed), _) => *placed,
             (None, Some((_, moved))) if moved.id == lift.id => moved.rect,
@@ -158,19 +173,15 @@ impl PdfViewer {
                 } else {
                     stretched(draft.shape.rect, draft.area, moved)
                 };
-                return Some((without, lift.area, &draft.image, target));
+                return Some(((without, lift.area), Some((&draft.image, target))));
             }
             // As it was, until its first draft is ready.
             if line {
-                return Some((without, lift.area, alone, lift.area));
+                return Some(((without, lift.area), Some((alone, lift.area))));
             }
         }
-        Some((
-            without,
-            lift.area,
-            alone,
-            stretched(lift.original, lift.area, moved),
-        ))
+        let at = stretched(lift.original, lift.area, moved);
+        Some(((without, lift.area), Some((alone, at))))
     }
 
     /// Renders a loupe as it is now, from the page without it: what is
@@ -240,8 +251,8 @@ impl PdfViewer {
                 from,
                 current,
                 ..
-            }) if redrawn(original, *handle) => {
-                if !self.moving() {
+            }) if self.edit.text.is_none() && redrawn(original, *handle) => {
+                if !self.moving() || live_text::paints(original) {
                     return Task::none();
                 }
                 self.dragged(self.drag_page(), original, *handle, *from, *current)
@@ -256,8 +267,8 @@ impl PdfViewer {
                 }
                 lift.reshaped.clone()
             }) {
-                Some(reshaped) => reshaped,
-                None => return Task::none(),
+                Some(reshaped) if !live_text::paints(&reshaped) => reshaped,
+                _ => return Task::none(),
             },
         };
         let scale = self.render_scale();
@@ -288,14 +299,7 @@ impl PdfViewer {
         let fresh = !lift.drafted;
         lift.drafted = true;
         let page = lift.page;
-        let margin = draft_margin(&shaped);
-        let rect = shaped.rect;
-        let mut wanted = Rect::new(
-            rect.x0 - margin,
-            rect.y0 - margin,
-            rect.x1 + margin,
-            rect.y1 + margin,
-        );
+        let mut wanted = markup::expand(shaped.rect, draft_margin(&shaped));
         if lift.circle.is_some() {
             // Also cover the parts that vanished, even if the outermost line
             // was removed and the surviving annotation is much smaller.
@@ -305,30 +309,14 @@ impl PdfViewer {
         // on into: a large annotation zoomed in would otherwise render
         // and upload far more than the screen at every step.
         if let Some(visible) = visible {
-            wanted = Rect::new(
-                wanted.x0.max(visible.x0),
-                wanted.y0.max(visible.y0),
-                wanted.x1.min(visible.x1),
-                wanted.y1.min(visible.y1),
-            );
+            wanted = wanted.intersect(&visible);
             if wanted.width() <= 0.0 || wanted.height() <= 0.0 {
                 lift.drafting = false;
                 lift.drafted = !fresh;
                 return Task::none();
             }
         }
-        let pixels = PixelRect {
-            x: (wanted.x0 * scale).floor() as i32,
-            y: (wanted.y0 * scale).floor() as i32,
-            width: (wanted.width() * scale).ceil().max(1.0) as u32 + 1,
-            height: (wanted.height() * scale).ceil().max(1.0) as u32 + 1,
-        };
-        let area = Rect::new(
-            pixels.x as f32 / scale,
-            pixels.y as f32 / scale,
-            (pixels.x + pixels.width as i32) as f32 / scale,
-            (pixels.y + pixels.height as i32) as f32 / scale,
-        );
+        let (pixels, area) = whole_pixels(wanted, scale);
         let receiver = self.handle.draft(page, shaped.clone(), fresh);
         let pool = std::sync::Arc::clone(&self.pool);
         let mode = self.paper_mode();
@@ -479,4 +467,21 @@ impl PdfViewer {
             })))
         })
     }
+}
+
+/// The whole pixels that hold `area` at `scale`, and where they lie.
+fn whole_pixels(area: Rect, scale: f32) -> (PixelRect, Rect) {
+    let pixels = PixelRect {
+        x: (area.x0 * scale).floor() as i32,
+        y: (area.y0 * scale).floor() as i32,
+        width: (area.width() * scale).ceil().max(1.0) as u32 + 1,
+        height: (area.height() * scale).ceil().max(1.0) as u32 + 1,
+    };
+    let area = Rect::new(
+        pixels.x as f32 / scale,
+        pixels.y as f32 / scale,
+        (pixels.x + pixels.width as i32) as f32 / scale,
+        (pixels.y + pixels.height as i32) as f32 / scale,
+    );
+    (pixels, area)
 }

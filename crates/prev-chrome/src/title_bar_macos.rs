@@ -3,7 +3,10 @@
 //! the traffic lights and the title rather than the system's, which
 //! macOS tints with the wallpaper.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit NSWindow title-bar and traffic-light positioning APIs"
+)]
 
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSString, NSUserDefaults};
@@ -101,7 +104,10 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
 
     match window.toolbar() {
         Some(toolbar) => {
-            #[expect(deprecated, reason = "Hide the baseline of a toolbar already attached by AppKit")]
+            #[expect(
+                deprecated,
+                reason = "Hide the baseline of a toolbar already attached by AppKit"
+            )]
             if toolbar.showsBaselineSeparator() {
                 toolbar.setShowsBaselineSeparator(false);
             }
@@ -111,7 +117,10 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
         }
         None => {
             let toolbar = NSToolbar::init(mtm.alloc());
-            #[expect(deprecated, reason = "Hide the baseline before attaching the new native toolbar")]
+            #[expect(
+                deprecated,
+                reason = "Hide the baseline before attaching the new native toolbar"
+            )]
             toolbar.setShowsBaselineSeparator(false);
             toolbar.setAllowsUserCustomization(false);
             if toolbar.respondsToSelector(objc2::sel!(setAllowsDisplayModeCustomization:)) {
@@ -246,13 +255,12 @@ pub fn reading_bar_pressed(handle: WindowHandle<'_>) {
             clicks: event.clickCount(),
         })
     });
-    let last_press = winit::platform::macos::last_left_press().map(|(win, seq, clicks)| {
-        BarPressFacts {
+    let last_press =
+        winit::platform::macos::last_left_press().map(|(win, seq, clicks)| BarPressFacts {
             window: win,
             seq,
             clicks,
-        }
-    });
+        });
     let last_handled = LAST_DOUBLE_CLICK_SEQ.with(std::cell::Cell::get);
     if let Some(seq) = should_double_click_bar(
         window.windowNumber(),

@@ -275,6 +275,7 @@ pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests {
     use super::*;
     use crate::decode::decode;
@@ -525,6 +526,7 @@ mod tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod review_321_bmp {
     /// An ordinary photo tagged sRGB (as many are), exported as BMP.
     #[test]

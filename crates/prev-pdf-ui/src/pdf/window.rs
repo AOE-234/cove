@@ -36,9 +36,9 @@ use prev_pdf::worker::{DocumentHandle, DocumentInfo, FileStamp, Opened, RenderPo
 use prev_store::atomic::{self, FileIdentity};
 use prev_store::bookmarks::{self, Bookmark, BookmarkStore};
 
+use super::PaperMode;
 use super::bench::{self, Bench, Step};
 use super::canvas::PageCanvas;
-use super::PaperMode;
 use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
 use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
@@ -86,7 +86,6 @@ pub use reading_bar::customize::{
 #[cfg(test)]
 mod save_tests;
 mod tips;
-pub use tips::sheet as tips_sheet;
 use crate::bg::spawn;
 use crate::i18n::Describe;
 use crate::portal;
@@ -98,6 +97,7 @@ use crate::ui::resize::{self, Drag, Width};
 use crate::ui::{self, Icon, Type, icon, style};
 pub use markup_ui::{LoadedSignature, Menu, SignatureTab};
 pub use pages_ui::ExportMessage;
+pub use tips::sheet as tips_sheet;
 
 const SIDEBAR_WIDTH: Width = Width::new(232.0, 216.0, 480.0);
 /// The hairline between the sidebar and the page.

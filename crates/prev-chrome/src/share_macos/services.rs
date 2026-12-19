@@ -281,9 +281,8 @@ fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::ima
                     rgba.extend_from_slice(px);
                 } else {
                     let a16 = u16::from(a);
-                    let unpremul = |c: u8| -> u8 {
-                        ((u16::from(c) * 255 + a16 / 2) / a16).min(255) as u8
-                    };
+                    let unpremul =
+                        |c: u8| -> u8 { ((u16::from(c) * 255 + a16 / 2) / a16).min(255) as u8 };
                     rgba.extend_from_slice(&[unpremul(px[0]), unpremul(px[1]), unpremul(px[2]), a]);
                 }
             }
@@ -310,7 +309,12 @@ pub(super) fn app_handoff(kind: AppKind, file: &Path) -> Option<AppHandoff<'_>> 
     }
 }
 
-pub(super) fn hand_over_app(app: &Path, file: &Path, url: &NSURL, folder: Option<PhotoFolder>) -> bool {
+pub(super) fn hand_over_app(
+    app: &Path,
+    file: &Path,
+    url: &NSURL,
+    folder: Option<PhotoFolder>,
+) -> bool {
     let Some(handoff) = app_handoff(app_kind(app), file) else {
         return false;
     };

@@ -147,12 +147,18 @@ impl Customizing {
         self.key(key, layout)
     }
 
-    pub fn key<const WIDE: bool>(&mut self, key: &Key, layout: &BarLayout<WIDE>) -> Option<BarLayout<WIDE>> {
+    pub fn key<const WIDE: bool>(
+        &mut self,
+        key: &Key,
+        layout: &BarLayout<WIDE>,
+    ) -> Option<BarLayout<WIDE>> {
         let item = self.selected?;
         let (zone, index) = layout.location(item)?;
         let (zone, index) = match key.as_ref() {
             Key::Named(Named::ArrowLeft) if index > 0 => (zone, index - 1),
-            Key::Named(Named::ArrowLeft) if !WIDE && zone == Zone::Right => (Zone::Left, layout.left.len()),
+            Key::Named(Named::ArrowLeft) if !WIDE && zone == Zone::Right => {
+                (Zone::Left, layout.left.len())
+            }
             Key::Named(Named::ArrowLeft) if zone == Zone::Right => {
                 (Zone::Middle, layout.middle.len())
             }

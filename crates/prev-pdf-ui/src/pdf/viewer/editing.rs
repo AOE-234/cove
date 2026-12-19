@@ -4,6 +4,7 @@
 
 mod agent_edits;
 mod draft_lift;
+mod forms;
 mod history_updates;
 mod pointer;
 mod text_field;
@@ -31,8 +32,8 @@ use prev_store::settings::{MarkupTools, RedactFill};
 use super::{PdfMessage, PdfViewer, Request};
 use crate::i18n::Describe;
 use crate::pdf::history::{Change, Entry, History, Replay, Step};
-use crate::pdf::{layout, paper};
 use crate::pdf::markup::{self, Handle, Shape, Tool};
+use crate::pdf::{layout, live_text, paper};
 
 mod circle;
 mod tool_settings;
@@ -68,11 +69,9 @@ pub struct TextEdit {
     /// The text's styled runs, kept in step with the editor's text; empty
     /// while the box is in its own style throughout.
     pub runs: Vec<prev_pdf::annotation::TextRun>,
-    /// Created just now, so an empty result removes it.
+    /// Created just now. Only the editor holds it until it is committed.
     pub fresh: bool,
     pub title: String,
-    /// The editor owns a new text box until it is committed.
-    pub unwritten_box: bool,
 }
 
 /// PDF readers often use a generic subject for an untitled sticky note.
@@ -99,7 +98,7 @@ fn clean_note_title(raw: &str) -> String {
         .collect()
 }
 
-/// A text form field being filled in.
+/// The focused form field and its current draft.
 #[derive(Debug, Clone)]
 pub struct FieldEdit {
     pub page: usize,
@@ -129,6 +128,9 @@ pub(super) enum Drag {
         handle: Handle,
         from: Point,
         current: Point,
+        /// Whether letting go without moving opens its text: a note's, or
+        /// that of a text box already chosen.
+        opens: bool,
     },
     /// A press on selected text or a chosen area, which becomes a drag to
     /// other windows and apps once the pointer moves.
@@ -155,6 +157,7 @@ pub enum Outgoing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Creation {
+    Stamp(markup::QuickStamp),
     Shape(Shape),
     TextBox,
     Note,
@@ -187,6 +190,33 @@ pub(super) struct TilePreview {
     order: u64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum TextMenu {
+    Font,
+    Size(String),
+    Color,
+}
+
+/// The state of an open note or text box besides its words.
+#[derive(Default)]
+pub(in crate::pdf) struct OpenText {
+    /// Wrapping editor buffer for a sticky note's optional title.
+    pub title: text_editor::Content,
+    pub menu: Option<TextMenu>,
+    /// The choice under the pointer in that menu, shown but not made.
+    hover: Option<Box<EditMessage>>,
+    /// Distinct undo steps, before the page owns them.
+    steps: Vec<Annotation>,
+    /// Whether the box was made taller than its words, and keeps its height.
+    /// Any other is as tall as they are.
+    tall: bool,
+    pub colors_open: bool,
+    color_before: Option<Option<Rgb>>,
+    /// The text as it was opened, cleared on any text or style change so
+    /// opening and leaving an existing note never rewrites it.
+    clean: Option<String>,
+}
+
 pub struct Editing {
     pub tool: Tool,
     /// Style for new shapes and lines.
@@ -215,16 +245,17 @@ pub struct Editing {
     pub(super) pending_overlays: Vec<PendingOverlay>,
     pub history: History,
     pub text: Option<TextEdit>,
-    /// Wrapping editor buffer for the open sticky note's optional title.
-    pub(in crate::pdf) note_title_content: text_editor::Content,
-    pub(in crate::pdf) note_colors_open: bool,
-    note_color_before: Option<Option<Rgb>>,
-    /// Unedited editor text as opened by `open_text`, cleared on any text or
-    /// style change so opening and leaving an existing note never rewrites it.
-    text_clean_snapshot: Option<String>,
+    /// What goes with `text`, and goes when it does.
+    pub(in crate::pdf) open: OpenText,
     pub field: Option<FieldEdit>,
-    /// A drop-down field whose choices are showing.
-    pub choice: Option<(usize, Field)>,
+    /// Entries sent and not yet shown, by the object that holds the value.
+    pending_fields: HashMap<i32, (u64, String)>,
+    /// The page and field left last, where Tab carries on.
+    last_field: Option<(usize, i32)>,
+    pub(in crate::pdf) field_content: text_editor::Content,
+    pub(in crate::pdf) field_size: f32,
+    pub(in crate::pdf) choice_open: bool,
+    pub(in crate::pdf) pending_tab: Option<iced::widget::Id>,
     /// An area chosen with the rectangular selection tool.
     pub area: Option<(usize, Rect)>,
     /// The annotation being moved, drawn from its own images so the page
@@ -234,6 +265,9 @@ pub struct Editing {
     /// so dragging it next starts with them ready.
     lift_kept: Option<Lift>,
 }
+
+/// A picture and where on the page it goes.
+pub type Placed<'a> = (&'a ImageHandle, Rect);
 
 /// Images for moving one annotation: the page without it over where it
 /// was, and the annotation alone, which follows the pointer.
@@ -410,12 +444,14 @@ impl Default for Editing {
             pending_overlays: Vec::new(),
             history: History::default(),
             text: None,
-            note_title_content: text_editor::Content::new(),
-            note_colors_open: false,
-            note_color_before: None,
-            text_clean_snapshot: None,
+            open: OpenText::default(),
             field: None,
-            choice: None,
+            pending_fields: HashMap::new(),
+            last_field: None,
+            field_content: text_editor::Content::new(),
+            field_size: 0.,
+            choice_open: false,
+            pending_tab: None,
             area: None,
             lift: None,
             lift_kept: None,
@@ -439,10 +475,11 @@ pub struct Sent {
     epoch: u64,
     /// Where the change went, even if other changes have since been made.
     entry: Option<Entry>,
+    /// Earlier states of a text box in the same document write.
+    box_entries: Vec<Entry>,
     /// An undo or redo acts on a change that already happened.
     replay: Option<Replay>,
     select: Option<String>,
-    open_text: bool,
     /// The page as seen when sending a single local edit. A later reply
     /// might include other changes (even a stamp with unchanged geometry).
     from_generation: Option<u32>,
@@ -457,9 +494,9 @@ impl Sent {
             viewer: viewer.alive.clone(),
             epoch: viewer.epoch,
             entry: None,
+            box_entries: Vec::new(),
             replay: None,
             select: None,
-            open_text: false,
             from_generation: None,
             moved: None,
             order: 0,
@@ -497,25 +534,4 @@ pub fn redaction(rect: Rect, fill: RedactFill) -> Annotation {
 
 fn copy_png(bitmap: &Bitmap) -> Result<(), String> {
     crate::paste::copy_image(bitmap)
-}
-
-/// A text box rect that fits its text, growing to the right and down.
-pub fn fit_text(annotation: &Annotation) -> Rect {
-    let size = annotation.style.font_size;
-    let lines: Vec<&str> = annotation.contents.lines().collect();
-    let count = lines.len().max(1) as f32;
-    // Helvetica averages a little over half an em per character.
-    let widest = lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0) as f32;
-    let width = (widest * size * 0.56 + 10.0).max(annotation.rect.width());
-    let height = (count * size * 1.2 + 8.0).max(size * 1.4 + 8.0);
-    Rect::new(
-        annotation.rect.x0,
-        annotation.rect.y0,
-        annotation.rect.x0 + width,
-        annotation.rect.y0 + height,
-    )
 }

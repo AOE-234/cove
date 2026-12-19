@@ -226,9 +226,13 @@ impl Prev {
 impl Prev {
     #[cfg(not(feature = "public-updates"))]
     fn update_settings(&self) -> Element<'_, Message> {
-        ui::styled("Local build", Type::BodyMedium)
-            .style(style::on_surface_variant)
-            .into()
+        row![
+            container(ui::styled("Local build", Type::BodyMedium).style(style::on_surface_variant))
+                .width(Fill),
+            whats_new::button(),
+        ]
+        .align_y(Center)
+        .into()
     }
 
     #[cfg(feature = "public-updates")]
@@ -244,7 +248,7 @@ impl Prev {
                 u.enabled,
                 |on| Message::Updates(Event::Enable(on))
             ),
-            action,
+            row![action, space::horizontal(), whats_new::button()].align_y(Center),
         ]
         .spacing(4)
         .into()

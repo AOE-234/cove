@@ -176,7 +176,10 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             .unwrap_or_else(|e| panic!("seed {seed:#x}: MuPDF validation failed: {e}"));
         assert_eq!(reopened.page_count().unwrap(), 3);
         let viewer = driver.viewer(id);
-        assert!(viewer.edit.history.labels().undo.is_some(), "seed {seed:#x}: no edits");
+        assert!(
+            viewer.edit.history.labels().undo.is_some(),
+            "seed {seed:#x}: no edits"
+        );
         let contents = |marks: &[prev_pdf::annotation::Annotation]| {
             let mut entries: Vec<_> = marks
                 .iter()

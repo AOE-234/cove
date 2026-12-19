@@ -667,6 +667,21 @@ impl Prev {
             Message::CloseWaitOver(id, wait) => self.on_close_wait_over(id, wait),
             Message::SystemQuitReady(_) => Task::none(),
             Message::SystemQuitWaitOver(ticket) => self.on_system_quit_wait_over(ticket),
+            Message::Key(id, ref key, modifiers)
+                if let Some(window) = self.windows.get(&id)
+                    && self.keyboard_layer(id, window) == KeyboardLayer::Reader
+                    && !window
+                        .active_tab()
+                        .assistant
+                        .as_ref()
+                        .is_some_and(|p| p.open)
+                    && let Some(doc) = self.active(id)
+                    && let Some(command) = self
+                        .pdf_mut(doc)
+                        .and_then(|pdf| pdf.field_key(key, modifiers)) =>
+            {
+                self.with_pdf(doc, |pdf| pdf.update(command))
+            }
             Message::Key(id, Key::Named(keyboard::key::Named::Tab), modifiers)
                 if !modifiers.command() && !modifiers.alt() && !modifiers.control() =>
             {
@@ -730,6 +745,9 @@ impl Prev {
                     window.settings_open = false;
                 }
                 self.storage_editing = None;
+                if self.settings_tab == settings_view::SettingsTab::WhatsNew {
+                    self.settings_tab = settings_view::SettingsTab::General;
+                }
                 self.focus_start(id, false)
             }
             Message::Pointer(id, inside) => {

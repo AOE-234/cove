@@ -48,6 +48,12 @@ pub enum EditMessage {
     Undo,
     Redo,
     TextAction(text_editor::Action),
+    TextMenu(Option<TextMenu>),
+    /// Shows a `BoxStyle` or `TextRun` on the box without making it.
+    TextHover(Option<Box<EditMessage>>),
+    CustomSize(String),
+    BoxStyle(StyleChange),
+    ToggleWrap,
     /// Bold, italic or a color for the selected text of the box being
     /// typed in.
     TextRun(prev_pdf::rich::RunChange),
@@ -75,7 +81,11 @@ pub enum EditMessage {
     FieldInput(String),
     CommitField,
     Choose(String),
-    CloseChoice,
+    FieldAction(text_editor::Action),
+    TabField(bool),
+    FoundField(iced::widget::Id, Option<Box<(usize, Field)>>),
+    StepChoice(bool),
+    ToggleField,
     /// Places an image, such as a signature, on the current page.
     PlaceStamp {
         image: Arc<Bitmap>,

@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::motion::Glide;
+use prev_pdf::geometry::Rect;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -47,6 +49,101 @@ pub(super) struct State {
     /// True after `window::Event::Unfocused` until `Focused` returns; prevents
     /// background/occluded windows from popping up Look Up or link previews.
     pub(super) unfocused: bool,
+    pub(super) outlines: Vec<Outline>,
+    /// The text box the pointer is on.
+    pub(super) pointed_box: Option<(usize, String)>,
+}
+
+/// The line around a text box: four corners while the pointer is on it,
+/// which grow into one outline once it is chosen.
+pub(super) struct Outline {
+    pub(super) page: usize,
+    pub(super) id: String,
+    pub(super) shown: Glide,
+    pub(super) joined: Glide,
+}
+
+impl Outline {
+    /// The text box the pointer is on, with the canvas at `bounds`.
+    pub(super) fn pointed(
+        viewer: &PdfViewer,
+        cursor: Cursor,
+        bounds: Rectangle,
+        viewport: &Rectangle,
+    ) -> Option<(usize, String)> {
+        if viewer.edit.tool != Tool::Select
+            || viewer.hand_active()
+            || viewer.dragged_handle().is_some()
+            || viewer.is_dragging_selection()
+        {
+            return None;
+        }
+        let at = cursor.position_over(*viewport)?;
+        let (page, point) = viewer.layout.hit(at.x - bounds.x, at.y - bounds.y)?;
+        let slop = markup::HIT_SLOP / super::super::layout::points_to_pixels(viewer.layout.zoom);
+        let mark = viewer.markup.get(&page)?.hit(point, slop)?;
+        (mark.kind == Kind::FreeText).then(|| (page, mark.id.clone()))
+    }
+
+    /// Moves the outlines on to `now`, for the box `viewer` has chosen and
+    /// the one `pointed` at. Returns whether any still moves.
+    pub(super) fn follow(
+        outlines: &mut Vec<Self>,
+        viewer: &PdfViewer,
+        pointed: Option<&(usize, String)>,
+        now: std::time::Instant,
+    ) -> bool {
+        let chosen = match viewer.typing_box() {
+            Some((page, draft)) => Some((page, draft.id)),
+            None => viewer
+                .selected_annotation()
+                .filter(|(_, mark)| mark.kind == Kind::FreeText)
+                .map(|(page, mark)| (page, mark.id.clone())),
+        };
+        for (page, id) in chosen.iter().chain(pointed) {
+            if !outlines.iter().any(|o| o.page == *page && o.id == *id) {
+                outlines.push(Self {
+                    page: *page,
+                    id: id.clone(),
+                    shown: Glide::new(0.),
+                    joined: Glide::new(0.),
+                });
+            }
+        }
+        let mut moving = false;
+        outlines.retain_mut(|outline| {
+            let is = |other: Option<&(usize, String)>| {
+                other.is_some_and(|(page, id)| outline.page == *page && outline.id == *id)
+            };
+            let (chosen, pointed) = (is(chosen.as_ref()), is(pointed));
+            let to = |on| if on { 1. } else { 0. };
+            outline.shown.go_to(to(chosen || pointed), 0.16);
+            outline.joined.go_to(to(chosen), 0.3);
+            let arriving = outline.shown.advance(now);
+            let moves = outline.joined.advance(now) || arriving;
+            moving |= moves;
+            moves || outline.shown.value() > 0.
+        });
+        moving
+    }
+
+    /// Its box as it is now, wherever a drag or a change on its way to the
+    /// page has it.
+    pub(super) fn frame(&self, viewer: &PdfViewer, per_pixel: f32) -> Option<Rect> {
+        let is = |mark: &prev_pdf::annotation::Annotation| mark.id == self.id;
+        let here = |(page, mark): (usize, prev_pdf::annotation::Annotation)| {
+            (page == self.page && is(&mark)).then(|| markup::text_frame(&mark, per_pixel))
+        };
+        viewer
+            .shown_box()
+            .and_then(here)
+            .or_else(|| viewer.preview().and_then(here))
+            .or_else(|| {
+                let sent = viewer.pending_overlays(self.page).find(|mark| is(mark));
+                sent.or_else(|| viewer.annotation(self.page, &self.id))
+                    .map(|mark| markup::text_frame(mark, per_pixel))
+            })
+    }
 }
 
 /// How far past a sticky note's pin, on screen, the pointer keeps its hover

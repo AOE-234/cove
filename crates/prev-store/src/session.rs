@@ -246,7 +246,7 @@ impl Store {
         identity(&lock_path)?;
         let mut options = private_options();
         let lock = options.create(true).truncate(false).open(&lock_path)?;
-        lock.try_lock().map_err(io::Error::from)?;
+        let _lock = crate::try_store_lock(lock)?;
         if identity(path)? != self.expected {
             return Err(io::Error::other("the session changed in another instance"));
         }

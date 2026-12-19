@@ -1,6 +1,9 @@
 //! Best-effort copying of metadata that a replacement inode would lose.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS POSIX/xattr/CoreFoundation FFI to preserve Finder tags and creation dates on save"
+)]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::os::unix::ffi::OsStrExt;

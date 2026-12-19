@@ -369,7 +369,10 @@ impl Prev {
     }
 }
 
-#[expect(unsafe_code, reason = "Intercept AppKit key equivalents while recording a shortcut")]
+#[expect(
+    unsafe_code,
+    reason = "Intercept AppKit key equivalents while recording a shortcut"
+)]
 mod native {
     use super::*;
     use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};

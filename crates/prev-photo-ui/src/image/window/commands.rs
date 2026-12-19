@@ -283,7 +283,10 @@ impl ImageWindow {
             return markup.window.undo_state();
         }
         if self.can_edit_without_markup()
-            && !self.shared_files.get(&self.current).is_some_and(|file| file.another_writer())
+            && !self
+                .shared_files
+                .get(&self.current)
+                .is_some_and(|file| file.another_writer())
             && let Some(editor) = self.shown().and_then(|s| s.editor.as_ref())
         {
             let n = editor.stack.operations().len();
@@ -360,7 +363,11 @@ impl ImageWindow {
             return Some(self.close_choice(CloseChoice::Cancel));
         }
         if matches!(action, Action::Undo | Action::Redo) {
-            return Some(self.update(if action == Action::Redo { Message::Redo } else { Message::Undo }));
+            return Some(self.update(if action == Action::Redo {
+                Message::Redo
+            } else {
+                Message::Undo
+            }));
         }
         if action == Action::ShowMarkup {
             return Some(self.update(Message::ToggleMarkup));

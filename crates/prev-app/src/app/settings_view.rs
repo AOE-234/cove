@@ -23,6 +23,8 @@ use super::{ACCENT_SWATCHES, Message, Prev, accent_swatch, chosen_accent, color_
 pub enum SettingsTab {
     #[default]
     General,
+    /// Opened from Updates in General.
+    WhatsNew,
     Reading,
     Appearance,
     Shortcuts,
@@ -78,6 +80,7 @@ impl SettingsTab {
 
     fn parent(self) -> Self {
         match self {
+            Self::WhatsNew => Self::General,
             Self::AssistantAgents => Self::Assistant,
             tab => tab,
         }
@@ -86,6 +89,7 @@ impl SettingsTab {
     fn label(self) -> String {
         match self {
             Self::General => prev::fl!("settings-tab-general"),
+            Self::WhatsNew => prev::fl!("settings-whats-new"),
             Self::Reading => prev::fl!("settings-tab-reading"),
             Self::Shortcuts => "Shortcuts".into(),
             Self::Appearance => prev::fl!("settings-appearance"),
@@ -105,6 +109,7 @@ impl SettingsTab {
 mod appearance;
 mod assistant;
 mod general;
+mod whats_new;
 
 // Keep the macOS Share implementation in this scope with the other dialog methods.
 include!("settings_view/share.rs");
@@ -174,11 +179,13 @@ impl Prev {
         }
         let mut content = match self.settings_tab {
             SettingsTab::General => self.general_settings(id),
+            SettingsTab::WhatsNew => whats_new::page(),
             SettingsTab::Reading => self.reading_settings(),
             SettingsTab::Shortcuts => self.shortcut_rows(id),
             SettingsTab::Appearance => self.appearance_settings(),
             SettingsTab::Assistant | SettingsTab::AssistantAgents => {
-                let agents = cfg!(feature = "mcp") && self.settings_tab == SettingsTab::AssistantAgents;
+                let agents =
+                    cfg!(feature = "mcp") && self.settings_tab == SettingsTab::AssistantAgents;
                 let section = if agents {
                     self.agent_settings()
                 } else {

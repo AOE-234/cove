@@ -136,6 +136,7 @@ pub(super) fn compare(base: &dyn Document, output: &dyn Document, pages: usize) 
             let mut fields = doc.fields(page)?;
             for field in &mut fields {
                 field.id = 0;
+                field.owner = 0;
             }
             Ok(fields)
         };

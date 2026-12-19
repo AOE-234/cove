@@ -165,7 +165,10 @@ fn note_escape_done_delete_and_outside_click_discard_blank_drafts_or_keep_text()
         }
         let viewer = app.viewer();
         assert!(viewer.edit.text.is_none(), "{close}");
-        assert!(viewer.edit.history.labels().undo.is_none(), "{close} added history");
+        assert!(
+            viewer.edit.history.labels().undo.is_none(),
+            "{close} added history"
+        );
         assert!(annotations(&app).is_empty(), "{close}");
     }
     for (close, x) in [("outside", 135.), ("escape", 210.), ("done", 285.)] {

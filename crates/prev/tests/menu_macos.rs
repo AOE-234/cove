@@ -75,21 +75,39 @@ mod macos {
     }
 
     fn menu_names_the_step_undo_will_take_back(edit: &Submenu) {
-        use prev::undo::{Label, UndoState};
         use prev::image::window::{Edit, Message};
+        use prev::undo::{Label, UndoState};
         use prev_test_kit::formats::photo_fixture;
         use prev_test_kit::reading::{finish, label_bounds, move_pointer, press_at, reading_image};
         use std::time::{Duration, Instant};
 
-        let sync = |edits| sync_menu_state(MenuState { has_window: true, edits, ..Default::default() });
+        let sync = |edits| {
+            sync_menu_state(MenuState {
+                has_window: true,
+                edits,
+                ..Default::default()
+            })
+        };
         sync(UndoState::default());
         assert!(has_item(edit, "Undo", Some(false)) && has_item(edit, "Redo", Some(false)));
         let check = |label, name: &str| {
-            sync(UndoState { undo: Some(label), redo: None });
-            assert!(has_item(edit, &format!("Undo {name}"), Some(true)), "{name}");
+            sync(UndoState {
+                undo: Some(label),
+                redo: None,
+            });
+            assert!(
+                has_item(edit, &format!("Undo {name}"), Some(true)),
+                "{name}"
+            );
             assert!(has_item(edit, "Redo", Some(false)));
-            sync(UndoState { undo: None, redo: Some(label) });
-            assert!(has_item(edit, &format!("Redo {name}"), Some(true)), "{name}");
+            sync(UndoState {
+                undo: None,
+                redo: Some(label),
+            });
+            assert!(
+                has_item(edit, &format!("Redo {name}"), Some(true)),
+                "{name}"
+            );
             assert!(has_item(edit, "Undo", Some(false)));
         };
         for (key, name) in [
@@ -154,14 +172,21 @@ mod macos {
                 let pos = label_bounds(&mut app, button).unwrap().center();
                 move_pointer(&mut app, pos);
                 let time = Instant::now() + Duration::from_secs(1);
-                let _ = app.pass(&[iced::Event::Window(iced::window::Event::RedrawRequested(time))]);
+                let _ = app.pass(&[iced::Event::Window(iced::window::Event::RedrawRequested(
+                    time,
+                ))]);
                 if let Some(out) = std::env::var_os("COVE_UNDO_PICTURES") {
                     let picture = reading_image(&mut app, false);
                     assert_eq!(picture.width(), 2 * app.size.width as u32);
-                    picture.save(std::path::PathBuf::from(out).join(format!("{format}-{button}.png"))).unwrap();
+                    picture
+                        .save(std::path::PathBuf::from(out).join(format!("{format}-{button}.png")))
+                        .unwrap();
                 }
                 assert_eq!(label_bounds(&mut app, button).unwrap().center(), pos);
-                assert!(label_bounds(&mut app, &title).is_some(), "missing hover {title}");
+                assert!(
+                    label_bounds(&mut app, &title).is_some(),
+                    "missing hover {title}"
+                );
                 press_at(&mut app, pos.x, pos.y);
                 finish(&mut app);
                 sync_menu_state(app.prev.menu_state());
@@ -365,7 +390,10 @@ mod macos {
                         ],
                     );
                     let margins = group(layout.items(), "Page Margins");
-                    children(&margins, &["Edge to Edge", "Small", "Medium", "Wide", "Extra Wide"]);
+                    children(
+                        &margins,
+                        &["Edge to Edge", "Small", "Medium", "Wide", "Extra Wide"],
+                    );
                     for (choice, label) in [
                         (WidthMargins::Edge, "Edge to Edge"),
                         (WidthMargins::Medium, "Medium"),

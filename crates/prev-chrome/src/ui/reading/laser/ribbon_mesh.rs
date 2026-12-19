@@ -131,7 +131,10 @@ fn resample_from_front(
 
         while next_target <= limit + 1e-4 {
             let u = ((next_target - acc) / seg).clamp(0.0, 1.0);
-            let pt = Point::new(p_hi.x + (p_lo.x - p_hi.x) * u, p_hi.y + (p_lo.y - p_hi.y) * u);
+            let pt = Point::new(
+                p_hi.x + (p_lo.x - p_hi.x) * u,
+                p_hi.y + (p_lo.y - p_hi.y) * u,
+            );
             let age = a_hi + (a_lo - a_hi) * u;
             rev.push((pt, age, next_target));
             next_target += step;
@@ -145,8 +148,10 @@ fn resample_from_front(
                 .is_none_or(|(_, _, d)| (max_len - *d).abs() > 1e-3)
             {
                 let u = ((max_len - acc) / seg).clamp(0.0, 1.0);
-                let pt =
-                    Point::new(p_hi.x + (p_lo.x - p_hi.x) * u, p_hi.y + (p_lo.y - p_hi.y) * u);
+                let pt = Point::new(
+                    p_hi.x + (p_lo.x - p_hi.x) * u,
+                    p_hi.y + (p_lo.y - p_hi.y) * u,
+                );
                 let age = a_hi + (a_lo - a_hi) * u;
                 rev.push((pt, age, max_len));
             }
@@ -224,7 +229,9 @@ fn build_wake_ribbon_scaled(
     // wake fades cleanly to alpha 0 without requiring an end cap.
     let mut rev_samples: Vec<WakeSample> = Vec::with_capacity(resampled.len());
     for &(pos, age_s, dist_from_dot) in resampled.iter().rev() {
-        let t = (age_s / lifetime_s).max(dist_from_dot / max_len).clamp(0.0, 1.0);
+        let t = (age_s / lifetime_s)
+            .max(dist_from_dot / max_len)
+            .clamp(0.0, 1.0);
         let fade = (1.0 - t).powf(1.6);
         let taper = 1.0 - 0.6 * t;
         let body_half_width = body_base * taper;
@@ -569,7 +576,10 @@ pub fn benchmark_frame_mesh(
 
 /// Builds the single combined `Mesh::Solid` vertex/index buffer for one frame
 /// (trail strip first, then orb wake strip on top) with zero CPU tessellation.
-#[expect(clippy::too_many_arguments, reason = "The benchmark supplies independent trail, style and clock inputs")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The benchmark supplies independent trail, style and clock inputs"
+)]
 pub fn build_frame_mesh(
     trail_src: &[(Point, Instant)],
     wake_src: &[(Point, Instant)],
@@ -582,12 +592,22 @@ pub fn build_frame_mesh(
     now: Instant,
 ) -> mesh::Indexed<SolidVertex2D> {
     build_strokes_mesh(
-        std::iter::once(trail_src), wake_src, cursor_pos, dragging, tail_enabled,
-        lifetime, rgb_bytes, size, now,
+        std::iter::once(trail_src),
+        wake_src,
+        cursor_pos,
+        dragging,
+        tail_enabled,
+        lifetime,
+        rgb_bytes,
+        size,
+        now,
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "Draw each stroke separately with the same cursor, style and clock")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Draw each stroke separately with the same cursor, style and clock"
+)]
 pub(super) fn build_strokes_mesh<'a>(
     strokes: impl Iterator<Item = &'a [(Point, Instant)]>,
     wake_src: &[(Point, Instant)],
@@ -614,7 +634,10 @@ pub(super) fn build_strokes_mesh<'a>(
             .iter()
             .map(|&(pt, ts)| (pt, now.saturating_duration_since(ts).as_secs_f32()))
             .collect();
-        if dragging && strokes.peek().is_none() && let Some(pos) = cursor_pos {
+        if dragging
+            && strokes.peek().is_none()
+            && let Some(pos) = cursor_pos
+        {
             match raw.last_mut() {
                 // Align the tip without refreshing the timestamp of a stationary pointer.
                 Some((last_pt, _)) if last_pt.distance(pos) < MIN_STEP => {

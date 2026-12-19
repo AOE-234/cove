@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod common;
 #[path = "common/harness.rs"]
 mod harness;

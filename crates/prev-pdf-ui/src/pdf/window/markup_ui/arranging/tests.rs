@@ -48,8 +48,7 @@ fn sheet_flow_keeps_every_tool_and_setting_inside_bounds_and_hittable() {
             let r = sheet.screen_rect(card.rect);
             assert!(
                 r.x >= sheet.sheet_rect.x + PAD_X - 0.5
-                    && r.x + r.width
-                        <= sheet.sheet_rect.x + sheet.sheet_rect.width - PAD_X + 0.5,
+                    && r.x + r.width <= sheet.sheet_rect.x + sheet.sheet_rect.width - PAD_X + 0.5,
                 "card {:?} overflowed sheet at width {width}: {r:?} vs {:?}",
                 card.item,
                 sheet.sheet_rect

@@ -114,7 +114,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
                     // Use the same platform axes as unsmoothed lines. The
                     // receiver applies its own speed and locks to each pixel step.
                     let travel = iced::widget::scrollable::wheel_distance(
-                        *delta, state.modifiers.shift(), 1.0,
+                        *delta,
+                        state.modifiers.shift(),
+                        1.0,
                     );
                     state.remaining = Vector::new(
                         gather(state.remaining.x, -travel.x),

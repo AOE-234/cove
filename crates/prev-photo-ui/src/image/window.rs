@@ -27,8 +27,8 @@ use prev_store::versions::{self, Version, VersionStore};
 
 use super::canvas::{CanvasEvent, ImageCanvas, Selection, SvgTileDraw};
 use super::editor::{self, Editor};
-use crate::bg::spawn;
 use super::view::{self, Fit, Placement, ZOOM_STEP};
+use crate::bg::spawn;
 use crate::dialog;
 use crate::i18n::Describe;
 use crate::pdf::viewer::{PdfMessage, Zoom};
@@ -367,7 +367,9 @@ impl Markup {
             || self.window.has_unsaved_in_flight_edits()
             || self.window.viewer().is_some_and(|v| {
                 v.markup.values().any(|page| {
-                    page.annotations.iter().any(|a| a.kind == prev_pdf::annotation::Kind::Note)
+                    page.annotations
+                        .iter()
+                        .any(|a| a.kind == prev_pdf::annotation::Kind::Note)
                 })
             })
     }
@@ -582,6 +584,6 @@ fn trash_file(
 #[path = "window/tests.rs"]
 mod meta_tests;
 #[cfg(test)]
-mod svg_backdrop_tests;
-#[cfg(test)]
 mod opening_snapshot_tests;
+#[cfg(test)]
+mod svg_backdrop_tests;

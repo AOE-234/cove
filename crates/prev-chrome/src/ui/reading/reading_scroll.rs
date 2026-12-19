@@ -34,9 +34,7 @@ pub fn transparent(style: &mut scrollable::Style) {
     style.vertical_rail.scroller.border = Default::default();
 }
 
-pub fn page<'a, M: 'a>(
-    content: impl Into<Element<'a, M>>,
-) -> scrollable::Scrollable<'a, M> {
+pub fn page<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
     scrollable(content)
         .direction(scrollable::Direction::Vertical(Kind::Page.native()))
         .style(|theme, status| {

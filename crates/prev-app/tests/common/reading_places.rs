@@ -209,10 +209,16 @@ mod fresh_defaults {
     fn pdf(path: &Path) -> PathBuf {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut document = prev_pdf::PictureDocument::new();
-        let pixel = prev_pdf::engine::Bitmap { width: 1, height: 1, pixels: vec![255; 4] };
+        let pixel = prev_pdf::engine::Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![255; 4],
+        };
         for _ in 0..4 {
             let page = prev_pdf::geometry::Size::new(600., 800.);
-            document.add(&pixel, page, prev_pdf::geometry::Rect::new(0., 0., 1., 1.)).unwrap();
+            document
+                .add(&pixel, page, prev_pdf::geometry::Rect::new(0., 0., 1., 1.))
+                .unwrap();
         }
         std::fs::write(path, document.finish().unwrap()).unwrap();
         std::fs::canonicalize(path).unwrap()
@@ -234,7 +240,12 @@ mod fresh_defaults {
         let before: Vec<window::Id> = driver.prev.windows.keys().copied().collect();
         let opening = driver.prev.open_document(path.to_path_buf());
         driver.add(opening);
-        *driver.prev.windows.keys().find(|id| !before.contains(id)).unwrap()
+        *driver
+            .prev
+            .windows
+            .keys()
+            .find(|id| !before.contains(id))
+            .unwrap()
     }
 
     #[test]
@@ -263,26 +274,48 @@ mod fresh_defaults {
         let mut driver = Driver::new();
         driver.prev.places = Places::new(Some(dir.path().join("places.toml")));
         let open = driver.open(&already_open);
-        assert_eq!(paper_and_mode(&driver, open), (PaperMode::Original, ViewMode::Continuous));
+        assert_eq!(
+            paper_and_mode(&driver, open),
+            (PaperMode::Original, ViewMode::Continuous)
+        );
 
         driver.send(Message::DefaultPaper(DefaultPaper::Hearth));
         driver.send(Message::PdfLayoutDefault(PdfLayout::TwoPages));
         assert_eq!(
-            (driver.prev.settings.default_paper, driver.prev.settings.pdf_layout),
+            (
+                driver.prev.settings.default_paper,
+                driver.prev.settings.pdf_layout
+            ),
             (DefaultPaper::Hearth, PdfLayout::TwoPages)
         );
         // A file already open keeps its paper and layout.
-        assert_eq!(paper_and_mode(&driver, open), (PaperMode::Original, ViewMode::Continuous));
+        assert_eq!(
+            paper_and_mode(&driver, open),
+            (PaperMode::Original, ViewMode::Continuous)
+        );
 
         let window = driver.open(&fresh);
-        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::TwoPages));
-        assert_eq!(driver.viewer(window).current, 0, "a fresh file starts at its first page");
+        assert_eq!(
+            paper_and_mode(&driver, window),
+            (PaperMode::Hearth, ViewMode::TwoPages)
+        );
+        assert_eq!(
+            driver.viewer(window).current,
+            0,
+            "a fresh file starts at its first page"
+        );
 
         // A remembered place, the file's own or its folder's, keeps its layout.
         let window = driver.open(&remembered);
-        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::Continuous));
+        assert_eq!(
+            paper_and_mode(&driver, window),
+            (PaperMode::Hearth, ViewMode::Continuous)
+        );
         let window = driver.open(&sibling);
-        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Hearth, ViewMode::Continuous));
+        assert_eq!(
+            paper_and_mode(&driver, window),
+            (PaperMode::Hearth, ViewMode::Continuous)
+        );
 
         let window = open_markdown(&mut driver, &notes);
         assert_eq!(markdown_paper(&driver, window), PaperMode::Hearth);
@@ -292,7 +325,10 @@ mod fresh_defaults {
         driver.send(Message::PdfLayoutDefault(PdfLayout::OnePage));
         let other = pdf(&dir.path().join("Other/Fresh.pdf"));
         let window = driver.open(&other);
-        assert_eq!(paper_and_mode(&driver, window), (PaperMode::Original, ViewMode::Continuous));
+        assert_eq!(
+            paper_and_mode(&driver, window),
+            (PaperMode::Original, ViewMode::Continuous)
+        );
     }
 
     #[test]

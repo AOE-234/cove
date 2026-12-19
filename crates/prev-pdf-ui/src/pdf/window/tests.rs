@@ -602,7 +602,6 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
                 runs: vec![],
                 fresh: true,
                 title: String::new(),
-                unwritten_box: false,
             });
             EditMessage::TextAction(TextAction::Edit(TextChange::Paste(Arc::new(
                 "Typed grade".into(),
@@ -711,7 +710,7 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
 
 #[test]
 fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
-    use crate::pdf::viewer::editing::{FieldEdit, TextEdit};
+    use crate::pdf::viewer::editing::TextEdit;
     use iced::{
         Event,
         advanced::{Layout, Shell, clipboard, layout::Limits, renderer::Headless, widget::Tree},
@@ -739,11 +738,11 @@ fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
         (v.edit.field, v.edit.text) = (None, None);
         let point = match editor {
             "field" => {
-                v.edit.field = Some(FieldEdit {
-                    page: 0,
-                    value: "Student grade".into(),
-                    field: Field {
+                v.focus_field(
+                    0,
+                    Field {
                         id: 1,
+                        owner: 0,
                         name: "Test".into(),
                         kind: FieldKind::Text {
                             multiline: false,
@@ -753,9 +752,12 @@ fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
                         value: "Student grade".into(),
                         on_value: None,
                         read_only: false,
+                        font: Default::default(),
+                        padding: 2.,
+                        max_len: None,
                         font_size: 12.0,
                     },
-                });
+                );
                 Point::new(100., 60.)
             }
             "note" => {
@@ -768,7 +770,6 @@ fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
                     runs: vec![],
                     fresh: false,
                     title: String::new(),
-                    unwritten_box: false,
                 });
                 Point::new(70., 50.)
             }
@@ -1197,7 +1198,10 @@ fn undo_pin_pdf_edit_script() {
             page: 0,
             annotation,
         },
-    ].into_iter().zip(["Add Note", "Form Entry", "Rotate Pages", "Delete Note"]) {
+    ]
+    .into_iter()
+    .zip(["Add Note", "Form Entry", "Rotate Pages", "Delete Note"])
+    {
         let task = pdf.update(Message::Edit(EditMessage::Agent(Box::new(edit))));
         deliver(&mut pdf, all_outputs(task));
         assert_eq!(pdf.undo_state().title(false), format!("Undo {label}"));
@@ -1266,17 +1270,20 @@ fn undo_pin_pdf_edit_script() {
         MupdfEngine.open(&path).unwrap().fields(0).unwrap()[0].value,
         "92"
     );
-    assert_eq!(dump.join("\n"), concat!(
-        "MediaBox [0 0 612 792]\n",
-        "CropBox \n",
-        "Rotate \n",
-        "<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/Rect[72 700 300 724]/DA(/Helv 12 Tf 0 g)/P 3 0 R/F 4/V(92)/AP<</N 12 0 R>>>>\n",
-        "<</Type/Annot/Subtype/Text/Rect[20 748 34 762]/C[.9 .1 .1]/Popup 8 0 R/P 3 0 R/F 4/Contents(Grade)/NM(mark1)/AP<</N 10 0 R>>>>\n",
-        "<</Type/Annot/Subtype/Popup/Parent 7 0 R/Rect[32 680 232 780]>>\n",
-        "MediaBox [0 0 420 640]\n",
-        "CropBox [10 10 410 630]\n",
-        "Rotate 90",
-    ));
+    assert_eq!(
+        dump.join("\n"),
+        concat!(
+            "MediaBox [0 0 612 792]\n",
+            "CropBox \n",
+            "Rotate \n",
+            "<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/Rect[72 700 300 724]/DA(/Helv 12 Tf 0 g)/P 3 0 R/F 4/V(92)/AP<</N 12 0 R>>>>\n",
+            "<</Type/Annot/Subtype/Text/Rect[20 748 34 762]/C[.9 .1 .1]/Popup 8 0 R/P 3 0 R/F 4/Contents(Grade)/NM(mark1)/AP<</N 10 0 R>>>>\n",
+            "<</Type/Annot/Subtype/Popup/Parent 7 0 R/Rect[32 680 232 780]>>\n",
+            "MediaBox [0 0 420 640]\n",
+            "CropBox [10 10 410 630]\n",
+            "Rotate 90",
+        )
+    );
 }
 
 #[test]

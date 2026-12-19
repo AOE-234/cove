@@ -38,7 +38,11 @@ pub(super) fn list_row<'a>(
     // reads at 4.5:1 or better on the selection, beside the Return key.
     let date = label(date, 12.0, Weight::Normal)
         .wrapping(text::Wrapping::None)
-        .style(tint(if selected { |p: Palette| p.ink } else { |p: Palette| p.hint }));
+        .style(tint(if selected {
+            |p: Palette| p.ink
+        } else {
+            |p: Palette| p.hint
+        }));
     let tail: Element<'_, Message> = if returns {
         row![date, keycap("↩".into(), true)]
             .spacing(8)

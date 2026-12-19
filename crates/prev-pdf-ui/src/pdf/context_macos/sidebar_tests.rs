@@ -57,7 +57,9 @@ fn package_a_menus_only_navigate_or_open_editors() {
     assert!(inserting.contains(&item(MenuPick::InsertFile, "Insert from File")));
     assert!(thumbs.contains(&item(MenuPick::ExportPages, "Export")));
     let bookmarked_thumbs = thumbnail_entries(true, 1, true, None);
-    assert!(bookmarked_thumbs.contains(&item(MenuPick::Page(Command::Bookmark), "Remove Bookmark")));
+    assert!(
+        bookmarked_thumbs.contains(&item(MenuPick::Page(Command::Bookmark), "Remove Bookmark"))
+    );
     assert_eq!(Command::Bookmark.label(""), "Add Bookmark");
     assert_eq!(Command::RemoveBookmark.label(""), "Remove Bookmark");
 }

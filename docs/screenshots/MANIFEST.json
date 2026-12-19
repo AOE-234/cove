@@ -1,7 +1,7 @@
 {
-  "source_commit": "31694b572c74cbbbe20754cbfbfa3593418285ce",
-  "ui_commit": "a2fbaf245ffbc97172869f5765043cf81ab2b6ac",
-  "generated_at": "2026-12-17T19:53:57.498748+00:00",
+  "source_commit": "c8e1865b4007ef92b4aebc076385ad36584e7c6f",
+  "ui_commit": "e7ef7cb6250427b282225250baec0ff0ab82f5e0",
+  "generated_at": "2026-12-19T08:33:38.522196+00:00",
   "screenshots": {
     "bar-windowed-900-dark.png": {
       "sha256": "178a5612eea603c4716f8673ce40778a8e9c35a9011e6f99ba2beb4f307e7d81",
@@ -64,25 +64,25 @@
       "windowed": true
     },
     "markup-strip-dark.png": {
-      "sha256": "890777a31fa29ebfe40245228e46996847ebe20c7d9f99aee199e44ab3ecae54",
+      "sha256": "8a58d889ce43e4e7676b814fe8aca8988966e3c4f96df04cb873914658341142",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "markup-strip-light.png": {
-      "sha256": "341213ea0738288f3b756c1fbf3dc475b1d72347065dea95f654ad0d13cc16b5",
+      "sha256": "abe55759e6ba69e8932a05f88b7ab47c0ecd7ff2840f5e7633ae618779c053c3",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "pen-dropdown-dark.png": {
-      "sha256": "279aad4fce2f72a176123877cffa07434679ec8e655daf57113e95cc9f59fc74",
+      "sha256": "24c94968efd09c585f35492d4f6a4b809cc43c9512d88cb409ace2ee383ecb12",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "pen-dropdown-light.png": {
-      "sha256": "4f9931c2f8871b7e0bd01f7a952fed63fee2971c5e6ef4d981e21ad94acd4688",
+      "sha256": "8df35570790a65b5bd18a9149180e416b8840cd3f74dc5b4946e147c9d0b518c",
       "width": 2000,
       "height": 1360,
       "windowed": true

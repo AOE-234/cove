@@ -353,11 +353,11 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow"><a href="#changelog">v0.14.24</a> · Free &amp; open source for Mac</p>
+          <p class="eyebrow"><a href="#changelog">v0.14.25</a> · Free &amp; open source for Mac</p>
           <h1>The free Mac Preview alternative with <span><span class="keep">tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
           <p class="lead">Read two PDFs side by side, sharpen blurry diagrams, and erase just part of a pen stroke. You can edit Markdown and browse photos, too.</p>
           <div class="download-links">
-            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg">
+            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
               Download for Mac (.dmg)
             </a>
@@ -380,7 +380,7 @@
             <img fetchpriority="high" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
             <img fetchpriority="high" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
           </button>
-          <figcaption>Cove 0.14.24 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
+          <figcaption>Cove 0.14.25 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
         </figure>
       </div>
     </section>
@@ -389,7 +389,7 @@
         <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> Opening Cove the first time</h2>
         <p>Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to <a href="https://support.apple.com/en-us/102445">approve it once</a>.</p>
         <ol>
-          <li>Open the downloaded <strong>Cove-0.14.24-arm64.dmg</strong> file, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it. Click <strong>Done</strong> on the warning.</li>
+          <li>Open the downloaded <strong>Cove-0.14.25-arm64.dmg</strong> file, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it. Click <strong>Done</strong> on the warning.</li>
           <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
           <li>Click <strong>Open</strong> and enter your Mac login password if asked. After that, your Mac remembers Cove.</li>
         </ol>
@@ -412,10 +412,10 @@
         </details>
         <details>
           <summary>Verify the download in Terminal (optional)</summary>
-          <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.24-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
-          <div class="command"><code>shasum -a 256 -c Cove-0.14.24-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
+          <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
+          <div class="command"><code>shasum -a 256 -c Cove-0.14.25-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
           <p>If you have the <a href="https://cli.github.com/">GitHub CLI</a> installed and signed in (<code>gh auth login</code>), you can also check the <a href="https://cli.github.com/manual/gh_attestation_verify">signed GitHub build record</a> from that folder:</p>
-          <div class="command"><code>gh attestation verify Cove-0.14.24-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
+          <div class="command"><code>gh attestation verify Cove-0.14.25-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
         </details>
       </div>
     </section>
@@ -628,14 +628,14 @@
         </div>
       </section>
       <section class="panel" id="changelog">
-        <h2>What’s new in 0.14.24</h2>
-        <p>Install 0.14.24 by hand to get automatic updates. Cove now uses a new signing certificate, so macOS may ask once more for access to your folders.</p>
+        <h2>What’s new in 0.14.25</h2>
+        <p>If you have 0.14.24, Cove downloads this update for you. If you use an older version, download 0.14.25 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.</p>
         <ul>
-          <li>Click ↻ beside the gear on Start to check for updates. A coral dot means an update is ready. Restart now or let Cove install it when you quit.</li>
-          <li>Hover over a recent file to see its folder. Pick two files on Start and choose Open Both → In Split View to compare them.</li>
-          <li>Check the Edit menu to see what Undo will change in the active PDF, photo, or Markdown file.</li>
-          <li>Jump through a PDF at high zoom and see a preview while the page sharpens. Type in a form without a white flash. Scroll past the end with the trackpad and the page springs back.</li>
-          <li>Draw smoother pen strokes and see truer colors in photos and PDFs. Laser Pointer marks fade smoothly, and right-click submenus stay open as you move into them.</li>
+          <li>Click a text box and its corners join into one thin outline. Drag an edge to make the words bigger or smaller, or click again to type and change the font, size, or color in the menu under it.</li>
+          <li>Fill in forms from the keyboard. Tab goes to the next entry, Space ticks a box, and Return starts a new line in a comment box.</li>
+          <li>In a PDF, use Sign to add a check mark, a cross, or today’s date.</li>
+          <li>Choose File → Export Flattened Copy to save a PDF with your marks and form entries made part of the page. Your own file stays as it is.</li>
+          <li>Read what changed in this version in Settings → General, under Updates.</li>
         </ul>
         <div class="links">
           <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read the full changelog</a>

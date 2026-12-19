@@ -1,10 +1,10 @@
 //! Mac PDF reading controls. All document actions go through the window's
 //! existing messages. Only opening the existing native Share menu is new.
 
-#[path = "reading_bar/bar.rs"]
-mod toolbar;
 mod layout;
 mod page_tools;
+#[path = "reading_bar/bar.rs"]
+mod toolbar;
 
 use layout::progressive_fit;
 
@@ -16,10 +16,10 @@ use crate::ui::text_field as page_field;
 use super::*;
 use crate::ui::reading::controls::{self, Panel};
 use crate::ui::reading::{self as bar, BarScale, Glyph, document as doc};
-use doc::measure;
 use bar::more::menu_row;
 use bar::search_pill::{SEARCH_BASIS, SearchPillSpec, SearchStyle, StatusAttach};
 use customize::{BarLayout, Customize, Item, Layout, TargetBar, place_zones};
+use doc::measure;
 use iced::widget::{button, text as label};
 
 const POPOVER_GAP: f32 = 6.; // standard gap below reading bar anchor (matches popover.rs)
@@ -118,7 +118,13 @@ struct BarRoom {
 
 impl BarRoom {
     fn new(width: f32, fullscreen: bool, scale: BarScale, natural: f32, title_floor: f32) -> Self {
-        Self { width, native_inset: fullscreen::native_inset(fullscreen), scale, natural, title_floor }
+        Self {
+            width,
+            native_inset: fullscreen::native_inset(fullscreen),
+            scale,
+            natural,
+            title_floor,
+        }
     }
 
     fn can_expand(self) -> bool {
@@ -176,10 +182,16 @@ fn tip(glyph: Glyph) -> String {
             crate::fl!("reading-remove-bookmark"),
             Some(Action::ToggleBookmark),
         ),
-        Glyph::AddNote => (crate::fl!("reading-add-note"), Some(Action::Tool(crate::shortcuts::ToolKey::Note))),
+        Glyph::AddNote => (
+            crate::fl!("reading-add-note"),
+            Some(Action::Tool(crate::shortcuts::ToolKey::Note)),
+        ),
         Glyph::Undo => (crate::fl!("pdf-undo"), Some(Action::Undo)),
         Glyph::Redo => (crate::fl!("pdf-redo"), Some(Action::Redo)),
-        Glyph::Select => (crate::fl!("markup-tool-select"), Some(Action::Pointer(false))),
+        Glyph::Select => (
+            crate::fl!("markup-tool-select"),
+            Some(Action::Pointer(false)),
+        ),
         Glyph::Hand => (crate::fl!("reading-move-page"), Some(Action::Pointer(true))),
         Glyph::ZoomOut => return doc::zoom_tip(Action::ZoomOut),
         Glyph::ZoomIn => return doc::zoom_tip(Action::ZoomIn),

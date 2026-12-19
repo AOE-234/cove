@@ -92,7 +92,12 @@ impl LaserState {
         }
         let span_ms = (self.trail_lifetime().as_millis() as f32 * 0.72).max(200.0);
         let mut stroke = Vec::with_capacity(count.min(MAX_TRAIL_POINTS));
-        for (i, pt) in points.iter().copied().enumerate().skip(count.saturating_sub(MAX_TRAIL_POINTS)) {
+        for (i, pt) in points
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(count.saturating_sub(MAX_TRAIL_POINTS))
+        {
             let frac = if count <= 1 {
                 0.0
             } else {

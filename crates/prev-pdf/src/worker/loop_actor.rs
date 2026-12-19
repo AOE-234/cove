@@ -35,6 +35,7 @@ impl DocumentThread {
         let count = self.document.page_count()?;
         let page_sizes = self.document.page_sizes()?;
         Ok(DocumentInfo {
+            has_form: self.document.has_form(),
             page_sizes,
             page_labels: (0..count)
                 .map(|index| self.document.page_label(index))
@@ -96,13 +97,17 @@ impl DocumentThread {
                 })?;
                 self.document.restore_annotation(page, object)?;
             }
-            Edit::SetField { id, value } => other_pages = self.document.set_field(page, *id, value)?,
+            Edit::SetField { id, value } => {
+                other_pages = self.document.set_field(page, *id, value)?
+            }
         }
         other_pages.retain(|&p| p != page);
-        self.displays.retain(|p, _| *p != page && !other_pages.contains(p));
+        self.displays
+            .retain(|p, _| *p != page && !other_pages.contains(p));
         self.recent.retain(|p| self.displays.contains_key(p));
         let snapshot = self.display(page).and_then(|display| {
-            self.markup(page).map(|markup| EditedPage { display, markup })
+            self.markup(page)
+                .map(|markup| EditedPage { display, markup })
         });
         Ok(Edited {
             other_pages,

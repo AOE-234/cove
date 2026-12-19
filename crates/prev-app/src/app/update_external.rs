@@ -76,9 +76,10 @@ impl Prev {
             .iter()
             .position(|e| e.id == entry_id)
         {
-            let target = (pos as isize + delta as isize)
-                .clamp(0, self.share_customizer_entries.len().saturating_sub(1) as isize)
-                as usize;
+            let target = (pos as isize + delta as isize).clamp(
+                0,
+                self.share_customizer_entries.len().saturating_sub(1) as isize,
+            ) as usize;
             if target != pos {
                 let item = self.share_customizer_entries.remove(pos);
                 self.share_customizer_entries.insert(target, item);
@@ -153,12 +154,10 @@ impl Prev {
                 .iter()
                 .position(|e| e.id == entry_id)
             {
-                let target = (pos as isize + steps)
-                    .clamp(
-                        0,
-                        self.share_customizer_entries.len().saturating_sub(1) as isize,
-                    )
-                    as usize;
+                let target = (pos as isize + steps).clamp(
+                    0,
+                    self.share_customizer_entries.len().saturating_sub(1) as isize,
+                ) as usize;
                 if target != pos {
                     let item = self.share_customizer_entries.remove(pos);
                     self.share_customizer_entries.insert(target, item);

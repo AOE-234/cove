@@ -708,6 +708,9 @@ impl editor::Editor for Editor {
 
         internal.editor.shape_as_needed(font_system.raw(), false);
 
+        // New fonts move the letters the selection was measured on.
+        *internal.selection.get_mut().expect("Write to cursor cache") = None;
+
         self.0 = Some(Arc::new(internal));
     }
 }

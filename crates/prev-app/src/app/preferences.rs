@@ -112,8 +112,11 @@ impl Prev {
         };
         rows.push(ui::styled(note, Type::BodySmall).style(style::on_surface_variant))
             .push(
-                ui::button(ButtonKind::Tonal, prev::fl!("settings-storage-show-in-finder"))
-                    .on_press(Message::ShowStorageInFinder),
+                ui::button(
+                    ButtonKind::Tonal,
+                    prev::fl!("settings-storage-show-in-finder"),
+                )
+                .on_press(Message::ShowStorageInFinder),
             )
             .into()
     }

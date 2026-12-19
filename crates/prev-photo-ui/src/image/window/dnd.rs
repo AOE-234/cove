@@ -92,9 +92,11 @@ impl ImageWindow {
     }
 
     pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
-        !to_panel && !self.drops_on_sidebar(x) && self.markup().is_some_and(|markup| {
-            markup.window.markup_bar_shown() && markup.window.is_over_pages(x, y)
-        })
+        !to_panel
+            && !self.drops_on_sidebar(x)
+            && self.markup().is_some_and(|markup| {
+                markup.window.markup_bar_shown() && markup.window.is_over_pages(x, y)
+            })
     }
 
     /// Whether pictures dropped at `x` must come as files, saved first if

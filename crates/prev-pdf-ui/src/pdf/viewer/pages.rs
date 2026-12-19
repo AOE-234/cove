@@ -815,8 +815,9 @@ impl PdfViewer {
         self.edit.lift = None;
         self.edit.forget_kept_lift();
         self.edit.text = None;
+        self.edit.open = Default::default();
         self.edit.field = None;
-        self.edit.choice = None;
+        self.edit.pending_tab = None;
         self.selected_pages = self
             .selected_pages
             .iter()

@@ -15,6 +15,8 @@ pub use mupdf_pages::{
 pub mod pages;
 pub mod preview;
 pub mod rich;
+mod text_box;
+pub use text_box::{NEW_TEXT_WIDTH, PlacedLetter};
 pub mod sharpen;
 pub mod text;
 pub mod worker;

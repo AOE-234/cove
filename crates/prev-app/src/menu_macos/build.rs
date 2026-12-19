@@ -76,7 +76,8 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         // macOS draws the copyright line small, grey and centred under the
         // version; plain credits text would come out large and left-aligned.
         copyright: Some(
-            "Built on prev by Scramble Tools\nAGPL-3.0-or-later \u{b7} github.com/AOE-234/cove".into(),
+            "Built on prev by Scramble Tools\nAGPL-3.0-or-later \u{b7} github.com/AOE-234/cove"
+                .into(),
         ),
         license: Some("AGPL-3.0-or-later".into()),
         website: Some("https://github.com/AOE-234/cove".into()),
@@ -105,7 +106,11 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let new_window_menu = Submenu::with_items(
         "Open in New Window",
         true,
-        &[&item("new-window", "New Empty Window".to_owned(), &mut items)],
+        &[&item(
+            "new-window",
+            "New Empty Window".to_owned(),
+            &mut items,
+        )],
     )?;
     let new_tab_menu = Submenu::with_items(
         "Open in New Tab",
@@ -142,6 +147,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("move-to-trash", "Move to Trash".to_owned(), &mut items),
             &separator(),
             &item("export", fl!("menu-export"), &mut items),
+            &item("export-flattened", fl!("menu-export-flattened"), &mut items),
             &separator(),
             &item("print", fl!("menu-print"), &mut items),
         ],
@@ -194,11 +200,16 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let paper = Submenu::new(Panel::Paper.label(), true);
     let mut choices = Vec::new();
     for (id, mode, label) in [
-        ("paper-original", PaperMode::Original, fl!("menu-paper-original")),
+        (
+            "paper-original",
+            PaperMode::Original,
+            fl!("menu-paper-original"),
+        ),
         ("paper-night", PaperMode::Night, fl!("menu-paper-night")),
         ("paper-hearth", PaperMode::Hearth, fl!("menu-paper-hearth")),
     ] {
-        let entry = muda::CheckMenuItem::with_id(id, label, false, false, accelerator(Action::Paper(mode)));
+        let entry =
+            muda::CheckMenuItem::with_id(id, label, false, false, accelerator(Action::Paper(mode)));
         paper.append(&entry)?;
         choices.push((mode, entry));
     }
@@ -206,7 +217,13 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     // View ▸ Page Layout: the same choices as `…` ▸ Page Layout.
     let mut layouts = Vec::new();
     let mut layout = |id: &'static str, choice: Layout, label: String| {
-        let entry = muda::CheckMenuItem::with_id(id, label, false, false, accelerator(Action::Layout(choice)));
+        let entry = muda::CheckMenuItem::with_id(
+            id,
+            label,
+            false,
+            false,
+            accelerator(Action::Layout(choice)),
+        );
         layouts.push((choice, entry.clone()));
         entry
     };
@@ -457,14 +474,23 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     // separate ID namespace: marking a redaction must never apply one.
     let mut tool_keys = Vec::new();
     for &(action, name) in shortcuts::NAMES {
-        if let Action::Tool(tool) = action && let Some(key) = accelerator(action) {
-            let entry = MenuItem::with_id(format!("markup-tool-{name}"), shortcuts::title(action), false, Some(key));
+        if let Action::Tool(tool) = action
+            && let Some(key) = accelerator(action)
+        {
+            let entry = MenuItem::with_id(
+                format!("markup-tool-{name}"),
+                shortcuts::title(action),
+                false,
+                Some(key),
+            );
             tool_keys.push((tool, entry));
         }
     }
     if !tool_keys.is_empty() {
         let submenu = Submenu::new("Tool Shortcuts", true);
-        for (_, entry) in &tool_keys { submenu.append(entry)?; }
+        for (_, entry) in &tool_keys {
+            submenu.append(entry)?;
+        }
         tools.insert(&submenu, 1)?;
     }
     TOOL_KEYS.with_borrow_mut(|keys| *keys = tool_keys);

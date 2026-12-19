@@ -3,7 +3,10 @@
 //! AppKit draws each symbol off-screen. Standard icons follow the text-attachment
 //! baseline, and the larger Light icons follow the Round 7 ink centres in both
 //! window modes. Results are cached once per process.
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit NSImage/NSFont Objective-C FFI to render SF Symbols into Retina alpha masks"
+)]
 
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
@@ -425,6 +428,49 @@ fn make_bitmap(
         pixels_h as f64 / scale,
     ));
     Some(rep)
+}
+
+/// Render a stamp once with the Mac's fonts, including fallback glyphs
+/// for the user's calendar and numbering system.
+pub fn stamp_text(value: &str, ink: [u8; 3]) -> Option<prev_pdf::engine::Bitmap> {
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    autoreleasepool(|_| {
+        let text = NSMutableAttributedString::initWithString(
+            NSMutableAttributedString::alloc(),
+            &NSString::from_str(value),
+        );
+        let font = NSFont::systemFontOfSize_weight(144., SymbolWeight::Medium.ns_weight());
+        // SAFETY: The font attribute takes an NSFont over this UTF-16 range.
+        unsafe {
+            text.addAttribute_value_range(
+                NSFontAttributeName,
+                font.as_ref(),
+                NSRange::new(0, text.length()),
+            );
+        }
+        let size = text.size();
+        let width = size.width.ceil() as u32 + 8;
+        let height = size.height.ceil() as u32 + 8;
+        let rep = make_bitmap(width as usize, height as usize, 1.)?;
+        let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&ctx));
+        text.drawAtPoint(NSPoint::new(4., 4.));
+        NSGraphicsContext::restoreGraphicsState_class();
+        // SAFETY: make_bitmap allocates and clears a packed RGBA plane of this size.
+        let mut pixels = unsafe {
+            std::slice::from_raw_parts(rep.bitmapData(), width as usize * height as usize * 4)
+        }
+        .to_vec();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[..3].copy_from_slice(&ink);
+        }
+        Some(prev_pdf::engine::Bitmap {
+            width,
+            height,
+            pixels,
+        })
+    })
 }
 
 fn render_baseline_mask(

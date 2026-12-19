@@ -787,7 +787,10 @@ fn form_fields(app: &mut Prev, input: On, answer: &Answer) -> Result<Task<Messag
                     FieldKind::Checkbox | FieldKind::Radio => {
                         entry["checked"] = json!(field.is_on())
                     }
-                    FieldKind::Choice { options, .. } => entry["choices"] = json!(options),
+                    FieldKind::Choice { options, .. } => {
+                        entry["choices"] =
+                            json!(options.iter().map(|o| &o.value).collect::<Vec<_>>())
+                    }
                     _ => {}
                 }
                 if field.read_only {

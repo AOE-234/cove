@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod common;
 
 #[path = "pdf_find_and_render/find_visible_text.rs"]

@@ -29,21 +29,21 @@ mod mutations;
 mod pages_sidebar;
 /// Premium pass C: reading and Start fixes from the on-screen audit.
 mod premium_c;
+mod recheck_324;
 mod restyle;
+mod review_stuck;
 mod search_results;
-mod settings_defaults;
 mod selection_circles;
+mod settings_defaults;
 mod several_open;
 mod shortcut_settings;
 mod sideways;
 mod split_drops;
 mod split_grow;
 mod standing;
+mod stay_open;
 mod stretch_324;
 mod stretch_324_clicks;
-mod recheck_324;
-mod review_stuck;
-mod stay_open;
 mod tab_drag_out;
 /// Cove Tips opens on a few everyday tips, the rest behind More Tips.
 mod tips_318;
@@ -265,16 +265,6 @@ fn hovered_element<'a>(
     let px = Size::new((size.width * 2.) as u32, (size.height * 2.) as u32);
     let rgba = renderer.screenshot(px, 2., ui::Scheme::of(theme).surface);
     ::image::RgbaImage::from_raw(px.width, px.height, rgba).unwrap()
-}
-
-/// Rests the pointer on `at` in `app` until its hover help opens.
-fn hover_until_tip(app: &mut App, at: iced::Point) {
-    app.pointer = mouse::Cursor::Available(at);
-    let moved = app.pass(&[Event::Mouse(mouse::Event::CursorMoved { position: at })]);
-    app.deliver(moved);
-    let now = Instant::now() + Duration::from_millis(650);
-    let opened = app.pass(&[Event::Window(window::Event::RedrawRequested(now))]);
-    app.deliver(opened);
 }
 
 /// A Start window listing `names` as recent files inside a stable folder path.
@@ -2660,7 +2650,10 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
     // 3. Reading-side Laser Pointer never opens Markup, dirties PDF, or mutates bytes.
     let path = pdf.pdf().path.clone();
     let bytes_before = std::fs::read(&path).unwrap();
-    let (undo_before, edits_before) = (pdf.viewer().edit.history.labels().undo.is_some(), pdf.pdf().edits());
+    let (undo_before, edits_before) = (
+        pdf.viewer().edit.history.labels().undo.is_some(),
+        pdf.pdf().edits(),
+    );
     assert!(!pdf.pdf().has_unsaved_in_flight_edits());
 
     pdf.send_pdf(P::Laser(laser::Event::Toggle));
@@ -2681,7 +2674,10 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
     ]);
     assert!(pdf.pdf().laser_trail_len() >= 3);
     assert_eq!(
-        (pdf.pdf().edits(), pdf.viewer().edit.history.labels().undo.is_some()),
+        (
+            pdf.pdf().edits(),
+            pdf.viewer().edit.history.labels().undo.is_some()
+        ),
         (edits_before, undo_before)
     );
     assert!(!pdf.pdf().has_unsaved_in_flight_edits() && !pdf.pdf().has_saves_running());
@@ -4206,47 +4202,6 @@ mod search_text;
 mod travel;
 mod window_drag;
 
-#[cfg(feature = "public-updates")]
-#[test]
-#[ignore = "writes the requested update pictures to PREV_WISH_SHOTS_OUT"]
-fn update_311_pictures() {
-    use prev::app::updates::State;
-    let root = tempfile::tempdir().unwrap();
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").unwrap());
-    ui::motion::set_reduced(true);
-    load_ui_fonts();
-    for dark in [false, true] {
-        let shade = if dark { "dark" } else { "light" };
-        let theme = cove_theme(dark);
-        let mut pdf = fixture(1000.);
-        pdf.prev.updates.fixture(root.path());
-        pdf.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
-        pdf.settle(vec![]);
-        assert!(label_bounds(&mut pdf, "Restart to Update").is_some());
-        render_with_theme(&mut pdf, theme.clone(), &out, &format!("more-{shade}.png"));
-        let mut settings = open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
-        settings.prev.theme = theme.clone();
-        settings.prev.updates.fixture(root.path());
-        let ready = settings.prev.updates.state.clone();
-        for (name, state) in [("idle", State::Idle), ("checking", State::Checking), ("ready", ready), ("failed", State::Failed)] {
-            settings.prev.updates.state = state;
-            settings.settle(vec![]);
-            assert!(label_bounds(&mut settings, "Updates").is_some());
-            render_with_theme(&mut settings, theme.clone(), &out, &format!("{name}-{shade}.png"));
-        }
-        // Updates sit last in General, so show the sheet scrolled to its end.
-        settings.prev.updates.state = State::Idle;
-        settings.settle(vec![]);
-        let (bounds, _, _) = settings
-            .scrollers()
-            .into_iter()
-            .rfind(|(b, c, _)| c.height > b.height + 60.)
-            .unwrap();
-        reading_controls::wheel_px(&mut settings, bounds.center(), 0., -4000.);
-        render_with_theme(&mut settings, theme.clone(), &out, &format!("bottom-{shade}.png"));
-    }
-}
-
 /// The ↻ beside Start's gear, in each updater state.
 #[cfg(feature = "public-updates")]
 mod update_319 {
@@ -4306,8 +4261,16 @@ mod update_319 {
         let cases = [
             (State::Idle, Some(&arrow), "Check for Updates"),
             (State::Checking, None, "Checking for Updates…"),
-            (ready, Some(&arrow), "Cove 0.14.24 is ready. Restart to Update"),
-            (State::Failed, Some(&problem), "Couldn't check. Click to try again"),
+            (
+                ready,
+                Some(&arrow),
+                "Cove 0.14.24 is ready. Restart to Update",
+            ),
+            (
+                State::Failed,
+                Some(&problem),
+                "Couldn't check. Click to try again",
+            ),
         ];
         let theme = cove_theme(false);
         for (state, glyph, tip) in cases {
@@ -4318,15 +4281,25 @@ mod update_319 {
                 Some(glyph) => {
                     let b = label_bounds(&mut app, glyph).unwrap_or_else(|| panic!("{tip}"));
                     let off = b.center() - at;
-                    assert!(off.x.abs() < 0.5 && off.y.abs() < 0.5, "{tip}: {b:?} vs {at:?}");
+                    assert!(
+                        off.x.abs() < 0.5 && off.y.abs() < 0.5,
+                        "{tip}: {b:?} vs {at:?}"
+                    );
                 }
                 // The turning arrow is drawn, not text.
                 None => assert!(label_bounds(&mut app, &arrow).is_none()),
             }
             let dot = coral_near(&mut app, &theme, at);
-            assert_eq!(dot > 20, tip.ends_with("Restart to Update"), "{tip}: {dot} coral pixels");
+            assert_eq!(
+                dot > 20,
+                tip.ends_with("Restart to Update"),
+                "{tip}: {dot} coral pixels"
+            );
             hover_until_tip(&mut app, at);
-            assert!(label_bounds(&mut app, tip).is_some(), "missing tooltip {tip:?}");
+            assert!(
+                label_bounds(&mut app, tip).is_some(),
+                "missing tooltip {tip:?}"
+            );
             app.pointer = mouse::Cursor::Unavailable;
             app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
         }
@@ -4344,7 +4317,10 @@ mod update_319 {
         let (mut app, _root) = start(false);
         let at = slot(&mut app);
         let sent = app.mouse_click(at);
-        assert!(sent.iter().any(|m| matches!(m, Message::Updates(U::Button))));
+        assert!(
+            sent.iter()
+                .any(|m| matches!(m, Message::Updates(U::Button)))
+        );
         app.deliver(sent);
         assert!(matches!(app.prev.updates.state, State::Checking));
         assert!(!app.window().settings_open, "the ↻ checks in place");
@@ -4396,55 +4372,17 @@ mod update_319 {
     }
 }
 
-#[cfg(feature = "public-updates")]
-#[test]
-#[ignore = "writes the Start pictures to PREV_WISH_SHOTS_OUT"]
-fn update_319_pictures() {
-    use prev::app::updates::State;
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").unwrap());
-    load_ui_fonts();
-    for dark in [false, true] {
-        let shade = if dark { "dark" } else { "light" };
-        let theme = cove_theme(dark);
-        let (mut app, _root) = update_319::start(true);
-        let ready = app.prev.updates.state.clone();
-        let mut crops = Vec::new();
-        for (name, state) in [
-            ("idle", State::Idle),
-            ("checking", State::Checking),
-            ("ready", ready),
-            ("failed", State::Failed),
-        ] {
-            // Let the arrow turn part way for the checking picture.
-            ui::motion::set_reduced(name != "checking");
-            app.prev.updates.state = state;
-            update_319::refresh(&mut app);
-            std::thread::sleep(Duration::from_millis(125));
-            app.settle(vec![]);
-            let at = update_319::slot(&mut app);
-            let (w, h, rgba) = render_app_rgba(&mut app, theme.clone());
-            let img = ::image::RgbaImage::from_raw(w, h, rgba).unwrap();
-            img.save(out.join(format!("start-{name}-{shade}.png"))).unwrap();
-            // The ↻ and the gear, 2× pixels shown 4× larger.
-            let (x, y) = (((at.x - 22.) * 2.) as u32, ((at.y - 18.) * 2.) as u32);
-            let crop = ::image::imageops::crop_imm(&img, x, y, 168, 72).to_image();
-            crops.push(::image::imageops::resize(&crop, 672, 288, ::image::imageops::FilterType::Nearest));
-        }
-        let mut sheet = ::image::RgbaImage::new(672, 288 * 4 + 12);
-        for (i, crop) in crops.iter().enumerate() {
-            ::image::imageops::overlay(&mut sheet, crop, 0, i as i64 * 292);
-        }
-        sheet.save(out.join(format!("start-zoom-{shade}.png"))).unwrap();
-    }
-}
-
 #[cfg(not(feature = "public-updates"))]
 #[test]
 fn update_319_local_build_start_has_no_update_button() {
     let mut start = start_app(960., true);
     let labels = laid_out_labels(&mut start);
     for icon in [ui::Icon::Refresh, ui::Icon::SyncProblem] {
-        assert!(!labels.iter().any(|(text, _)| *text == icon.codepoint().to_string()));
+        assert!(
+            !labels
+                .iter()
+                .any(|(text, _)| *text == icon.codepoint().to_string())
+        );
     }
     let gear = label_bounds(&mut start, &ui::Icon::Settings.codepoint().to_string()).unwrap();
     assert!((start.size.width - 10. - 15. - gear.center().x).abs() < 0.5);
@@ -4453,7 +4391,8 @@ fn update_319_local_build_start_has_no_update_button() {
 #[cfg(not(feature = "public-updates"))]
 #[test]
 fn update_311_local_build_has_no_check_or_restart_action() {
-    let mut settings = open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
+    let mut settings =
+        open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
     let labels = laid_out_labels(&mut settings);
     assert!(labels.iter().any(|(text, _)| text == "Local build"));
     assert!(!labels.iter().any(|(text, _)| text == "Check Now"));

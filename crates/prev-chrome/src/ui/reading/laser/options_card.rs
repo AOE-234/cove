@@ -104,7 +104,10 @@ fn size_label(size: LaserSize) -> (String, &'static str) {
     match size {
         LaserSize::Small => (crate::fl!("laser-size-small"), "Small dot & trail"),
         LaserSize::Medium => (crate::fl!("laser-size-medium"), "Standard dot & trail"),
-        LaserSize::Large => (crate::fl!("laser-size-large"), "Large presentation dot & trail"),
+        LaserSize::Large => (
+            crate::fl!("laser-size-large"),
+            "Large presentation dot & trail",
+        ),
     }
 }
 
@@ -163,7 +166,10 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
         size_row,
         LaserSize::ALL.len(),
         LaserSize::ALL.iter().position(|&size| size == state.size),
-    )).width(Fill).padding(2).style(well_style);
+    ))
+    .width(Fill)
+    .padding(2)
+    .style(well_style);
 
     let mut panel = Column::new()
         .spacing(12)
@@ -190,7 +196,10 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
                 LaserTrailDuration::ALL
                     .iter()
                     .position(|&duration| duration == state.duration),
-            )).width(Fill).padding(2).style(well_style),
+            ))
+            .width(Fill)
+            .padding(2)
+            .style(well_style),
         ));
     }
 
@@ -236,9 +245,16 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
             .push(bar::laser_icon(15, bar::SymbolTint::Ink))
             .push(text(crate::fl!("laser-turn-off")).size(12.0))
             .push(iced::widget::space::horizontal())
-            .push(text(crate::shortcuts::label(crate::shortcuts::Action::LaserPointer).unwrap_or_default()).size(bar::MENU_SHORTCUT_SIZE).style(|theme| text::Style {
-                color: Some(bar::paper_hint(theme)),
-            })),
+            .push(
+                text(
+                    crate::shortcuts::label(crate::shortcuts::Action::LaserPointer)
+                        .unwrap_or_default(),
+                )
+                .size(bar::MENU_SHORTCUT_SIZE)
+                .style(|theme| text::Style {
+                    color: Some(bar::paper_hint(theme)),
+                }),
+            ),
     )
     .width(Fill)
     .height(28.0)

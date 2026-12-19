@@ -133,6 +133,9 @@ pub trait Document {
     fn remove_annotation(&mut self, page: usize, id: &str) -> Result<Removed>;
     /// Puts a removed annotation back, exactly as it was.
     fn restore_annotation(&mut self, page: usize, removed: &Removed) -> Result<()>;
+    fn has_form(&self) -> bool {
+        false
+    }
     fn fields(&self, page: usize) -> Result<Vec<Field>>;
     /// Returns the pages of any widgets sharing the field.
     fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>>;

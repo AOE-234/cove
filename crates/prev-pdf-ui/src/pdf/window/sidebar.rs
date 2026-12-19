@@ -120,9 +120,9 @@ impl PdfWindow {
         scroll: iced::widget::Scrollable<'a, Message>,
     ) -> Element<'a, Message> {
         let scroll = match self.sidebar {
-            Some(which @ (Sidebar::Contents | Sidebar::Notes | Sidebar::Bookmarks)) =>
-                scroll.id(self.results.rail.clone()).on_scroll(move |vp|
-                    Message::RailScrolled(which, vp.absolute_offset().y)),
+            Some(which @ (Sidebar::Contents | Sidebar::Notes | Sidebar::Bookmarks)) => scroll
+                .id(self.results.rail.clone())
+                .on_scroll(move |vp| Message::RailScrolled(which, vp.absolute_offset().y)),
             _ => scroll,
         };
         if !self.image_mode {
@@ -138,7 +138,11 @@ impl PdfWindow {
         scroll.into()
     }
 
-    pub(super) fn sidebar_view<'a>(&'a self, viewer: &'a PdfViewer, sidebar: Sidebar) -> Element<'a, Message> {
+    pub(super) fn sidebar_view<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        sidebar: Sidebar,
+    ) -> Element<'a, Message> {
         let tab = |label: &'a str, glyph: Icon, which: Sidebar| component::Tab {
             label,
             icon: Some(glyph),
@@ -352,7 +356,6 @@ impl PdfWindow {
         };
         column![tabs, list].into()
     }
-
 }
 
 /// The Inspector's padding on each side of its content.
@@ -444,11 +447,7 @@ fn thumbnail(
             .width(inner_width)
             .height(inner_height)
             .style(move |_| container::Style {
-                background: Some(
-                    paper
-                        .scale_alpha(if dragged { 0.45 } else { 1.0 })
-                        .into(),
-                ),
+                background: Some(paper.scale_alpha(if dragged { 0.45 } else { 1.0 }).into()),
                 border: iced::border::rounded(inner_radius),
                 ..container::Style::default()
             })

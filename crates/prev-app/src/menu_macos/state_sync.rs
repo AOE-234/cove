@@ -129,6 +129,7 @@ impl MenuState {
             "reveal" => self.reveal,
             "move-to-trash" => self.trash,
             "export" => self.export,
+            "export-flattened" => self.export && self.two_pages.is_some(),
             "print" => self.print,
             "undo" => self.edits.undo.is_some(),
             "redo" => self.edits.redo.is_some(),
@@ -141,9 +142,7 @@ impl MenuState {
             "notes" => self.notes,
             "bookmarks" => self.bookmarks,
             "zoom-in" | "zoom-out" | "larger-text" | "smaller-text" | "actual-size"
-            | "image-fit" | "zoom-to-fit" | "fit-width" => {
-                self.zoom && !self.reading.locks.zoom
-            }
+            | "image-fit" | "zoom-to-fit" | "fit-width" => self.zoom && !self.reading.locks.zoom,
             "inspector" | "image-details" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
@@ -151,9 +150,7 @@ impl MenuState {
             "paper-original" | "paper-night" | "paper-hearth" => self.paper.is_some(),
             "one-page" | "two-pages" => self.two_pages.is_some(),
             "margins-edge" | "margins-small" | "margins-medium" | "margins-wide"
-            | "margins-extra-wide" => {
-                self.margins.is_some()
-            }
+            | "margins-extra-wide" => self.margins.is_some(),
             "compare-tabs" => self.compare_tabs,
             "link-scrolling" => self.reading_split(),
             "split-side" | "split-stack" => self.split_view,
@@ -241,7 +238,9 @@ pub fn sync_menu_state(state: MenuState) {
     TOOL_KEYS.with_borrow(|items| {
         for (tool, item) in items {
             let enabled = state.enabled_for("markup") && (state.backdrop.is_none() || tool.photo());
-            if item.is_enabled() != enabled { item.set_enabled(enabled); }
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
         }
     });
     LAYOUT.with_borrow(|items| {
@@ -324,11 +323,15 @@ pub fn sync_menu_state(state: MenuState) {
                 "bookmark" => Some(crate::fl!("menu-bookmark")),
                 _ => None,
             };
-            if let Some(title) = title && item.text() != title {
+            if let Some(title) = title
+                && item.text() != title
+            {
                 item.set_text(title);
             }
             #[cfg(feature = "public-updates")]
-            if id == "updates" { continue; }
+            if id == "updates" {
+                continue;
+            }
             let enabled = state.enabled_for(id);
             if item.is_enabled() != enabled {
                 item.set_enabled(enabled);

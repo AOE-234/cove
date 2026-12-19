@@ -65,7 +65,8 @@ impl Prev {
     /// every reader, even if the Start screen has never been opened.
     pub(super) fn renamed_recent(&mut self, id: DocId, old: &Path, new: PathBuf) -> Task<Message> {
         if let Some(wait) = &mut self.share_wait
-            && wait.doc == id && wait.path == old
+            && wait.doc == id
+            && wait.path == old
         {
             wait.path = new.clone();
         }
@@ -299,7 +300,10 @@ impl Prev {
 
     /// Gives the recent files their keys as found now; gives whether any
     /// changed.
-    pub(super) fn update_recent_keys(&mut self, keys: Vec<(PathBuf, Option<start::preview::Key>)>) -> bool {
+    pub(super) fn update_recent_keys(
+        &mut self,
+        keys: Vec<(PathBuf, Option<start::preview::Key>)>,
+    ) -> bool {
         start::update_keys(&mut self.recent_files, keys)
     }
 

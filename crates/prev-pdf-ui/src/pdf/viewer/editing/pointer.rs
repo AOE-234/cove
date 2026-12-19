@@ -23,8 +23,22 @@ impl PdfViewer {
     /// count as a move rather than a click.
     pub(super) fn moving(&self) -> bool {
         match &self.edit.drag {
-            Some(Drag::Move { from, current, .. }) => self.moved_from(*from, *current),
+            Some(Drag::Move {
+                from,
+                current,
+                handle,
+                original,
+                ..
+            }) => self.moved_handle(original, *handle, *from, *current),
             _ => false,
+        }
+    }
+
+    fn moved_handle(&self, original: &Annotation, handle: Handle, from: Point, to: Point) -> bool {
+        if original.kind == Kind::FreeText && handle != Handle::Body {
+            from != to
+        } else {
+            self.moved_from(from, to)
         }
     }
 
@@ -55,7 +69,10 @@ impl PdfViewer {
         }
         // A lifted annotation moves once its images are ready, so the
         // handles and the annotation go together.
-        if let Some(Drag::Move { original, .. }) = &self.edit.drag
+        if let Some(Drag::Move {
+            original, handle, ..
+        }) = &self.edit.drag
+            && (original.kind != Kind::FreeText || *handle == Handle::Body)
             && self
                 .edit
                 .lift
@@ -114,6 +131,7 @@ impl PdfViewer {
                 handle,
                 from,
                 current,
+                ..
             } => Some((
                 *page,
                 self.dragged(*page, original, *handle, *from, *current),
@@ -144,10 +162,22 @@ impl PdfViewer {
                 };
                 match handle {
                     Handle::Body => {
-                        let rect = annotation.rect;
+                        let rect = match annotation.kind {
+                            Kind::FreeText => annotation.snug_text(),
+                            _ => annotation.rect,
+                        };
                         Point::new(
                             from.x + between(current.x - from.x, -rect.x0, size.width - rect.x1),
                             from.y + between(current.y - from.y, -rect.y0, size.height - rect.y1),
+                        )
+                    }
+                    Handle::Edge { x, y } if annotation.kind == Kind::FreeText => {
+                        // The outline is outside the box. Clamp the edge
+                        // itself so it can reach either page boundary.
+                        let at = markup::handle_point(annotation.snug_text(), x, y);
+                        Point::new(
+                            from.x + (current.x - from.x).clamp(-at.x, size.width - at.x),
+                            from.y + (current.y - from.y).clamp(-at.y, size.height - at.y),
                         )
                     }
                     _ => Point::new(
@@ -158,7 +188,13 @@ impl PdfViewer {
             }
             None => current,
         };
-        markup::dragged(annotation, handle, from, current, self.shift)
+        match handle {
+            Handle::Edge { x, y } if annotation.kind == Kind::FreeText => {
+                let by = (current.x - from.x, current.y - from.y);
+                self.resized_text(page, annotation, (x, y), by)
+            }
+            _ => markup::dragged(annotation, handle, from, current, self.shift),
+        }
     }
 
     /// The page of the annotation being dragged.
@@ -200,11 +236,11 @@ impl PdfViewer {
     }
 
     fn field_at(&self, page: usize, point: Point) -> Option<&Field> {
-        self.markup.get(&page)?.fields.iter().find(|field| {
-            field.rect.contains(point)
-                && !field.read_only
-                && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
-        })
+        self.markup
+            .get(&page)?
+            .fields
+            .iter()
+            .find(|field| field.rect.contains(point) && field.fillable())
     }
 
     pub(in crate::pdf::viewer) fn pending_erase(&self, page: usize, id: &str) -> bool {
@@ -217,18 +253,17 @@ impl PdfViewer {
     /// Annotations on `page` currently queued for deletion/update on the PDF
     /// worker so Object Eraser can give immediate 0 ms visual feedback.
     pub fn pending_erase_annotations(&self, page: usize) -> impl Iterator<Item = &Annotation> {
-        self.markup
-            .get(&page)
-            .into_iter()
-            .flat_map(move |data| {
-                data.annotations
-                    .iter()
-                    .filter(move |annotation| self.pending_erase(page, &annotation.id))
-            })
+        self.markup.get(&page).into_iter().flat_map(move |data| {
+            data.annotations
+                .iter()
+                .filter(move |annotation| self.pending_erase(page, &annotation.id))
+        })
     }
 
     fn can_erase(&self, annotation: &Annotation) -> bool {
-        self.edit.image_mode || self.edit.tools.erase_highlights || !matches!(annotation.kind, Kind::Markup { .. })
+        self.edit.image_mode
+            || self.edit.tools.erase_highlights
+            || !matches!(annotation.kind, Kind::Markup { .. })
     }
 
     pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
@@ -237,7 +272,9 @@ impl PdfViewer {
             .get(&page)?
             .erased_by(point, point, markup::HIT_SLOP * self.points_per_pixel())
             .rev()
-            .find(|annotation| self.can_erase(annotation) && !self.pending_erase(page, &annotation.id))
+            .find(|annotation| {
+                self.can_erase(annotation) && !self.pending_erase(page, &annotation.id)
+            })
             .map(|annotation| (page, annotation))
     }
 
@@ -281,7 +318,11 @@ impl PdfViewer {
         Task::batch(hits.into_iter().map(|(page, id)| self.erase(page, id)))
     }
 
-    pub(in crate::pdf::viewer) fn erase_drag(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
+    pub(in crate::pdf::viewer) fn erase_drag(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> Option<Task<PdfMessage>> {
         if self.edit.circle.is_some() {
             return Some(self.circle_segment(Point::new(x, y)));
         }
@@ -293,17 +334,49 @@ impl PdfViewer {
         Some(self.erase_segment(previous, point))
     }
 
+    /// The frame drawn around the box being typed in.
+    pub fn typing_frame(&self, text: &Annotation) -> Rect {
+        markup::text_frame(text, self.points_per_pixel())
+    }
+
+    pub(in crate::pdf) fn typing_handle(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, Annotation, Handle, Point)> {
+        let (page, draft) = self.typing_box()?;
+        let point = self.page_point(page, x, y);
+        let edge = markup::hit_side(self.typing_frame(&draft), point, self.points_per_pixel())?;
+        Some((page, draft, edge, point))
+    }
+
     /// Handles a press for the markup tools, annotations and form fields.
     /// `None` leaves it to text selection.
-    pub(in crate::pdf::viewer) fn editing_press(&mut self, x: f32, y: f32, clicks: u8) -> Option<Task<PdfMessage>> {
+    pub(in crate::pdf::viewer) fn editing_press(
+        &mut self,
+        x: f32,
+        y: f32,
+        clicks: u8,
+    ) -> Option<Task<PdfMessage>> {
         let mut tasks = Vec::new();
+        if let Some((page, draft, handle, from)) = self.typing_handle(x, y) {
+            self.edit.drag = Some(Drag::Move {
+                page,
+                original: Box::new(draft),
+                handle,
+                from,
+                current: from,
+                opens: false,
+            });
+            return Some(Task::none());
+        }
         if self.edit.text.is_some() {
             tasks.push(self.commit_text());
         }
         if self.edit.field.is_some() {
             tasks.push(self.commit_field());
         }
-        self.edit.choice = None;
+        self.edit.pending_tab = None;
         let hit = self.layout.hit(x, y);
         let create = |creation| {
             hit.map(|(page, point)| Drag::Create {
@@ -341,6 +414,10 @@ impl PdfViewer {
                 });
                 return Some(Task::batch(tasks));
             }
+            Tool::Stamp(stamp) => {
+                self.edit.drag = create(Creation::Stamp(stamp));
+                return Some(Task::batch(tasks));
+            }
             Tool::Shape(shape) => {
                 self.edit.selected = None;
                 self.edit.drag = create(Creation::Shape(shape));
@@ -357,7 +434,8 @@ impl PdfViewer {
                 if let Some((page, point)) = hit {
                     let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
                     if let Some(existing) = self.markup.get(&page).and_then(|markup| {
-                        markup.hit(point, slop)
+                        markup
+                            .hit(point, slop)
                             .filter(|annotation| annotation.kind == Kind::Note)
                             .cloned()
                     }) {
@@ -411,32 +489,36 @@ impl PdfViewer {
         }
 
         let per_pixel = self.points_per_pixel();
-        let handle_size = markup::HANDLE_PIXELS * per_pixel;
         if let Some((page, annotation)) = self
             .selected_annotation()
             .map(|(page, annotation)| (page, annotation.clone()))
         {
             let point = self.page_point(page, x, y);
-            if let Some(handle) = markup::hit_handle(&annotation, point, handle_size) {
-                if clicks >= 2 && self.open_text(page, &annotation) {
+            if let Some(handle) = markup::hit_handle(&annotation, point, per_pixel) {
+                if clicks >= 2 && self.open_text_at(page, &annotation, point) {
                     return Some(Task::batch(tasks));
                 }
+                let opens = annotation.kind == Kind::FreeText && handle == Handle::Body;
                 tasks.push(self.start_move(page, annotation, handle, point));
+                if let Some(Drag::Move { opens: click, .. }) = &mut self.edit.drag {
+                    *click |= opens;
+                }
                 return Some(Task::batch(tasks));
             }
         }
         if let Some((page, point)) = hit {
             let slop = markup::HIT_SLOP * per_pixel.max(1.0);
-            let found = self.markup.get(&page).and_then(|markup| {
-                markup.hit(point, slop).cloned()
-            });
+            let found = self
+                .markup
+                .get(&page)
+                .and_then(|markup| markup.hit(point, slop).cloned());
             if let Some(annotation) = found {
                 self.edit.selected = Some((page, annotation.id.clone()));
                 // A note moves when dragged, and opens when clicked, once
                 // it is let go without moving.
                 let opens = clicks >= 2 && annotation.kind == Kind::FreeText;
                 if opens {
-                    self.open_text(page, &annotation);
+                    self.open_text_at(page, &annotation, point);
                 } else {
                     tasks.push(self.start_move(page, annotation, Handle::Body, point));
                 }
@@ -490,6 +572,7 @@ impl PdfViewer {
         };
         self.edit.drag = Some(Drag::Move {
             page,
+            opens: annotation.kind == Kind::Note,
             original: Box::new(annotation),
             handle,
             from: point,
@@ -561,7 +644,7 @@ impl PdfViewer {
         if let Some((page, mark)) = self.selected_annotation()
             && mark.kind == Kind::Redact
             && let Some(point) = self.layout.to_page(page, x, y)
-            && let Some(handle) = markup::hit_handle(mark, point, markup::HANDLE_PIXELS * per_pixel)
+            && let Some(handle) = markup::hit_handle(mark, point, per_pixel)
         {
             return Some((page, mark, handle, point));
         }
@@ -644,7 +727,11 @@ impl PdfViewer {
         true
     }
 
-    pub(in crate::pdf::viewer) fn editing_release(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
+    pub(in crate::pdf::viewer) fn editing_release(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> Option<Task<PdfMessage>> {
         if self.edit.circle.is_some() {
             let sweep = self.circle_segment(Point::new(x, y));
             return Some(Task::batch([sweep, self.finish_circle_erase()]));
@@ -679,7 +766,7 @@ impl PdfViewer {
                 if let Some(end) = self.layout.to_page(page, x, y) {
                     ink.push(end);
                 }
-                self.add(page, ink.finish(sketch, self.edit.pen_style()), None, false)
+                self.add(page, ink.finish(sketch, self.edit.pen_style()), None)
             }
             Drag::Create {
                 page,
@@ -693,9 +780,18 @@ impl PdfViewer {
                 handle,
                 from,
                 current,
+                opens,
             } => {
                 let moved = self.dragged(page, &original, handle, from, current);
-                let unmoved = !self.moved_from(from, current);
+                let unmoved = !self.moved_handle(&original, handle, from, current);
+                // Keys can arrive while the button is down. Reshape the words as they are now.
+                if let Some((_, draft)) = self.typing_box().filter(|(_, d)| d.id == original.id) {
+                    if unmoved {
+                        return Some(Task::none());
+                    }
+                    let reshaped = self.dragged(page, &draft, handle, from, current);
+                    return Some(self.change_typing_box(draft, reshaped));
+                }
                 match self.edit.lift.as_mut() {
                     // Keep showing it where it went until the page is drawn
                     // anew.
@@ -727,8 +823,8 @@ impl PdfViewer {
                 // the last draft.
                 let draft = self.request_draft();
                 if unmoved {
-                    if original.kind == Kind::Note && self.edit.text.is_none() {
-                        self.open_text(page, &original);
+                    if opens && self.edit.text.is_none() {
+                        self.open_text_at(page, &original, from);
                     }
                     Task::none()
                 } else if is_loupe(&original) {
@@ -764,6 +860,23 @@ impl PdfViewer {
     ) -> Task<PdfMessage> {
         let dragged = (current.x - start.x).hypot(current.y - start.y) >= CLICK_DISTANCE;
         match creation {
+            Creation::Stamp(stamp) => {
+                use markup::QuickStamp;
+                let (ink, height) = match stamp {
+                    QuickStamp::Check => ([0x2e, 0x7d, 0x32], 28.),
+                    QuickStamp::Cross => ([0xc6, 0x28, 0x28], 28.),
+                    QuickStamp::Date => (crate::pdf::signature::INK, 18.),
+                };
+                let text = stamp.text();
+                let Some(image) = crate::ui::reading::symbols_macos::stamp_text(&text, ink) else {
+                    self.requests
+                        .push(Request::Notice(crate::fl!("stamp-failed")));
+                    return Task::none();
+                };
+                let width = height * image.width as f32 / image.height as f32;
+                let at = self.layout.to_document(page, start);
+                self.place_stamp(page, Arc::new(image), "Stamp".into(), text, width, at)
+            }
             Creation::Shape(shape) => {
                 let (start, end) = if dragged {
                     self.constrained(shape, start, current)
@@ -788,34 +901,15 @@ impl PdfViewer {
                             round: false,
                             opacity: 0.55,
                         };
-                        self.add(page, annotation, Some(content), false)
+                        self.add(page, annotation, Some(content))
                     }
-                    _ => self.add(page, annotation, None, false),
+                    _ => self.add(page, annotation, None),
                 }
             }
             Creation::TextBox => {
-                let style = self.edit.text_style;
-                let height = style.font_size * 1.4 + 8.0;
-                let rect = if dragged {
-                    markup::normalized(start, current)
-                } else {
-                    Rect::new(start.x, start.y, start.x + 200.0, start.y + height)
-                };
-                let mut annotation = Annotation::new(new_id(), Kind::FreeText, rect);
-                annotation.style = style;
-                annotation.subject = Some("Text Box".into());
-                if self.edit.favorite_text.is_some() {
-                    // Like a context-menu text box, this stays editable and
-                    // unwritten until the normal editor accepts the draft.
-                    self.open_text(page, &annotation);
-                    if let Some(edit) = &mut self.edit.text {
-                        edit.fresh = true;
-                        edit.unwritten_box = true;
-                    }
-                    self.edit.prefill_favorite();
-                    return Task::none();
-                }
-                self.add(page, annotation, None, true)
+                self.open_new_box(page, start, dragged.then_some(current));
+                self.edit.prefill_favorite();
+                Task::none()
             }
             Creation::Area => {
                 if dragged {
@@ -831,7 +925,7 @@ impl PdfViewer {
                     markup::normalized(start, current),
                     self.edit.tools.redact_fill,
                 );
-                self.add(page, annotation, None, false)
+                self.add(page, annotation, None)
             }
             Creation::Note => {
                 let size = markup::NOTE_SIZE;

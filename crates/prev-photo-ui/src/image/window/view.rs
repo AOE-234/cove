@@ -385,7 +385,9 @@ impl ImageWindow {
             ui::export::Dialog {
                 format: &choice.format,
                 quality: &choice.quality,
-                warning: self.markup().is_some_and(Markup::may_have_notes)
+                warning: self
+                    .markup()
+                    .is_some_and(Markup::may_have_notes)
                     .then(|| crate::fl!("image-export-notes")),
                 sizes,
                 svg: svg_opts,

@@ -37,12 +37,12 @@ pub mod paired;
 pub mod reading_assistant;
 pub mod reading_places;
 pub mod session;
-#[cfg(feature = "public-updates")]
-pub mod updates;
 pub mod settings_view;
 pub mod shortcut_editor;
 pub mod tab_move;
 pub mod tab_open;
+#[cfg(feature = "public-updates")]
+pub mod updates;
 pub mod window_drop;
 pub mod window_motion;
 use prev::ui::{tab_keep, tabs};

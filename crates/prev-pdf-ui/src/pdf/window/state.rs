@@ -427,7 +427,7 @@ impl PdfWindow {
 
     pub(crate) fn is_typing_pdf_edit(&self) -> bool {
         self.viewer()
-            .is_some_and(|v| v.edit.text.is_some() || v.edit.field.is_some())
+            .is_some_and(|v| v.edit.text.is_some() || v.edit.typing_field())
     }
 
     /// The file the window shows.

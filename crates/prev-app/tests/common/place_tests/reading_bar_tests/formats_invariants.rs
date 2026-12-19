@@ -1,13 +1,16 @@
 use super::*;
-use prev_test_kit::formats::*;
 use image_window::Message as I;
+use prev_test_kit::formats::*;
 
 fn open_markup(app: &mut App) {
     send_image(app, I::ToggleMarkup);
     let start = Instant::now();
     while !app.prev.images_mut(app.doc()).unwrap().markup_ready_shown() {
         pump(app);
-        assert!(start.elapsed() < Duration::from_secs(15), "waiting for photo markup");
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "waiting for photo markup"
+        );
         std::thread::sleep(Duration::from_millis(3));
     }
 }
@@ -56,7 +59,9 @@ fn ui_invariant_photo_save_row_describes_the_destination() {
         move_pointer(photo, row.center());
         photo.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         // Inspect the command without running a native save dialog.
-        let sent = photo.pass(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+        let sent = photo.pass(&[Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
         assert!(sent.iter().any(|m| matches!(m, Message::Image(_, I::Save))));
     }
 }
@@ -84,7 +89,9 @@ fn ui_invariant_photo_note_warning_before_close_and_export() {
     finish(&mut app);
     let warning = |app: &mut App| {
         laid_out_labels(app).into_iter().any(|(text, _)| {
-            text.contains("note icons") && text.contains("note text") && !text.contains("before closing")
+            text.contains("note icons")
+                && text.contains("note text")
+                && !text.contains("before closing")
         })
     };
     send_image(&mut app, I::Export);
@@ -111,7 +118,7 @@ fn ui_invariant_photo_pen_panel_changes_the_next_stroke() {
     let pen = prev::fl!("reading-pen");
     toolbar_click_label(&mut app, &pen);
     toolbar_click_label(&mut app, &pen);
-    toolbar_click(&mut app, iced::Point::new(325., 142.)); // Blue
+    toolbar_click(&mut app, iced::Point::new(359., 142.)); // Blue
     toolbar_click_label(&mut app, &prev::fl!("markup-pen-bold"));
     toolbar_click_label(&mut app, &pen);
     drag(
@@ -124,7 +131,10 @@ fn ui_invariant_photo_pen_panel_changes_the_next_stroke() {
     let viewer = photo.agent_markup().unwrap().1.unwrap();
     let stroke = &viewer.markup[&0].annotations[0];
     assert_eq!(
-        (stroke.style.color.unwrap().channels(), stroke.style.line_width),
+        (
+            stroke.style.color.unwrap().channels(),
+            stroke.style.line_width
+        ),
         ([0, 122, 255], 4.)
     );
 }

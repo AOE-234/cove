@@ -73,7 +73,11 @@ impl PdfViewer {
         if let Some((handle, _, _)) = self.tiles.get(key) {
             return Some((key.generation, handle));
         }
-        let floor = self.geometry_generations.get(&key.page).copied().unwrap_or(0);
+        let floor = self
+            .geometry_generations
+            .get(&key.page)
+            .copied()
+            .unwrap_or(0);
         if key.generation <= floor {
             return None;
         }
@@ -125,16 +129,18 @@ impl PdfViewer {
         points_to_pixels: f32,
         clip: Option<iced::Rectangle>,
     ) -> impl Iterator<Item = (iced::Rectangle, &Handle)> {
-        self.stand_ins(page).filter_map(move |(_, pixels, scale, handle)| {
-            let per_pixel = points_to_pixels / scale;
-            let rect = iced::Rectangle {
-                x: paper.x + pixels.x as f32 * per_pixel,
-                y: paper.y + pixels.y as f32 * per_pixel,
-                width: pixels.width as f32 * per_pixel,
-                height: pixels.height as f32 * per_pixel,
-            };
-            clip.is_none_or(|view| rect.intersects(&view)).then_some((rect, handle))
-        })
+        self.stand_ins(page)
+            .filter_map(move |(_, pixels, scale, handle)| {
+                let per_pixel = points_to_pixels / scale;
+                let rect = iced::Rectangle {
+                    x: paper.x + pixels.x as f32 * per_pixel,
+                    y: paper.y + pixels.y as f32 * per_pixel,
+                    width: pixels.width as f32 * per_pixel,
+                    height: pixels.height as f32 * per_pixel,
+                };
+                clip.is_none_or(|view| rect.intersects(&view))
+                    .then_some((rect, handle))
+            })
     }
 
     /// The tile tree already groups one generation's keys by scale. Rank
@@ -143,8 +149,19 @@ impl PdfViewer {
     fn stand_ins(&self, page: usize) -> impl Iterator<Item = (TileKey, PixelRect, f32, &Handle)> {
         let generation = self.generation(page);
         let current = scale_key(self.render_scale());
-        let first = TileKey { page, generation, scale: 0, x: i32::MIN, y: i32::MIN };
-        let last = TileKey { scale: u32::MAX, x: i32::MAX, y: i32::MAX, ..first };
+        let first = TileKey {
+            page,
+            generation,
+            scale: 0,
+            x: i32::MIN,
+            y: i32::MIN,
+        };
+        let last = TileKey {
+            scale: u32::MAX,
+            x: i32::MAX,
+            y: i32::MAX,
+            ..first
+        };
         let mut entries = self.tiles.range(first..=last).peekable();
         let mut best = [(0_u32, 0.0_f64); STAND_IN_ZOOMS];
         let mut count = 0;
@@ -154,7 +171,9 @@ impl PdfViewer {
             let mut cover = 0.0;
             let mut found = false;
             while let Some((_, (handle, _, _))) = entries.next_if(|(key, _)| key.scale == scale) {
-                if scale != current && let Handle::Rgba { width, height, .. } = handle {
+                if scale != current
+                    && let Handle::Rgba { width, height, .. } = handle
+                {
                     cover += f64::from(*width) * f64::from(*height) / (per_point * per_point);
                     found = true;
                 }
@@ -170,14 +189,21 @@ impl PdfViewer {
             }
         }
         let distance = |scale: u32| (scale as f32 / current as f32).ln().abs();
-        best[..count].sort_unstable_by(|a, b| {
-            distance(b.0).total_cmp(&distance(a.0)).then(a.0.cmp(&b.0))
-        });
+        best[..count]
+            .sort_unstable_by(|a, b| distance(b.0).total_cmp(&distance(a.0)).then(a.0.cmp(&b.0)));
         best.into_iter().take(count).flat_map(move |(scale, _)| {
-            self.tiles.range(TileKey { scale, ..first }..=TileKey { scale, ..last })
+            self.tiles
+                .range(TileKey { scale, ..first }..=TileKey { scale, ..last })
                 .filter_map(move |(key, (handle, _, _))| {
-                    let Handle::Rgba { width, height, .. } = handle else { return None };
-                    let rect = PixelRect { x: key.x, y: key.y, width: *width, height: *height };
+                    let Handle::Rgba { width, height, .. } = handle else {
+                        return None;
+                    };
+                    let rect = PixelRect {
+                        x: key.x,
+                        y: key.y,
+                        width: *width,
+                        height: *height,
+                    };
                     Some((*key, rect, scale as f32 / 1000.0, handle))
                 })
         })
@@ -340,10 +366,15 @@ impl PdfViewer {
     fn protected_pictures(&self, pages: &[usize]) -> HashSet<iced::advanced::image::Id> {
         let mut ids: HashSet<_> = self.drawn_pictures.borrow().iter().copied().collect();
         let rect = |area: Area| iced::Rectangle {
-            x: area.x, y: area.y, width: area.width, height: area.height,
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: area.height,
         };
         for &page in pages {
-            let Some(area) = self.layout.page_area(page) else { continue };
+            let Some(area) = self.layout.page_area(page) else {
+                continue;
+            };
             let mut missing = false;
             for tile in layout::visible_tiles(&area, &self.view, self.device_scale) {
                 if let Some(handle) = self.tile(&self.tile_key(page, &tile)) {
@@ -355,7 +386,10 @@ impl PdfViewer {
             if missing {
                 let scale = self.render_scale() / self.device_scale;
                 let stand_ins = self.visible_stand_ins(
-                    page, rect(area), scale, Some(rect(self.view).expand(1.)),
+                    page,
+                    rect(area),
+                    scale,
+                    Some(rect(self.view).expand(1.)),
                 );
                 ids.extend(stand_ins.map(|(_, handle)| handle.id()));
             }
@@ -388,7 +422,6 @@ impl PdfViewer {
             self.tile_bytes -= bytes;
         }
     }
-
 }
 
 impl crate::memory_budget::Cache for PdfViewer {
@@ -418,7 +451,8 @@ impl crate::memory_budget::Cache for PdfViewer {
             }
         }
         for (page, handle) in &self.previews {
-            if visible.contains(page) || self.thumbnail_pages.contains(page)
+            if visible.contains(page)
+                || self.thumbnail_pages.contains(page)
                 || protected.contains(&handle.id())
             {
                 pictures.keep(handle);

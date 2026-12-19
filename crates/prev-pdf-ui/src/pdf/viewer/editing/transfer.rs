@@ -53,8 +53,11 @@ impl PdfViewer {
             return Task::none();
         }
         use prev_chrome::undo::Label;
-        let label = self.annotation(page, id)
-            .map_or(Label::Step("delete-marks"), |a| Label::Delete(crate::pdf::history::mark(a)));
+        let label = self
+            .annotation(page, id)
+            .map_or(Label::Step("delete-marks"), |a| {
+                Label::Delete(crate::pdf::history::mark(a))
+            });
         self.remove_id(page, id.to_owned(), label)
     }
 
@@ -123,7 +126,9 @@ impl PdfViewer {
             width: (rect.width() * scale).round().max(1.0) as u32,
             height: (rect.height() * scale).round().max(1.0) as u32,
         };
-        let receiver = self.pool.render_portable(display, scale, area, 2, Ticket::new());
+        let receiver = self
+            .pool
+            .render_portable(display, scale, area, 2, Ticket::new());
         Some(async move {
             match receiver.await {
                 Ok(Ok(bitmap)) => Ok(bitmap),
@@ -143,7 +148,9 @@ impl PdfViewer {
             width: (rect.width() * scale).round().max(1.0) as u32,
             height: (rect.height() * scale).round().max(1.0) as u32,
         };
-        let receiver = self.pool.render_portable(display, scale, area, 2, Ticket::new());
+        let receiver = self
+            .pool
+            .render_portable(display, scale, area, 2, Ticket::new());
         Some(Task::perform(
             async move {
                 let bitmap = match receiver.await {

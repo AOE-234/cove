@@ -497,7 +497,6 @@ fn feedback_is_editable_only_after_an_explicit_page_click() {
         assert_eq!(draft.content.text().trim_end(), "Explain your reasoning.");
         assert!(v.annotation(0, &draft.annotation.id).is_none());
         if mark == M::Text {
-            assert!(draft.unwritten_box);
             assert_eq!(draft.annotation.style.font, Font::Times);
             assert_eq!(draft.annotation.style.font_size, 14.);
             assert_eq!(draft.annotation.style.text_color.channels(), [0, 0, 0]);

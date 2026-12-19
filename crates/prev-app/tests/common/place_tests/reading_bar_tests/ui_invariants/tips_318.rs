@@ -45,7 +45,10 @@ fn tips_pictures() {
 }
 
 fn shown(app: &mut App) -> Vec<String> {
-    laid_out_labels(app).into_iter().map(|(text, _)| text).collect()
+    laid_out_labels(app)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
 }
 
 fn titles(tips: &[ui::reading::modal::Tip]) -> Vec<String> {
@@ -59,17 +62,30 @@ fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: im
     open(app);
     let labels = shown(app);
     for title in titles(&sheet.everyday) {
-        assert!(labels.contains(&title), "{format}: first view lacks {title}");
+        assert!(
+            labels.contains(&title),
+            "{format}: first view lacks {title}"
+        );
     }
     for (group, tips) in &sheet.groups {
-        assert!(!labels.contains(group), "{format}: first view shows {group}");
+        assert!(
+            !labels.contains(group),
+            "{format}: first view shows {group}"
+        );
         for title in titles(tips) {
-            assert!(!labels.contains(&title), "{format}: first view shows {title}");
+            assert!(
+                !labels.contains(&title),
+                "{format}: first view shows {title}"
+            );
         }
     }
     for tip in &sheet.everyday {
         let line = label_bounds(app, tip.line()).unwrap();
-        assert!(line.height < 22., "{format}: {} wraps: {line:?}", tip.line());
+        assert!(
+            line.height < 22.,
+            "{format}: {} wraps: {line:?}",
+            tip.line()
+        );
     }
     toolbar_click_label(app, &prev::fl!("tips-more"));
     let labels = shown(app);
@@ -77,17 +93,31 @@ fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: im
     for (group, tips) in &sheet.groups {
         assert!(labels.contains(group), "{format}: More Tips lacks {group}");
         for tip in tips {
-            assert!(labels.contains(&tip.title().to_owned()), "{format}: More Tips lacks {}", tip.title());
+            assert!(
+                labels.contains(&tip.title().to_owned()),
+                "{format}: More Tips lacks {}",
+                tip.title()
+            );
             let line = label_bounds(app, tip.line()).unwrap();
-            assert!(line.height < 22., "{format}: {} wraps: {line:?}", tip.line());
+            assert!(
+                line.height < 22.,
+                "{format}: {} wraps: {line:?}",
+                tip.line()
+            );
         }
     }
     toolbar_click_label(app, &prev::fl!("tips-fewer"));
-    assert!(!shown(app).contains(&sheet.groups[0].0), "{format}: Fewer Tips kept the groups");
+    assert!(
+        !shown(app).contains(&sheet.groups[0].0),
+        "{format}: Fewer Tips kept the groups"
+    );
     toolbar_click_label(app, &prev::fl!("tips-more"));
     toolbar_click_label(app, "Done");
     open(app);
-    assert!(!shown(app).contains(&sheet.groups[0].0), "{format}: reopening kept More Tips");
+    assert!(
+        !shown(app).contains(&sheet.groups[0].0),
+        "{format}: reopening kept More Tips"
+    );
     app.shortcut(Action::Escape);
 }
 
@@ -95,23 +125,41 @@ fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: im
 fn tips_open_on_everyday_tips_and_more_tips_shows_the_groups() {
     let mut pdf = fixture(1040.);
     pdf.frame(TITLE_BAR, Size::new(1040., 820.), false);
-    check_disclosure(&mut pdf, pdf_window::tips_sheet(), |app| app.send_pdf(P::Tips(true)));
+    check_disclosure(&mut pdf, pdf_window::tips_sheet(), |app| {
+        app.send_pdf(P::Tips(true))
+    });
     let mut md = markdown_app(1040.);
-    check_disclosure(&mut md, markdown::tips_sheet(), |app| app.send_markdown(M::Tips(true)));
+    check_disclosure(&mut md, markdown::tips_sheet(), |app| {
+        app.send_markdown(M::Tips(true))
+    });
     for (svg, mut app) in [(false, photo_app(1040.)), (true, svg_app(1040.))] {
-        check_disclosure(&mut app, image_window::tips_sheet(svg), |app| app.send_image(I::Tips(true)));
+        check_disclosure(&mut app, image_window::tips_sheet(svg), |app| {
+            app.send_image(I::Tips(true))
+        });
     }
 }
 
 /// The ⋯ item each "⋯ → Name" step names, such as Paper or Image Tools.
 fn more_steps(sheet: &ui::reading::modal::TipSheet) -> Vec<String> {
-    let tips = sheet.everyday.iter().chain(sheet.groups.iter().flat_map(|(_, tips)| tips));
-    tips.filter_map(|tip| tip.line().split_once("⋯ → ").map(|(_, rest)| rest.to_owned()))
-        .map(|rest| {
-            let end = [" →", ",", " stops", " then"].iter().filter_map(|stop| rest.find(stop)).min();
-            rest[..end.unwrap_or(rest.len())].trim_end_matches('.').to_owned()
-        })
-        .collect()
+    let tips = sheet
+        .everyday
+        .iter()
+        .chain(sheet.groups.iter().flat_map(|(_, tips)| tips));
+    tips.filter_map(|tip| {
+        tip.line()
+            .split_once("⋯ → ")
+            .map(|(_, rest)| rest.to_owned())
+    })
+    .map(|rest| {
+        let end = [" →", ",", " stops", " then"]
+            .iter()
+            .filter_map(|stop| rest.find(stop))
+            .min();
+        rest[..end.unwrap_or(rest.len())]
+            .trim_end_matches('.')
+            .to_owned()
+    })
+    .collect()
 }
 
 /// Every "⋯ → Name" step in every format names an item that format's ⋯ menu
@@ -123,7 +171,10 @@ fn tips_name_only_more_menu_items_that_exist() {
         assert!(!steps.is_empty(), "{format}");
         let labels = shown(app);
         for step in steps {
-            assert!(labels.contains(&step), "{format}: ⋯ has no {step:?}: {labels:?}");
+            assert!(
+                labels.contains(&step),
+                "{format}: ⋯ has no {step:?}: {labels:?}"
+            );
         }
     };
     let mut pdf = fixture(1040.);
@@ -137,6 +188,10 @@ fn tips_name_only_more_menu_items_that_exist() {
     for (svg, mut app) in [(false, photo_app(1040.)), (true, svg_app(1040.))] {
         app.frame(TITLE_BAR, Size::new(1040., 900.), false);
         app.send_image(I::ToggleOverflow);
-        check(&mut app, image_window::tips_sheet(svg), if svg { "SVG" } else { "Photo" });
+        check(
+            &mut app,
+            image_window::tips_sheet(svg),
+            if svg { "SVG" } else { "Photo" },
+        );
     }
 }

@@ -19,7 +19,11 @@ pub(super) const FULLSCREEN_SEARCH_MAX: f32 = 320.;
 /// Keep the native controls and eight points to their right clear of all
 /// button hit areas. The regular outside padding already supplies four.
 pub(super) fn native_inset(fullscreen: bool) -> f32 {
-    if fullscreen { 0. } else { GREEN_BUTTON_EDGE + 8. - OUTER_PAD }
+    if fullscreen {
+        0.
+    } else {
+        GREEN_BUTTON_EDGE + 8. - OUTER_PAD
+    }
 }
 
 fn choice_width(icons: [Glyph; 2], scale: BarScale) -> f32 {
@@ -31,7 +35,11 @@ fn choice_width(icons: [Glyph; 2], scale: BarScale) -> f32 {
         (true, BarScale::Windowed) => 35.,
         (false, _) => 0.,
     };
-    first.width_at(scale).max(second.width_at(scale)).max(minimum) + scale.points(CHOICE_PADDING)
+    first
+        .width_at(scale)
+        .max(second.width_at(scale))
+        .max(minimum)
+        + scale.points(CHOICE_PADDING)
 }
 
 pub(super) struct Spacing {
@@ -51,7 +59,10 @@ fn spacing_with_search<const WIDE: bool>(
     hidden: &[Item],
     pill: f32,
 ) -> Option<Spacing> {
-    debug_assert_eq!(Glyph::Bookmark.width_at(scale), Glyph::Bookmarked.width_at(scale));
+    debug_assert_eq!(
+        Glyph::Bookmark.width_at(scale),
+        Glyph::Bookmarked.width_at(scale)
+    );
     let boxes = 4. * BOX_INSET + 2. * (choice_width(LAYOUT, scale) + choice_width(POINTER, scale));
     let mut visible_count = 0_usize;
     let mut ink = Glyph::More.width_at(scale);
@@ -88,12 +99,18 @@ fn spacing_with_search<const WIDE: bool>(
     // Share spare points continuously. Switching spacing tiers used to
     // shrink the name by up to a hundred points as the window got wider.
     let search_growth = (FULLSCREEN_SEARCH_MAX - pill).max(0.);
-    let span = budget(GAP_MAX) + 2. * (SEARCH_CLEAR_MAX - SEARCH_CLEAR_MIN) - minimum + search_growth;
+    let span =
+        budget(GAP_MAX) + 2. * (SEARCH_CLEAR_MAX - SEARCH_CLEAR_MIN) - minimum + search_growth;
     let fraction = (extra / span).min(1.);
     let gap = compact + fraction * (GAP_MAX - compact);
     let growth = fraction * search_growth;
     let clear = (minimum + extra - growth - gaps * gap - more_tail(scale, gap)) / 2.;
-    Some(Spacing { title_width, gap, side: clear - gap / 2., search_width: pill + growth })
+    Some(Spacing {
+        title_width,
+        gap,
+        side: clear - gap / 2.,
+        search_width: pill + growth,
+    })
 }
 
 // Match the ordinary bar's contiguous 54-point More target even when the
@@ -107,7 +124,15 @@ fn more_tail(scale: BarScale, gap: f32) -> f32 {
 /// Anchor the breakpoint to the standard tools, independent of temporary
 /// tools and the user's saved toolbar.
 pub(super) fn can_expand(width: f32, natural: f32, scale: BarScale) -> bool {
-    spacing_with_search(width, natural, scale, &FullLayout::standard(), &[], SEARCH_CAP).is_some()
+    spacing_with_search(
+        width,
+        natural,
+        scale,
+        &FullLayout::standard(),
+        &[],
+        SEARCH_CAP,
+    )
+    .is_some()
 }
 
 impl OrdinaryBar {
@@ -120,7 +145,13 @@ impl OrdinaryBar {
         searching: Option<SearchSizes>,
         ink: impl FnOnce(f32) -> (f32, f32),
     ) -> Option<Self> {
-        let BarRoom { width, native_inset, natural, scale, .. } = room;
+        let BarRoom {
+            width,
+            native_inset,
+            natural,
+            scale,
+            ..
+        } = room;
         let spacing = |hidden: &[Item], pill| {
             spacing_with_search(width - native_inset, natural, scale, layout, hidden, pill)
         };
@@ -142,8 +173,17 @@ impl OrdinaryBar {
         {
             fit = spacing(&hidden, sizes.cap).unwrap_or(fit);
         }
-        let Spacing { title_width, gap, mut side, search_width } = fit;
-        let extra = if native_inset > 0. { ((gap - GAP_MIN) / 2.).max(0.) } else { 0. };
+        let Spacing {
+            title_width,
+            gap,
+            mut side,
+            search_width,
+        } = fit;
+        let extra = if native_inset > 0. {
+            ((gap - GAP_MIN) / 2.).max(0.)
+        } else {
+            0.
+        };
         side -= extra / 2.;
         // Equalize the three clear spaces using the actual ink of both lines.
         let (bearing, right) = ink(title_width);
@@ -199,9 +239,15 @@ pub(super) fn fit_layout(
 
 /// Compatibility helper for layout tests exercising standard full-screen spacing.
 #[cfg(test)]
-pub(super) fn spacing(width: f32, natural: f32, scale: BarScale, laser_active: bool) -> Option<Spacing> {
+pub(super) fn spacing(
+    width: f32,
+    natural: f32,
+    scale: BarScale,
+    laser_active: bool,
+) -> Option<Spacing> {
     let mut layout = FullLayout::standard();
-    let fit = |layout: &FullLayout| spacing_with_search(width, natural, scale, layout, &[], SEARCH_CAP);
+    let fit =
+        |layout: &FullLayout| spacing_with_search(width, natural, scale, layout, &[], SEARCH_CAP);
     let standard = fit(&layout);
     if !laser_active {
         return standard;
@@ -212,8 +258,15 @@ pub(super) fn spacing(width: f32, natural: f32, scale: BarScale, laser_active: b
 
 /// Where an active, unpinned Laser appears: on the right just before Mark up,
 /// as in the ordinary window.
-pub(super) fn insert_right_before_mark_up<const WIDE: bool>(layout: &mut BarLayout<WIDE>, item: Item) {
-    let pos = layout.right.iter().position(|&i| i == Item::MarkUp).unwrap_or(layout.right.len());
+pub(super) fn insert_right_before_mark_up<const WIDE: bool>(
+    layout: &mut BarLayout<WIDE>,
+    item: Item,
+) {
+    let pos = layout
+        .right
+        .iter()
+        .position(|&i| i == Item::MarkUp)
+        .unwrap_or(layout.right.len());
     layout.right.insert(pos, item);
 }
 
@@ -245,11 +298,19 @@ impl PdfWindow {
                 }
             }))
             .align_y(Center);
-            container(row).padding(BOX_INSET).height(scale.points(28.)).align_y(Center).style(move |theme| {
-                container::Style::default()
-                    .background(bar::field(theme))
-                    .border(iced::border::rounded(scale.points(8.)).width(1).color(bar::hairline(theme)))
-            })
+            container(row)
+                .padding(BOX_INSET)
+                .height(scale.points(28.))
+                .align_y(Center)
+                .style(move |theme| {
+                    container::Style::default()
+                        .background(bar::field(theme))
+                        .border(
+                            iced::border::rounded(scale.points(8.))
+                                .width(1)
+                                .color(bar::hairline(theme)),
+                        )
+                })
         };
         row.push(space().width(gap / 2.))
             .push(choices(LAYOUT))

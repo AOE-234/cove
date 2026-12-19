@@ -42,14 +42,22 @@ pub(super) fn context_submenu_place(
     let below = anchor.y + anchor.height;
     if fits_right || fits_left {
         let x = if fits_right { right } else { left };
-        let y = if upward { below + inset - size.height } else { anchor.y - inset };
+        let y = if upward {
+            below + inset - size.height
+        } else {
+            anchor.y - inset
+        };
         let corner = Point::new(x, clamp(y, bounds.height - size.height));
         return (Rectangle::new(corner, size), upward);
     }
 
     // Small windows still get a scrollable surface, offset toward the
     // roomier side.
-    let x = if anchor.center_x() <= bounds.width / 2. { right } else { left };
+    let x = if anchor.center_x() <= bounds.width / 2. {
+        right
+    } else {
+        left
+    };
     let x = clamp(x, bounds.width - size.width);
     // Stack away from the adjacent submenu row so it remains a live hover
     // target. At a window edge with less than one command of room, leave
@@ -59,8 +67,16 @@ pub(super) fn context_submenu_place(
         SubmenuPosition::Last => Some(!upward),
         SubmenuPosition::Single => None,
     };
-    let top = if sibling_above == Some(true) { anchor.y - anchor.height } else { anchor.y };
-    let bottom = if sibling_above == Some(false) { below + anchor.height } else { below };
+    let top = if sibling_above == Some(true) {
+        anchor.y - anchor.height
+    } else {
+        anchor.y
+    };
+    let bottom = if sibling_above == Some(false) {
+        below + anchor.height
+    } else {
+        below
+    };
     let above = (top - CONTEXT_MARGIN).max(0.);
     let under = (bounds.height - bottom - CONTEXT_MARGIN).max(0.);
     let one_row = anchor.height + 2. * inset;
@@ -72,7 +88,15 @@ pub(super) fn context_submenu_place(
     };
     let height = size.height.min(if upward { above } else { under });
     let y = if upward { top - height } else { bottom };
-    (Rectangle { x, y, width: size.width, height }, upward)
+    (
+        Rectangle {
+            x,
+            y,
+            width: size.width,
+            height,
+        },
+        upward,
+    )
 }
 
 /// At a window edge the stacked flyout may have to clear a second row.
@@ -80,7 +104,10 @@ pub(super) fn context_submenu_place(
 pub(super) fn stacked_bridge(anchor: Rectangle, child: Rectangle) -> Option<Rectangle> {
     let top = anchor.y.min(child.y + child.height);
     let bottom = (anchor.y + anchor.height).max(child.y);
-    if bottom - top <= anchor.height || child.x >= anchor.x + anchor.width || child.x + child.width <= anchor.x {
+    if bottom - top <= anchor.height
+        || child.x >= anchor.x + anchor.width
+        || child.x + child.width <= anchor.x
+    {
         return None;
     }
     let (left, right) = if child.center_x() < anchor.center_x() {
@@ -88,5 +115,10 @@ pub(super) fn stacked_bridge(anchor: Rectangle, child: Rectangle) -> Option<Rect
     } else {
         (anchor.x + anchor.width, child.x + child.width)
     };
-    Some(Rectangle { x: left, y: top, width: right - left, height: bottom - top })
+    Some(Rectangle {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
 }

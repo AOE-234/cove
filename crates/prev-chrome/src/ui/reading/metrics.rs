@@ -60,12 +60,7 @@ impl HeadingInk {
     /// A name at `name_px` in the name face over an optional second line at
     /// `second_px` in the text face; each line's ink is `(left, right)` from
     /// the box's left edge.
-    pub fn new(
-        name: (f32, f32),
-        name_px: f32,
-        second: Option<(f32, f32)>,
-        second_px: f32,
-    ) -> Self {
+    pub fn new(name: (f32, f32), name_px: f32, second: Option<(f32, f32)>, second_px: f32) -> Self {
         let first = line_metrics(name_px, name_font());
         match second {
             Some((left, right)) => Self {

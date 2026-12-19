@@ -570,7 +570,14 @@ fn form_fields_fill_round_trip_and_container_isolation() {
     assert_eq!(
         color.kind,
         FieldKind::Choice {
-            options: vec!["Red".into(), "Green".into(), "Blue".into()],
+            options: ["Red", "Green", "Blue"]
+                .into_iter()
+                .map(|s| prev_pdf::annotation::ChoiceOption {
+                    value: s.into(),
+                    label: s.into()
+                })
+                .collect(),
+            editable: false,
             combo: true,
         }
     );
@@ -880,4 +887,321 @@ fn rich_text_sticky_notes_layers_shared_ink_and_null_slots() {
             .unwrap(),
         b"Yes"
     );
+}
+
+#[test]
+fn narrow_text_wraps_a_long_code_without_changing_its_value() {
+    use prev_pdf::{annotation::Font, geometry::Size};
+    for styled in [false, true] {
+        let (_dir, mut doc) = open_doc(&common::form_fixture());
+        let mut mark = Annotation::new(new_id(), Kind::FreeText, Rect::new(80., 400., 143., 418.));
+        mark.style.color = None;
+        mark.style.font = Font::Courier;
+        mark.style.font_size = 14.;
+        mark.contents = "ABCDEFGHIJKLMN1234567".into();
+        if styled {
+            mark.runs = vec![TextRun {
+                text: mark.contents.clone(),
+                bold: true,
+                ..Default::default()
+            }];
+        }
+        mark.rect = mark.fitted_text(Size::new(612., 792.));
+        doc.add_annotation(0, &mark, None).unwrap();
+        let (dir, reopened, bytes) = reopen_doc(&mut doc);
+        let value = reopened
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == mark.id)
+            .unwrap();
+        assert_eq!(value.contents, mark.contents);
+        assert_eq!(value.runs, mark.runs);
+        let path = dir.path().join("codes.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        let text = poppler_text(&path).unwrap();
+        assert!(text.contains("ABCDEFG\nHIJKLMN\n1234567"), "{text:?}");
+    }
+}
+
+#[test]
+fn a_text_box_that_leaves_its_size_to_the_reader_opens_at_the_size_shown() {
+    for size in ["0", "-5"] {
+        let (_dir, doc) = open_doc(&assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>".to_vec(),
+            format!("<< /Type /Annot /Subtype /FreeText /DA (/Helv {size} Tf 0 g) /Contents (Sample) /Rect [72 600 300 640] >>").into_bytes(),
+        ]));
+        assert_eq!(doc.annotations(0).unwrap()[0].style.font_size, 12.);
+    }
+}
+
+#[test]
+fn lines_break_in_the_saved_page_where_the_editor_breaks_them() {
+    use prev_pdf::{NEW_TEXT_WIDTH, annotation::Align, geometry::Size};
+    for (text, lines) in [
+        (
+            "Good work, check your step-by-step calculation.",
+            ["Good work, check your step-by-", "step calculation."],
+        ),
+        (
+            "Check your units: kilojoules/kilogram/kelvin.",
+            ["Check your units: kilojoules/", "kilogram/kelvin."],
+        ),
+        (
+            "Good work, check the step by step calculation.",
+            ["Good work, check the step by", "step calculation."],
+        ),
+    ] {
+        for styled in [false, true] {
+            let (_dir, mut doc) = open_doc(&common::form_fixture());
+            let mut mark = Annotation::new(
+                new_id(),
+                Kind::FreeText,
+                Rect::new(80., 400., 80. + NEW_TEXT_WIDTH, 400.),
+            );
+            mark.style.color = None;
+            mark.style.font_size = 14.;
+            mark.contents = text.into();
+            if styled {
+                mark.runs = vec![TextRun {
+                    text: text.into(),
+                    italic: true,
+                    ..Default::default()
+                }];
+            }
+            mark.rect = mark.fitted_text(Size::new(612., 792.));
+            assert!(
+                mark.snug_text().width() > 170. && mark.snug_text().width() < NEW_TEXT_WIDTH,
+                "{text}"
+            );
+            mark.style.align = Align::Right;
+            assert_eq!(
+                mark.snug_text(),
+                mark.rect,
+                "words at the right keep the box"
+            );
+            mark.style.align = Align::Left;
+            doc.add_annotation(0, &mark, None).unwrap();
+            let (dir, reopened, bytes) = reopen_doc(&mut doc);
+            let value = reopened
+                .annotations(0)
+                .unwrap()
+                .into_iter()
+                .find(|a| a.id == mark.id)
+                .unwrap();
+            assert_eq!(value.contents, text);
+            assert_eq!(value.runs, mark.runs);
+            let path = dir.path().join("lines.pdf");
+            std::fs::write(&path, bytes).unwrap();
+            let saved = poppler_text(&path).unwrap();
+            // Poppler joins a word it finds split by a hyphen at a line's end.
+            let shown = lines.join("\n").replace("-\n", "");
+            assert!(saved.contains(&shown), "{styled} {saved:?}");
+        }
+    }
+}
+
+/// The PDF names these fonts without holding them, so the Mac's own draw them.
+#[cfg(target_os = "macos")]
+#[test]
+fn chinese_japanese_and_korean_words_show_on_the_page() {
+    for words in ["你好世界", "繁體中文", "こんにちは", "안녕하세요"] {
+        let (_dir, mut doc) = open_doc(&common::form_fixture());
+        let area = PixelRect {
+            x: 300,
+            y: 500,
+            width: 160,
+            height: 30,
+        };
+        let before = count_pixels(&*doc, area, blackish);
+        let mut mark = Annotation::new(new_id(), Kind::FreeText, Rect::new(300., 500., 460., 530.));
+        mark.style.color = None;
+        mark.style.font_size = 20.;
+        mark.contents = words.into();
+        doc.add_annotation(0, &mark, None).unwrap();
+        let ink = count_pixels(&*doc, area, blackish) - before;
+        assert!(ink > 90, "{words}: {ink}");
+        // The fonts are many megabytes and stay out of the file.
+        assert!(doc.save().unwrap().len() < 20_000);
+    }
+}
+
+/// Notes made of every kind of break, blank and wide letter, plain and in
+/// styled runs cut anywhere: each saves, reads back as typed and shows all
+/// its letters.
+#[test]
+fn any_mix_of_words_and_marks_saves_as_typed() {
+    use prev_pdf::{NEW_TEXT_WIDTH, geometry::Size};
+    let long = |c: &str| c.repeat(50);
+    let mut notes = vec![
+        format!("See https://example.com/{} / 10", long("a")),
+        format!("a-{} / 10", long("é")),
+        format!("See a-{} / 10", "a".repeat(21)),
+        format!("ok\n{}\t/ 5 {}", long("W"), long("-")),
+    ];
+    let pieces = [
+        "a",
+        "word",
+        "step-by-step",
+        "é",
+        "/",
+        " / ",
+        " ",
+        "  ",
+        "-",
+        "!",
+        " !",
+        ")",
+        ".",
+        "\n",
+        "\t",
+        "\u{a0}",
+        "\u{2014}",
+        "\u{2009}",
+        "\u{3000}",
+        "語",
+        "中文",
+        "W",
+        "i",
+        "10",
+        "%",
+        "(",
+        "\u{300}",
+        "kilojoules/kilogram",
+        "incomprehensibilities",
+        "\u{200b}",
+        "🙂",
+    ];
+    let mut seed = 326_u64;
+    let mut pick = |below: usize| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    for _ in 0..1500 {
+        notes.push(
+            (0..1 + pick(24))
+                .map(|_| pieces[pick(pieces.len())].repeat(1 + pick(12) / 8 * 9))
+                .collect(),
+        );
+    }
+    let (_dir, mut doc) = open_doc(&common::form_fixture());
+    for (n, text) in notes.iter().enumerate() {
+        let mut mark = Annotation::new(
+            new_id(),
+            Kind::FreeText,
+            Rect::new(80., 100., 80. + NEW_TEXT_WIDTH, 100.),
+        );
+        mark.style.color = None;
+        mark.style.font_size = [10., 14., 24.][n % 3];
+        mark.contents = text.clone();
+        if n % 2 == 1 {
+            let mut rest = text.as_str();
+            while let Some(last) = rest.chars().count().checked_sub(1) {
+                let cut = rest
+                    .char_indices()
+                    .nth(pick(last + 1))
+                    .map_or(0, |(at, c)| at + c.len_utf8());
+                mark.runs.push(TextRun {
+                    text: rest[..cut].into(),
+                    bold: mark.runs.len().is_multiple_of(2),
+                    ..Default::default()
+                });
+                rest = &rest[cut..];
+            }
+        }
+        mark.rect = mark.fitted_text(Size::new(612., 792.));
+        assert!(mark.snug_text().width() <= mark.rect.width());
+        doc.add_annotation(0, &mark, None)
+            .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+        let kept = doc
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == mark.id)
+            .unwrap();
+        assert_eq!(&kept.contents, text);
+        doc.remove_annotation(0, &mark.id).unwrap();
+    }
+}
+
+/// Whatever size resizing a note picks for its words, they stay inside it and
+/// the saved page ends its lines where Cove does.
+#[test]
+fn words_sized_to_fill_a_box_save_as_they_were_shown() {
+    use prev_pdf::{annotation::Font, geometry::Size};
+    let words = "good check your units here power is in watts not volts because \
+        incomprehensibilities step-by-step 12.5 kJ/mol I a"
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let mut seed = 328_u64;
+    let mut pick = |below: usize| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let page = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+    ]);
+    for n in 0..120 {
+        let (_dir, mut doc) = open_doc(&page);
+        let mut mark = Annotation::new(new_id(), Kind::FreeText, Rect::default());
+        mark.style.color = None;
+        mark.style.font = [Font::Helvetica, Font::Times, Font::Courier][n % 3];
+        mark.contents = (0..1 + pick(18))
+            .map(|_| words[pick(words.len())])
+            .collect::<Vec<_>>()
+            .join(" ");
+        if n % 4 == 1 {
+            mark.runs = vec![TextRun {
+                text: mark.contents.clone(),
+                bold: true,
+                ..Default::default()
+            }];
+        }
+        if n % 5 == 2 {
+            mark.style.wrap_width = Some(200.);
+        }
+        mark.rect = mark.fitted_text(Size::new(612., 792.));
+        let (width, height) = (60. + pick(440) as f32, 24. + pick(400) as f32);
+        let room = Rect::new(40., 40., 40. + width, 40. + height);
+        mark.style.font_size = mark.filling_size(|_| room);
+        mark.rect = room;
+        let text = &mark.contents;
+        if mark.style.font_size > 6.1 {
+            let kept = mark.fitted_text(Size::new(612., 792.));
+            assert!((kept.height() - height).abs() < 0.1, "{text} in {room:?}");
+            assert!((kept.width() - width).abs() < 0.1, "{text} in {room:?}");
+        }
+        let mut lines = vec![String::new()];
+        for letter in mark.placed_text() {
+            lines.resize(letter.row + 1, String::new());
+            lines[letter.row].push(letter.letter);
+        }
+        doc.add_annotation(0, &mark, None).unwrap();
+        let (dir, _, bytes) = reopen_doc(&mut doc);
+        let path = dir.path().join("filled.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        // Poppler joins a word it finds split by a hyphen at a line's end.
+        let squeezed = |text: &str| text.replace([' ', '\u{c}'], "").replace("-\n", "");
+        let saved = squeezed(poppler_text(&path).unwrap().trim());
+        let shown = squeezed(
+            &lines
+                .iter()
+                .map(|l| l.trim())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        assert_eq!(
+            saved, shown,
+            "{text} at {} in {room:?}",
+            mark.style.font_size
+        );
+    }
 }

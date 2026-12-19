@@ -129,7 +129,9 @@ pub mod find_marks {
             width: line.width + 2.0 * pad_x,
             height: line.height,
         };
-        let radius = (bounds.height * 0.20).min(bounds.width * 0.35).clamp(2.0, 5.0);
+        let radius = (bounds.height * 0.20)
+            .min(bounds.width * 0.35)
+            .clamp(2.0, 5.0);
         (bounds, radius)
     }
 
@@ -417,7 +419,9 @@ pub fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button:
             s.on_surface_variant
         },
         border: if chosen && s.dark {
-            iced::border::rounded(7).width(1).color(chosen_segment_edge(t))
+            iced::border::rounded(7)
+                .width(1)
+                .color(chosen_segment_edge(t))
         } else {
             iced::border::rounded(7)
         },

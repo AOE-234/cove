@@ -208,7 +208,10 @@ impl PdfWindow {
             || self.redact_confirm.is_some()
             || self.unsaved_prompt
             || self.signature_dialog.is_some()
-            || self.exports_running.load(std::sync::atomic::Ordering::Relaxed) > 0
+            || self
+                .exports_running
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > 0
             || self.active_insert.is_some()
             || !self.pending_inserts.is_empty()
     }
@@ -224,7 +227,9 @@ impl PdfWindow {
         if disk_stamp.is_none() || disk_stamp == self.last_known_stamp {
             return Task::none();
         }
-        if self.has_pending_edits_for_live_reload() || self.peer_blocks_reload && self.has_sibling_tabs() {
+        if self.has_pending_edits_for_live_reload()
+            || self.peer_blocks_reload && self.has_sibling_tabs()
+        {
             self.notice = Some(crate::fl!("pdf-live-reload-dirty"));
             return Task::none();
         }
@@ -269,7 +274,9 @@ impl PdfWindow {
         if self.rename_in_progress() {
             return Task::none();
         }
-        if self.has_pending_edits_for_live_reload() || self.peer_blocks_reload && self.has_sibling_tabs() {
+        if self.has_pending_edits_for_live_reload()
+            || self.peer_blocks_reload && self.has_sibling_tabs()
+        {
             self.notice = Some(crate::fl!("pdf-live-reload-dirty"));
             return Task::none();
         }
@@ -369,7 +376,11 @@ impl PdfWindow {
         self.ready_in_tab(info, None)
     }
 
-    pub(super) fn ready_in_tab(&mut self, info: DocumentInfo, owner: Option<&PdfViewer>) -> Task<Message> {
+    pub(super) fn ready_in_tab(
+        &mut self,
+        info: DocumentInfo,
+        owner: Option<&PdfViewer>,
+    ) -> Task<Message> {
         let handle = match &self.state {
             State::Opening(handle) | State::Locked { handle, .. } => handle.clone(),
             _ => return Task::none(),
@@ -384,7 +395,11 @@ impl PdfWindow {
             self.bookmarks = Default::default();
             if let Some(store) = bookmarks::default_path() {
                 self.bookmarks.borrow_mut().rows = BookmarkStore::load_from(&store)
-                    .get(&self.path).iter().filter(|b| b.page < info.page_sizes.len()).cloned().collect();
+                    .get(&self.path)
+                    .iter()
+                    .filter(|b| b.page < info.page_sizes.len())
+                    .cloned()
+                    .collect();
             }
         }
         if let Some(store) = prev_store::versions::VersionStore::default_location()
@@ -433,15 +448,17 @@ impl PdfWindow {
         viewer.set_locks(self.reading.locks);
         self.state = State::Ready(Box::new(viewer));
         let outline = Task::perform(outline, move |result| {
-            Message::OutlineLoaded(viewer_generation, page_map, flatten(result).unwrap_or_default())
+            Message::OutlineLoaded(
+                viewer_generation,
+                page_map,
+                flatten(result).unwrap_or_default(),
+            )
         });
         let scale = self.device_scale;
         let bench = match &mut self.bench {
             Some(bench) => {
                 bench.start_idle();
-                Task::perform(async { std::thread::sleep(bench::IDLE) }, |()| {
-                    Message::BenchIdleDone
-                })
+                Task::perform(crate::bg::delay(bench::IDLE), |()| Message::BenchIdleDone)
             }
             None => Task::none(),
         };

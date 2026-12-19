@@ -8,7 +8,7 @@ use std::ops::Range;
 use iced::advanced::text::highlighter::{self, Highlighter};
 use iced::widget::text_editor;
 use iced::{Color, Font, Theme};
-use prev_pdf::annotation::{Rgb, TextRun};
+use prev_pdf::annotation::TextRun;
 
 /// How a run looks in the editor.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,26 +24,14 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// `runs` split at the line breaks of their text, in `font`.
-    pub fn new(runs: &[TextRun], font: Font) -> Self {
+    /// `runs` split at the line breaks of their text, in `font` on `paper`.
+    pub fn new(runs: &[TextRun], font: Font, paper: super::PaperMode) -> Self {
         let mut lines = vec![Vec::new()];
         let mut column = 0;
         for run in runs {
             let look = Look {
-                font: Font {
-                    weight: if run.bold {
-                        iced::font::Weight::Bold
-                    } else {
-                        font.weight
-                    },
-                    style: if run.italic {
-                        iced::font::Style::Italic
-                    } else {
-                        font.style
-                    },
-                    ..font
-                },
-                color: run.color.map(to_color),
+                font: super::live_text::styled(font, run.bold, run.italic),
+                color: run.color.map(|color| super::live_text::ink(color, paper)),
             };
             for (index, part) in run.text.split('\n').enumerate() {
                 if index > 0 {
@@ -156,10 +144,6 @@ pub fn selection(content: &text_editor::Content) -> Option<Range<usize>> {
         })
 }
 
-fn to_color(rgb: Rgb) -> Color {
-    Color::from_rgb(rgb.red, rgb.green, rgb.blue)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,7 +161,7 @@ mod tests {
                 ..TextRun::default()
             },
         ];
-        let lines = Lines::new(&runs, Font::DEFAULT);
+        let lines = Lines::new(&runs, Font::DEFAULT, Default::default());
         assert_eq!(lines.lines.len(), 2);
         // "café " is six bytes.
         assert_eq!(lines.lines[0][0].0, 0..6);

@@ -4,7 +4,7 @@ use prev_store::settings::{
     CircleSize, EraserMode, FavoriteFont, HighlightStyle, MarkupTools, RedactFill,
 };
 
-use super::{EditMessage, Editing, PdfMessage, PdfViewer, Request, StyleChange, Tool, fit_text};
+use super::{EditMessage, Editing, PdfMessage, PdfViewer, Request, StyleChange, Tool};
 
 /// A single control change, so Settings can merge it with changes made in
 /// other windows before refreshing their tool defaults.
@@ -188,7 +188,7 @@ impl PdfViewer {
                 return Task::none();
             }
             if after.kind == Kind::FreeText {
-                after.rect = fit_text(&after);
+                self.refitted(page, &mut after, before.has_spare_height());
             }
             return self.change(page, before, after, None, None);
         }
@@ -212,7 +212,6 @@ impl Editing {
         if let Some(value) = self.favorite_text.as_deref()
             && let Some(edit) = &mut self.text
             && edit.fresh
-            && (edit.unwritten_box || edit.annotation.kind == Kind::Note)
             && edit.content.text().trim().is_empty()
         {
             use iced::widget::text_editor::{Action, Content, Motion};

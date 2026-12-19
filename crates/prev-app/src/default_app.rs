@@ -54,7 +54,10 @@ pub async fn move_old_defaults() {
 }
 
 mod platform {
-    #![allow(unsafe_code)]
+    #![allow(
+        unsafe_code,
+        reason = "Calls macOS LaunchServices / NSWorkspace Objective-C APIs to query and set default viewer"
+    )]
 
     use super::*;
 

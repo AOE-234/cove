@@ -169,7 +169,7 @@ pub(super) fn default_set_well<'a>(
     inner_width: f32,
 ) -> Element<'a, Message> {
     let default_bar = MarkupBar::default();
-    let fit = Fit::new(&default_bar, (inner_width - 16.0).max(200.0));
+    let fit = Fit::new(&default_bar, (inner_width - 16.0).max(200.0) + super::LEAD);
     let mut row = Row::new().spacing(4).align_y(Center);
     for slot in &fit.slots {
         row = row.push(capsules::tool_face(

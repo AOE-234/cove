@@ -151,9 +151,14 @@ impl<const WIDE: bool> BarLayout<WIDE> {
     /// Markup tools hide first. Keep active temporary controls available
     /// ahead of idle reading buttons, including on customized bars.
     pub(in crate::pdf::window::reading_bar) fn hide_order(&self, keep: &[Item]) -> Vec<Item> {
-        let mut order: Vec<_> = self.tools()
+        let mut order: Vec<_> = self
+            .tools()
             .filter(|item| matches!(item, Item::Markup(_)))
-            .chain(HIDE_ORDER.into_iter().filter(|&item| self.location(item).is_some()))
+            .chain(
+                HIDE_ORDER
+                    .into_iter()
+                    .filter(|&item| self.location(item).is_some()),
+            )
             .collect();
         if !keep.is_empty() {
             order.sort_by_key(|item| keep.contains(item));
@@ -167,7 +172,8 @@ impl<const WIDE: bool> BarLayout<WIDE> {
 
     #[cfg(test)]
     pub(in crate::pdf::window::reading_bar) fn tray(&self) -> Vec<Item> {
-        Item::ALL.into_iter()
+        Item::ALL
+            .into_iter()
             .filter(|&item| Self::accepts(item) && self.location(item).is_none())
             .collect()
     }
@@ -175,7 +181,8 @@ impl<const WIDE: bool> BarLayout<WIDE> {
     fn parse(left: &[String], middle: &[String], right: &[String]) -> Self {
         let mut seen = Vec::new();
         let mut parse = |keys: &[String]| {
-            keys.iter().filter_map(|key| Item::from_key(key))
+            keys.iter()
+                .filter_map(|key| Item::from_key(key))
                 .filter(|item| Self::accepts(*item))
                 .filter(|item| {
                     if seen.contains(item) {
@@ -186,7 +193,11 @@ impl<const WIDE: bool> BarLayout<WIDE> {
                 })
                 .collect()
         };
-        Self { left: parse(left), middle: parse(middle), right: parse(right) }
+        Self {
+            left: parse(left),
+            middle: parse(middle),
+            right: parse(right),
+        }
     }
 
     pub(in crate::pdf::window::reading_bar) fn zone(&self, zone: Zone) -> &[Item] {
@@ -205,7 +216,10 @@ impl<const WIDE: bool> BarLayout<WIDE> {
         }
     }
 
-    pub(in crate::pdf::window::reading_bar) fn location(&self, item: Item) -> Option<(Zone, usize)> {
+    pub(in crate::pdf::window::reading_bar) fn location(
+        &self,
+        item: Item,
+    ) -> Option<(Zone, usize)> {
         [Zone::Left, Zone::Middle, Zone::Right]
             .into_iter()
             .find_map(|zone| {
@@ -224,7 +238,11 @@ impl<const WIDE: bool> BarLayout<WIDE> {
             .copied()
     }
 
-    pub(in crate::pdf::window::reading_bar) fn apply(&self, item: Item, target: Target) -> Option<Self> {
+    pub(in crate::pdf::window::reading_bar) fn apply(
+        &self,
+        item: Item,
+        target: Target,
+    ) -> Option<Self> {
         if target == Target::Nowhere || !Self::accepts(item) {
             return None;
         }
@@ -263,7 +281,9 @@ impl Layout {
 
 impl FullLayout {
     pub fn from_settings(saved: Option<&FullScreenBar>) -> Self {
-        saved.map_or_else(Self::standard, |s| Self::parse(&s.left, &s.middle, &s.right))
+        saved.map_or_else(Self::standard, |s| {
+            Self::parse(&s.left, &s.middle, &s.right)
+        })
     }
 
     pub fn to_settings(&self) -> Option<FullScreenBar> {

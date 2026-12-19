@@ -6,13 +6,13 @@ mod canvas_drop;
 mod overlay;
 mod sidebar_drag;
 
+#[cfg(test)]
+use overlay::DropCard;
 pub use overlay::{
     JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES, NEW_WINDOW_HINT, NEW_WINDOW_LINE,
     NEW_WINDOW_TITLE, drop_card_bounds, join_card, join_card_bounds, join_overlay,
     new_window_overlay,
 };
-#[cfg(test)]
-use overlay::DropCard;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,8 +22,8 @@ use iced::Task;
 use prev_pdf::engine::Bitmap;
 
 use super::{Message, PdfWindow, State};
-use crate::drag::{self, Action, Dropped};
 use crate::bg::spawn;
+use crate::drag::{self, Action, Dropped};
 use crate::pdf::viewer::editing::{EditMessage, Outgoing};
 use crate::pdf::viewer::{PdfMessage, PdfViewer};
 use crate::ui::reading::{cards::card_paint, measure as line_width};

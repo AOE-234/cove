@@ -259,16 +259,29 @@ impl PdfWindow {
                         self.last_shape = shape;
                     }
                 }
-                // Only standalone menus close on selection. More owns its flyouts.
+                // A stamp needs the page clear for the next click.
                 if matches!(
                     message,
                     EditMessage::SetTool(_) | EditMessage::Delete | EditMessage::PlaceStamp { .. }
-                ) && self.overflow.is_none()
+                ) && (self.overflow.is_none()
+                    || matches!(message, EditMessage::SetTool(Tool::Stamp(_))))
                 {
                     self.close_overflow();
                     self.menu = None;
                 }
-                self.viewer_update(PdfMessage::Editing(message))
+                let refocus = matches!(
+                    message,
+                    EditMessage::TextMenu(_)
+                        | EditMessage::TextRun(_)
+                        | EditMessage::BoxStyle(_)
+                        | EditMessage::ToggleWrap
+                );
+                let task = self.viewer_update(PdfMessage::Editing(message));
+                if refocus {
+                    Task::batch([task, operation::focus(self.text_editor_id.clone())])
+                } else {
+                    task
+                }
             }
             Message::NotesLoaded(generation, edits, notes) => {
                 if generation != self.viewer_generation

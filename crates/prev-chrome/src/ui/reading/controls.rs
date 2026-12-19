@@ -973,9 +973,15 @@ pub fn margin_help(value: prev_store::settings::WidthMargins) -> &'static str {
     use prev_store::settings::WidthMargins;
     match value {
         WidthMargins::Edge => "In Fit Width, the PDF page fills the whole width, edge to edge.",
-        WidthMargins::Small => "In Fit Width, the PDF page fills 97.5% of the width, with a slim gap on each side.",
-        WidthMargins::Medium => "In Fit Width, the PDF page fills 95% of the width, with an even gap on each side.",
-        WidthMargins::Wide => "In Fit Width, the PDF page fills 92.5% of the width, with a wider gap on each side.",
+        WidthMargins::Small => {
+            "In Fit Width, the PDF page fills 97.5% of the width, with a slim gap on each side."
+        }
+        WidthMargins::Medium => {
+            "In Fit Width, the PDF page fills 95% of the width, with an even gap on each side."
+        }
+        WidthMargins::Wide => {
+            "In Fit Width, the PDF page fills 92.5% of the width, with a wider gap on each side."
+        }
         WidthMargins::ExtraWide => {
             "In Fit Width, the PDF page fills 90% of the width, with the widest gap on each side."
         }

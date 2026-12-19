@@ -9,7 +9,10 @@
 //!    and stop all later writes.
 //! 5. Tell `NSFileCoordinator` the item moved and return the new identity.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS POSIX openat/fstat/fcntl and Foundation FFI for identity-checked renames"
+)]
 
 use std::cell::RefCell;
 use std::ffi::CString;

@@ -104,7 +104,10 @@ where
         if self.keyboard_blocked
             && matches!(event, Event::Keyboard(_) | Event::InputMethod(_))
             && !(self.keep_modifiers
-                && matches!(event, Event::Keyboard(iced::keyboard::Event::ModifiersChanged(_))))
+                && matches!(
+                    event,
+                    Event::Keyboard(iced::keyboard::Event::ModifiersChanged(_))
+                ))
         {
             return;
         }

@@ -3,7 +3,10 @@
 //! and the printout match what prev shows on screen. Each page is scaled
 //! to fit the printable area of the paper chosen in the panel.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit NSPrintOperation / NSPrintPanel Objective-C FFI for native printing"
+)]
 
 use std::cell::RefCell;
 use std::path::Path;

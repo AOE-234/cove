@@ -131,17 +131,32 @@ fn tips_keys_follow_live_bindings() {
         let keys = toml::from_str("zoom-in = \"Ctrl+Alt+Z\"\ngo-to-page = \"\"").unwrap();
         assert!(shortcuts::configure(&keys).is_empty());
         show_tips(&mut app);
-        assert_eq!(row_caps(&mut app, &prev::fl!("tips-zoom")), ["⌥", "⌘", "Z", "⌘", "−"]);
+        assert_eq!(
+            row_caps(&mut app, &prev::fl!("tips-zoom")),
+            ["⌥", "⌘", "Z", "⌘", "−"]
+        );
         toolbar_click_label(&mut app, &prev::fl!("tips-more"));
         assert!(row_caps(&mut app, &prev::fl!("tips-go-to-page")).is_empty());
         return;
     }
     show_tips(&mut app);
-    assert_eq!(row_caps(&mut app, &prev::fl!("tips-zoom")), ["⌘", "+", "⌘", "−"]);
-    assert_eq!(row_caps(&mut app, &prev::fl!("tips-markup")), ["⇧", "⌘", "A"]);
+    assert_eq!(
+        row_caps(&mut app, &prev::fl!("tips-zoom")),
+        ["⌘", "+", "⌘", "−"]
+    );
+    assert_eq!(
+        row_caps(&mut app, &prev::fl!("tips-markup")),
+        ["⇧", "⌘", "A"]
+    );
     toolbar_click_label(&mut app, &prev::fl!("tips-more"));
-    assert_eq!(row_caps(&mut app, &prev::fl!("tips-go-to-page")), ["⌥", "⌘", "G"]);
-    assert_eq!(row_caps(&mut app, &prev::fl!("tips-back")), ["⌘", "[", "⌘", "]"]);
+    assert_eq!(
+        row_caps(&mut app, &prev::fl!("tips-go-to-page")),
+        ["⌥", "⌘", "G"]
+    );
+    assert_eq!(
+        row_caps(&mut app, &prev::fl!("tips-back")),
+        ["⌘", "[", "⌘", "]"]
+    );
     run_isolated_probe("tips_keys_follow_live_bindings", PROBE);
 }
 

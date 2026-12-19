@@ -4,111 +4,124 @@ impl ImageWindow {
     pub(in super::super) fn sidebar_view(&self) -> Element<'_, Message> {
         let entries = self.order.iter().map(|&index| {
             let item = &self.items[index];
-            let key = (index, item.load, &item.path, item.size, item.source == Source::Svg,
-                item.thumbnail.as_ref().map(|h| h.id()), index == self.current, ui::component::tooltips_suppressed());
-            let row = container(iced::widget::lazy(key, move |key| -> Element<'static, Message> {
-                let (width, height) = item.size.map_or((98., 73.5), |(w, h)| {
-                    let scale = 98. / w.max(h).max(1) as f32;
-                    (w as f32 * scale, h as f32 * scale)
-                });
-                let picture: Element<'_, Message> = if let Some(handle) = &item.thumbnail {
-                    image(handle.clone())
-                        .width(width)
-                        .height(height)
-                        .border_radius(3)
-                        .into()
-                } else {
-                    space().width(width).height(height).into()
-                };
-                let picture = if item.source == Source::Svg {
-                    stack![
-                        canvas(Check {
-                            tile: 8.,
-                            swatch: false,
-                            ring: false,
-                        })
-                        .width(width)
-                        .height(height),
-                        picture
-                    ]
-                    .into()
-                } else {
-                    picture
-                };
-                let current = index == self.current;
-                let framed = container(picture).style(move |theme| {
-                    let color = if current {
-                        bar::accent(theme)
+            let key = (
+                index,
+                item.load,
+                &item.path,
+                item.size,
+                item.source == Source::Svg,
+                item.thumbnail.as_ref().map(|h| h.id()),
+                index == self.current,
+                ui::component::tooltips_suppressed(),
+            );
+            let row = container(iced::widget::lazy(
+                key,
+                move |key| -> Element<'static, Message> {
+                    let (width, height) = item.size.map_or((98., 73.5), |(w, h)| {
+                        let scale = 98. / w.max(h).max(1) as f32;
+                        (w as f32 * scale, h as f32 * scale)
+                    });
+                    let picture: Element<'_, Message> = if let Some(handle) = &item.thumbnail {
+                        image(handle.clone())
+                            .width(width)
+                            .height(height)
+                            .border_radius(3)
+                            .into()
                     } else {
-                        Color::BLACK.scale_alpha(0.18)
+                        space().width(width).height(height).into()
                     };
-                    container::Style::default()
-                        .border(
-                            iced::border::rounded(3)
-                                .width(if current { 2. } else { 0.5 })
-                                .color(color),
-                        )
-                        .shadow(iced::Shadow {
-                            color: Color::BLACK.scale_alpha(0.14),
-                            offset: iced::Vector::new(0., 1.),
-                            blur_radius: 3.,
+                    let picture = if item.source == Source::Svg {
+                        stack![
+                            canvas(Check {
+                                tile: 8.,
+                                swatch: false,
+                                ring: false,
+                            })
+                            .width(width)
+                            .height(height),
+                            picture
+                        ]
+                        .into()
+                    } else {
+                        picture
+                    };
+                    let current = index == self.current;
+                    let framed = container(picture).style(move |theme| {
+                        let color = if current {
+                            bar::accent(theme)
+                        } else {
+                            Color::BLACK.scale_alpha(0.18)
+                        };
+                        container::Style::default()
+                            .border(
+                                iced::border::rounded(3)
+                                    .width(if current { 2. } else { 0.5 })
+                                    .color(color),
+                            )
+                            .shadow(iced::Shadow {
+                                color: Color::BLACK.scale_alpha(0.14),
+                                offset: iced::Vector::new(0., 1.),
+                                blur_radius: 3.,
+                            })
+                    });
+                    let stem = item
+                        .path
+                        .file_stem()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default();
+                    let font = if current {
+                        bar::name_font()
+                    } else {
+                        ui::font::TEXT
+                    };
+                    let name = bar::fit_name(stem, |name| {
+                        doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
+                    });
+                    let shortened = name != stem;
+                    let label = text(name)
+                        .size(FILMSTRIP_NAME_SIZE)
+                        .font(font)
+                        .wrapping(text::Wrapping::None)
+                        .style(move |theme| text::Style {
+                            color: Some(if current {
+                                doc::link(theme)
+                            } else {
+                                bar::ink(theme)
+                            }),
+                        });
+                    let face = container(column![framed, label].align_x(Center).spacing(4))
+                        .center_x(Fill)
+                        .padding(iced::Padding {
+                            top: 7.,
+                            right: 7.,
+                            bottom: 4.,
+                            left: 7.,
                         })
-                });
-                let stem = item
-                    .path
-                    .file_stem()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default();
-                let font = if current {
-                    bar::name_font()
-                } else {
-                    ui::font::TEXT
-                };
-                let name = bar::fit_name(stem, |name| {
-                    doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
-                });
-                let shortened = name != stem;
-                let label = text(name)
-                    .size(FILMSTRIP_NAME_SIZE)
-                    .font(font)
-                    .wrapping(text::Wrapping::None)
-                    .style(move |theme| text::Style {
-                        color: Some(if current {
-                            doc::link(theme)
-                        } else {
-                            bar::ink(theme)
-                        }),
+                        .style(move |theme| {
+                            let style =
+                                container::Style::default().border(iced::border::rounded(8));
+                            if current {
+                                style.background(doc::selected(theme))
+                            } else {
+                                style
+                            }
+                        });
+                    let entry = mouse_area(face)
+                        .on_press(Message::SidebarPressed(index))
+                        .interaction(iced::mouse::Interaction::Pointer);
+                    let entry = doc::on_context(entry.into(), move |at| {
+                        Message::FilmstripContext(Some((index, at)))
                     });
-                let face = container(column![framed, label].align_x(Center).spacing(4))
-                    .center_x(Fill)
-                    .padding(iced::Padding {
-                        top: 7.,
-                        right: 7.,
-                        bottom: 4.,
-                        left: 7.,
-                    })
-                    .style(move |theme| {
-                        let style = container::Style::default().border(iced::border::rounded(8));
-                        if current {
-                            style.background(doc::selected(theme))
-                        } else {
-                            style
-                        }
-                    });
-                let entry = mouse_area(face)
-                    .on_press(Message::SidebarPressed(index))
-                    .interaction(iced::mouse::Interaction::Pointer);
-                let entry = doc::on_context(entry.into(), move |at| {
-                    Message::FilmstripContext(Some((index, at)))
-                });
-                let entry = if shortened && !key.7 {
-                    let name = item.path.file_name().unwrap_or_default().to_string_lossy();
-                    bar::file_reveal(entry, name.into_owned(), None, bar::FilePlacement::Beside)
-                } else {
-                    entry
-                };
-                Element::new(ui::bound::Bound::new((index, item.load), entry))
-            })).width(Fill);
+                    let entry = if shortened && !key.7 {
+                        let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                        bar::file_reveal(entry, name.into_owned(), None, bar::FilePlacement::Beside)
+                    } else {
+                        entry
+                    };
+                    Element::new(ui::bound::Bound::new((index, item.load), entry))
+                },
+            ))
+            .width(Fill);
             iced::widget::sensor(row)
                 .key(index)
                 .anticipate(1400.)
@@ -187,20 +200,37 @@ impl ImageWindow {
         use bar::context_menu::command;
         let mut menu = column![];
         {
-            menu = menu.push(command(Icon::FolderOpen, crate::fl!("reading-reveal-file"), Message::FilmstripReveal(target)));
+            menu = menu.push(command(
+                Icon::FolderOpen,
+                crate::fl!("reading-reveal-file"),
+                Message::FilmstripReveal(target),
+            ));
         }
         menu = menu.push(doc::menu_row(
-            Icon::ContentCopy, crate::fl!("reading-copy-image"), "",
+            Icon::ContentCopy,
+            crate::fl!("reading-copy-image"),
+            "",
             (!self.item_is_early_preview(target) && self.item_shown(target).is_some())
                 .then_some(Message::FilmstripCopyImage(target)),
         ));
         let editable = (self.item_editable(target) && !self.item_is_marked(target))
             || (target == self.current && self.can_queue_turn(target));
         if !self.item_is_svg(target) && editable {
-            let turn = |icon, label: String, edit| command(icon, label, Message::FilmstripEdit(target, edit));
-            menu = menu.push(doc::divider())
-                .push(turn(Icon::RotateLeft, crate::fl!("reading-rotate-left"), Edit::RotateLeft))
-                .push(turn(Icon::RotateRight, crate::fl!("reading-rotate-right"), Edit::RotateRight));
+            let turn = |icon, label: String, edit| {
+                command(icon, label, Message::FilmstripEdit(target, edit))
+            };
+            menu = menu
+                .push(doc::divider())
+                .push(turn(
+                    Icon::RotateLeft,
+                    crate::fl!("reading-rotate-left"),
+                    Edit::RotateLeft,
+                ))
+                .push(turn(
+                    Icon::RotateRight,
+                    crate::fl!("reading-rotate-right"),
+                    Edit::RotateRight,
+                ));
         }
         doc::menu(menu)
     }

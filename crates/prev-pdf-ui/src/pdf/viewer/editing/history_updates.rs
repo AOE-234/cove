@@ -1,6 +1,6 @@
 use super::*;
-use prev_chrome::undo::Label;
 use crate::pdf::history::mark;
+use prev_chrome::undo::Label;
 
 struct StampPixels(Arc<Bitmap>);
 
@@ -16,7 +16,6 @@ impl PdfViewer {
         page: usize,
         annotation: Annotation,
         content: Option<StampContent>,
-        open_text: bool,
     ) -> Task<PdfMessage> {
         let entry = self.edit.history.record(Change::Added {
             page,
@@ -24,15 +23,13 @@ impl PdfViewer {
             content: content.clone(),
             removed: None,
         });
-        let auto_select = open_text
-            || (!matches!(
-                annotation.kind,
-                Kind::Ink(_) | Kind::Markup { .. } | Kind::Redact
-            ) && self.edit.tool == Tool::Select);
+        let auto_select = !matches!(
+            annotation.kind,
+            Kind::Ink(_) | Kind::Markup { .. } | Kind::Redact
+        ) && self.edit.tool == Tool::Select;
         let sent = Sent {
             entry: Some(entry),
             select: auto_select.then(|| annotation.id.clone()),
-            open_text,
             ..Sent::plain(self)
         };
         self.send(page, Edit::Add(annotation, content), sent)
@@ -77,13 +74,16 @@ impl PdfViewer {
         before: Annotation,
         after: Annotation,
     ) -> Task<PdfMessage> {
-        let entry = self.edit.history.record_as(Label::Step("erase"), Change::Updated {
-            page,
-            before: Box::new(before),
-            after: Box::new(after.clone()),
-            content_before: None,
-            content_after: None,
-        });
+        let entry = self.edit.history.record_as(
+            Label::Step("erase"),
+            Change::Updated {
+                page,
+                before: Box::new(before),
+                after: Box::new(after.clone()),
+                content_before: None,
+                content_after: None,
+            },
+        );
         self.send(
             page,
             Edit::Update(after, None),
@@ -101,11 +101,14 @@ impl PdfViewer {
 
     pub(super) fn remove_id(&mut self, page: usize, id: String, label: Label) -> Task<PdfMessage> {
         let removed = prev_pdf::worker::RemovalToken::default();
-        let entry = self.edit.history.record_as(label, Change::Removed {
-            page,
-            id: id.clone(),
-            removed: removed.clone(),
-        });
+        let entry = self.edit.history.record_as(
+            label,
+            Change::Removed {
+                page,
+                id: id.clone(),
+                removed: removed.clone(),
+            },
+        );
         let sent = Sent {
             entry: Some(entry),
             ..Sent::plain(self)
@@ -114,7 +117,12 @@ impl PdfViewer {
     }
 
     /// Sends an undo or redo step for the change `entry`.
-    pub(super) fn send_step(&mut self, step: Step, entry: Entry, replay: Replay) -> Task<PdfMessage> {
+    pub(super) fn send_step(
+        &mut self,
+        step: Step,
+        entry: Entry,
+        replay: Replay,
+    ) -> Task<PdfMessage> {
         match step {
             Step::Annotation(page, edit) => {
                 let sent = Sent {
@@ -125,9 +133,7 @@ impl PdfViewer {
                 self.send(page, *edit, sent)
             }
             Step::Pages(edit) => self.undo_pages(edit, entry, replay),
-            Step::Figures(map) => {
-                self.set_enhancements(map)
-            }
+            Step::Figures(map) => self.set_enhancements(map),
         }
     }
 
@@ -148,9 +154,21 @@ impl PdfViewer {
                 .pending_annotations
                 .insert(sent.order, (page, id.clone()));
         }
+        if let Edit::SetField { id, value } = &edit {
+            let owner = self
+                .markup
+                .get(&page)
+                .and_then(|markup| markup.fields.iter().find(|f| f.id == *id))
+                .map_or(*id, |f| f.owner);
+            self.edit
+                .pending_fields
+                .insert(owner, (sent.order, value.clone()));
+        }
         self.preview_change(page, &edit, &sent);
         #[cfg(test)]
-        crate::pdf::window::tests::trace_step(|| crate::pdf::history::Step::Annotation(page, Box::new(edit.clone())));
+        crate::pdf::window::tests::trace_step(|| {
+            crate::pdf::history::Step::Annotation(page, Box::new(edit.clone()))
+        });
         let receiver = self.handle.edit(page, edit);
         Task::perform(receiver, move |result| {
             let result = match result {
@@ -239,6 +257,9 @@ impl PdfViewer {
             return Task::none();
         }
         self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
+        self.edit
+            .pending_fields
+            .retain(|_, (order, _)| *order != sent.order);
         let removed_pending = self.edit.pending_annotations.remove(&sent.order);
         let edited = match result {
             Ok(edited) => edited,
@@ -256,6 +277,16 @@ impl PdfViewer {
                     == Some(sent.order)
                 {
                     self.edit.lift = None;
+                }
+                // The page goes on showing what it has.
+                self.edit.lift.take_if(|lift| {
+                    lift.placed.is_some()
+                        && removed_pending
+                            .as_ref()
+                            .is_some_and(|(page, id)| (lift.page, &lift.id) == (*page, id))
+                });
+                for entry in sent.box_entries {
+                    self.edit.history.discard(entry);
                 }
                 if let Some(entry) = sent.entry {
                     self.edit.history.failed(entry, sent.replay);
@@ -279,14 +310,25 @@ impl PdfViewer {
         self.requests.push(Request::Changed);
         if self.edit.history.shared() {
             self.shared_changes.push(super::super::SharedChange::Markup(
-                sent.epoch, sent.order, edited.clone(),
+                sent.epoch,
+                sent.order,
+                edited.clone(),
             ));
         }
         self.apply_snapshot(sent, edited)
     }
 
-    pub(in crate::pdf::viewer) fn show_sibling_edit(&mut self, epoch: u64, order: u64, edited: Edited) -> Task<PdfMessage> {
-        let sent = Sent { epoch, order, ..Sent::plain(self) };
+    pub(in crate::pdf::viewer) fn show_sibling_edit(
+        &mut self,
+        epoch: u64,
+        order: u64,
+        edited: Edited,
+    ) -> Task<PdfMessage> {
+        let sent = Sent {
+            epoch,
+            order,
+            ..Sent::plain(self)
+        };
         self.apply_snapshot(sent, edited)
     }
 
@@ -469,14 +511,7 @@ impl PdfViewer {
         });
         self.markup.insert(page, snapshot.markup.into());
         if let Some(id) = sent.select {
-            self.edit.selected = Some((page, id.clone()));
-            if sent.open_text
-                && let Some(annotation) = self.annotation(page, &id).cloned()
-                && self.open_text(page, &annotation)
-                && let Some(edit) = self.edit.text.as_mut()
-            {
-                edit.fresh = true;
-            }
+            self.edit.selected = Some((page, id));
         }
         // Forget a selection whose annotation is gone.
         if let Some((selected_page, id)) = self.edit.selected.clone()
@@ -490,7 +525,11 @@ impl PdfViewer {
     }
 
     fn flush_deferred_refresh(&mut self, page: usize) -> Task<PdfMessage> {
-        if self.edit.pending_annotations.values().any(|(p, _)| *p == page)
+        if self
+            .edit
+            .pending_annotations
+            .values()
+            .any(|(p, _)| *p == page)
             || !self.edit.deferred_refresh_pages.remove(&page)
         {
             return Task::none();

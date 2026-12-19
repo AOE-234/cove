@@ -342,8 +342,10 @@ impl ImageWindow {
                     return Task::none();
                 }
                 self.with_markup(|pdf, _| {
-                    pdf.shortcut(if redo { Action::Redo } else { Action::Undo }).unwrap_or_else(Task::none)
-                }).unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
+                    pdf.shortcut(if redo { Action::Redo } else { Action::Undo })
+                        .unwrap_or_else(Task::none)
+                })
+                .unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
             }
             Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
             Message::MarkupSlow(index) => {

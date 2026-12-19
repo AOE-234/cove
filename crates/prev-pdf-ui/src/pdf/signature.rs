@@ -230,9 +230,8 @@ pub fn from_text(text: &str, ink: [u8; 3]) -> Option<Vec<u8>> {
         return None;
     }
     let size = HEIGHT * 0.6;
-    let width = size * 0.7 * text.chars().count() as f32 + size;
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{HEIGHT}"><text x="{x}" y="{y}" font-family="Dancing Script" font-size="{size}" fill="#{r:02x}{g:02x}{b:02x}">{text}</text></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{HEIGHT}" height="{HEIGHT}"><text x="{x}" y="{y}" font-family="Dancing Script" font-size="{size}" fill="#{r:02x}{g:02x}{b:02x}">{text}</text></svg>"##,
         x = size * 0.25,
         y = HEIGHT * 0.7,
         r = ink[0],
@@ -247,13 +246,15 @@ pub fn from_text(text: &str, ink: [u8; 3]) -> Option<Vec<u8>> {
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_str(&svg, &options).ok()?;
-    let size = tree.size().to_int_size();
-    let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height())?;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
+    // Size the canvas to the shaped name. Wide initials can overrun an
+    // estimate based on the number of letters.
+    let bounds = tree.root().abs_bounding_box();
+    let mut pixmap = tiny_skia::Pixmap::new(
+        bounds.width().ceil() as u32 + 16,
+        bounds.height().ceil() as u32 + 16,
+    )?;
+    let shift = tiny_skia::Transform::from_translate(8. - bounds.x(), 8. - bounds.y());
+    resvg::render(&tree, shift, &mut pixmap.as_mut());
     let cropped = crop_transparent(&pixmap)?;
     cropped.encode_png().ok()
 }
@@ -303,10 +304,8 @@ pub fn from_image(image: &Bitmap) -> Option<Vec<u8>> {
         pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], alpha]);
     }
     let size = tiny_skia::IntSize::from_wh(image.width, image.height)?;
-    let mut pixmap = tiny_skia::Pixmap::from_vec(premultiply(pixels), size)?;
-    if let Some(cropped) = crop_transparent(&pixmap) {
-        pixmap = cropped;
-    }
+    let original = tiny_skia::Pixmap::from_vec(premultiply(pixels), size)?;
+    let mut pixmap = crop_transparent(&original)?;
     // Keep stored images a sensible size.
     let scale = (HEIGHT * 2.0 / pixmap.height() as f32).min(1.0);
     if scale < 1.0 {
@@ -426,10 +425,25 @@ mod tests {
         );
         assert!(ink_coverage(&bitmap) > 0.02);
         assert!(from_text("   ", INK).is_none());
+        let wide = decode(&from_text("WMWMW", INK).unwrap()).unwrap();
+        assert!(
+            wide.pixels
+                .chunks_exact(wide.width as usize * 4)
+                .all(|row| row.last() == Some(&0)),
+            "last letter clipped"
+        );
     }
 
     #[test]
     fn paper_turns_transparent() {
+        assert!(
+            from_image(&Bitmap {
+                width: 8,
+                height: 8,
+                pixels: vec![255; 256]
+            })
+            .is_none()
+        );
         // White paper with a dark square in the middle.
         let (width, height) = (40, 40);
         let mut pixels = Vec::new();

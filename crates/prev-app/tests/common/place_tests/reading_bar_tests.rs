@@ -225,6 +225,21 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         prev::fl!("markup-tool-redact"),
         P::Edit(E::SetTool(Tool::Redact))
     );
+    app.send_pdf(P::Menu(Some(Menu::Signatures)));
+    use prev::pdf::markup::QuickStamp;
+    pick!(
+        prev::fl!("stamp-check"),
+        P::Edit(E::SetTool(Tool::Stamp(QuickStamp::Check)))
+    );
+    pick!(
+        prev::fl!("stamp-cross"),
+        P::Edit(E::SetTool(Tool::Stamp(QuickStamp::Cross)))
+    );
+    pick!(
+        prev::fl!("stamp-date"),
+        P::Edit(E::SetTool(Tool::Stamp(QuickStamp::Date)))
+    );
+    app.send_pdf(P::Menu(None));
     app.send_pdf(P::ReadingAddNoteButton);
     assert_eq!(app.viewer().edit.tool, Tool::Note);
 }
@@ -245,6 +260,10 @@ fn reading_bar_preserves_the_original_pages_menu_at_ordinary_and_minimum_width()
             (prev::fl!("pages-copy", count = 1), PageAction::Copy),
             (prev::fl!("pages-select-all"), PageAction::SelectAll),
             (prev::fl!("pages-delete", count = 1), PageAction::Delete),
+            (
+                prev::fl!("pages-export-flattened"),
+                PageAction::ExportFlattened,
+            ),
         ] {
             let got = click_label(&mut app, &label);
             assert!(
@@ -716,6 +735,93 @@ fn wide_hand_survives_full_screen_changes_and_clears_when_the_control_goes_away(
     }
 }
 
+/// Presses the marking strip button that sends `wanted`.
+fn press_on_strip(app: &mut App, wanted: &str) {
+    let x = (8..app.size.width as u32 - 8)
+        .map(|x| x as f32)
+        .find(|&x| {
+            app.pointer = mouse::Cursor::Available(iced::Point::new(x, 74.));
+            app.pass(&[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ])
+            .iter()
+            .any(|m| format!("{m:?}").contains(wanted))
+        })
+        .unwrap_or_else(|| panic!("{wanted} is not on the strip"));
+    let messages = app.mouse_click(iced::Point::new(x, 74.));
+    app.deliver(messages);
+    finish(app);
+}
+
+/// In a small window, after the Pen, Cursor selects text again
+/// and Hand moves the page without marking or selecting anything.
+#[test]
+fn cursor_and_hand_on_the_marking_strip_work_in_a_small_window() {
+    use mouse::{
+        Button::Left,
+        Event::{ButtonPressed, ButtonReleased},
+    };
+    load_test_fonts();
+    let mut app = App::open_with(
+        "Coastal survey.pdf",
+        |path| std::fs::write(path, pdf_fixtures::navigation_fixture()).unwrap(),
+        held,
+    );
+    app.frame(TITLE_BAR, Size::new(420., 500.), false);
+    finish(&mut app);
+    app.send_pdf(pdf_window::Message::ToggleMarkupBar);
+    let started = Instant::now();
+    while !app.viewer().texts.contains_key(&0) {
+        assert!(started.elapsed() < Duration::from_secs(30));
+        finish(&mut app);
+    }
+    let drag = |app: &mut App| {
+        let (_, _, before) = app.scroller();
+        let from = reading_point(app, 74., 87.);
+        move_pointer(app, from);
+        app.mouse(ButtonPressed(Left));
+        move_pointer(app, iced::Point::new(from.x + 60., from.y));
+        move_pointer(app, iced::Point::new(from.x + 60., from.y - 40.));
+        app.mouse(ButtonReleased(Left));
+        finish(app);
+        let (_, _, after) = app.scroller();
+        (after.x - before.x, after.y - before.y)
+    };
+
+    press_on_strip(&mut app, "SetTool(Draw)");
+    press_on_strip(&mut app, "ChooseReadingHand");
+    assert!(app.viewer().hand_active());
+    let moved = drag(&mut app);
+    assert!(
+        (moved.1 - 40.).abs() < 1.,
+        "the page follows the hand: {moved:?}"
+    );
+    assert!(app.viewer().selected_text().is_none());
+    assert!(
+        !app.prev.menu_state().enabled_for("undo"),
+        "nothing was drawn"
+    );
+
+    press_on_strip(&mut app, "SetTool(Draw)");
+    assert!(!app.viewer().hand_active(), "the Pen replaces the hand");
+    press_on_strip(&mut app, "SetTool(Select)");
+    let moved = drag(&mut app);
+    assert_eq!(moved, (0., 0.), "Cursor leaves the page where it is");
+    assert!(app.viewer().selected_text().is_some_and(|t| !t.is_empty()));
+    assert!(
+        !app.prev.menu_state().enabled_for("undo"),
+        "nothing was drawn"
+    );
+
+    press_on_strip(&mut app, "ChooseReadingHand");
+    app.send_pdf(pdf_window::Message::ToggleMarkupBar);
+    assert!(
+        !app.viewer().hand_active(),
+        "closing the strip leaves no hand without a button"
+    );
+}
+
 #[test]
 fn fullscreen_hand_pans_over_a_form_without_editing_it_or_stealing_its_keyboard() {
     use mouse::{
@@ -895,7 +1001,9 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
                     click_at(&mut app, x, 27.)
                 };
                 assert!(
-                    !hits.iter().any(|m| matches!(m, P::ReadingShortcut(Action::Undo | Action::Redo))),
+                    !hits
+                        .iter()
+                        .any(|m| matches!(m, P::ReadingShortcut(Action::Undo | Action::Redo))),
                     "{label}: {hits:?}"
                 );
                 app.send_pdf_batch(hits);

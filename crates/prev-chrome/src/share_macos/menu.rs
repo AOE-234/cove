@@ -6,7 +6,10 @@ impl ShareMenu {
         let url = self.listed_front_url();
         if let Some(url) = &url {
             // SAFETY: the file URL conforms to NSPasteboardWriting.
-            #[expect(deprecated, reason = "Cove orders individual macOS sharing services for the front file")]
+            #[expect(
+                deprecated,
+                reason = "Cove orders individual macOS sharing services for the front file"
+            )]
             let offered = unsafe { NSSharingService::sharingServicesForItems(&attachment(url)) };
             let preferred = preferred_services();
             let order = self.ivars().order.borrow();

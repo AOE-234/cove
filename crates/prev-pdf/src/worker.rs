@@ -190,7 +190,9 @@ impl RenderPool {
         priority: u32,
         ticket: Ticket,
     ) -> oneshot::Receiver<Result<Bitmap>> {
-        self.submit(priority, ticket, move || display.render_for_display(scale, area))
+        self.submit(priority, ticket, move || {
+            display.render_for_display(scale, area)
+        })
     }
 
     /// A transfer leaves this screen and must use portable colour values.

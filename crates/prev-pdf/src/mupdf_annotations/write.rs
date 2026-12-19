@@ -5,8 +5,24 @@ use super::*;
 fn update_appearance(
     document: &mut PdfDocument,
     annot: &mut PdfAnnotation,
-    kind: &Kind,
+    annotation: &Annotation,
 ) -> Result<()> {
+    let kind = &annotation.kind;
+    if *kind == Kind::FreeText
+        && let Some((key, value)) = annotation.split_words()
+    {
+        let mut object = annot.object();
+        let old = object
+            .get_dict(key)
+            .map_err(engine_error)?
+            .ok_or_else(|| Error::Engine(format!("missing text box {key}")))?;
+        object
+            .dict_put(key, PdfObject::new_string(&value).map_err(engine_error)?)
+            .map_err(engine_error)?;
+        let result = annot.update();
+        object.dict_put(key, old).map_err(engine_error)?;
+        return result.map(|_| ()).map_err(engine_error);
+    }
     if annot.update().map_err(engine_error)?
         && matches!(
             kind,
@@ -81,7 +97,7 @@ pub(crate) fn add_annotation(
             PdfObject::new_string(&annotation.id).map_err(engine_error)?,
         )
         .map_err(engine_error)?;
-    write_properties(page, &mut annot, annotation, space)?;
+    write_properties(page, &mut annot, annotation)?;
     if annotation.kind == Kind::Note {
         // The pin occupies page points and follows the page when rotated.
         let flags = annot.flags().map_err(engine_error)?;
@@ -89,7 +105,7 @@ pub(crate) fn add_annotation(
             .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
             .map_err(engine_error)?;
     }
-    update_appearance(document, &mut annot, &annotation.kind)?;
+    update_appearance(document, &mut annot, annotation)?;
     // Last, so MuPDF's own update does not replace it with a standard stamp.
     if let Some(content) = content {
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
@@ -410,7 +426,7 @@ pub(crate) fn update_annotation(
             annot
                 .set_ink_list(strokes.iter().map(|stroke| points(stroke)))
                 .map_err(engine_error)?;
-            update_appearance(document, &mut annot, &annotation.kind)?;
+            update_appearance(document, &mut annot, annotation)?;
             let pdf = pdf_rect(page, annotation.rect, space)?;
             let box_values = [pdf.x0, pdf.y0, pdf.x1, pdf.y1];
             let mut object = annot.object();
@@ -456,7 +472,7 @@ pub(crate) fn update_annotation(
         Kind::Other(_) => {}
     }
     if annotation.kind != Kind::Stamp {
-        write_properties(page, &mut annot, annotation, space)?;
+        write_properties(page, &mut annot, annotation)?;
     } else {
         // Written directly: MuPDF's setters would mark the stamp for a new,
         // standard appearance.
@@ -484,7 +500,7 @@ pub(crate) fn update_annotation(
             .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
             .map_err(engine_error)?;
     }
-    update_appearance(document, &mut annot, &annotation.kind)?;
+    update_appearance(document, &mut annot, annotation)?;
     if let Some(content) = content {
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
     }
@@ -535,9 +551,7 @@ fn write_properties(
     page: &PdfPage,
     annot: &mut PdfAnnotation,
     annotation: &Annotation,
-    space: Space,
 ) -> Result<()> {
-    let _ = (page, space);
     write_text_properties(annot, annotation)?;
     let style = &annotation.style;
     let mut object = annot.object();
@@ -607,6 +621,23 @@ fn write_properties(
                 Align::Right => AnnotationTextAlign::Right,
             })
             .map_err(engine_error)?;
+        let rotation = page.rotation().map_err(engine_error)?.rem_euclid(360);
+        if rotation != 0 {
+            object
+                .dict_put(
+                    "Rotate",
+                    PdfObject::new_int(rotation).map_err(engine_error)?,
+                )
+                .map_err(engine_error)?;
+        }
+        match style.wrap_width {
+            Some(width) => object.dict_put(
+                "CoveWrapWidth",
+                PdfObject::new_real(width).map_err(engine_error)?,
+            ),
+            None => object.dict_delete("CoveWrapWidth"),
+        }
+        .map_err(engine_error)?;
         write_rich_text(annot, annotation)?;
     }
     Ok(())
@@ -799,16 +830,13 @@ pub(crate) fn set_field(
         .load_widget(id)
         .map_err(engine_error)?
         .ok_or_else(|| Error::Engine(format!("no form field {id}")))?;
-    // A named widget owns its value. Unnamed widgets share their parent's.
     let object = widget.annotation().object();
-    let mut field = match object.get_dict("Parent").map_err(engine_error)? {
-        Some(parent) if object.get_dict("T").map_err(engine_error)?.is_none() => parent,
-        _ => object.try_clone().map_err(engine_error)?,
-    };
-    let widgets = match field.get_dict("Kids").map_err(engine_error)? {
+    let mut field = super::read::value_owner(&object)?;
+    let mut widgets = match field.get_dict("Kids").map_err(engine_error)? {
         Some(kids) => (0..kids.len().map_err(engine_error)? as i32)
             .filter_map(|i| kids.get_array(i).transpose())
-            .collect::<std::result::Result<_, _>>().map_err(engine_error)?,
+            .collect::<std::result::Result<_, _>>()
+            .map_err(engine_error)?,
         None => vec![object],
     };
     let pages = crate::mupdf_pages::widget_pages(document, &widgets)?;
@@ -818,8 +846,8 @@ pub(crate) fn set_field(
         // for both the field value and each button's appearance state.
         let name = |value: &str| document.new_name(value).map_err(engine_error);
         field.dict_put("V", name(value)?).map_err(engine_error)?;
-        for mut button in widgets {
-            let state = match on_state(&button) {
+        for button in &mut widgets {
+            let state = match on_state(button) {
                 Some(on) if on == value => on,
                 None if button.as_indirect().ok() == Some(id) => value.to_owned(),
                 _ => "Off".to_owned(),
@@ -827,8 +855,19 @@ pub(crate) fn set_field(
             button.dict_put("AS", name(&state)?).map_err(engine_error)?;
         }
     } else {
-        widget.set_value(document, value, true).map_err(engine_error)?;
-        widget.update().map_err(engine_error)?;
+        widget
+            .set_value(document, value, true)
+            .map_err(engine_error)?;
+        // Both describe the old value, and readers show them in its place.
+        for object in widgets.iter_mut().chain([&mut field]) {
+            for stale in ["I", "RV"] {
+                object.dict_delete(stale).map_err(engine_error)?;
+            }
+        }
+        if kind == WidgetType::Listbox {
+            widget.update().map_err(engine_error)?;
+        }
     }
+    super::forms::refresh_fields(document, page, &widgets, &pages)?;
     Ok(pages)
 }

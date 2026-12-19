@@ -27,7 +27,12 @@ fn graded(path: &Path) {
     for k in 1..=12usize {
         let y0 = 740 - 34 * k as i32;
         let [r, g, b] = swatch(k).map(|c| f32::from(c) / 255.);
-        writeln!(content, "{r} {g} {b} rg 110 {y0} 70 22 re f 0 g BT /F1 11 Tf 80 {} Td (Q{k}) Tj ET", y0 + 6).unwrap();
+        writeln!(
+            content,
+            "{r} {g} {b} rg 110 {y0} 70 22 re f 0 g BT /F1 11 Tf 80 {} Td (Q{k}) Tj ET",
+            y0 + 6
+        )
+        .unwrap();
         annots.push_str(&format!("{} 0 R ", 7 + k));
         notes.push(format!(
             "<< /Type /Annot /Subtype /FreeText /NM (q{k}) /Contents (Grade {k}) /Rect [200 {y0} 420 {}] \
@@ -36,8 +41,11 @@ fn graded(path: &Path) {
     let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R 6 0 R 7 0 R] /Count 3 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-/Resources << /Font << /F1 5 0 R >> >> /Annots [{annots}] >>").into_bytes(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+/Resources << /Font << /F1 5 0 R >> >> /Annots [{annots}] >>"
+        )
+        .into_bytes(),
         pdf_fixtures::stream_object("", content.as_bytes()),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>".to_vec(),
@@ -141,10 +149,14 @@ fn gesture(stage: &mut Stage, at: iced::Point, act: Act, k: usize) -> (f32, f32,
             Act::Drag => at + Vector::new(9. * (i + 1) as f32, 0.),
         };
         stage.app.pointer = mouse::Cursor::Available(p);
-        stage.frame(vec![Event::Mouse(mouse::Event::CursorMoved { position: p })]);
+        stage.frame(vec![Event::Mouse(mouse::Event::CursorMoved {
+            position: p,
+        })]);
     }
     let before_release = rest_y(stage);
-    stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+    stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(
+        mouse::Button::Left,
+    ))]);
     (at_press, before_release, rest_y(stage))
 }
 
@@ -182,10 +194,19 @@ fn annots(path: &Path) -> Vec<(String, [f32; 4])> {
         .map(|a| {
             let kind = a["/Subtype"].as_str().unwrap_or_default();
             let name = match kind {
-                "/FreeText" => a["/Contents"].as_str().unwrap_or_default().trim_start_matches("u:").to_owned(),
+                "/FreeText" => a["/Contents"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_start_matches("u:")
+                    .to_owned(),
                 _ => kind.to_owned(),
             };
-            let r: Vec<f32> = a["/Rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            let r: Vec<f32> = a["/Rect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap() as f32)
+                .collect();
             (name, [r[0], r[1], r[2], r[3]])
         })
         .collect();
@@ -201,7 +222,9 @@ fn changes(before: &[(String, [f32; 4])], after: &[(String, [f32; 4])]) -> Vec<S
     for (name, rect) in before {
         match after.iter().find(|(n, _)| n == name) {
             None => out.push(format!("deleted {name}")),
-            Some((_, now)) if !near(rect, now) => out.push(format!("moved {name} to {:?}", rounded(now))),
+            Some((_, now)) if !near(rect, now) => {
+                out.push(format!("moved {name} to {:?}", rounded(now)))
+            }
             _ => {}
         }
     }
@@ -223,6 +246,18 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
     let mut app = pdf_fixture_with(1100., "Graded.pdf", graded);
     app.shortcut(Action::ActualSize);
     finish_sharp(&mut app);
+    if matches!(tool, Tool::Highlight(_)) {
+        // Highlighting drags over "Q3", which needs page 0's async text layer
+        // to arrive before the drag begins (avoids load-sensitive flakes).
+        let started = Instant::now();
+        while !app.viewer().texts.contains_key(&0) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{slug}: page 0 text never loaded"
+            );
+            finish(&mut app);
+        }
+    }
     let path = app._dir.path().join("Graded.pdf");
     let original = annots(&path);
     if let Ok(out) = std::env::var("RECHECK_OUT") {
@@ -246,7 +281,8 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
         Tool::Highlight(_) => -75.,
         _ => 165.,
     };
-    let (pressed, released, after) = gesture(&mut stage, iced::Point::new(seen.x + dx, seen.y), act, 3);
+    let (pressed, released, after) =
+        gesture(&mut stage, iced::Point::new(seen.x + dx, seen.y), act, 3);
     for _ in 0..120 {
         stage.frame(vec![]);
     }
@@ -254,7 +290,10 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
     if tool == Tool::TextBox {
         use iced::widget::text_editor::{Action as TextAction, Edit};
         finish(&mut stage.app);
-        assert!(stage.app.viewer().edit.text.is_some(), "{slug}: no text box opened");
+        assert!(
+            stage.app.viewer().edit.text.is_some(),
+            "{slug}: no text box opened"
+        );
         stage.app.send_pdf_batch(vec![
             P::Edit(EditMessage::TextAction(TextAction::Edit(Edit::Insert('A')))),
             P::Edit(EditMessage::CommitText),
@@ -284,12 +323,25 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
 /// and checks every stretched run saved exactly what the resting one did.
 fn same_as_at_rest(slug: &str, tool: Tool, act: Act, pulls: &[Pull]) -> Vec<String> {
     let rest = run(&format!("{slug}-rest"), tool, Pull::None, act);
-    assert!(!rest.changes.is_empty() || matches!(act, Act::Click(_)), "{slug}: the gesture did nothing at rest");
+    assert!(
+        !rest.changes.is_empty() || matches!(act, Act::Click(_)),
+        "{slug}: the gesture did nothing at rest"
+    );
     for &pull in pulls {
         let got = run(&format!("{slug}-{pull:?}"), tool, pull, act);
-        assert!(got.at_press.abs() >= 8., "{slug} {pull:?}: the page was stretched only {} pt", got.at_press);
-        assert!(got.held_still, "{slug} {pull:?}: the page moved while the button was down");
-        assert_eq!(got.changes, rest.changes, "{slug} {pull:?} saved something else than at rest");
+        assert!(
+            got.at_press.abs() >= 8.,
+            "{slug} {pull:?}: the page was stretched only {} pt",
+            got.at_press
+        );
+        assert!(
+            got.held_still,
+            "{slug} {pull:?}: the page moved while the button was down"
+        );
+        assert_eq!(
+            got.changes, rest.changes,
+            "{slug} {pull:?} saved something else than at rest"
+        );
     }
     rest.changes
 }
@@ -308,32 +360,88 @@ macro_rules! case {
 #[test]
 fn recheck_324_eraser_rest() {
     load_ui_fonts();
-    assert_eq!(run("eraser-rest", Tool::Eraser, Pull::None, Act::Click(false)).changes, ["deleted Grade 3"]);
+    assert_eq!(
+        run("eraser-rest", Tool::Eraser, Pull::None, Act::Click(false)).changes,
+        ["deleted Grade 3"]
+    );
 }
-case!(recheck_324_eraser_springing, "eraser", Tool::Eraser, Pull::Lift, Act::Click(false));
-case!(recheck_324_eraser_held, "eraser", Tool::Eraser, Pull::Held, Act::Click(false));
+case!(
+    recheck_324_eraser_springing,
+    "eraser",
+    Tool::Eraser,
+    Pull::Lift,
+    Act::Click(false)
+);
+case!(
+    recheck_324_eraser_held,
+    "eraser",
+    Tool::Eraser,
+    Pull::Held,
+    Act::Click(false)
+);
 #[test]
 fn recheck_324_select_rest() {
     load_ui_fonts();
-    assert!(run("select-wobble-rest", Tool::Select, Pull::None, Act::Click(true)).changes.is_empty());
+    assert!(
+        run(
+            "select-wobble-rest",
+            Tool::Select,
+            Pull::None,
+            Act::Click(true)
+        )
+        .changes
+        .is_empty()
+    );
 }
-case!(recheck_324_select_springing, "select-wobble", Tool::Select, Pull::Lift, Act::Click(true));
-case!(recheck_324_select_springing_still, "select-still", Tool::Select, Pull::Lift, Act::Click(false));
-case!(recheck_324_select_held, "select-wobble", Tool::Select, Pull::Held, Act::Click(true));
+case!(
+    recheck_324_select_springing,
+    "select-wobble",
+    Tool::Select,
+    Pull::Lift,
+    Act::Click(true)
+);
+case!(
+    recheck_324_select_springing_still,
+    "select-still",
+    Tool::Select,
+    Pull::Lift,
+    Act::Click(false)
+);
+case!(
+    recheck_324_select_held,
+    "select-wobble",
+    Tool::Select,
+    Pull::Held,
+    Act::Click(true)
+);
 #[test]
 fn recheck_324_pen_rest() {
     load_ui_fonts();
     let got = run("pen-rest", Tool::Draw, Pull::None, Act::Click(false)).changes;
-    assert!(matches!(got.as_slice(), [one] if one.starts_with("added /Ink")), "{got:?}");
+    assert!(
+        matches!(got.as_slice(), [one] if one.starts_with("added /Ink")),
+        "{got:?}"
+    );
 }
-case!(recheck_324_pen_springing, "pen", Tool::Draw, Pull::Lift, Act::Click(false));
+case!(
+    recheck_324_pen_springing,
+    "pen",
+    Tool::Draw,
+    Pull::Lift,
+    Act::Click(false)
+);
 
 // Every tool that acts between press and release, pressed during the
 // spring back, a resting stretch and a bounce.
 #[test]
 fn recheck_324_eraser_click_and_drag_during_every_stretch() {
     load_ui_fonts();
-    same_as_at_rest("eraser-click", Tool::Eraser, Act::Click(false), &[Pull::Bounce]);
+    same_as_at_rest(
+        "eraser-click",
+        Tool::Eraser,
+        Act::Click(false),
+        &[Pull::Bounce],
+    );
     let erased = same_as_at_rest("eraser-drag", Tool::Eraser, Act::Drag, &PULLS);
     assert_eq!(erased, ["deleted Grade 3"]);
 }
@@ -341,15 +449,28 @@ fn recheck_324_eraser_click_and_drag_during_every_stretch() {
 #[test]
 fn recheck_324_select_and_move_during_every_stretch() {
     load_ui_fonts();
-    same_as_at_rest("select-wobble", Tool::Select, Act::Click(true), &[Pull::Bounce]);
+    same_as_at_rest(
+        "select-wobble",
+        Tool::Select,
+        Act::Click(true),
+        &[Pull::Bounce],
+    );
     let moved = same_as_at_rest("select-move", Tool::Select, Act::Drag, &PULLS);
-    assert!(matches!(moved.as_slice(), [one] if one.starts_with("moved Grade 3 to [") && one.contains(", 638, ")), "{moved:?}");
+    assert!(
+        matches!(moved.as_slice(), [one] if one.starts_with("moved Grade 3 to [") && one.contains(", 638, ")),
+        "{moved:?}"
+    );
 }
 
 #[test]
 fn recheck_324_pen_dot_and_stroke_during_every_stretch() {
     load_ui_fonts();
-    same_as_at_rest("pen-dot", Tool::Draw, Act::Click(false), &[Pull::Held, Pull::Bounce]);
+    same_as_at_rest(
+        "pen-dot",
+        Tool::Draw,
+        Act::Click(false),
+        &[Pull::Held, Pull::Bounce],
+    );
     same_as_at_rest("pen-stroke", Tool::Draw, Act::Drag, &PULLS);
 }
 
@@ -358,14 +479,20 @@ fn recheck_324_highlighter_during_every_stretch() {
     load_ui_fonts();
     let tool = Tool::Highlight(prev_pdf::annotation::TextMarkup::Highlight);
     let marked = same_as_at_rest("highlight", tool, Act::Drag, &PULLS);
-    assert!(matches!(marked.as_slice(), [one] if one.starts_with("added /Highlight")), "{marked:?}");
+    assert!(
+        matches!(marked.as_slice(), [one] if one.starts_with("added /Highlight")),
+        "{marked:?}"
+    );
 }
 
 #[test]
 fn recheck_324_text_box_during_every_stretch() {
     load_ui_fonts();
     let placed = same_as_at_rest("text-box", Tool::TextBox, Act::Drag, &PULLS);
-    assert!(matches!(placed.as_slice(), [one] if one.starts_with("added A ")), "{placed:?}");
+    assert!(
+        matches!(placed.as_slice(), [one] if one.starts_with("added A ")),
+        "{placed:?}"
+    );
 }
 
 /// A 100 ms click on Q3's form field during each stretch opens Q3's
@@ -380,24 +507,47 @@ fn recheck_324_form_field_held_click_during_every_stretch() {
         let path = app._dir.path().join("Graded form.pdf");
         let mut stage = Stage::new(app, true);
         let (bounds, _, _) = content(&mut stage.app);
-        stage.app.pointer = mouse::Cursor::Available(iced::Point::new(bounds.x + bounds.width - 120., bounds.center_y()));
+        stage.app.pointer = mouse::Cursor::Available(iced::Point::new(
+            bounds.x + bounds.width - 120.,
+            bounds.center_y(),
+        ));
         let rest = drawn(&picture(&mut stage), 3).unwrap();
         stretch(&mut stage, pull);
         let seen = drawn(&picture(&mut stage), 3).unwrap();
         if pull != Pull::None {
-            assert!((seen.y - rest.y).abs() >= 8., "{pull:?}: stretched {} pt", seen.y - rest.y);
+            assert!(
+                (seen.y - rest.y).abs() >= 8.,
+                "{pull:?}: stretched {} pt",
+                seen.y - rest.y
+            );
         }
-        let (pressed, released, _) = gesture(&mut stage, iced::Point::new(seen.x + 165., seen.y), Act::Click(false), 3);
-        assert!((released - pressed).abs() <= 0.5, "{pull:?}: the page moved while the button was down");
-        let opened = stage.app.viewer().edit.field.as_ref().map(|f| f.field.name.clone());
+        let (pressed, released, _) = gesture(
+            &mut stage,
+            iced::Point::new(seen.x + 165., seen.y),
+            Act::Click(false),
+            3,
+        );
+        assert!(
+            (released - pressed).abs() <= 0.5,
+            "{pull:?}: the page moved while the button was down"
+        );
+        let opened = stage
+            .app
+            .viewer()
+            .edit
+            .field
+            .as_ref()
+            .map(|f| f.field.name.clone());
         assert_eq!(opened.as_deref(), Some("q3"), "{pull:?}");
         for ch in ["A", "+"] {
             stage.frame(vec![typed(ch)]);
         }
         set_touch(Touch::Wheel);
         let _app = save(stage.app);
-        let filled: Vec<(String, u64, String)> =
-            qpdf_fields(&path).into_iter().filter(|(_, _, value)| !value.is_empty()).collect();
+        let filled: Vec<(String, u64, String)> = qpdf_fields(&path)
+            .into_iter()
+            .filter(|(_, _, value)| !value.is_empty())
+            .collect();
         assert_eq!(filled, [("q3".to_owned(), 1, "A+".to_owned())], "{pull:?}");
     }
 }
@@ -419,7 +569,10 @@ fn recheck_324_markdown_selection_drag_during_every_stretch() {
         let (bounds, _, _) = content(&mut stage.app);
         let rest = picture(&mut stage);
         let (x, y) = markdown_para_band(&rest, rest.get_pixel(40, 200).0);
-        stage.app.pointer = mouse::Cursor::Available(iced::Point::new(bounds.x + bounds.width - 60., bounds.center_y()));
+        stage.app.pointer = mouse::Cursor::Available(iced::Point::new(
+            bounds.x + bounds.width - 60.,
+            bounds.center_y(),
+        ));
         stretch(&mut stage, pull);
         let moved = shift(&rest, &picture(&mut stage), bounds);
         let start = iced::Point::new(x, y + moved as f32);
@@ -432,13 +585,24 @@ fn recheck_324_markdown_selection_drag_during_every_stretch() {
         for i in 1..=12 {
             let p = start + Vector::new(9. * i as f32, 0.);
             stage.app.pointer = mouse::Cursor::Available(p);
-            stage.frame(vec![Event::Mouse(mouse::Event::CursorMoved { position: p })]);
+            stage.frame(vec![Event::Mouse(mouse::Event::CursorMoved {
+                position: p,
+            })]);
             still &= shift(&rest, &picture(&mut stage), bounds) == moved;
         }
-        stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+        stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
         set_touch(Touch::Wheel);
         let doc = stage.app.doc();
-        let text = stage.app.prev.markdown_mut(doc).unwrap().selected_text().unwrap_or_default().to_owned();
+        let text = stage
+            .app
+            .prev
+            .markdown_mut(doc)
+            .unwrap()
+            .selected_text()
+            .unwrap_or_default()
+            .to_owned();
         (text, moved, still)
     };
     let (at_rest, _, _) = select(Pull::None);

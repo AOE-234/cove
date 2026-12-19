@@ -20,10 +20,10 @@ use super::motion::{self, Glide, snap};
 
 /// Draws `picture` again.
 pub fn replay(picture: &Picture, renderer: &mut iced::Renderer) {
+    use iced::advanced::Renderer as _;
     use iced::advanced::graphics::geometry::{self, Renderer as _};
     use iced::advanced::image::Renderer as _;
     use iced::advanced::text::Renderer as _;
-    use iced::advanced::Renderer as _;
 
     for op in picture.ops() {
         match op {
@@ -200,8 +200,7 @@ impl Presence {
             });
             self.picture.replace(noted);
         } else {
-            self.picture
-                .replace(afterimage::record(|| draw(renderer)));
+            self.picture.replace(afterimage::record(|| draw(renderer)));
         }
     }
 

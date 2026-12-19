@@ -313,7 +313,11 @@ pub(super) fn zoom_for(
             };
             // Half a pixel short, so rounding cannot make the pages a hair
             // wider than the view, which would show a horizontal scrollbar.
-            let slack = if placement == Placement::Edge { 0.0 } else { FIT_SLACK };
+            let slack = if placement == Placement::Edge {
+                0.0
+            } else {
+                FIT_SLACK
+            };
             let width_zoom = (placement.reading_width(viewport.width) - gaps - slack).max(1.0)
                 / points_to_pixels(1.0)
                 / widest.max(1.0);
@@ -631,7 +635,9 @@ impl Layout {
         let mut best = None;
         let mut best_rank = None;
         for index in self.candidate_pages(view) {
-            let Some(area) = self.pages[index] else { continue };
+            let Some(area) = self.pages[index] else {
+                continue;
+            };
             let visible = area.visible_height(view);
             if visible == 0.0 {
                 continue;

@@ -77,18 +77,37 @@ mod outline_label_tests {
 #[test]
 fn ask_follows_the_highlight_after_either_order_of_markdown_right_click_events() {
     let (mut doc, _) = MarkdownWindow::open("draft.md".into());
-    doc.items = iced::widget::markdown::parse("# A\n\nVisible paragraph\n\n# B\n\nPrivate tail").collect();
-    doc.geometry.blocks = (0..4).map(|i| Some((i as f32 * 100.,80.))).collect();
+    doc.items =
+        iced::widget::markdown::parse("# A\n\nVisible paragraph\n\n# B\n\nPrivate tail").collect();
+    doc.geometry.blocks = (0..4).map(|i| Some((i as f32 * 100., 80.))).collect();
     doc.geometry.viewport = 185.;
     for word_first in [true, false] {
-        for (block, offset, expected) in [(0, 3, "αβ\n心 🧪"), (1, 0, "different"), (1, 11, "word")] {
-            doc.chrome.selection = Some(Selection { block: 0, range: 0..12, text: "αβ\n心 🧪".into() });
-            let word = Message::RightClickWord { block, offset, plain: "different word".into() };
+        for (block, offset, expected) in [(0, 3, "αβ\n心 🧪"), (1, 0, "different"), (1, 11, "word")]
+        {
+            doc.chrome.selection = Some(Selection {
+                block: 0,
+                range: 0..12,
+                text: "αβ\n心 🧪".into(),
+            });
+            let word = Message::RightClickWord {
+                block,
+                offset,
+                plain: "different word".into(),
+            };
             let click = Message::Context(Some(iced::Point::ORIGIN));
-            let events = if word_first { [word, click] } else { [click, word] };
-            for message in events { let _ = doc.update(message); }
+            let events = if word_first {
+                [word, click]
+            } else {
+                [click, word]
+            };
+            for message in events {
+                let _ = doc.update(message);
+            }
             assert_eq!(doc.selected_text(), Some(expected));
-            assert_eq!(doc.take_ask_draft(doc.content_revision).unwrap().text, expected);
+            assert_eq!(
+                doc.take_ask_draft(doc.content_revision).unwrap().text,
+                expected
+            );
             assert!(doc.take_ask_draft(doc.content_revision).is_none());
         }
     }
@@ -106,17 +125,34 @@ fn ask_never_falls_back_to_the_markdown_viewport() {
 
 #[test]
 fn ask_uses_only_the_right_clicked_code_or_diagram_in_either_event_order() {
-    for inner_first in [true,false] {
+    for inner_first in [true, false] {
         for (source, hit) in [
-            ("  if x < 0 { return; }\n", Message::CodeContext("  if x < 0 { return; }\n".into())),
-            ("graph LR\nA --> B", Message::RichContext { source:"graph LR\nA --> B".into(), kind: crate::rich::RichKind::Mermaid, code_index: Some(5) }),
+            (
+                "  if x < 0 { return; }\n",
+                Message::CodeContext("  if x < 0 { return; }\n".into()),
+            ),
+            (
+                "graph LR\nA --> B",
+                Message::RichContext {
+                    source: "graph LR\nA --> B".into(),
+                    kind: crate::rich::RichKind::Mermaid,
+                    code_index: Some(5),
+                },
+            ),
         ] {
             let (mut doc, _) = MarkdownWindow::open("draft.md".into());
             let click = Message::Context(Some(iced::Point::ORIGIN));
-            for message in if inner_first { [hit,click] } else { [click,hit] } {
+            for message in if inner_first {
+                [hit, click]
+            } else {
+                [click, hit]
+            } {
                 let _ = doc.update(message);
             }
-            assert_eq!(doc.take_ask_draft(doc.content_revision).unwrap().text, source);
+            assert_eq!(
+                doc.take_ask_draft(doc.content_revision).unwrap().text,
+                source
+            );
             let _ = doc.update(Message::Context(Some(iced::Point::ORIGIN)));
             assert!(doc.take_ask_draft(doc.content_revision).is_none());
             let _ = doc.update(Message::Context(Some(iced::Point::ORIGIN)));

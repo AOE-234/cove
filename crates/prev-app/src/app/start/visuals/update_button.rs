@@ -56,7 +56,10 @@ impl canvas::Program<Message> for Dot {
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        frame.fill(&Path::circle(Point::new(23.5, 7.5), 3.0), bar::accent(theme));
+        frame.fill(
+            &Path::circle(Point::new(23.5, 7.5), 3.0),
+            bar::accent(theme),
+        );
         vec![frame.into_geometry()]
     }
 }

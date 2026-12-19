@@ -1,7 +1,10 @@
 //! Look Up on macOS: a force click on a word shows the system's
 //! definition panel for it, as Preview does, over the word itself.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit Look Up dictionary popover Objective-C FFI"
+)]
 
 use objc2::MainThreadMarker;
 #[cfg(not(any(test, feature = "test-support")))]
@@ -41,11 +44,8 @@ pub fn pointer_in_key_window() -> Option<(f64, f64)> {
     if !window.isVisible() {
         return None;
     }
-    let hit = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
-        NSEvent::mouseLocation(),
-        0,
-        mtm,
-    );
+    let hit =
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(NSEvent::mouseLocation(), 0, mtm);
     if hit != window.windowNumber() {
         return None;
     }

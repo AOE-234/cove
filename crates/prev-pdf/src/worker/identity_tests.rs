@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 use super::*;
 use crate::annotation::{Annotation, Kind, new_id};
 use crate::mupdf_engine::MupdfEngine;

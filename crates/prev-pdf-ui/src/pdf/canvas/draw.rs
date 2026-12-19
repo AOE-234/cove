@@ -77,22 +77,8 @@ impl<Message> PageCanvas<'_, Message> {
                     frame.draw_image(Rectangle::new(origin, size), Image::new(image.clone()));
                     return;
                 }
-                if annotation.kind == Kind::FreeText && !annotation.contents.is_empty() {
-                    let (position, size) = mapping.rect(annotation.rect);
-                    let style = &annotation.style;
-                    frame.with_clip(Rectangle::new(position, size), |frame| {
-                        frame.fill_text(iced::widget::canvas::Text {
-                            content: annotation.contents.clone(),
-                            position: position + iced::Vector::new(2., 2.),
-                            max_width: (size.width - 4.).max(1.),
-                            size: iced::Pixels(style.font_size * mapping.scale),
-                            color: overlay::color(
-                                super::super::paper::pen(style.text_color, viewer.paper_mode()),
-                                1.,
-                            ),
-                            ..Default::default()
-                        });
-                    });
+                if annotation.kind == Kind::FreeText {
+                    live_text::paint(frame, annotation, mapping, viewer.paper_mode());
                     return;
                 }
                 overlay::paint(
@@ -301,7 +287,7 @@ impl<Message> PageCanvas<'_, Message> {
                     && marks
                     && viewer.edit.tool == Tool::Select
                 {
-                    for field in markup.fields.iter().filter(|field| tinted(field)) {
+                    for field in markup.fields.iter().filter(|field| field.fillable()) {
                         renderer.draw_image(
                             image(&glide::swatch(FIELD_TINT)),
                             glide::turned(on_page(field.rect), page_rect, angle),
@@ -321,9 +307,11 @@ impl<Message> PageCanvas<'_, Message> {
                     page_rect,
                 );
             };
-            if let Some((without, from, alone, to)) = viewer.lift_images(page) {
+            if let Some(((without, from), alone)) = viewer.lift_images(page) {
                 draw_lift(without, from);
-                draw_lift(alone, to);
+                if let Some((alone, to)) = alone {
+                    draw_lift(alone, to);
+                }
             } else if let Some((background, area, _)) = viewer.circle_lift(page) {
                 draw_lift(background, area);
             }
@@ -446,7 +434,7 @@ impl<Message> PageCanvas<'_, Message> {
                         && self.backdrop.is_none()
                         && let Some(markup) = viewer.markup.get(&page)
                     {
-                        for field in markup.fields.iter().filter(|field| tinted(field)) {
+                        for field in markup.fields.iter().filter(|field| field.fillable()) {
                             let bounds = to_screen(field.rect);
                             // Radio buttons are round, so their tint is too.
                             let radius = if field.kind == FieldKind::Radio {
@@ -459,7 +447,17 @@ impl<Message> PageCanvas<'_, Message> {
                                     bounds,
                                     border: Border {
                                         radius: radius.into(),
-                                        ..Border::default()
+                                        color: theme.palette().primary,
+                                        width: if viewer
+                                            .edit
+                                            .field
+                                            .as_ref()
+                                            .is_some_and(|e| e.field.id == field.id)
+                                        {
+                                            2.
+                                        } else {
+                                            0.
+                                        },
                                     },
                                     ..Quad::default()
                                 },
@@ -512,12 +510,14 @@ impl<Message> PageCanvas<'_, Message> {
         let accent = crate::ui::Scheme::of(theme).primary;
         let preview = viewer.preview();
         let selected = viewer.selected_annotation();
+        let outlines = &tree.state.downcast_ref::<State>().outlines;
         let overlays = preview.is_some()
             || selected.is_some()
             || viewer.edit.text.is_some()
             || viewer.shown_area().is_some()
             || viewer.edit.tool == Tool::Eraser
             || viewer.live_ink().is_some()
+            || !outlines.is_empty()
             || pages.iter().any(|&(page, _, _)| {
                 viewer.circle_lift(page).is_some()
                     || viewer.pending_overlays(page).next().is_some()
@@ -640,6 +640,20 @@ impl<Message> PageCanvas<'_, Message> {
                     theme,
                 )
             };
+            if let Some((page, text)) = viewer.live_text()
+                && let Some(mapping) = mapping_for(page)
+            {
+                live_text::paint(&mut frame, &text, &mapping, viewer.paper_mode());
+            }
+            for outline in outlines {
+                if let Some(mapping) = mapping_for(outline.page)
+                    && let Some(around) = outline.frame(viewer, mapping.scale.recip())
+                {
+                    let (origin, size) = mapping.rect(around);
+                    let (shown, joined) = (outline.shown.value(), outline.joined.value());
+                    overlay::text_outline(&mut frame, origin, size, shown, joined);
+                }
+            }
             let open_note = viewer
                 .edit
                 .text
@@ -673,7 +687,7 @@ impl<Message> PageCanvas<'_, Message> {
                     if open_note.is_none() {
                         overlay::note_focus(&mut frame, shown, &mapping, pin_color(shown));
                     }
-                } else if viewer.edit.text.is_none() {
+                } else if shown.kind != Kind::FreeText {
                     overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
                 }
             }
@@ -837,7 +851,3 @@ impl<Message> PageCanvas<'_, Message> {
 
 /// Preview's light blue over a form field that can be filled in.
 const FIELD_TINT: Color = Color::from_rgba8(80, 140, 255, 0.12);
-
-fn tinted(field: &prev_pdf::annotation::Field) -> bool {
-    !field.read_only && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
-}

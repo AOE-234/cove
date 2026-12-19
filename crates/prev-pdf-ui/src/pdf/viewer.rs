@@ -35,15 +35,15 @@ use prev_pdf::worker::{Edited, PageMarkup, Restructured};
 pub(super) use super::test_fixtures as fixture;
 
 #[cfg(test)]
-#[path = "../../../test_rng.rs"]
-mod random;
-#[cfg(test)]
 mod edit_history_tests;
 pub mod editing;
+#[cfg(test)]
+#[path = "../../../test_rng.rs"]
+mod random;
 mod siblings;
 pub(super) use siblings::SharedChange;
-mod sections;
 pub mod pages;
+mod sections;
 pub use editing::{Editing, FieldEdit, TextEdit};
 
 /// Device pixels across a page preview, used until sharp tiles arrive and
@@ -139,7 +139,12 @@ impl TileCost {
     fn record(&self, took: Duration) {
         use std::sync::atomic::Ordering;
         let prior = self.drawn.fetch_add(1, Ordering::Relaxed);
-        let late = took > if prior == 0 { SLOW_FIRST_TILE } else { SLOW_TILE };
+        let late = took
+            > if prior == 0 {
+                SLOW_FIRST_TILE
+            } else {
+                SLOW_TILE
+            };
         // Keep the two opening probes decisive for scans. Once a page has
         // proved cheap, require two slow draws in a row. A single scheduling
         // pause otherwise sends this page and its neighbors to workers that
@@ -314,7 +319,12 @@ pub enum PdfMessage {
     /// A tile drawn, or not, for the request with this ticket.
     TileReady(TileKey, Ticket, Option<(Handle, usize)>),
     /// A page's text, read from this parsed page.
-    TextReady(usize, SharedDisplay, Option<Arc<TextLayout>>, Option<Ticket>),
+    TextReady(
+        usize,
+        SharedDisplay,
+        Option<Arc<TextLayout>>,
+        Option<Ticket>,
+    ),
     /// On-device Live Text OCR finished for `page`.
     OcrReady {
         page: usize,
@@ -348,7 +358,10 @@ pub enum PdfMessage {
         total: usize,
     },
     /// This candidate needed no recognition or could not be read.
-    SearchOcrSkipped { generation: u64, page: usize },
+    SearchOcrSkipped {
+        generation: u64,
+        page: usize,
+    },
     /// Scan-aware Find finished walking candidate pages.
     SearchOcrFinished(u64),
     LinksReady(usize, Vec<Link>),

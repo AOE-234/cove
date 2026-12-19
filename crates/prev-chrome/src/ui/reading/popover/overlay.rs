@@ -305,9 +305,12 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                     if let Some(to) = cursor.position() {
                         // A menu's padding rim holds no row, so it is gap too.
-                        let in_gap = context && !bounds.contains(to)
+                        let in_gap = context
+                            && !bounds.contains(to)
                             && !menu.beneath.surfaces.iter().any(|surface| {
-                                surface.shrink(super::super::document::MENU_INSET).contains(to)
+                                surface
+                                    .shrink(super::super::document::MENU_INSET)
+                                    .contains(to)
                             });
                         if let Some(until) =
                             aim.step(to, self.anchor, bounds, in_gap, iced::time::Instant::now())

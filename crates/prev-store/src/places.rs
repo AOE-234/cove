@@ -116,28 +116,6 @@ impl Places {
         })
     }
 
-    fn lock_file(&self) -> io::Result<Option<std::fs::File>> {
-        let Some(path) = &self.path else {
-            return Ok(None);
-        };
-        // Before anything is made, even the folder or the lock file.
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let lock_path = path.with_extension("lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(lock_path)?;
-        // The window thread can be here before the Close timer even starts.
-        // Leave the catalog intact if another process is still updating it.
-        file.try_lock().map_err(io::Error::from)?;
-        Ok(Some(file))
-    }
-
     pub fn get(&mut self, path: &Path) -> Option<Place> {
         self.entries()
             .documents
@@ -182,7 +160,7 @@ impl Places {
         if !place.valid() || self.path.as_deref() == Some(path) {
             return Ok(());
         }
-        let _lock = self.lock_file()?;
+        let _lock = crate::catalog_lock(self.path.as_deref())?;
         // Merge against the locked on-disk catalog when it is valid (including
         // an empty catalog after clear()), falling back to the local cache only
         // when no valid catalog exists on disk yet.
@@ -210,7 +188,7 @@ impl Places {
     }
 
     pub fn clear(&mut self) -> io::Result<()> {
-        let _lock = self.lock_file()?;
+        let _lock = crate::catalog_lock(self.path.as_deref())?;
         self.cached = Some(Entries::default());
         self.write()
     }

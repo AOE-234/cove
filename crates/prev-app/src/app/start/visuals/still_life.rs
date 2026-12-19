@@ -282,7 +282,12 @@ fn note_sheet<'a>(size: Size, mini: bool, desk: bool, hover: bool) -> Element<'a
     )
 }
 
-pub(super) fn welcome<'a>(id: window::Id, cleared: bool, height: f32, width: f32) -> Element<'a, Message> {
+pub(super) fn welcome<'a>(
+    id: window::Id,
+    cleared: bool,
+    height: f32,
+    width: f32,
+) -> Element<'a, Message> {
     let slack = height - 114.0 - 312.0;
     let top = (slack / 2.0 - 16.0).max((slack / 2.0).min(12.0)).max(0.0);
     let desk = container(still_life())

@@ -10,8 +10,8 @@
 
 use super::*;
 use crate::pdf::context_macos::{self as context, Command, ImageMenu, MenuEntry, MenuPick};
-use prev_pdf::geometry::Point;
 use prev_pdf::engine::Figure;
+use prev_pdf::geometry::Point;
 
 pub(in crate::pdf) struct OpenMenu {
     /// The click, in window points: the menu's corner.
@@ -115,13 +115,18 @@ impl PdfWindow {
     }
 
     /// The open menu, drawn over the window at the click.
-    pub(super) fn with_context_menu<'a>(&'a self, body: Element<'a, Message>) -> Element<'a, Message> {
+    pub(super) fn with_context_menu<'a>(
+        &'a self,
+        body: Element<'a, Message>,
+    ) -> Element<'a, Message> {
         let point = self.context.as_ref().map(|menu| menu.at);
         ui::reading::document::context_overlay(
             body,
             point,
             move || match self.context.as_deref() {
-                Some(menu) => context::view(&menu.entries, menu.drill, &|index| self.note_swatch(index)),
+                Some(menu) => {
+                    context::view(&menu.entries, menu.drill, &|index| self.note_swatch(index))
+                }
                 None => space().into(),
             },
             Message::ContextClose,
@@ -130,9 +135,10 @@ impl PdfWindow {
 
     /// A note color as the user has set it in the palette.
     fn note_swatch(&self, index: usize) -> prev_pdf::annotation::Rgb {
-        let default = markup_ui::palette::NOTES
-            .get(index)
-            .map_or(prev_pdf::annotation::Rgb::from_channels(prev_store::settings::CREAM_CORAL), |&(c, _)| c);
+        let default = markup_ui::palette::NOTES.get(index).map_or(
+            prev_pdf::annotation::Rgb::from_channels(prev_store::settings::CREAM_CORAL),
+            |&(c, _)| c,
+        );
         self.color_prefs
             .resolved(markup_ui::ColorPalette::Note, index, default)
     }
@@ -147,7 +153,13 @@ impl PdfWindow {
         iced::Point::new(canvas.x + x - viewer.view.x, canvas.y + y - viewer.view.y)
     }
 
-    fn open_menu(&mut self, at: iced::Point, entries: Vec<MenuEntry>, target: Target, guard: Option<Guard>) {
+    fn open_menu(
+        &mut self,
+        at: iced::Point,
+        entries: Vec<MenuEntry>,
+        target: Target,
+        guard: Option<Guard>,
+    ) {
         if entries.iter().all(|entry| entry.picks().is_empty()) {
             self.context = None;
             return;
@@ -181,7 +193,12 @@ impl PdfWindow {
     }
 
     /// The menu over a note or markup on the page.
-    pub(super) fn open_page_note_menu(&mut self, page: usize, (x, y): (f32, f32), annotation: &prev_pdf::annotation::Annotation) {
+    pub(super) fn open_page_note_menu(
+        &mut self,
+        page: usize,
+        (x, y): (f32, f32),
+        annotation: &prev_pdf::annotation::Annotation,
+    ) {
         let id = annotation.id.clone();
         let copy_text = super::note_copy_text(annotation);
         let entries = if annotation.kind == prev_pdf::annotation::Kind::Note {
@@ -195,17 +212,35 @@ impl PdfWindow {
         };
         let at = self.window_point(viewer, false, (x, y));
         let guard = Guard::of(viewer, false);
-        self.open_menu(at, entries, Target::PageNote { page, id, copy_text, color }, Some(guard));
+        self.open_menu(
+            at,
+            entries,
+            Target::PageNote {
+                page,
+                id,
+                copy_text,
+                color,
+            },
+            Some(guard),
+        );
     }
 
     /// The page, selection or word menu, once the page's text and display
     /// are at hand.
-    pub(super) fn open_page_menu(&mut self, x: f32, y: f32, word_only: bool, capture: Option<Box<ask::Capture>>, image: Option<(Figure, ImageMenu)>) {
+    pub(super) fn open_page_menu(
+        &mut self,
+        x: f32,
+        y: f32,
+        word_only: bool,
+        capture: Option<Box<ask::Capture>>,
+        image: Option<(Figure, ImageMenu)>,
+    ) {
         use crate::pdf::context_macos::PageMenuActions;
         let Some(viewer) = self.viewer() else {
             return;
         };
-        if !viewer.view.contains(x, y) || viewer.page_change_pending() || self.rename_in_progress() {
+        if !viewer.view.contains(x, y) || viewer.page_change_pending() || self.rename_in_progress()
+        {
             return;
         }
         let Some((page, point)) = viewer.layout.hit(x, y) else {
@@ -253,7 +288,13 @@ impl PdfWindow {
     }
 
     /// The menu over the second pane of a split: its figure and Ask.
-    pub(super) fn open_split_menu(&mut self, (x, y): (f32, f32), page: usize, capture: Option<Box<ask::Capture>>, image: Option<(Figure, ImageMenu)>) {
+    pub(super) fn open_split_menu(
+        &mut self,
+        (x, y): (f32, f32),
+        page: usize,
+        capture: Option<Box<ask::Capture>>,
+        image: Option<(Figure, ImageMenu)>,
+    ) {
         let Some(split) = self.split_viewer.as_deref() else {
             return;
         };
@@ -261,7 +302,16 @@ impl PdfWindow {
         let entries = ImageMenu::split_entries(image.map(|(_, menu)| menu), label);
         let at = self.window_point(split, true, (x, y));
         let guard = Guard::of(split, true);
-        self.open_menu(at, entries, Target::Split(Box::new(SplitClick { page, capture, image })), Some(guard));
+        self.open_menu(
+            at,
+            entries,
+            Target::Split(Box::new(SplitClick {
+                page,
+                capture,
+                image,
+            })),
+            Some(guard),
+        );
     }
 
     /// The menu over a sidebar row, a bookmark, a folder or a toolbar.
@@ -272,7 +322,11 @@ impl PdfWindow {
         }
         let entries = match &target {
             ContextTarget::Bookmark(page) => {
-                if !self.bookmarks().iter().any(|bookmark| bookmark.page == *page) {
+                if !self
+                    .bookmarks()
+                    .iter()
+                    .any(|bookmark| bookmark.page == *page)
+                {
                     return Task::none();
                 }
                 context::bookmark_entries().into()
@@ -337,7 +391,10 @@ impl PdfWindow {
         let mut items = context::note_entries(&label, &annotation.kind, copy_text.is_some());
         self.note_folder_menu(annotation, &mut items);
         if annotation.kind == prev_pdf::annotation::Kind::Note {
-            items.extend([MenuEntry::Divider, context::note_color_entry(annotation.style.color)]);
+            items.extend([
+                MenuEntry::Divider,
+                context::note_color_entry(annotation.style.color),
+            ]);
         }
         items.extend([MenuEntry::Divider, context::delete_entry(&annotation.kind)]);
         Some(items)
@@ -365,12 +422,23 @@ impl PdfWindow {
         let Some(mut menu) = self.context.take() else {
             return Task::none();
         };
-        if !menu.entries.iter().any(|entry| entry.picks().contains(&pick)) {
+        if !menu
+            .entries
+            .iter()
+            .any(|entry| entry.picks().contains(&pick))
+        {
             return Task::none();
         }
-        let page_edit = matches!((&menu.target, pick),
-            (Target::Page(_), MenuPick::Page(Command::RotateLeft | Command::RotateRight))
-            | (Target::Sidebar(ContextTarget::Thumbnail(_)), MenuPick::InsertBlank));
+        let page_edit = matches!(
+            (&menu.target, pick),
+            (
+                Target::Page(_),
+                MenuPick::Page(Command::RotateLeft | Command::RotateRight)
+            ) | (
+                Target::Sidebar(ContextTarget::Thumbnail(_)),
+                MenuPick::InsertBlank
+            )
+        );
         if menu.pending {
             if page_edit && self.pending_context_holds(&menu) {
                 menu.repeats.push_back(pick);
@@ -383,15 +451,32 @@ impl PdfWindow {
         }
         let repeat = match (&menu.target, pick) {
             (Target::Page(click), MenuPick::Page(command)) => {
-                let view = matches!(command, Command::ZoomIn | Command::ZoomOut
-                    | Command::ActualSize | Command::ZoomFit | Command::Back | Command::Forward);
-                if !view && !matches!(command, Command::Share | Command::Print)
-                    && !self.viewer().is_some_and(|v| v.layout.visible_pages(&v.view).contains(&click.page))
+                let view = matches!(
+                    command,
+                    Command::ZoomIn
+                        | Command::ZoomOut
+                        | Command::ActualSize
+                        | Command::ZoomFit
+                        | Command::Back
+                        | Command::Forward
+                );
+                if !view
+                    && !matches!(command, Command::Share | Command::Print)
+                    && !self
+                        .viewer()
+                        .is_some_and(|v| v.layout.visible_pages(&v.view).contains(&click.page))
                 {
                     return Task::none();
                 }
-                view || page_edit || matches!(command, Command::Bookmark | Command::RemoveBookmark
-                    | Command::RecognizeText | Command::RerecognizeText | Command::UseNativeText)
+                view || page_edit
+                    || matches!(
+                        command,
+                        Command::Bookmark
+                            | Command::RemoveBookmark
+                            | Command::RecognizeText
+                            | Command::RerecognizeText
+                            | Command::UseNativeText
+                    )
             }
             (Target::Sidebar(ContextTarget::Note(..)), MenuPick::MoveNote(_)) => true,
             _ => page_edit,
@@ -413,7 +498,8 @@ impl PdfWindow {
                     // This call sent the edit. Keep the OLD page map until
                     // the matching worker reply arrives.
                     if let Some(guard) = &mut menu.guard
-                        && guard.ticket.is(&viewer.alive) && guard.epoch == viewer.page_map()
+                        && guard.ticket.is(&viewer.alive)
+                        && guard.epoch == viewer.page_map()
                         && guard.edits != viewer.edits_sent()
                     {
                         guard.edits = viewer.edits_sent();
@@ -429,16 +515,28 @@ impl PdfWindow {
         match target {
             Target::Page(mut click) => self.page_pick(&mut click, pick),
             Target::Split(click) => {
-                let SplitClick { page, capture, image } = *click;
+                let SplitClick {
+                    page,
+                    capture,
+                    image,
+                } = *click;
                 match pick {
-                    MenuPick::Page(Command::Ask) => capture.map_or_else(Task::none, |c| c.prepare(self)),
-                    MenuPick::Page(Command::Image(action)) => image.map_or_else(Task::none, |(id, _)| {
-                        self.image_action(page, id, action, true)
-                    }),
+                    MenuPick::Page(Command::Ask) => {
+                        capture.map_or_else(Task::none, |c| c.prepare(self))
+                    }
+                    MenuPick::Page(Command::Image(action)) => image
+                        .map_or_else(Task::none, |(id, _)| {
+                            self.image_action(page, id, action, true)
+                        }),
                     _ => Task::none(),
                 }
             }
-            Target::PageNote { page, id, copy_text, color } => self.page_note_pick(page, id, copy_text, color, pick),
+            Target::PageNote {
+                page,
+                id,
+                copy_text,
+                color,
+            } => self.page_note_pick(page, id, copy_text, color, pick),
             Target::Sidebar(target) => self
                 .sidebar_pick(target, pick)
                 .map_or_else(Task::none, Task::done),
@@ -446,9 +544,12 @@ impl PdfWindow {
     }
 
     fn pending_context_holds(&self, menu: &OpenMenu) -> bool {
-        self.tab_active && !self.rename_in_progress() && menu.pending
-            && self.viewer().is_some_and(|v| v.page_change_pending()
-                && menu.guard.as_ref().is_some_and(|guard| guard.matches(v)))
+        self.tab_active
+            && !self.rename_in_progress()
+            && menu.pending
+            && self.viewer().is_some_and(|v| {
+                v.page_change_pending() && menu.guard.as_ref().is_some_and(|guard| guard.matches(v))
+            })
     }
 
     /// Check the snapshot both before and after the worker updates the
@@ -458,15 +559,19 @@ impl PdfWindow {
             return self.viewer_update(message);
         };
         let pages = matches!(message, PdfMessage::Restructured(_, Ok(_)));
-        if menu.pending && matches!(message, PdfMessage::Restructured(..))
+        if menu.pending
+            && matches!(message, PdfMessage::Restructured(..))
             && (!pages || !self.pending_context_holds(menu))
         {
             self.close_context_menu();
             return self.viewer_update(message);
         }
-        let ocr = |m: &PdfMessage| matches!(m, PdfMessage::OcrReady { page, manual: true, .. }
-            if matches!(&menu.target, Target::Page(click) if click.recognizing && click.page == *page));
-        let recognize = ocr(&message) || matches!(&message, PdfMessage::Fresh(_, inner) if ocr(inner));
+        let ocr = |m: &PdfMessage| {
+            matches!(m, PdfMessage::OcrReady { page, manual: true, .. }
+            if matches!(&menu.target, Target::Page(click) if click.recognizing && click.page == *page))
+        };
+        let recognize =
+            ocr(&message) || matches!(&message, PdfMessage::Fresh(_, inner) if ocr(inner));
         if !(pages && self.pending_context_holds(menu)
             || recognize && self.menu_holds(menu.guard.as_ref()))
         {
@@ -490,7 +595,8 @@ impl PdfWindow {
         let (Some(viewer), Some(guard)) = (self.viewer(), menu.guard.as_ref()) else {
             return;
         };
-        if !guard.ticket.is(&viewer.alive) || viewer.page_change_pending()
+        if !guard.ticket.is(&viewer.alive)
+            || viewer.page_change_pending()
             || guard.edits != viewer.edits_sent()
             || guard.epoch.wrapping_add(u64::from(pages_changed)) != viewer.page_map()
         {
@@ -499,7 +605,8 @@ impl PdfWindow {
         match &mut menu.target {
             Target::Page(click) => {
                 let page = click.page;
-                click.original_click &= !pages_changed && guard.selection == viewer.selection()
+                click.original_click &= !pages_changed
+                    && guard.selection == viewer.selection()
                     && guard.area == viewer.edit.area;
                 click.actions.bookmarked = self.bookmarks().iter().any(|b| b.page == page);
                 click.actions.ocr_active = viewer.is_page_ocr(page);
@@ -507,23 +614,37 @@ impl PdfWindow {
                 click.actions.share = self.share_available();
                 click.actions.print = self.print_available();
                 let visible = viewer.layout.visible_pages(&viewer.view).contains(&page);
-                menu.entries = click.clicked.rows(viewer, &click.actions, &click.text, visible, click.original_click);
+                menu.entries = click.clicked.rows(
+                    viewer,
+                    &click.actions,
+                    &click.text,
+                    visible,
+                    click.original_click,
+                );
             }
             Target::Sidebar(ContextTarget::Note(page, id)) => {
-                let Some(entries) = self.sidebar_note_entries(*page, id) else { return };
+                let Some(entries) = self.sidebar_note_entries(*page, id) else {
+                    return;
+                };
                 menu.entries = context::without_ellipses(entries);
             }
             Target::Sidebar(ContextTarget::Thumbnail(page)) if pages_changed => {
                 // An insert selects its new page. Never leave the old
                 // thumbnail's label or bookmark pointing at the new target.
-                let Some(&inserted) = viewer.selected_pages.first() else { return };
-                if viewer.selected_pages.len() != 1 || guard.pages.last().copied() != inserted.checked_sub(1) {
+                let Some(&inserted) = viewer.selected_pages.first() else {
+                    return;
+                };
+                if viewer.selected_pages.len() != 1
+                    || guard.pages.last().copied() != inserted.checked_sub(1)
+                {
                     return;
                 }
                 *page = inserted;
                 menu.entries = context::thumbnail_entries(
                     self.bookmarks().iter().any(|b| b.page == inserted),
-                    1, viewer.page_count() > 1, pages_ui::clipboard().map(|(_, pages)| pages),
+                    1,
+                    viewer.page_count() > 1,
+                    pages_ui::clipboard().map(|(_, pages)| pages),
                 );
             }
             _ => return,
@@ -551,7 +672,10 @@ impl PdfWindow {
                     prev_store::settings::CREAM_CORAL,
                 ));
                 let show = self.update(Message::ShowSidebar(Some(Sidebar::Notes)));
-                Task::batch([show, self.update(Message::OpenNoteCustomColor(page, id, initial))])
+                Task::batch([
+                    show,
+                    self.update(Message::OpenNoteCustomColor(page, id, initial)),
+                ])
             }
             MenuPick::CopyNote => copy_text
                 .map(|text| self.update(Message::CopyNoteText(text)))
@@ -581,9 +705,10 @@ impl PdfWindow {
                         Some(Message::SetNoteColor(page, id, self.note_swatch(index)))
                     }
                     MenuPick::CustomNoteColor => {
-                        let initial = current_color.unwrap_or(prev_pdf::annotation::Rgb::from_channels(
-                            prev_store::settings::CREAM_CORAL,
-                        ));
+                        let initial =
+                            current_color.unwrap_or(prev_pdf::annotation::Rgb::from_channels(
+                                prev_store::settings::CREAM_CORAL,
+                            ));
                         Some(Message::OpenNoteCustomColor(page, id, initial))
                     }
                     MenuPick::CopyNote => copy_text.map(Message::CopyNoteText),
@@ -597,9 +722,15 @@ impl PdfWindow {
                     return None;
                 }
                 match pick {
-                    MenuPick::Page(Command::RotateLeft) => Some(Message::PageAction(PageAction::RotateLeft)),
-                    MenuPick::Page(Command::RotateRight) => Some(Message::PageAction(PageAction::RotateRight)),
-                    MenuPick::Page(Command::Bookmark | Command::RemoveBookmark) => Some(Message::ToggleBookmark(page)),
+                    MenuPick::Page(Command::RotateLeft) => {
+                        Some(Message::PageAction(PageAction::RotateLeft))
+                    }
+                    MenuPick::Page(Command::RotateRight) => {
+                        Some(Message::PageAction(PageAction::RotateRight))
+                    }
+                    MenuPick::Page(Command::Bookmark | Command::RemoveBookmark) => {
+                        Some(Message::ToggleBookmark(page))
+                    }
                     MenuPick::CopyPages => Some(Message::PageAction(PageAction::Copy)),
                     MenuPick::PastePages => Some(Message::PageAction(PageAction::Paste)),
                     MenuPick::InsertBlank => Some(Message::PageAction(PageAction::InsertBlank)),
@@ -614,8 +745,9 @@ impl PdfWindow {
                 MenuPick::DeleteFolder => Some(Message::DeleteNoteFolder(id)),
                 _ => None,
             },
-            ContextTarget::Toolbar | ContextTarget::MarkupToolbar => (pick == MenuPick::CustomizeToolbar)
-                .then_some(Message::Customize(Customize::Open)),
+            ContextTarget::Toolbar | ContextTarget::MarkupToolbar => {
+                (pick == MenuPick::CustomizeToolbar).then_some(Message::Customize(Customize::Open))
+            }
         }
     }
 
@@ -626,7 +758,12 @@ impl PdfWindow {
             return Task::none();
         };
         let message = match command {
-            Command::Ask => return click.capture.take().map_or_else(Task::none, |c| c.prepare(self)),
+            Command::Ask => {
+                return click
+                    .capture
+                    .take()
+                    .map_or_else(Task::none, |c| c.prepare(self));
+            }
             Command::Image(action) => {
                 let Some((id, _)) = click.image.take() else {
                     return Task::none();
@@ -720,12 +857,17 @@ impl PdfWindow {
                     .and_then(|viewer| viewer.selected_text())
                     .and_then(|text| crate::portal::web_search_url(&text));
                 return match query {
-                    Some(url) => Task::perform(crate::portal::open_uri(url), Message::OpenUriFinished),
+                    Some(url) => {
+                        Task::perform(crate::portal::open_uri(url), Message::OpenUriFinished)
+                    }
                     None => Task::none(),
                 };
             }
         };
-        if matches!(message, PdfMessage::Editing(EditMessage::CreateContextText { .. })) {
+        if matches!(
+            message,
+            PdfMessage::Editing(EditMessage::CreateContextText { .. })
+        ) {
             let commit = self.commit_typing();
             return Task::batch([commit, self.viewer_update(message)]);
         }

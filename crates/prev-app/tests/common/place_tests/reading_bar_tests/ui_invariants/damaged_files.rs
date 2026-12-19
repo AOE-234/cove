@@ -1,8 +1,8 @@
 //! A failed open still has to draw a readable error. A file
 //! recognised by its contents has to make it through real output paths.
 use super::*;
-use crate::app::{corpus_tests, save_tests};
 use crate::app::start::preview::{Picture, thumbnail};
+use crate::app::{corpus_tests, save_tests};
 use prev_pdf::engine::{Engine, ExportOptions};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use std::fs;

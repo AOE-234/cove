@@ -23,7 +23,10 @@ fn svg_cutout_survives_jpeg_and_switching_back_to_png() {
         let copy = dir.path().join(format!("export.{format}"));
         d.send(Message::Image(doc, Image::Export));
         d.send(Message::Image(doc, Image::ExportFormat(format)));
-        d.send_image(doc, Image::ExportTarget(Ok(Some((copy.clone(), Vec::new())))));
+        d.send_image(
+            doc,
+            Image::ExportTarget(Ok(Some((copy.clone(), Vec::new())))),
+        );
         assert!(d.run_until(Duration::from_secs(30), |_| copy.is_file()));
         let image = ::image::open(&copy).unwrap().to_rgba8();
         let pixel = image.get_pixel(image.width() / 2, image.height() / 2).0;

@@ -266,7 +266,10 @@ fn recorded_path(shape: usize, speed: f32) -> (Trace, Trace) {
     let curve = |t: f32| match shape {
         0 => {
             let u = t * 5. * TAU;
-            (40. + 260. * t + 18. * u.sin(), 100. - 20. * u.cos() - 6. * (u / 2.).sin())
+            (
+                40. + 260. * t + 18. * u.sin(),
+                100. - 20. * u.cos() - 6. * (u / 2.).sin(),
+            )
         }
         1 if t < 0.3 => (20. + 40. * t, 180. + 40. * t),
         1 => (32. + (t - 0.3) / 0.7 * 110., 192. - (t - 0.3) / 0.7 * 90.),
@@ -285,7 +288,10 @@ fn recorded_path(shape: usize, speed: f32) -> (Trace, Trace) {
         }
     }
     sampled.push(*truth.last().unwrap());
-    let whole = sampled.iter().map(|&(x, y)| (x.round(), y.round())).collect();
+    let whole = sampled
+        .iter()
+        .map(|&(x, y)| (x.round(), y.round()))
+        .collect();
     (whole, truth)
 }
 
@@ -307,7 +313,10 @@ fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
                 let (path, truth) = recorded_path(shape, speed);
                 start(&mut v, x0 + path[0].0, y0 + path[0].1);
                 for &(x, y) in &path[1..] {
-                    let _ = v.update(PdfMessage::Drag { x: x0 + x, y: y0 + y });
+                    let _ = v.update(PdfMessage::Drag {
+                        x: x0 + x,
+                        y: y0 + y,
+                    });
                 }
                 // The live tip ends exactly at the pointer: no lag.
                 let (_, ink, _) = v.live_ink().unwrap();
@@ -321,17 +330,31 @@ fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
                     })
                     .collect();
                 let (off, bumpy) = (strays(&drawn, &truth), bumps(&drawn));
-                eprintln!("ink zoom {zoom} speed {speed} shape {shape}: strays {off:.2} pt, bumps {bumpy:.1}, path {:.1}", bumps(&truth));
+                eprintln!(
+                    "ink zoom {zoom} speed {speed} shape {shape}: strays {off:.2} pt, bumps {bumpy:.1}, path {:.1}",
+                    bumps(&truth)
+                );
                 worst.push((off < 1.5, off, bumpy));
-                if shape == 2 && let Some(out) = &out {
+                if shape == 2
+                    && let Some(out) = &out
+                {
                     // The circle is still live: this is the stroke as drawn.
                     let pixels = rig.pixels(&v);
                     let name = format!("ink zoom {zoom} speed {speed}.png");
                     std::fs::create_dir_all(out).unwrap();
-                    image::save_buffer(out.join(name), &pixels, 1400, 1200, image::ColorType::Rgba8)
-                        .unwrap();
+                    image::save_buffer(
+                        out.join(name),
+                        &pixels,
+                        1400,
+                        1200,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
                 }
-                let _ = v.update(PdfMessage::Release { x: x0 + end.0, y: y0 + end.1 });
+                let _ = v.update(PdfMessage::Release {
+                    x: x0 + end.0,
+                    y: y0 + end.1,
+                });
             }
             assert_eq!(v.pending_overlays(0).count(), 3);
         }

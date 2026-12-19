@@ -34,7 +34,12 @@ impl PdfWindow {
         ((f64::from(x), f64::from(y)), font_size)
     }
 
-    pub fn context_menu(&mut self, x: f32, y: f32, destination: crate::ask::Destination) -> Task<Message> {
+    pub fn context_menu(
+        &mut self,
+        x: f32,
+        y: f32,
+        destination: crate::ask::Destination,
+    ) -> Task<Message> {
         self.pill_dismissed = true;
         self.menu_request = self.menu_request.wrapping_add(1);
         self.close_context_menu();
@@ -87,7 +92,8 @@ impl PdfWindow {
         let capture = if self.image_mode {
             None
         } else {
-            ask::Capture::new(self.viewer().unwrap(), page, figure, false, destination).map(Box::new)
+            ask::Capture::new(self.viewer().unwrap(), page, figure, false, destination)
+                .map(Box::new)
         };
         self.open_page_menu(x, y, word_only, capture, image);
         Task::none()
@@ -101,7 +107,10 @@ impl PdfWindow {
         !self.is_customizing() && !self.image_mode && (!self.fullscreen || self.bars_shown())
     }
 
-    pub(super) fn toolbar_context<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
+    pub(super) fn toolbar_context<'a>(
+        &self,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
         if self.toolbar_context_available() {
             super::super::context_macos::area(content, self.modifiers, ContextTarget::Toolbar)
         } else {
@@ -109,14 +118,16 @@ impl PdfWindow {
         }
     }
 
-    pub(super) fn markup_toolbar_context<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
+    pub(super) fn markup_toolbar_context<'a>(
+        &self,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
         if self.markup_toolbar_context_available() {
             super::super::context_macos::area(content, self.modifiers, ContextTarget::MarkupToolbar)
         } else {
             content
         }
     }
-
 }
 
 pub(super) fn note_copy_text(annotation: &prev_pdf::annotation::Annotation) -> Option<String> {

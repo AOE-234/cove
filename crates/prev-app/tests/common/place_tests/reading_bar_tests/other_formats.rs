@@ -819,7 +819,11 @@ fn photo_more_menu_undo_follows_markup_like_command_z() {
     app.deliver(vec![Message::External(crate::External::Menu(Action::Redo))]);
     finish(&mut app);
     assert_eq!(strokes(&mut app).len(), 1);
-    app.deliver(vec![Message::Key(app.id, Key::Character("z".into()), Modifiers::LOGO)]);
+    app.deliver(vec![Message::Key(
+        app.id,
+        Key::Character("z".into()),
+        Modifiers::LOGO,
+    )]);
     finish(&mut app);
     assert!(strokes(&mut app).is_empty());
     send_image(&mut app, I::ToggleMarkup);
@@ -840,8 +844,17 @@ fn check_photo_sweep(width: f32, full: bool, stride: f32) {
     use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
     use prev_store::settings::EraserMode;
     let mut app = photo_fixture(false);
-    app.frame(if full { 0. } else { TITLE_BAR }, Size::new(width, 780.), full);
-    let path = app.prev.images_mut(app.doc()).unwrap().current_path().to_owned();
+    app.frame(
+        if full { 0. } else { TITLE_BAR },
+        Size::new(width, 780.),
+        full,
+    );
+    let path = app
+        .prev
+        .images_mut(app.doc())
+        .unwrap()
+        .current_path()
+        .to_owned();
     let original_file = std::fs::read(&path).unwrap();
     send_image(&mut app, I::ToggleMarkup);
     finish(&mut app);
@@ -883,7 +896,11 @@ fn check_photo_sweep(width: f32, full: bool, stride: f32) {
         .unwrap()
         .agent_markup()
         .unwrap();
-    let ends = if stride > 0. { [60., 220.] } else { [220., 60.] };
+    let ends = if stride > 0. {
+        [60., 220.]
+    } else {
+        [220., 60.]
+    };
     let [(x, y), (x2, y2)] = ends.map(|y| {
         viewer
             .unwrap()
@@ -930,4 +947,56 @@ fn check_photo_sweep(width: f32, full: bool, stride: f32) {
     assert_eq!(strokes(&mut app), erased);
     assert!(pixels(&mut app) == after);
     assert_eq!(std::fs::read(path).unwrap(), original_file);
+}
+
+/// In a photo's marking strip: Hand moves an enlarged photo and
+/// draws nothing, and the Pen then draws again.
+#[test]
+fn cursor_and_hand_lead_the_photo_marking_strip() {
+    use iced::Vector;
+    use mouse::{
+        Button::Left,
+        Event::{ButtonPressed, ButtonReleased},
+    };
+    use prev::pdf::viewer::Zoom;
+    let mut app = photo_fixture(false);
+    app.frame(TITLE_BAR, Size::new(520., 500.), false);
+    send_image(&mut app, I::ToggleMarkup);
+    finish(&mut app);
+    send_image(
+        &mut app,
+        I::Markup(
+            1,
+            pdf_window::Message::Viewer(PdfMessage::Zoom(Zoom::By {
+                factor: 4.,
+                anchor: (0., 0.),
+            })),
+        ),
+    );
+    finish(&mut app);
+    let drag = |app: &mut App| {
+        let (bounds, _, before) = app.scroller();
+        move_pointer(app, bounds.center());
+        app.mouse(ButtonPressed(Left));
+        for step in [20., 40.] {
+            move_pointer(app, bounds.center() - Vector::new(step, step));
+        }
+        app.mouse(ButtonReleased(Left));
+        finish(app);
+        app.offset() - before
+    };
+    press_on_strip(&mut app, "SetTool(Draw)");
+    press_on_strip(&mut app, "ChooseReadingHand");
+    let moved = drag(&mut app);
+    assert!(
+        (moved.x - 40.).abs() < 1. && (moved.y - 40.).abs() < 1.,
+        "the photo follows the hand: {moved:?}"
+    );
+    assert!(strokes(&mut app).is_empty());
+    press_on_strip(&mut app, "SetTool(Draw)");
+    assert_eq!(drag(&mut app), Vector::ZERO);
+    assert_eq!(strokes(&mut app).len(), 1);
+    press_on_strip(&mut app, "SetTool(Select)");
+    assert_eq!(drag(&mut app), Vector::ZERO);
+    assert_eq!(strokes(&mut app).len(), 1, "Cursor draws nothing");
 }

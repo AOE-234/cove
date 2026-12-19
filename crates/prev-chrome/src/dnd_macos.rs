@@ -4,7 +4,10 @@
 //! prev starts put their data on the drag pasteboard in the types other
 //! Mac apps read.
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "Calls macOS AppKit NSDraggingSource/NSDraggingDestination Objective-C FFI"
+)]
 
 mod incoming;
 mod outgoing;
