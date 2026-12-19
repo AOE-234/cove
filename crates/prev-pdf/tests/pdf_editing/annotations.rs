@@ -1028,6 +1028,86 @@ fn chinese_japanese_and_korean_words_show_on_the_page() {
     }
 }
 
+/// The Mac's fonts are up to 55 MB, and a file put together from many others
+/// can name one again for each page.
+#[cfg(target_os = "macos")]
+#[test]
+fn many_asian_fonts_in_one_pdf_share_the_macs_files() {
+    const PAGES: usize = 30;
+    // Characters, encoding, two letters and whether the font has serifs.
+    let fonts = [
+        ("GB1", "UniGB", "4F60597D", false),
+        ("CNS1", "UniCNS", "7E419AD4", false),
+        ("Japan1", "UniJIS", "30533093", false),
+        ("Japan1", "UniJIS", "30533093", true),
+        ("Korea1", "UniKS", "C548B155", false),
+        ("Korea1", "UniKS", "C548B155", true),
+    ];
+    let memory = || -> u64 {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        let kilobytes = String::from_utf8(ps.stdout).unwrap();
+        kilobytes.trim().parse::<u64>().unwrap() / 1024
+    };
+    let kids: String = (0..PAGES)
+        .map(|page| format!("{} 0 R ", 3 + page * 5))
+        .collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>").into_bytes(),
+    ];
+    for page in 0..PAGES {
+        let id = 3 + page * 5;
+        let (characters, encoding, letters, serif) = fonts[page % fonts.len()];
+        let flags = if serif { 6 } else { 4 };
+        objects.extend([
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {} 0 R \
+                 /Resources << /Font << /F1 {} 0 R >> >> >>",
+                id + 1,
+                id + 2
+            )
+            .into_bytes(),
+            common::stream_object("", format!("BT /F1 40 Tf 20 30 Td <{letters}> Tj ET").as_bytes()),
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Font{page} \
+                 /Encoding /{encoding}-UTF16-H /DescendantFonts [{} 0 R] >>",
+                id + 3
+            )
+            .into_bytes(),
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Font{page} /CIDSystemInfo \
+                 << /Registry (Adobe) /Ordering ({characters}) /Supplement 1 >> /FontDescriptor {} 0 R >>",
+                id + 4
+            )
+            .into_bytes(),
+            format!(
+                "<< /Type /FontDescriptor /FontName /Font{page} /Flags {flags} /ItalicAngle 0 \
+                 /FontBBox [0 -200 1000 900] /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 >>"
+            )
+            .into_bytes(),
+        ]);
+    }
+    let (_dir, doc) = open_doc(&common::assemble_pdf(&objects));
+    let before = memory();
+    let pages: Vec<_> = (0..PAGES).map(|page| doc.display(page).unwrap()).collect();
+    let used = memory().saturating_sub(before);
+    for (page, font) in pages.iter().zip(fonts.iter().cycle()) {
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+        };
+        let drawn = page.render(1.0, area).unwrap();
+        let ink = drawn.pixels.as_chunks::<4>().0.iter();
+        assert!(ink.filter(|px| blackish(**px)).count() > 200, "{font:?}");
+    }
+    assert!(used < 450, "{used} MB");
+}
+
 /// Notes made of every kind of break, blank and wide letter, plain and in
 /// styled runs cut anywhere: each saves, reads back as typed and shows all
 /// its letters.

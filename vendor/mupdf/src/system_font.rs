@@ -171,16 +171,48 @@ impl font_loader::FontLoader for SystemFontLoader {
 
     #[cfg(target_os = "macos")]
     fn load_cjk_font(&self, _name: &str, ordering: CjkFontOrdering, serif: bool) -> Option<Font> {
+        use std::ffi::CString;
+        use std::sync::{Arc, OnceLock};
+
+        use font_kit::handle::Handle;
+        use font_kit::source::SystemSource;
+
+        // MuPDF asks again for every font a PDF names, and wants a font of
+        // its own each time. The files are up to 55 MB, so all share one copy.
+        static FILES: [OnceLock<Option<(Arc<Vec<u8>>, u32)>>; 5] = [const { OnceLock::new() }; 5];
+
         // Songti and Heiti do not load here. Hiragino Sans GB has the
         // simplified and the traditional characters, in a smaller file.
-        let name = match (ordering, serif) {
-            (CjkFontOrdering::AdobeCns | CjkFontOrdering::AdobeGb, _) => "HiraginoSansGB-W3",
-            (CjkFontOrdering::AdobeJapan, true) => "HiraMinProN-W3",
-            (CjkFontOrdering::AdobeJapan, false) => "HiraginoSans-W3",
-            (CjkFontOrdering::AdobeKorea, true) => "AppleMyungjo",
-            (CjkFontOrdering::AdobeKorea, false) => "AppleSDGothicNeo-Regular",
+        let (file, name) = match (ordering, serif) {
+            (CjkFontOrdering::AdobeCns | CjkFontOrdering::AdobeGb, _) => (0, "HiraginoSansGB-W3"),
+            (CjkFontOrdering::AdobeJapan, true) => (1, "HiraMinProN-W3"),
+            (CjkFontOrdering::AdobeJapan, false) => (2, "HiraginoSans-W3"),
+            (CjkFontOrdering::AdobeKorea, true) => (3, "AppleMyungjo"),
+            (CjkFontOrdering::AdobeKorea, false) => (4, "AppleSDGothicNeo-Regular"),
         };
-        self.load_font(name, FontHints::default())
+        let (data, index) = FILES[file]
+            .get_or_init(
+                || match SystemSource::new().select_by_postscript_name(name).ok()? {
+                    Handle::Path { path, font_index } => {
+                        Some((Arc::new(std::fs::read(path).ok()?), font_index))
+                    }
+                    Handle::Memory { bytes, font_index } => Some((bytes, font_index)),
+                },
+            )
+            .as_ref()?;
+        let name = CString::new(name).ok()?;
+        // SAFETY: `name` is a C string and `data` is never freed or changed.
+        let font = unsafe {
+            ffi_try!(mupdf_new_font_from_memory(
+                crate::context(),
+                name.as_ptr(),
+                *index as c_int,
+                data.as_ptr(),
+                data.len() as c_int
+            ))
+        };
+        // SAFETY: the font just made is ours to drop.
+        font.ok().map(|font| unsafe { Font::from_raw(font) })
     }
 
     #[cfg(windows)]

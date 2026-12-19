@@ -13,13 +13,13 @@ If you have 0.14.24, Cove downloads this update for you.
 - **Word wrap starts on.** The wrap button under a text box stays lit while wrap is on. Click it to turn wrap off for that box.
 - **Change how a text box looks as you type.** Font, size, color, bold and italic are in a small menu under it.
 - **Write right up to the edge.** A short text box near the right side of a page stays where you click, and you can drag it to the very edge.
-- **Chinese, Japanese and Korean text boxes.** Their words now show on the page as well as in the saved file.
+- **Chinese, Japanese and Korean text boxes.** Plain words now show on the page as well as in the saved file. Bold and italic ones don’t yet.
 - Keyboard shortcuts keep working after you delete a note while its color menu is open.
 
 ### Fill in and send
 
 - **Fill in forms from the keyboard.** Tab goes to the next entry, Space ticks a box, and Return starts a new line in a comment box.
-- **Quick stamps.** Sign has a check mark, a cross and today’s date.
+- **Quick stamps.** In a PDF, Sign has a check mark, a cross and today’s date.
 - **Send a copy nobody can change by accident.** Export Flattened Copy makes your marks and form entries part of the page. Your own file stays as it is.
 
 ### Find your way

@@ -121,10 +121,11 @@ PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
 
 In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list
 beside the Windows one. Without it MuPDF finds no font for Chinese, Japanese
-or Korean text whose font the PDF only names, and draws nothing. There is no
-such list in `load_fallback_font` on purpose: what that finds is copied whole
+or Korean text whose font the PDF only names, and draws nothing. MuPDF asks
+once for every such font in a PDF, so all share one copy of each file. There
+is no such list in `load_fallback_font` on purpose: what that finds is copied whole
 into the file when a styled text box is saved, about 20 MB. Run
-`cargo test -p prev-pdf --test pdf_editing korean` to check.
+`cargo test -p prev-pdf --test pdf_editing asian` to check.
 
 ## smithay-clipboard 0.7.3
 
