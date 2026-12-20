@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.25 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.26-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.26 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.25-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.26-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -65,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.25-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.26-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.25-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.26-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.25-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.26-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -113,15 +113,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.25
+## What's new in 0.14.26
 
-If you have 0.14.24, Cove downloads this update for you. If you use an older version, download 0.14.25 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
+If you have 0.14.25 (or 0.14.24), Cove downloads this update for you. If you use an older version, download 0.14.26 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- Click a text box and its corners join into one thin outline. Drag an edge to make the words bigger or smaller, or click again to type and change the font, size, or color in the menu under it.
-- Fill in forms from the keyboard. Tab goes to the next entry, Space ticks a box, and Return starts a new line in a comment box.
-- In a PDF, use Sign to add a check mark, a cross, or today’s date.
-- Choose File → Export Flattened Copy to save a PDF with your marks and form entries made part of the page. Your own file stays as it is.
-- Read what changed in this version in Settings → General, under Updates.
+- **Grade a whole folder in one tab.** Choose File → Open Folder or open any file in a folder, then step through mixed PDFs, Markdown files, photos, and SVGs with ⌥← and ⌥→. Open the bottom count for Previews or List, or click the filename for Folder options, Track Graded, and Skip graded files.
+- **Faster zooming, panning, and 120 Hz grab-hand glide.** PDFs sharpen as you zoom without lingering blurry patches, photos reuse earlier sizes, and Hand or ⌘-drag tracks 1:1 and glides to a stop on release.
+- **Save HEIC photos natively on macOS.** Rotate or adjust a HEIC photo and save it back in place while preserving its color profile and metadata.
+- **Cleaner sharpening and Preview-like rotation.** Sharpened photos and scanned pages keep fine detail crisp without blowing up paper grain, and zoomed PDFs and photos rotate smoothly around the area you are reading.
+- **Consistent toolbars, search, and inspectors.** Toolbars, search fields, coral scrollbars, sidebar dividers, and the Inspector match across PDF, Markdown, Photo, SVG, and Start, and unfocused windows respond on the very first click.
 
 ---
 
@@ -147,7 +147,7 @@ If you have 0.14.24, Cove downloads this update for you. If you use an older ver
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.25 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.26 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

@@ -2,6 +2,34 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.26 (2026-12-20)
+
+If you have 0.14.24 or 0.14.25, Cove downloads this update for you.
+
+### Folder grading and tabs
+
+- **Grade a folder in one tab.** Choose File ▸ Open Folder or open a file, then step with ⌥← and ⌥→. Click the count at the bottom for previews or a list. Click the filename for Folder options, where you can show a sidebar or turn on Track Graded and skip finished files.
+- **Open files together.** PDFs, photos, Markdown files and SVGs open as tabs in one window by default, and any file can be dragged into a tab bar, Split View, or another window.
+
+### Speed, panning, and rotation
+
+- **Pan with the Hand or ⌘-drag.** Release while moving to glide, or pause before letting go to stop in place.
+- **Zoom in and back out.** PDFs sharpen as you zoom, photos reuse earlier sizes, and drawings keep their detail as you pan.
+- **Keep your place when rotating.** Zoomed PDFs and photos turn around the detail you are reading.
+
+### Photos, sharpening, and saving
+
+- **Save HEIC photos in place.** Rotate or adjust a photo and save it in its original format.
+- **Sharpen photos and scanned pages.** Fine details stand out with less grain on paper. Exporting a PDF page as an image keeps your sharpening.
+- **Keep your work safe.** Stepping through a folder flushes edits before switching files, and Quit waits for exports and saves.
+
+### Continuity and background windows
+
+- **See the same layout in every document.** Toolbars, search bars, Inspector panels and coral scrollbars match the PDF viewer in photos, SVGs and Markdown. In a narrow window, a PDF's filename stays readable, and Back and Forward move into ⋯.
+- **Use background windows.** Move over a scrollbar to widen it, hold ⌘ and drag to pan, or click once to bring Cove forward and act right away.
+- **Search photos and SVGs.** Press ⌘F to find words, then ⌘G or ⇧⌘G to move between matches on your Mac.
+- **Choose tools from the Mac menu bar.** Open Tools for Cursor and Hand, or Tools ▸ Markup Tools to draw, highlight, sign or add a note.
+
 ## 0.14.25 (2026-12-19)
 
 If you have 0.14.24, Cove downloads this update for you.

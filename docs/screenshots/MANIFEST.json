@@ -1,28 +1,28 @@
 {
-  "source_commit": "f697df44209829d88d6488be183d5345cfeb88e8",
-  "ui_commit": "e7ef7cb6250427b282225250baec0ff0ab82f5e0",
-  "generated_at": "2026-12-19T08:47:19.638815+00:00",
+  "source_commit": "7870faea4dc28b018e9394838eee7d856d933890",
+  "ui_commit": "8fdeb492983acc65cda008b248a6ce0426117bf4",
+  "generated_at": "2026-12-20T08:14:17.570117+00:00",
   "screenshots": {
     "bar-windowed-900-dark.png": {
-      "sha256": "178a5612eea603c4716f8673ce40778a8e9c35a9011e6f99ba2beb4f307e7d81",
+      "sha256": "2a2af7dc08cfc2fb293a725c578476482b1a21f8dea1381ead2aa380faa791b5",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "bar-windowed-900-light.png": {
-      "sha256": "34ecf9e76088d23576405700a3b74f0377d9a8241f1fab78d5f3f4876a19f2c4",
+      "sha256": "b60cb2981b3bb7d7f362208f20afc81120e80a70a8b726636fbb19008228747b",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "cove-reading-bar-hero-dark.png": {
-      "sha256": "6569d812c2796e4c528348cb6ee97e11e5a1d58dc8a29ca04ba2bb9685f850b1",
+      "sha256": "c522b0c3c4263639a83ec5d76f69105e06b735a91c2376ead96a4a61d4497ddf",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "cove-reading-bar-hero.png": {
-      "sha256": "aea3adcb6fa7e45074b11f39dff842d8668416e9084385939300b13572fade27",
+      "sha256": "635a1e4c4598fee51566786568ec891b8a09cdc23ec8ea239fc202e8744c7849",
       "width": 2400,
       "height": 1400,
       "windowed": true
@@ -40,37 +40,37 @@
       "windowed": true
     },
     "markdown-edit-split-dark.png": {
-      "sha256": "ca32a0de80cc73ee72f145117dcca7e2a04424d715e6f774a92b6c890795ec96",
+      "sha256": "7bb4a7f956a5e0951dfe938388c6039e73f10f5c630e5d34cbf6ee9eae8623e4",
       "width": 2160,
       "height": 1440,
       "windowed": true
     },
     "markdown-edit-split-light.png": {
-      "sha256": "30f4f3b7584802df998b1fd31df404595162ca03f6029bc45e4abfd0caffce65",
+      "sha256": "e6d081fe4a03fd411f2bf4a41944e0d0302064685446922356ebaad34a71b722",
       "width": 2160,
       "height": 1440,
       "windowed": true
     },
     "markdown-mermaid-math-dark.png": {
-      "sha256": "f95b5ee257562986e2d4501b7599f147dd68029a061bef84cf246bd72e907f26",
+      "sha256": "3c51993637b791c65720d2e30caa05f03b787d228caf60f069097251d8a121d1",
       "width": 2080,
       "height": 1440,
       "windowed": true
     },
     "markdown-mermaid-math-light.png": {
-      "sha256": "f49e6beada6534811c5fcc60d4f2290b3c44686f7622f065dc43ec775161f28b",
+      "sha256": "bb61d963401d837bfed09acb1b602ade85450276e56e631621b72f0eb90bc00b",
       "width": 2080,
       "height": 1440,
       "windowed": true
     },
     "markup-strip-dark.png": {
-      "sha256": "8a58d889ce43e4e7676b814fe8aca8988966e3c4f96df04cb873914658341142",
+      "sha256": "84a203b5f4258d510639c1990b5a620b1c67420f61e0c307798e7cd2656d2da0",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "markup-strip-light.png": {
-      "sha256": "abe55759e6ba69e8932a05f88b7ab47c0ecd7ff2840f5e7633ae618779c053c3",
+      "sha256": "d1174e815374a148ae21db2e30b240d8c7c975eec1827679e006962e1c79fbce",
       "width": 2000,
       "height": 1360,
       "windowed": true
@@ -88,25 +88,25 @@
       "windowed": true
     },
     "photo-filmstrip-dark.png": {
-      "sha256": "beb1ca0921cfb441e8c3386b307b5b07afcc1f904518c7fa9c83c7fce94f42f7",
+      "sha256": "f561dfbadf52221783b3ba054e435b6798a62cc7625367bbe5917128f16cc2ae",
       "width": 2080,
       "height": 1560,
       "windowed": true
     },
     "photo-filmstrip-light.png": {
-      "sha256": "a633cb00919224e2a41e55c911671a474660246ef26f3f230f2cb1e488163785",
+      "sha256": "55a63e1d7c12223a7fef7f1ccb9c60ab65863b8c1543d51ea98c7137e6198625",
       "width": 2080,
       "height": 1560,
       "windowed": true
     },
     "selection-pill-dark.png": {
-      "sha256": "13e573100ff10fff0f082a899b29ce5e3df10f09005ee67c6be4c6055fa02cab",
+      "sha256": "843ed0175630272d3ba1505205aa6be7a29388a1ef2d2acf130dcb536be1c790",
       "width": 2080,
       "height": 1360,
       "windowed": true
     },
     "selection-pill-light.png": {
-      "sha256": "a23048f57503a708a0ecbffe4bb1e4f750d705dc8ada329b351911dfa69c6b1a",
+      "sha256": "6d5e999cafe66c5cb966fd5d832edef5d910c48367e2a9363d21b5999b259c2d",
       "width": 2080,
       "height": 1360,
       "windowed": true
@@ -136,7 +136,7 @@
       "windowed": true
     },
     "svg-dark-backdrop-dark.png": {
-      "sha256": "a2159049d1cf8ca5ebf28921b9a325e9b8d21642111ac7278a8ffb5a2b88c6e6",
+      "sha256": "4eb74a548a63a1aa6708f61e4eb4c1960983dd0fb1719a864dbbe73a9e743392",
       "width": 2080,
       "height": 880,
       "windowed": true
