@@ -287,25 +287,25 @@ pub fn drag_ghost_colors(theme: &Theme) -> GhostColors {
 
 pub fn sidebar_row_style(t: &Theme, status: button::Status, current: bool) -> button::Style {
     let s = crate::ui::Scheme::of(t);
-    let background = if current {
-        Some(s.secondary_container.into())
+    let (background, border) = if current {
+        picked_row(t)
     } else {
-        match status {
+        let fill = match status {
             button::Status::Hovered => Some(s.hover.into()),
             button::Status::Pressed => Some(s.pressed.into()),
             _ => None,
-        }
+        };
+        (fill, iced::border::rounded(8))
     };
     button::Style {
         background,
         text_color: s.on_surface,
-        border: iced::border::rounded(8),
+        border,
         ..Default::default()
     }
 }
 
-/// The fill and edge of the row a side list is at, in an outline or the
-/// search results: those of the chosen file on Start.
+/// The fill and edge of the row a side list is at, in every sidebar: those of the chosen file on Start.
 pub fn picked_row(t: &Theme) -> (Option<iced::Background>, iced::Border) {
     let s = crate::ui::Scheme::of(t);
     (

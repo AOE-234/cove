@@ -28,7 +28,7 @@ impl Prev {
     pub fn open_images_in(
         &mut self,
         files: Vec<(PathBuf, Source)>,
-        target: impl Into<tab_open::TabTarget>,
+        target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
         let path = files[0].0.clone();
         let (images, loading) = self.prepare_images(files);
@@ -51,18 +51,19 @@ impl Prev {
         )
     }
 
-    pub fn markdown_mut(&mut self, id: DocId) -> Option<&mut MarkdownWindow> {
+    pub(super) fn document_mut(&mut self, id: DocId) -> Option<&mut Document> {
         match &mut self.tab_mut(id)?.content {
-            Content::Document(document) => document.markdown.as_deref_mut(),
+            Content::Document(document) => Some(document),
             _ => None,
         }
     }
 
+    pub fn markdown_mut(&mut self, id: DocId) -> Option<&mut MarkdownWindow> {
+        self.document_mut(id)?.markdown.as_deref_mut()
+    }
+
     pub fn images_mut(&mut self, id: DocId) -> Option<&mut ImageWindow> {
-        match &mut self.tab_mut(id)?.content {
-            Content::Document(document) => document.images.as_deref_mut(),
-            _ => None,
-        }
+        self.document_mut(id)?.images.as_deref_mut()
     }
 
     pub fn with_images(
@@ -96,6 +97,10 @@ impl Prev {
                     Task::batch([
                         task,
                         match self.close_prompts.remove(&id) {
+                            Some(Scope::Quit) => {
+                                self.images_mut(id).unwrap().confirm_quit_discard();
+                                self.begin_quit()
+                            }
                             Some(Scope::Window(window)) => self.begin_close(window, Some(id)),
                             _ => self.begin_tab_close(id, true),
                         },
@@ -179,7 +184,7 @@ impl Prev {
         &mut self,
         path: PathBuf,
         kind: Result<Option<FileKind>, String>,
-        target: impl Into<tab_open::TabTarget>,
+        target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (pdf, opening) = self.prepare_pdf(&path);
@@ -234,10 +239,7 @@ impl Prev {
     }
 
     pub fn pdf_mut(&mut self, id: DocId) -> Option<&mut PdfWindow> {
-        match &mut self.tab_mut(id)?.content {
-            Content::Document(document) => document.pdf.as_deref_mut(),
-            _ => None,
-        }
+        self.document_mut(id)?.pdf.as_deref_mut()
     }
 
     /// Runs a PDF window update and applies the window changes it asks for.
@@ -416,7 +418,7 @@ impl Prev {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.strip.plus_menu = tabs::PlusMenu::Closed;
                 }
-                self.open_paths(vec![path])
+                self.open_from(vec![path], OpenFrom::NewTab(id))
             }
             StripMessage::OpenFinder(_) => {
                 if let Some(window) = self.windows.get_mut(&id) {
@@ -545,20 +547,41 @@ impl Prev {
                     ])
                     .collect()
             }
-            Some(WindowMenuTarget::Tab(doc)) => vec![
-                item(
-                    Icon::Close,
-                    prev::fl!("menu-close-tab"),
-                    shortcuts::label(Action::CloseWindow),
-                    (!self.closing.contains_key(doc)).then_some(WindowPick::CloseTab),
-                ),
-                item(
-                    Icon::Stacks,
-                    prev::fl!("menu-close-other-tabs"),
-                    None,
-                    (window.tabs.len() > 1).then_some(WindowPick::CloseOtherTabs),
-                ),
-            ],
+            Some(WindowMenuTarget::Tab(doc)) => {
+                let mut rows = vec![
+                    item(
+                        Icon::Close,
+                        prev::fl!("menu-close-tab"),
+                        shortcuts::label(Action::CloseWindow),
+                        (!self.closing.contains_key(doc)).then_some(WindowPick::CloseTab),
+                    ),
+                    item(
+                        Icon::Stacks,
+                        prev::fl!("menu-close-other-tabs"),
+                        None,
+                        (window.tabs.len() > 1).then_some(WindowPick::CloseOtherTabs),
+                    ),
+                ];
+                // A tab showing a file, as a file on Start has it; a Start
+                // tab has no file to show.
+                let document = window
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == *doc)
+                    .filter(|tab| matches!(tab.content, Content::Document(_)));
+                if document.is_some() {
+                    rows.extend([
+                        ContextRow::Divider,
+                        item(
+                            Icon::FolderOpen,
+                            prev::fl!("menu-reveal"),
+                            shortcuts::label(Action::RevealInFinder),
+                            self.tab_file(id, *doc).map(|_| WindowPick::Reveal),
+                        ),
+                    ]);
+                }
+                rows
+            }
             None => Vec::new(),
         };
         ui::reading::context_menu_escape(
@@ -569,6 +592,18 @@ impl Prev {
             Message::WindowMenu(id, None),
             Message::WindowMenuEscape(id),
         )
+    }
+
+    /// The file tab `doc` of window `id` shows, for its menu's Show in
+    /// Finder: the right-clicked tab's own file, in front or not.
+    pub fn tab_file(&self, id: window::Id, doc: DocId) -> Option<&Path> {
+        self.windows
+            .get(&id)?
+            .tabs
+            .iter()
+            .find(|tab| tab.id == doc)?
+            .content
+            .share_path(false)
     }
 
     /// Runs the command chosen from a window's Start or tab menu, which
@@ -633,6 +668,12 @@ impl Prev {
                                 .into_iter()
                                 .map(|doc| self.begin_tab_close(doc, false)),
                         )
+                    }
+                    WindowPick::Reveal => {
+                        if let Some(path) = self.tab_file(id, doc) {
+                            recents_macos::reveal(path);
+                        }
+                        Task::none()
                     }
                     _ => Task::none(),
                 }

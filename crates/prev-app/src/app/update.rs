@@ -2,7 +2,46 @@ use super::*;
 
 impl Prev {
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        use prev::image::canvas::CanvasEvent as Image;
+        use prev::pdf::viewer::PdfMessage as Pdf;
+        let local = match &message {
+            Message::Pdf(
+                doc,
+                pdf_window::Message::Viewer(m) | pdf_window::Message::SplitViewer(m),
+            ) => {
+                let mut result = m;
+                while let Pdf::Fresh(_, inner) = result {
+                    result = inner;
+                }
+                matches!(
+                    result,
+                    Pdf::TileReady(..)
+                        | Pdf::PreviewReady(..)
+                        | Pdf::DisplayReady(..)
+                        | Pdf::ViewChanged(_)
+                        | Pdf::UserViewChanged(_)
+                        | Pdf::CanvasView(_)
+                        | Pdf::Panning(_)
+                        | Pdf::Zoom(_)
+                        | Pdf::ZoomStill
+                )
+                .then_some(*doc)
+            }
+            Message::Image(
+                doc,
+                image_window::Message::Canvas(Image::ViewChanged { .. } | Image::ZoomBy { .. })
+                | image_window::Message::SplitCanvas(
+                    Image::ViewChanged { .. } | Image::ZoomBy { .. },
+                ),
+            )
+            | Message::Markdown(
+                doc,
+                markdown::Message::Scrolled(_) | markdown::Message::SplitScrolled(_),
+            ) => Some(*doc),
+            _ => None,
+        };
         let before_chrome = self.chrome_signature();
+
         let customizing = self.customizing_window();
         let confirm_system_quit = matches!(
             &message, Message::SystemQuitReady(ticket)
@@ -14,19 +53,31 @@ impl Prev {
             Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => Some(*doc),
             _ => None,
         };
-        if self.previews_on() {
-            let path = match &message {
-                Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => {
-                    self.pdf_mut(*doc).map(|pdf| pdf.path().to_owned())
-                }
-                Message::Image(doc, image_window::Message::Saved(index, _, Ok(()))) => self
-                    .images_mut(*doc)
-                    .and_then(|images| images.item_path(*index).map(Path::to_owned)),
-                _ => None,
-            };
-            if let Some(path) = path {
+        let saved = match &message {
+            Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => {
+                self.pdf_mut(*doc).map(|pdf| (*doc, pdf.path().to_owned()))
+            }
+            Message::Image(doc, image_window::Message::Saved(index, _, Ok(()))) => self
+                .images_mut(*doc)
+                .and_then(|images| images.item_path(*index).map(|p| (*doc, p.to_owned()))),
+            Message::Markdown(
+                doc,
+                markdown::Message::SaveFinished(markdown::edit::SaveOutcome::Saved { .. }),
+            ) => self.markdown_mut(*doc).map(|m| (*doc, m.path().to_owned())),
+            _ => None,
+        };
+        if let Some((doc, path)) = saved {
+            if self.previews_on() {
                 self.invalidate_saved_picture(&path);
             }
+            self.folder_saved(doc, path);
+        }
+        if let Message::Pdf(doc, pdf_window::Message::ToggleNamePopover)
+        | Message::Markdown(doc, markdown::Message::Name(true))
+        | Message::Image(doc, image_window::Message::Named(true)) = &message
+            && let Some(f) = self.document_mut(*doc).and_then(Document::folder_mut)
+        {
+            f.options = false;
         }
         let mut message = message;
         let view = self.check_session_load(&mut message);
@@ -71,6 +122,7 @@ impl Prev {
         // Files waiting to go to the Trash, once their tabs have closed.
         let task = Task::batch([task, self.settle_trash()]);
         let task = Task::batch([task, self.settle_renames()]);
+        let task = Task::batch([task, self.sync_folders()]);
         let task = self.wake_session_tabs(task);
         for window in self
             .windows
@@ -184,6 +236,12 @@ impl Prev {
         // After the Share menu has the window's new status: a file waiting
         // for its edits goes to the service chosen once they are written.
         let task = Task::batch([task, self.settle_share()]);
+        if let Some(doc) = local
+            && let Some((window, _)) = self.locate(doc)
+            && self.chrome_signature() == before_chrome
+        {
+            prev_frame_timing::scope_document(window);
+        }
         Task::batch([task, self.time_notices()])
     }
 

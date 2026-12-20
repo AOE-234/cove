@@ -55,6 +55,8 @@ macro_rules! mark_table {
         )
     ),* $(,)?) => {
         impl Mark {
+            const ALL: &'static [Self] = &[$($mark,)*];
+
             pub(super) fn from_item(item: Item) -> Option<Self> {
                 match item {
                     $(Item::$item => Some($mark),)*
@@ -110,6 +112,21 @@ mark_table! {
     Note => (Note, "markup-tool-note", Note, Note, ToolMenu::Options(Menu::NoteOptions), Some(Tool::Note), "Click the page where you want to leave a note."),
     Sign => (Sign, "markup-tool-sign", Sign, Signature, ToolMenu::Legacy(Menu::Signatures), None, "Choose a signature or a quick stamp."),
     Redact => (Redact, "markup-tool-redact", Redact, Redact, ToolMenu::Options(Menu::RedactOptions), Some(Tool::Redact), "Mark an area to remove when you apply redactions."),
+}
+
+impl PdfViewer {
+    pub fn markup_menu() -> impl Iterator<Item = (ToolKey, String)> {
+        Mark::ALL
+            .iter()
+            .map(|mark| (mark.default_shortcut(), mark.label()))
+    }
+
+    pub fn active_markup_tool(&self) -> Option<ToolKey> {
+        Mark::ALL
+            .iter()
+            .find(|mark| mark.active(self))
+            .map(|mark| mark.default_shortcut())
+    }
 }
 
 impl Mark {

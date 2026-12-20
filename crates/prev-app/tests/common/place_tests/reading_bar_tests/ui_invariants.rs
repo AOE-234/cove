@@ -754,7 +754,7 @@ fn ui_invariant_open_popover_suppresses_underlying_tooltips() {
     let leaked = inspect_geometry(&mut pdf)
         .text_ancestors
         .iter()
-        .any(|(t, _, _)| t.contains("Sidebar") || t.contains("Highlights and notes"));
+        .any(|(t, _, _)| t.contains("Sidebar") || t.contains("Highlights and Notes"));
     assert!(
         !leaked,
         "Underlying tooltip leaked while an overlay menu was open"
@@ -1993,22 +1993,9 @@ const CREAM_DIAGRAM_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" wi
 const WHITE_ICON_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><circle cx="100" cy="100" r="60" fill="none" stroke="#ffffff" stroke-width="14"/></svg>"##;
 
 fn svg_with_bytes(name: &str, bytes: &[u8], width: f32) -> App {
-    let mut app = App::open_with(
-        "placeholder.png",
-        |path| {
-            ImageFixture::rgba(path, 16, 16, [200, 200, 200, 255]);
-        },
-        held,
-    );
-    let svg_path = app._dir.path().join(name);
-    std::fs::write(&svg_path, bytes).unwrap();
-    let (images, opening) = ImageWindow::open(vec![(svg_path, prev::image::window::Source::Svg)]);
-    let id = app.doc();
-    let Content::Document(document) = &mut app.prev.tab_mut(id).unwrap().content else {
-        panic!("expected document tab");
-    };
-    document.images = Some(Box::new(images));
-    app.absorb(opening.map(move |m| Message::Image(id, m)));
+    // Open the SVG itself. A placeholder PNG would turn this single-document
+    // fixture into a two-file folder with an extra navigation bar.
+    let mut app = App::open_with(name, |path| std::fs::write(path, bytes).unwrap(), held);
     app.frame(TITLE_BAR, Size::new(width, 700.), false);
     finish(&mut app);
     app
@@ -2582,8 +2569,9 @@ fn audit_menus_and_drops(out: &Path) {
     ));
     ctx.light(&mut tabbed, "pdf-tab-plus-recents");
 
-    // 83-84: Two-Card Finder Drop Overlay
+    // Lay out the canvas before asking it to hit-test the drag.
     let mut drop = fixture(1080.);
+    let _ = render_app_rgba(&mut drop, ctx.light.clone());
     let doc = drop.doc();
     let _ = drop.prev.pdf_mut(doc).unwrap().drag_over_with_info(
         Some((700., 360.)),
@@ -2593,6 +2581,9 @@ fn audit_menus_and_drops(out: &Path) {
         },
     );
     drop.settle(vec![]);
+    for title in ["Add to This PDF", "Open in New Tab"] {
+        assert!(label_bounds(&mut drop, title).is_some(), "missing {title}");
+    }
     ctx.both(&mut drop, "drop-cards");
 }
 
@@ -4183,6 +4174,9 @@ fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
     }
 }
 
+/// Bar and menu continuity.
+mod continuity_341;
+mod continuity_357;
 mod diagram_selection;
 mod equal_spacing;
 mod filename_reveal;

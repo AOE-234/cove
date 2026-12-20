@@ -8,6 +8,7 @@
 //! prev-speed reading DIR [ROUNDS]    the same for screens further into an open document
 //! prev-speed text DIR [ROUNDS]        the same, with text extraction before or after the tiles
 //! prev-speed scroll DIR              trackpad scrolling through a whole PDF window, frame by frame
+//! prev-speed hand DIR             120 Hz Command-drag and release through a PDF window
 //! prev-speed deep-zoom DIR          400–600% pans, Command-wheel zooms and jumps at 120 Hz
 //! prev-speed viewer DIR [ROUNDS]     through the viewer: open to sharp, and each page further on
 //! prev-speed paging DIR               tiles drawn paging down ten pages and back, by tile budget
@@ -60,6 +61,7 @@ fn main() {
             fixtures::write_photos(&dir().join("photos")).expect("write photo fixtures");
             fixtures::write_folders(&dir(), &dir().join("folders")).expect("write folders");
         }
+        Some("hand") => scroll::hand(&dir()),
         Some("deep-zoom") => scroll::deep_zoom(&dir()),
         // Apple's photo engine exists only on the Mac.
         Some("imageio") => {

@@ -81,7 +81,6 @@ impl PdfWindow {
             save_generation: 0,
             saved_generation: 0,
             edits_covered_by_save: 0,
-            exported_unwritten: false,
             original_kept: false,
             unrelocated_version_paths: Vec::new(),
             redaction_version_warning: None,

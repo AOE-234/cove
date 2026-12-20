@@ -29,7 +29,7 @@ settings-colors = Colors
 settings-windows = Windows
 # The button that makes prev the system's default app. It changes the
 # system's setting, not prev's.
-settings-default-app = Default app
+settings-default-app = Default App
 settings-default-app-label = Open files with Cove
 settings-default-app-note = Make Cove the app that opens PDFs, images, SVG drawings and Markdown files.
 settings-default-app-note-windows = Windows lets you choose default apps only in its own Settings. This opens Cove's page there.
@@ -47,7 +47,7 @@ settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Select
+markup-tool-select = Cursor
 markup-tool-area = Rectangular selection
 markup-tool-sketch = Sketch
 markup-tool-draw = Draw
@@ -246,9 +246,9 @@ pdf-zoom-out = Zoom out
 pdf-zoom-in = Zoom in
 # The zoom level, such as 150%.
 pdf-zoom-percent = { $percent }%
-pdf-fit-page = Fit page
+pdf-fit-page = Fit Page
 reading-fit-page = Fit Page
-pdf-fit-width = Fit width
+pdf-fit-width = Fit Width
 pdf-actual-size = Actual size
 pdf-view-continuous = Continuous scroll
 pdf-view-single-page = Single page
@@ -256,7 +256,7 @@ pdf-view-two-pages = Two Pages
 pdf-undo = Undo
 pdf-redo = Redo
 pdf-rotate-left = Rotate Left
-pdf-rotate-right = Rotate right
+pdf-rotate-right = Rotate Right
 pdf-inspector = Inspector
 pdf-markup = Markup
 # Tooltip of the button whose menu exports or prints the document.
@@ -303,7 +303,7 @@ pdf-loading = Loading…
 # Sidebar tabs and lists.
 pdf-tab-pages = Pages
 pdf-tab-contents = Contents
-pdf-tab-notes = Highlights and notes
+pdf-tab-notes = Highlights and Notes
 pdf-tab-bookmarks = Bookmarks
 pdf-no-outline = No table of contents
 pdf-no-outline-detail = This document has no outline.
@@ -316,7 +316,7 @@ pdf-bookmark-page-badge = p. { $page }
 pdf-rename-bookmark = Rename bookmark
 reading-bookmarked = Remove Bookmark
 reading-remove-bookmark = Remove Bookmark
-pdf-remove-bookmark = Remove bookmark
+pdf-remove-bookmark = Remove Bookmark
 
 ## Page editing
 
@@ -535,7 +535,7 @@ settings-language = Language
 settings-language-system = System default: { $language }
 # The language typed into text fields, which can differ from the
 # interface's.
-settings-input-language = Input language
+settings-input-language = Input Language
 settings-input-language-system = Follow the keyboard layout
 settings-input-language-note = Sets the side an empty text field starts on. Text you type keeps its own direction.
 
@@ -879,8 +879,8 @@ menu-find-next = Find Next
 menu-find-previous = Find Previous
 menu-view = View
 menu-hide-sidebar = Hide Sidebar
-menu-thumbnails = Thumbnails
-menu-contents = Table of Contents
+menu-thumbnails = Pages
+menu-contents = Contents
 menu-notes = Highlights and Notes
 menu-bookmarks = Bookmarks
 menu-zoom-in = Zoom In
@@ -932,7 +932,7 @@ settings-assistant-none = No models yet. Add one below: a local model, such as O
 settings-assistant-in-use = In use
 settings-assistant-use = Use
 settings-assistant-remove = Remove
-settings-assistant-add = Add a model
+settings-assistant-add = Add a Model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-compatible server
 # $example is a model name.
@@ -1067,7 +1067,7 @@ reading-scrolling = Scrolling
 reading-one = One
 reading-one-page = One Page
 reading-two-pages = Two pages side by side
-reading-move-page = Move the page
+reading-move-page = Hand
 reading-bookmark = Add Bookmark
 reading-more-marks = More marking tools
 reading-pen = Pen
@@ -1127,8 +1127,8 @@ toolbar-item-assistant = Assistant
 toolbar-item-fit-width = Fit Width
 toolbar-item-fit-page = Fit Page
 toolbar-item-rotate-right = Rotate Right
-toolbar-item-mark-up = Mark Up
-toolbar-item-info = Info
+toolbar-item-mark-up = Markup
+toolbar-item-info = Inspector
 toolbar-item-share = Share
 toolbar-item-bookmark = Bookmark
 toolbar-item-add-note = Add Note
@@ -1188,7 +1188,7 @@ tips-search-line = Show All Results lists them by section.
 tips-bookmark = Bookmark a page
 tips-bookmark-line = Your bookmarks are listed in the sidebar.
 tips-sidebar = Switch the sidebar
-tips-sidebar-line = Thumbnails, contents, notes and bookmarks.
+tips-sidebar-line = Pages, contents, notes and bookmarks.
 tips-split = Compare side by side
 tips-split-line = Choose ⋯ → Split View, or drag a tab to an edge.
 tips-tool-letters = Switch tools with a letter
@@ -1196,11 +1196,11 @@ tips-tool-letters-line = Hover over a tool to see its letter.
 tips-forms = Fill in a form
 tips-forms-line = Click a field and type. Cove saves it.
 tips-sign = Sign a page
-tips-sign-line = Choose Sign in the Markup bar.
+tips-sign-line = Choose Sign in the Markup toolbar.
 tips-stamp = Stamp an image
 tips-stamp-line = Copy an image, then paste it on the page.
 tips-notes = Sort your notes
-tips-notes-line = Group them into folders in the Notes sidebar.
+tips-notes-line = Group them into folders in Highlights and Notes.
 tips-delete-pages = Delete pages safely
 tips-delete-pages-line = Select their thumbnails first.
 tips-drag-pages = Save pages as a new PDF
@@ -1230,9 +1230,9 @@ menu-next-tab = Show Next Tab
 menu-merge-all-windows = Merge All Windows
 tab-save-failed = Cove couldn't save the edits in this file. Open this tab to choose what to do.
 tab-drag-out-hint = Drag out to open in a new window
-settings-open-files-in = Open files in
+settings-open-files-in = Open Files In
 settings-open-files-tabs = Tabs
-settings-open-files-windows = New windows
+settings-open-files-windows = New Windows
 
 reading-go-to-note-page = Go to Page { $page }
 reading-edit-note = Edit Note
@@ -1289,7 +1289,7 @@ rename-note-folders-failed = Couldn't move note folders: { $error }
 share-customize = Customize Share Menu…
 share-app-failed = Couldn't open “{ $file }” in { $app }: { $error }
 share-web-app-notice = { $app } is open, and “{ $file }” is selected in Finder. Drag it into { $app } to attach it.
-settings-share-menu = Share menu
+settings-share-menu = Share Menu
 settings-share-note = Choose which apps appear in the Share menu and put them in your preferred order. Cove saves your edits first before handing the file to another app.
 settings-share-customize = Customize Share Menu…
 settings-share-web = Web app: opens { $app } and selects the file in Finder to drag in.
@@ -1335,7 +1335,7 @@ app-start-open-missing = { $count ->
     [one] Couldn’t find { $names }, so Cove skipped it. It may have been moved, renamed or deleted.
    *[other] Couldn’t find { $names }, so Cove skipped them. They may have been moved, renamed or deleted.
 }
-settings-open-several-in = Open several files
+settings-open-several-in = Open Several Files
 settings-open-several-hint = Used by Open Both and Return when you select two or more recent files on Start. Split View takes exactly two files; more open in tabs.
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
@@ -1361,6 +1361,8 @@ markup-eraser-object = Stroke Eraser
 markup-eraser-circle = Circle Eraser
 markup-erase-highlights = Also erase highlights
 markup-erase-highlights-hint = When off, highlighted text is never erased.
+markup-erase-text-boxes = Erase text boxes
+markup-erase-text-boxes-hint = Only applies to the Stroke Eraser.
 markup-eraser-object-hint = Erase whole strokes
 markup-eraser-circle-hint = Erase where you drag
 markup-eraser-small = Small
@@ -1404,7 +1406,6 @@ reading-text-size = Text Size
 reading-text-size-tip = Text Size (pt)
 reading-point-unit = pt
 reading-no-matches = No matches
-reading-clear-search = Clear Search
 reading-width-label = Reading Width
 reading-width-focused = Focused
 reading-width-full = Full
@@ -1412,6 +1413,9 @@ reading-more = More
 reading-copy-markdown = Copy All as Markdown
 reading-copy-all-markdown = Copy All as Markdown
 reading-export-image = Export Image…
+svg-copy-png = Copy as PNG @2x
+svg-copy-source = Copy SVG Source
+svg-export-png = Export PNG @2x…
 reading-cove-tips = Cove Tips
 tips-text-size = Change the text size
 tips-text-size-line = Also in ⋯ → Page Layout.

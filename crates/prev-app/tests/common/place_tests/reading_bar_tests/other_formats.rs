@@ -981,6 +981,7 @@ fn cursor_and_hand_lead_the_photo_marking_strip() {
         for step in [20., 40.] {
             move_pointer(app, bounds.center() - Vector::new(step, step));
         }
+        std::thread::sleep(std::time::Duration::from_millis(40));
         app.mouse(ButtonReleased(Left));
         finish(app);
         app.offset() - before

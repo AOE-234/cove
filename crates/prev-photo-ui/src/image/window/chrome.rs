@@ -19,9 +19,11 @@ pub(crate) const FILMSTRIP_NAME_SIZE: f32 = 11.0;
 
 pub(super) struct State {
     pub backdrop: Option<Backdrop>,
+    pub hand: bool,
     pub pixel_grid: bool,
     pub name: Option<RenameController>,
     pub name_id: iced::widget::Id,
+    pub search: super::search::Search,
     pub context: Option<iced::Point>,
     /// Whether the right-click menu shows its View, Share and Print submenu.
     pub context_drill: bool,
@@ -38,9 +40,11 @@ impl Default for State {
     fn default() -> Self {
         Self {
             backdrop: None,
+            hand: false,
             pixel_grid: false,
             name: None,
             name_id: iced::widget::Id::unique(),
+            search: Default::default(),
             context: None,
             context_drill: false,
             filmstrip_context: None,
@@ -68,15 +72,24 @@ struct MoreBar {
     svg: bool,
     animated: bool,
     markup: bool,
+    fullscreen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Fit,
+    /// Beside Rotate Right in full screen and wide windows, as on the PDF bar.
+    RotateLeft,
+    /// Rotate Right: the bar's one rotate button, as on the PDF bar.
     Rotate,
     Play,
     Laser,
     Markup,
+    /// First among the right-hand tools, or a row in `…`
+    /// when the bar has no room for it.
+    Assistant,
+    /// Last on the bar, before `…`.
+    Share,
     Backdrop,
     Grid,
 }
@@ -91,25 +104,33 @@ impl Tool {
     }
 }
 
+/// The window width from which a photo's bar shows both rotate arrows, about
+/// where the PDF bar's second arrow earns its place. Full screen always does.
+const BOTH_ROTATES_FROM: f32 = 1240.;
+
 fn layout(
     width: f32,
     filmstrip: bool,
     svg: bool,
     animated: bool,
     laser_active: bool,
+    fullscreen: bool,
 ) -> (Vec<Tool>, Vec<Tool>, f32, f32) {
     let leading = if filmstrip { doc::LEADING } else { 0. };
-    let fixed = doc::TRAFFIC_LIGHT_ROOM + leading + 8. + 2. * doc::PITCH + doc::END;
+    let fixed = doc::leading_room(fullscreen) + leading + 8. + 2. * doc::PITCH + doc::END;
     let mut tools = if svg {
-        let mut tools = vec![Tool::Fit, Tool::Backdrop, Tool::Grid];
+        let mut tools = vec![Tool::Assistant, Tool::Fit, Tool::Backdrop];
         if laser_active {
             tools.push(Tool::Laser);
         }
         tools
     } else {
-        let mut tools = vec![Tool::Fit];
+        let mut tools = vec![Tool::Assistant, Tool::Fit];
         if animated {
             tools.push(Tool::Play);
+        }
+        if fullscreen || width >= BOTH_ROTATES_FROM {
+            tools.push(Tool::RotateLeft);
         }
         tools.push(Tool::Rotate);
         if laser_active {
@@ -118,11 +139,22 @@ fn layout(
         tools.push(Tool::Markup);
         tools
     };
+    tools.push(Tool::Share);
     let mut hidden = Vec::new();
+    // The Assistant steps into `…` first, then Share, as on the PDF bar.
     let hide_order: &[_] = if svg {
-        &[Tool::Grid, Tool::Fit, Tool::Backdrop, Tool::Laser]
+        &[
+            Tool::Assistant,
+            Tool::Share,
+            Tool::Fit,
+            Tool::Backdrop,
+            Tool::Laser,
+        ]
     } else {
         &[
+            Tool::Assistant,
+            Tool::Share,
+            Tool::RotateLeft,
             Tool::Rotate,
             Tool::Fit,
             Tool::Play,
@@ -619,7 +651,7 @@ impl ImageWindow {
             Some(Message::Print),
         );
         let copy_label = if is_svg {
-            "Copy as PNG @2x".to_owned()
+            crate::fl!("svg-copy-png")
         } else {
             crate::fl!("reading-copy-image")
         };
@@ -630,18 +662,26 @@ impl ImageWindow {
             Action::Copy,
             (!self.is_early_preview() && loaded).then_some(Message::CopyImage),
         );
-        let mut groups = vec![vec![copy]];
+        let ask = command(
+            Icon::SmartToy,
+            "Ask Assistant",
+            Message::OpenReadingAssistant,
+        );
+        let mut groups = vec![vec![ask, copy]];
         if is_svg {
             groups[0].push(command(
                 Icon::ContentCopy,
-                "Copy SVG Source",
+                crate::fl!("svg-copy-source"),
                 Message::CopySvg,
             ));
             let export = |label: String, message| {
                 doc::menu_row(Icon::FileExport, label, "", loaded.then_some(message))
             };
             groups.push(vec![
-                export("Export PNG @2x".into(), Message::QuickExportSvg2x),
+                export(
+                    doc::without_ellipsis(&crate::fl!("svg-export-png")),
+                    Message::QuickExportSvg2x,
+                ),
                 export(
                     doc::without_ellipsis(&crate::fl!("reading-export-image")),
                     Message::Export,

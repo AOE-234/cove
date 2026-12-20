@@ -41,8 +41,8 @@ pub fn file_facts(path: &Path) -> Vec<Fact> {
 }
 
 /// Width of a fact's label column, and the gap before its value.
-pub const FACT_LABEL_WIDTH: f32 = 104.0;
-pub const FACT_GAP: f32 = 8.0;
+const FACT_LABEL_WIDTH: f32 = 104.0;
+const FACT_GAP: f32 = 8.0;
 
 /// `path` (a folder) as it fits by `fits`: whole when it can be; otherwise
 /// its start (`~/Desktop`) and as many of its last folders as fit, with "…"
@@ -73,19 +73,21 @@ pub fn fit_path(path: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     crate::ui::reading::fit_name(path, fits)
 }
 
-/// The File section of an information panel with the name and folder of
-/// `path` on one line each, shortened in the middle with one "…" to fit
-/// `room` points, and the whole of either shown on hover. Size and date
-/// follow as in [`sections_view`].
+/// The File section of an information panel `width` points wide, with the
+/// name and folder of `path` on one line each, shortened in the middle with
+/// one "…" to fit, and the whole of either shown on hover. Size, date and
+/// any `more` facts follow as in [`sections_view`].
 pub fn file_facts_one_line<'a, Message: Clone + 'a>(
     heading: impl text::IntoFragment<'a>,
     path: &Path,
-    room: f32,
+    width: f32,
+    more: Vec<Fact>,
 ) -> Element<'a, Message> {
+    let room = width - 2. * crate::ui::reading::document::SHEET_PAD - FACT_LABEL_WIDTH - FACT_GAP;
     let name_label = crate::fl!("app-fact-name");
     let folder_label = crate::fl!("app-fact-folder");
     let mut content = column![component::section(heading)].spacing(6);
-    for (label, value) in file_facts(path) {
+    for (label, value) in file_facts(path).into_iter().chain(more) {
         let fits = |s: &str| ui::font::measure(s, Type::BodyMedium) <= room;
         let shown = if label == folder_label {
             Some(fit_path(&value, fits))
@@ -105,22 +107,27 @@ pub fn file_facts_one_line<'a, Message: Clone + 'a>(
                     crate::ui::reading::title_hover(line, value, 0.)
                 }
             }
-            None => ui::aligned(
-                ui::styled(value, Type::BodyMedium).wrapping(text::Wrapping::WordOrGlyph),
-            ),
+            None => wrapped(value),
         };
-        content = content.push(
-            row![
-                ui::aligned_to(
-                    ui::styled(label, Type::BodySmall).style(style::on_surface_variant),
-                    FACT_LABEL_WIDTH,
-                ),
-                value,
-            ]
-            .spacing(FACT_GAP),
-        );
+        content = content.push(fact_row(label, value));
     }
     content.into()
+}
+
+fn wrapped<'a, Message: 'a>(value: String) -> Element<'a, Message> {
+    ui::aligned(ui::styled(value, Type::BodyMedium).wrapping(text::Wrapping::WordOrGlyph))
+}
+
+fn fact_row<'a, Message: 'a>(label: String, value: Element<'a, Message>) -> Element<'a, Message> {
+    row![
+        ui::aligned_to(
+            ui::styled(label, Type::BodySmall).style(style::on_surface_variant),
+            FACT_LABEL_WIDTH,
+        ),
+        value,
+    ]
+    .spacing(FACT_GAP)
+    .into()
 }
 
 /// Bytes as a short size, in the units file managers use.
@@ -221,18 +228,7 @@ pub fn sections_view<'a, Message: Clone + 'a>(
         }
         content = content.push(component::section(heading));
         for (label, value) in facts {
-            content = content.push(
-                row![
-                    ui::aligned_to(
-                        ui::styled(label, Type::BodySmall).style(style::on_surface_variant),
-                        104,
-                    ),
-                    ui::aligned(
-                        ui::styled(value, Type::BodyMedium).wrapping(text::Wrapping::WordOrGlyph)
-                    ),
-                ]
-                .spacing(8),
-            );
+            content = content.push(fact_row(label, wrapped(value)));
         }
     }
     content.into()

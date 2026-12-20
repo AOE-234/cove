@@ -154,8 +154,14 @@ pub(super) fn toolbar<'a>(
     show_recents: bool,
     view: StartView,
     width: f32,
+    fullscreen: bool,
 ) -> Element<'a, Message> {
-    let left_pad = 90.0;
+    let left_pad = if fullscreen {
+        // The mark's picture has two clear points at its edge.
+        bar::document::full_screen_ink() - 2.0
+    } else {
+        90.0
+    };
     let brand = row![
         brand_image(20.0),
         label("Cove", 15.0, Weight::Semibold).style(tint(|p| p.title)),
@@ -351,7 +357,6 @@ fn search<'a>(
 ) -> Element<'a, Message> {
     let typed = !start.query.is_empty();
     let focused = start.search_focused;
-    let ringed = focused && start.search_engaged;
     let mut field = text_input(&prev::fl!("app-start-filter"), &start.query)
         .id(start.search.clone())
         .on_input(move |query| Message::StartQuery(id, query))
@@ -380,44 +385,20 @@ fn search<'a>(
         move |on| Message::StartSearchFocus(id, on),
         Message::StartSearchEngaged(id),
     );
-    let mut contents = row![bar::search_glass(), field]
-        .spacing(bar::SEARCH_SPACING)
-        .align_y(Center);
-    if typed {
-        let clear = button(
-            container(icon::icon(Icon::Close, 16))
-                .center_x(20)
-                .center_y(20),
-        )
-        .padding(0)
-        .on_press(Message::StartQuery(id, String::new()))
-        .style(|theme, status| chrome_button(theme, status, 5.0, true));
-        contents = contents.push(bar::hover(
-            bar::shade::eased(clear),
-            prev::fl!("app-start-clear-filter"),
-        ));
-    } else if width >= 200.0
-        && let Some(keys) = shortcuts::label(Action::Find)
-    {
-        contents = contents.push(label(keys, bar::SEARCH_KEYS, Weight::Normal));
+    bar::search_pill::SearchPillSpec {
+        scale: bar::BarScale::Windowed,
+        input: field,
+        query: &start.query,
+        width,
+        focused: focused && start.search_engaged,
+        inert: false,
+        attach: bar::search_pill::StatusAttach::Below,
+        status: None,
+        results: None,
+        arrows: None,
+        clear: typed.then(|| Message::StartQuery(id, String::new())),
     }
-    container(contents)
-        .width(width)
-        .height(bar::SEARCH_HEIGHT)
-        .align_y(Center)
-        .padding([0.0, bar::SEARCH_PADDING])
-        .style(move |theme| {
-            let (width, color) = if ringed {
-                (2.0, bar::search_focus_ring(theme))
-            } else {
-                (1.0, bar::search_outline(theme))
-            };
-            container::Style::default()
-                .background(bar::field(theme))
-                .color(bar::field_hint(theme))
-                .border(edge(bar::SEARCH_RADIUS, width, color))
-        })
-        .into()
+    .view()
 }
 
 fn view_pill(theme: &Theme) -> button::Style {

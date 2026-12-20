@@ -2,6 +2,7 @@
 pub mod actions;
 pub mod cards;
 pub mod context_menu;
+pub mod folder;
 pub mod frame;
 pub mod laser;
 pub mod modal;

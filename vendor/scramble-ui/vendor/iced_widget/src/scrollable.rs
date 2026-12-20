@@ -46,6 +46,7 @@ pub use stretch::{
 };
 
 mod stretch;
+mod hand;
 
 /// A widget that can vertically display an infinite amount of content with a
 /// scrollbar.
@@ -83,6 +84,7 @@ pub struct Scrollable<
     height: Length,
     direction: Direction,
     auto_scroll: bool,
+    grab_pan: bool,
     content: Element<'a, Message, Theme, Renderer>,
     lock_horizontal: bool,
     lock_vertical: bool,
@@ -120,6 +122,7 @@ where
             height: Length::Shrink,
             direction: direction.into(),
             auto_scroll: false,
+            grab_pan: false,
             content: content.into(),
             on_scroll: None,
             lock_horizontal: false,
@@ -184,6 +187,13 @@ where
     /// The function takes the [`Viewport`] of the [`Scrollable`]
     pub fn on_scroll(mut self, f: impl Fn(Viewport) -> Message + 'a) -> Self {
         self.on_scroll = Some(Box::new(f));
+        self
+    }
+
+    /// Let a document that takes a left press with a closed hand move
+    /// this viewport directly. Other gestures stay with the document.
+    pub fn grab_pan(mut self) -> Self {
+        self.grab_pan = true;
         self
     }
 
@@ -662,6 +672,7 @@ where
                 && y.is_finite()
             {
                 state.offset_y = Offset::Absolute(y.clamp(0.0, page.extent));
+                state.hand.stop_glide();
                 state.direct = Some(gesture);
             }
         }
@@ -800,6 +811,32 @@ where
                 if self.lock_vertical { 0.0 } else { delta.y },
             )
         };
+        if self.grab_pan {
+            match event {
+                Event::Window(window::Event::RedrawRequested(now)) => {
+                    if let Some(delta) = state.hand.advance(*now) {
+                        state.scroll(self.direction.align(allowed(delta)), bounds, content_bounds);
+                        if last_offsets == (state.offset_x, state.offset_y) && delta != Vector::ZERO {
+                            state.hand = hand::Hand::default();
+                        } else {
+                            let _ = notify_viewport(state, &self.on_scroll, bounds, content_bounds, shell);
+                            shell.request_redraw();
+                        }
+                    }
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::CursorLeft)
+                | Event::Window(window::Event::Unfocused | window::Event::Resized(_) | window::Event::Rescaled(_))
+                | Event::Touch(_) => state.hand = hand::Hand::default(),
+                Event::Mouse(mouse::Event::WheelScrolled { .. })
+                    if state.hand.dragging() && !state.keyboard_modifiers.command() => {
+                        shell.capture_event();
+                        return;
+                    }
+                Event::Mouse(mouse::Event::WheelScrolled { .. })
+                | Event::Keyboard(keyboard::Event::KeyPressed { .. }) => state.hand.stop_glide(),
+                _ => {}
+            }
+        }
         if self.lock_zoom
             && state.keyboard_modifiers.command()
             && cursor_over_scrollable.is_some()
@@ -1028,6 +1065,43 @@ where
                         ..bounds
                     },
                 );
+
+                if self.grab_pan {
+                    match event {
+                        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)
+                            | mouse::Event::CursorMoved { .. })
+                            if state.hand.dragging() || matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) =>
+                        {
+                            // The canvas decides who owns the press (selection, laser,
+                            // crop handles, links, etc.) and can interrupt a held hand.
+                            let grabbing = self.content.as_widget().mouse_interaction(
+                                &tree.children[0], content, cursor,
+                                &Rectangle { x: bounds.x + translation.x, y: bounds.y + translation.y, ..bounds },
+                                renderer,
+                            ) == mouse::Interaction::Grabbing;
+                            if !grabbing {
+                                state.hand = hand::Hand::default();
+                            } else if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+                                let delta = state.hand.drag(*position, Instant::now());
+                                let movement = allowed(delta);
+                                if movement != delta { blocked(shell); }
+                                state.scroll(self.direction.align(movement), bounds, content_bounds);
+                                let _ = notify_viewport(state, &self.on_scroll, bounds, content_bounds, shell);
+                                shell.capture_event();
+                                return;
+                            } else if let Some(origin) = cursor_over_scrollable {
+                                state.hand = hand::Hand::press(origin, Instant::now());
+                                shell.request_redraw();
+                            }
+                        }
+                        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                            if state.hand.release(Instant::now()) {
+                                shell.request_redraw();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
 
                 if !had_input_method
                     && let InputMethod::Enabled { cursor, .. } =
@@ -1865,6 +1939,7 @@ fn notify_viewport<Message>(
 
     let viewport = Viewport {
         direct: state.direct,
+        hand: state.hand.active(),
         offset_x: state.offset_x,
         offset_y: state.offset_y,
         bounds,
@@ -1908,6 +1983,7 @@ struct State {
     offset_y: Offset,
     offset_x: Offset,
     interaction: Interaction,
+    hand: hand::Hand,
     keyboard_modifiers: keyboard::Modifiers,
     last_notified: Option<Viewport>,
     direct: Option<u64>,
@@ -1937,6 +2013,7 @@ impl Default for State {
             offset_y: Offset::Absolute(0.0),
             offset_x: Offset::Absolute(0.0),
             interaction: Interaction::None,
+            hand: hand::Hand::default(),
             keyboard_modifiers: keyboard::Modifiers::default(),
             last_notified: None,
             direct: None,
@@ -1950,10 +2027,12 @@ impl Default for State {
 
 impl operation::Scrollable for State {
     fn snap_to(&mut self, offset: RelativeOffset<Option<f32>>) {
+        self.hand.stop_glide();
         State::snap_to(self, offset);
     }
 
     fn scroll_to(&mut self, offset: AbsoluteOffset<Option<f32>>) {
+        self.hand.stop_glide();
         State::scroll_to(self, offset);
     }
 
@@ -1963,6 +2042,7 @@ impl operation::Scrollable for State {
         bounds: Rectangle,
         content_bounds: Rectangle,
     ) {
+        self.hand.stop_glide();
         State::scroll_by(self, offset, bounds, content_bounds);
     }
 }
@@ -2018,6 +2098,7 @@ pub struct SplitPage {
 /// The current [`Viewport`] of the [`Scrollable`].
 #[derive(Debug, Clone, Copy)]
 pub struct Viewport {
+    hand: bool,
     direct: Option<u64>,
     offset_x: Offset,
     offset_y: Offset,
@@ -2026,6 +2107,8 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    /// Direct hand input, including the release glide.
+    pub fn hand_pan(&self) -> bool { self.hand }
     /// The divider gesture that caused this acknowledgement, if any.
     pub fn direct_gesture(&self) -> Option<u64> {
         self.direct

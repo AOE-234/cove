@@ -406,7 +406,7 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TitleDrag<'_, M> {
                         state.dragged = true;
                         state.pressed = None;
                         // Clear the inner button's pressed visual without firing on_press.
-                        let reset = Event::Window(window::Event::Unfocused);
+                        let reset = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
                         self.content.as_widget_mut().update(
                             &mut tree.children[0],
                             &reset,

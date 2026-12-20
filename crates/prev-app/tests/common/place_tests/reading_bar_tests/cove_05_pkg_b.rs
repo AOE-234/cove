@@ -14,7 +14,7 @@ fn click(app: &mut App, label: &str) {
 #[test]
 fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
     let insert = prev::fl!("pages-insert-blank");
-    let below = iced::Point::new(80., 690.);
+    let below = iced::Point::new(200., 650.);
     for width in [420., 1024.] {
         let mut app = fixture(width);
         app.send_pdf(Pdf::Overflow(Some(Bar::Main)));

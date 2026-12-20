@@ -514,10 +514,8 @@ impl Prev {
                     let delay = self.settings.edge_split_delay;
                     window.track_file_badge(
                         surface,
-                        delay.duration().is_some()
-                            && !self.window_busy(id)
-                            && !self.quit_in_progress(),
-                        delay == settings::EdgeSplitDelay::Instant,
+                        !self.window_busy(id) && !self.quit_in_progress(),
+                        delay,
                         self.control,
                     );
                 }

@@ -3,7 +3,7 @@
 use super::*;
 use iced::{Point, Rectangle};
 
-pub(super) fn fit(frame: Frame) -> (Size, Option<Point>) {
+pub(in crate::app) fn fit(frame: Frame) -> (Size, Option<Point>) {
     within(frame, &areas())
 }
 

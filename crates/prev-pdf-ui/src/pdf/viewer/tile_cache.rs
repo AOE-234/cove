@@ -404,6 +404,10 @@ impl PdfViewer {
         if self.tile_bytes <= budget {
             return;
         }
+        self.trim_tiles(budget * 3 / 4, None);
+    }
+
+    pub(super) fn trim_tiles(&mut self, target: usize, keep: Option<&HashSet<TileKey>>) {
         let mut by_age: Vec<(TileKey, u64, usize)> = self
             .tiles
             .iter()
@@ -412,10 +416,12 @@ impl PdfViewer {
         by_age.sort_by_key(|(_, used, _)| *used);
         let protected = self.protected_pictures(&self.layout.visible_pages(&self.view));
         for (key, _, bytes) in by_age {
-            if self.tile_bytes <= budget * 3 / 4 {
+            if self.tile_bytes <= target {
                 break;
             }
-            if protected.contains(&self.tiles[&key].0.id()) {
+            if keep.is_some_and(|set| set.contains(&key))
+                || protected.contains(&self.tiles[&key].0.id())
+            {
                 continue;
             }
             self.tiles.remove(&key);

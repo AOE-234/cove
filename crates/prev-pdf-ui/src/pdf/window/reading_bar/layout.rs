@@ -155,7 +155,7 @@ impl OrdinaryBar {
     ) -> Self {
         let BarRoom {
             width,
-            native_inset,
+            fullscreen,
             scale,
             natural,
             title_floor,
@@ -175,8 +175,12 @@ impl OrdinaryBar {
             let more_width = more_with_gap.max(scale.points(component::TOOL_WIDTH));
             let tail = more_width - more_with_gap;
             let trailing = (margin - tail).max(if width < 320. { 2. } else { 5. });
-            let leading = if native_inset == 0. {
-                margin
+            let leading = if fullscreen {
+                if width < 320. {
+                    margin
+                } else {
+                    bar::document::END
+                }
             } else {
                 (GREEN_BUTTON_EDGE + gap / 2.)
                     .min(width - trailing - more_width)
@@ -193,11 +197,7 @@ impl OrdinaryBar {
         let cost = |item: Item| item.width_at(scale) + raw_gap;
         let find = Glyph::SearchTool.width_at(scale) + raw_gap;
         let space = NAME_SPACE.max(raw_gap / 2.);
-        let rise_limit = natural
-            .min(NAME_FIRST)
-            .max(title_floor)
-            .min(title_floor + NAME_RISE)
-            - title_floor;
+        let rise_limit = natural.min(NAME_READS).max(title_floor) - title_floor;
         let hide_order = layout.hide_order(keep_visible);
         let mut keep = hide_order.iter().rev().peekable();
         let mut left = budget;
@@ -216,7 +216,7 @@ impl OrdinaryBar {
         let mut search_taken = sizes.min;
         let pill_cost = sizes.min + 32. - space - find;
         // A typed query gets its minimum field and arrows first. Otherwise
-        // the first three tools and the title's initial growth come first.
+        // the sidebar, a readable name, then Back and Forward come first.
         if name && search_first {
             pill = take(&mut left, pill_cost);
             if pill {
@@ -227,14 +227,20 @@ impl OrdinaryBar {
         }
         if name && (!search_first || pill) {
             let kept = KEPT.min(hide_order.len());
-            while taken < kept && take(&mut left, cost(**keep.peek().unwrap())) {
-                keep.next();
-                taken += 1;
-            }
-            if taken == kept {
+            let mut hold = |count: usize, left: &mut f32| {
+                while taken < count && take(left, cost(**keep.peek().unwrap())) {
+                    keep.next();
+                    taken += 1;
+                }
+                taken == count
+            };
+            if hold(kept.min(1), &mut left) {
                 rise = left.min(rise_limit);
                 left -= rise;
-                if rise == rise_limit && (pill || take(&mut left, pill_cost)) {
+                if rise == rise_limit
+                    && hold(kept, &mut left)
+                    && (pill || take(&mut left, pill_cost))
+                {
                     pill = true;
                     for item in keep {
                         if !take(&mut left, cost(*item)) {
@@ -418,9 +424,9 @@ impl OrdinaryBar {
 
     /// Once every tool is visible, keep the established name and Search split.
     pub(super) fn split(optical: f32, natural: f32, floor: f32, sizes: SearchSizes) -> (f32, f32) {
-        let min_gap = ((optical - floor - sizes.basis) / 2.).clamp(16., 28.);
+        let title_first = natural.min(NAME_READS).max(floor);
+        let min_gap = ((optical - title_first - sizes.basis) / 2.).clamp(16., 28.);
         let text_room = optical - 2. * min_gap;
-        let title_first = natural.min(NAME_FIRST).max(floor);
         let search = (text_room - title_first).clamp(sizes.min, sizes.basis);
         let title = natural
             .min(NAME_CAP.max(floor))

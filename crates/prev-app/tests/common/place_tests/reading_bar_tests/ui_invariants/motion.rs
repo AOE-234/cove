@@ -676,16 +676,19 @@ fn ui_invariant_laser_keeps_more_steady_and_scrolled() {
 
 #[test]
 fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
+    use ui::reading::document as bar;
+
     ui::motion::set_reduced(false);
     load_ui_fonts();
 
     // 1. One-click switching between More and Laser Options.
+    let picture_laser = |following: f32| 1100. - bar::END - (following + 0.5) * bar::PITCH;
     for (mut app, x) in [
         (fixture(1100.), 900.),
         (fixture(1512.), 1304.),
         (markdown_app(1100.), 900.),
-        (photo_app(1100.), 940.),
-        (svg_app(1100.), 980.),
+        (photo_app(1100.), picture_laser(3.)), // Markup, Share, More
+        (svg_app(1100.), picture_laser(2.)),   // Share, More
     ] {
         if app.size.width == 1512. {
             app.full_screen(true);
@@ -730,18 +733,37 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
     }
 
     // 2. Laser-off More shows no duplicate Tools grid across formats & widths.
+    fn overflow_tools(app: &mut App, svg: bool) -> bool {
+        let tools = label_bounds(app, "Tools");
+        if !svg {
+            return tools.is_some();
+        }
+        // Pixel Grid always lives in SVG's More. Only a displaced Fit
+        // button should precede it when Laser takes its place on the bar.
+        let label = tools.expect("SVG Pixel Grid");
+        let first = iced::Point::new(label.x + bar::PITCH / 2., label.y + label.height + 22.);
+        let sent = app.mouse_click(first);
+        for message in &sent {
+            match message {
+                Message::Image(_, I::TogglePixelGrid) => return false,
+                Message::Image(_, I::ActualSize | I::FitToWindow) => return true,
+                _ => {}
+            }
+        }
+        panic!("unexpected first SVG tool: {sent:?}");
+    }
     for (name, make, widths) in [
         (
             "PDF",
             fixture as fn(f32) -> App,
-            &[756., 780., 796., 1220., 1240., 1252.][..],
+            &[780., 788., 796., 1220., 1240., 1252.][..],
         ),
         (
             "PDF full screen",
             fixture,
-            &[720., 740., 756., 1136., 1140., 1168.],
+            &[748., 752., 756., 1136., 1140., 1168.],
         ),
-        ("Photo", photo_app, &[428., 440., 464.]),
+        ("Photo", photo_app, &[468., 480., 504.]),
         ("SVG", svg_app, &[524., 540., 564.]),
         (
             "Markdown",
@@ -761,7 +783,8 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
             assert!(
                 !laser_active(&mut stage.app)
                     && label_bounds(&mut stage.app, "Laser Pointer").is_some()
-                    && label_bounds(&mut stage.app, "Tools").is_none()
+                    && !overflow_tools(&mut stage.app, name == "SVG"),
+                "{name} at {w}"
             );
             if name == "Markdown" {
                 for (lbl, thr) in [
@@ -824,26 +847,33 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
             tiles: Vec::new(),
         };
         stage.app.operate(&mut grid);
-        assert_eq!(grid.tiles.len(), if split { 8 } else { 7 });
+        // Split View keeps its own button and the sidebar's on the bar.
+        assert_eq!(grid.tiles.len(), 9, "split {split}");
+        let mut quiet = 0;
         for tile in grid.tiles {
-            let msgs = click_at(&mut stage.app, tile.center_x(), tile.center_y());
-            assert!(msgs.len() == 1 && !bar.contains(&format!("{:?}", msgs[0])));
+            match &click_at(&mut stage.app, tile.center_x(), tile.center_y())[..] {
+                [] => quiet += 1,
+                [one] => assert!(!bar.contains(&format!("{one:?}"))),
+                many => panic!("one tile sent {many:?}"),
+            }
         }
+        // Back and Forward, with nowhere to go yet.
+        assert_eq!(quiet, 2);
     }
 
     // 4. Laser More refreshes on reopen, resize, and toolbar customization.
-    for (mut app, full) in [
-        (fixture(770.), false),
-        (fixture(1150.), true),
-        (photo_app(450.), false),
-        (svg_app(545.), false),
+    for (mut app, full, svg) in [
+        (fixture(790.), false, false),
+        (fixture(1150.), true, false),
+        (photo_app(450.), false, false),
+        (svg_app(505.), false, true),
     ] {
         let width = app.size.width;
         let title = if full { 0. } else { TITLE_BAR };
         app.frame(title, Size::new(width, 820.), full);
         let mut stage = Stage::new(app, true);
         let more = iced::Point::new(width - 21., 27.);
-        let tools = |s: &mut Stage| label_bounds(&mut s.app, "Tools").is_some();
+        let tools = |s: &mut Stage| overflow_tools(&mut s.app, svg);
         stage.press(more);
         stage.rest();
         assert!(!tools(&mut stage));

@@ -161,3 +161,47 @@ fn ask_uses_only_the_right_clicked_code_or_diagram_in_either_event_order() {
         }
     }
 }
+
+/// full screen has no window buttons, so
+/// the bar keeps only its end room at the left and gives the rest to the
+/// name and Search. No tool leaves the bar for it.
+#[test]
+fn full_screen_drops_the_window_buttons_room_from_the_bar() {
+    let bar = |fullscreen| Bar {
+        outline: true,
+        active_search: false,
+        editing: false,
+        laser_active: false,
+        fullscreen,
+    };
+    for width in [760., 1040., 1512.] {
+        for stepper in [false, true] {
+            let at = |fullscreen| layout_with(width, bar(fullscreen), stepper, true);
+            let (windowed, full) = (at(false), at(true));
+            assert_eq!(
+                windowed.fixed - full.fixed,
+                doc::TRAFFIC_LIGHT_ROOM - doc::END,
+                "{width} stepper={stepper}"
+            );
+            // The name and Search share the room between them.
+            assert!(
+                full.name_width + full.search_width >= windowed.name_width + windowed.search_width,
+                "{width} stepper={stepper}"
+            );
+        }
+        // The whole bar: the same tools, and the text size stepper never
+        // leaves because of full screen.
+        let at = |fullscreen| layout(width, bar(fullscreen), 180., false);
+        let (windowed, full) = (at(false), at(true));
+        assert!(full.stepper || !windowed.stepper, "{width}");
+        assert_eq!(
+            (full.pan_inline, full.assistant_inline, full.share_inline),
+            (
+                windowed.pan_inline,
+                windowed.assistant_inline,
+                windowed.share_inline
+            ),
+            "{width}"
+        );
+    }
+}

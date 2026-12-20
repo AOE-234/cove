@@ -48,7 +48,7 @@ pub use editing::{Editing, FieldEdit, TextEdit};
 
 /// Device pixels across a page preview, used until sharp tiles arrive and
 /// for sidebar thumbnails.
-const PREVIEW_WIDTH: f32 = 320.0;
+const PREVIEW_WIDTH: f32 = 768.0;
 /// A link peek's width on screen, in points, and how much of the page it
 /// shows from the link's target down, in page points.
 pub const PEEK_WIDTH: f32 = 400.0;
@@ -87,14 +87,8 @@ const LATENCY_SAMPLES: usize = 4096;
 /// How many other zooms' tiles may stand in for a page at once while its
 /// own render.
 const STAND_IN_ZOOMS: usize = 3;
-/// How long a zoom by steps (a pinch, a command-scroll) must stay still
-/// before tiles are drawn at it: a pinch passes through a new zoom on
-/// every frame, and tiles drawn for those are thrown away unseen. Fingers
-/// that pause up to this long between small moves draw nothing meanwhile:
-/// measured with pauses of 40 ms, 30 ms drew some 2,000 to 4,000 tiles
-/// during the pinch and 60 ms none, for about 30 ms more before the page
-/// is sharp once the pinch ends.
-const ZOOM_STILL: Duration = Duration::from_millis(60);
+/// Delay only speculative work while the zoom moves.
+const ZOOM_STILL: Duration = Duration::from_millis(18);
 /// Scans benefit from drawing tiles side by side (some 20 ms each on an
 /// M5 Pro, against half a millisecond for a typed page).
 const SLOW_TILE: Duration = Duration::from_millis(4);
@@ -122,6 +116,12 @@ const SCROLL_RESTED: Duration = Duration::from_millis(250);
 /// side, those tiles mostly wait for each other inside MuPDF: a typed
 /// screen takes 19 ms on one thread and 106 ms on fourteen.
 fn one_at_a_time() -> Arc<RenderPool> {
+    static POOL: std::sync::OnceLock<Arc<RenderPool>> = std::sync::OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| RenderPool::new(1)))
+}
+
+/// Keep text extraction and overview crawls out of the visible tile queue.
+fn background_pool() -> Arc<RenderPool> {
     static POOL: std::sync::OnceLock<Arc<RenderPool>> = std::sync::OnceLock::new();
     Arc::clone(POOL.get_or_init(|| RenderPool::new(1)))
 }
@@ -726,6 +726,7 @@ pub struct PdfViewer {
     /// The scroll's speed, in points a second, down positive, and when
     /// the view last moved.
     scroll_speed: f32,
+    horizontal_speed: f32,
     scrolled_at: Option<Instant>,
     /// How long each page's tiles take, by page.
     tile_costs: HashMap<usize, Arc<TileCost>>,

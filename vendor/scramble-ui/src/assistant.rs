@@ -178,12 +178,20 @@ pub fn unused_id(models: &[Model], base: &str) -> String {
 /// The models each time `path` changes, for `Subscription::run_with`;
 /// an error where it cannot be read.
 pub fn changes(path: PathBuf) -> impl iced::futures::Stream<Item = Result<Vec<Model>, String>> {
-    let (mut sender, receiver) = iced::futures::channel::mpsc::channel(1);
+    let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
+    watch(path, sender);
+    receiver
+}
+
+fn watch(
+    path: PathBuf,
+    mut sender: iced::futures::channel::mpsc::Sender<Result<Vec<Model>, String>>,
+) -> std::thread::JoinHandle<()> {
     let mut last = stamp(&path);
     std::thread::Builder::new()
         .name("assistant models".into())
         .spawn(move || {
-            loop {
+            while !sender.is_closed() {
                 std::thread::sleep(POLL);
                 let now = stamp(&path);
                 if now == last {
@@ -197,8 +205,7 @@ pub fn changes(path: PathBuf) -> impl iced::futures::Stream<Item = Result<Vec<Mo
                 }
             }
         })
-        .expect("start the assistant models thread");
-    receiver
+        .expect("start the assistant models thread")
 }
 
 /// When the file last changed, and its size; `None` while there is none.
@@ -210,6 +217,20 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_file_watcher_stops_when_unsubscribed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
+        drop(receiver);
+        let watcher = watch(dir.path().join("assistant.toml"), sender);
+        let deadline = std::time::Instant::now() + POLL * 2;
+        while !watcher.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(watcher.is_finished());
+        watcher.join().unwrap();
+    }
 
     fn model(id: &str, model: &str) -> Model {
         Model {

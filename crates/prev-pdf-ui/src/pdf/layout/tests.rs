@@ -426,8 +426,8 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
         Size::new(900.0, 700.0),
     );
     let wp = wide_l.page_area(0).unwrap();
-    let gap = Placement::Reading.side_margin(900.0);
-    assert_eq!(wp.x, gap);
+    let gap = wp.width * 0.025 / 0.95;
+    assert!((wp.x - gap).abs() < 0.01);
     assert!((wide_l.content.width - BAR_RESERVE - wp.right() - gap).abs() < 0.01);
     let centered_p = layout_for(
         Placement::Centered,
@@ -459,7 +459,7 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
             && (p0.x + p0.width / 2.0 - (p1.x + p1.width / 2.0)).abs() < 0.01
     );
     // The column is rounded out to whole pixels on each side.
-    let want = 1056.0 + 2.0 * Placement::Reading.side_margin(800.0) + BAR_RESERVE;
+    let want = 1056.0 / 0.95 + BAR_RESERVE;
     assert!(
         (cont.content.width - want).abs() <= 1.0,
         "{}",
@@ -568,13 +568,17 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
         };
         l.centre_across(Some(l.shown(&v)));
         let narrow = l.content.width;
+        let left = l.page_area(0).unwrap().x;
         assert_eq!(narrow, vp.width);
         v.y = l.page_area(4).unwrap().y - vp.height / 2.0;
         let moved = l.centre_across(Some(l.shown(&v)));
         let grown = l.content.width - narrow;
         let spare = wide.width * points_to_pixels(z) - reading;
         assert!(
-            moved.fract() == 0.0 && grown == 2.0 * moved && grown >= spare && grown < spare + 2.0
+            (l.page_area(0).unwrap().x - left - moved).abs() < 0.001
+                && grown == 2.0 * moved
+                && grown * 0.95 >= spare - 0.02
+                && grown * 0.95 < spare + 2.0
         );
         v.y = l.page_area(7).unwrap().y;
         assert!(l.centre_across(Some(l.shown(&v))) == -moved && l.content.width == narrow);
@@ -582,8 +586,27 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
     let wide = layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, vp)
         .content
         .width;
-    let want = LETTER.width * points_to_pixels(2.0)
-        + 2.0 * Placement::Reading.side_margin(vp.width)
-        + BAR_RESERVE;
+    let want = LETTER.width * points_to_pixels(2.0) / 0.95 + BAR_RESERVE;
     assert!((wide - want).abs() <= 1.0, "{wide} vs {want}");
+}
+
+#[test]
+fn side_margins_scale_only_past_fit() {
+    let vp = Size::new(808., 700.);
+    for (placement, width, gap) in [
+        (Placement::Edge, 808., 0.),
+        (Placement::Small, 780., 10.),
+        (Placement::Reading, 760., 20.),
+        (Placement::Wide, 740., 30.),
+        (Placement::ExtraWide, 720., 40.),
+        (Placement::Centered, 800., 4.),
+    ] {
+        for scale in [1., 2., 4.] {
+            let zoom = width * scale / (LETTER.width * points_to_pixels(1.));
+            let (left, right, total) =
+                spread_edges(placement, ViewMode::Continuous, &[LETTER], zoom, vp);
+            assert!((left - gap * scale).abs() < 0.001);
+            assert!((total - placement.bar_reserve() - right - left).abs() < 0.001);
+        }
+    }
 }

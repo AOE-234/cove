@@ -12,6 +12,15 @@ fn item(id: &'static str, label: String, items: &mut HashMap<&'static str, MenuI
     entry
 }
 
+// Show single-letter shortcuts without making AppKit intercept typing.
+fn tool_label(title: String, action: Action) -> String {
+    if accelerator(action).is_some() {
+        title
+    } else {
+        shortcuts::hint(title, action)
+    }
+}
+
 /// Copy, Paste and Select All: the system's own items while they keep
 /// their standard shortcuts, so text fields still get those keys; prev's,
 /// with the shortcut the settings give, when that changed.
@@ -131,6 +140,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
                 &mut items,
             ),
             &item("open", fl!("menu-open"), &mut items),
+            &item("open-folder", "Open Folder…".to_owned(), &mut items),
             &item("combine-files", "Combine Files…".to_owned(), &mut items),
             &separator(),
             &close,
@@ -302,26 +312,18 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &check("width-full", fl!("reading-width-full")),
         ],
     )?;
-    let pointer = Submenu::with_items(
-        fl!("reading-pointer"),
-        true,
-        &[
-            &check("pointer-cursor", fl!("reading-pointer-cursor")),
-            &check("pointer-hand", fl!("reading-pointer-hand")),
-        ],
-    )?;
-    let markdown_layout = Submenu::with_items(
-        Panel::Layout.label(),
-        true,
-        &[&text_size, &reading_width, &pointer],
-    )?;
+    let cursor = check(
+        "pointer-cursor",
+        tool_label(fl!("reading-pointer-cursor"), Action::Pointer(false)),
+    );
+    let hand = check(
+        "pointer-hand",
+        tool_label(fl!("reading-pointer-hand"), Action::Pointer(true)),
+    );
+    let markdown_layout =
+        Submenu::with_items(Panel::Layout.label(), true, &[&text_size, &reading_width])?;
     let image_fit = item("image-fit", fl!("menu-zoom-to-fit"), &mut items);
-    let details = item("image-details", fl!("reading-image-details"), &mut items);
-    let image_layout = Submenu::with_items(
-        Panel::Display.label(),
-        true,
-        &[&image_fit, &actual, &details],
-    )?;
+    let image_layout = Submenu::with_items(Panel::Display.label(), true, &[&image_fit, &actual])?;
     let backdrop = Submenu::new(Panel::Backdrop.label(), true);
     for (id, value) in [
         ("backdrop-warm", CanvasBackdrop::Warm),
@@ -461,38 +463,49 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("flip-vertical", fl!("reading-flip-vertical"), &mut items),
         ],
     )?;
+    let markup = Submenu::new("Markup Tools", true);
+    let mut entries: Vec<_> = crate::pdf::viewer::PdfViewer::markup_menu().collect();
+    // Preserve native shortcuts assigned to individual shapes and other variants.
+    for &(action, _) in shortcuts::NAMES {
+        if let Action::Tool(tool) = action
+            && accelerator(action).is_some()
+            && !entries.iter().any(|(key, _)| *key == tool)
+        {
+            entries.push((tool, shortcuts::title(action).into()));
+        }
+    }
+    let mut tool_keys = Vec::new();
+    for (tool, title) in entries {
+        let action = Action::Tool(tool);
+        let name = shortcuts::NAMES
+            .iter()
+            .find(|(a, _)| *a == action)
+            .unwrap()
+            .1;
+        // Mark for Redaction and Apply Redactions must never share a command.
+        let entry = muda::CheckMenuItem::with_id(
+            format!("markup-tool-{name}"),
+            tool_label(title, action),
+            false,
+            false,
+            accelerator(action),
+        );
+        markup.append(&entry)?;
+        tool_keys.push((tool, entry));
+    }
     let tools = Submenu::with_items(
         fl!("menu-tools"),
         true,
         &[
+            &cursor,
+            &hand,
+            &separator(),
             &item("markup", fl!("menu-markup"), &mut items),
+            &markup,
             &separator(),
             &page_tools,
         ],
     )?;
-    // Add a single submenu only for tools with native equivalents. Use a
-    // separate ID namespace: marking a redaction must never apply one.
-    let mut tool_keys = Vec::new();
-    for &(action, name) in shortcuts::NAMES {
-        if let Action::Tool(tool) = action
-            && let Some(key) = accelerator(action)
-        {
-            let entry = MenuItem::with_id(
-                format!("markup-tool-{name}"),
-                shortcuts::title(action),
-                false,
-                Some(key),
-            );
-            tool_keys.push((tool, entry));
-        }
-    }
-    if !tool_keys.is_empty() {
-        let submenu = Submenu::new("Tool Shortcuts", true);
-        for (_, entry) in &tool_keys {
-            submenu.append(entry)?;
-        }
-        tools.insert(&submenu, 1)?;
-    }
     TOOL_KEYS.with_borrow_mut(|keys| *keys = tool_keys);
     GROUPS.with_borrow_mut(|slot| {
         *slot = Some(FormatMenus {
@@ -510,7 +523,6 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             },
             actions: [page_tools.clone(), page_tools, image_tools],
             zoom: [zoom_in, zoom_out],
-            inspector,
             current: 0,
         })
     });

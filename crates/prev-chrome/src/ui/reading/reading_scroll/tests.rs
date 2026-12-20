@@ -142,7 +142,7 @@ fn motion_hover_drag_focus_and_brush_geometry() {
         h.send(redraw(deadline), outside);
         assert_eq!(h.send(redraw(deadline + RETRACT), outside).1, 0.);
 
-        // Unfocused while parked on right rail retracts all the way to 0, then expands on refocus.
+        // Unfocused while parked on right rail retracts all the way to 0, then expands on motion.
         let t_hover = deadline + RETRACT + Duration::from_millis(50);
         h.send(redraw(t_hover), edge);
         assert_eq!(h.send(redraw(t_hover + EXPAND), edge).1, 1.);
@@ -161,7 +161,13 @@ fn motion_hover_drag_focus_and_brush_geometry() {
             .1,
             0.
         );
-        h.send(Event::Window(window::Event::Focused), edge);
+        // Moving back over the rail wakes it even while another app is key.
+        h.send(
+            Event::Mouse(MouseEvent::CursorMoved {
+                position: edge.position().unwrap(),
+            }),
+            edge,
+        );
         let t_refocus = t_unfocus + RETRACT + Duration::from_millis(40);
         h.send(redraw(t_refocus), edge);
         assert_eq!(h.send(redraw(t_refocus + EXPAND), edge).1, 1.);

@@ -16,17 +16,18 @@ const FONTS: [(Font, &str); 3] = [
     (Font::Courier, "Courier"),
 ];
 
-/// Under the card, its left side in line, or above it when there is no room
-/// below.
+/// Centered under the card, or above it when there is no room below.
 pub(in crate::pdf::window::markup_ui) fn text_run_bar_position(
-    left: f32,
+    middle: f32,
     field_y: f32,
     field_height: f32,
     width: f32,
     viewport: iced::Size,
 ) -> (f32, f32) {
     let right = (viewport.width - width - TEXT_RUN_BAR_MARGIN).max(0.);
-    let x = left.clamp(TEXT_RUN_BAR_MARGIN.min(right), right);
+    let x = (middle - width / 2.)
+        .round()
+        .clamp(TEXT_RUN_BAR_MARGIN.min(right), right);
     let bottom = (viewport.height - TEXT_RUN_BAR_HEIGHT - TEXT_RUN_BAR_MARGIN).max(0.);
     let below = field_y + field_height + GAP;
     let above = field_y - GAP - TEXT_RUN_BAR_HEIGHT;
@@ -243,16 +244,25 @@ impl<'a> Bar<'a> {
         if !self.compact {
             controls = controls.push(divider());
         }
+        let (name, fallback, label) = if wrapped {
+            (
+                "arrow.turn.down.left",
+                Icon::ArrowBack,
+                crate::fl!("markup-wrap-off"),
+            )
+        } else {
+            (
+                "arrow.right",
+                Icon::ArrowForward,
+                crate::fl!("markup-wrap-on"),
+            )
+        };
         controls = controls.push(toggle(
-            "arrow.turn.down.left",
-            Icon::ArrowBack,
+            name,
+            fallback,
             wrapped,
             EditMessage::ToggleWrap,
-            if wrapped {
-                crate::fl!("markup-wrap-off")
-            } else {
-                crate::fl!("markup-wrap-on")
-            },
+            label,
         ));
         opaque(
             container(controls)

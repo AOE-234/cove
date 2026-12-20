@@ -10,7 +10,7 @@ use iced::advanced::layout::Layout;
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
 use iced::mouse::{self, Cursor};
-use iced::{Element, Event, Point, Rectangle, Theme};
+use iced::{Element, Event, Rectangle, Theme};
 
 /// `content`, showing the pointing hand where it asks for `Pointer`.
 pub fn pointing<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -25,28 +25,25 @@ pub fn pan_surface<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     pan_mode: bool,
     command_held: bool,
-    on_pan: impl Fn(f32, f32) -> Message + 'a,
 ) -> Element<'a, Message> {
     Element::new(PanSurface {
         content: content.into(),
         pan_mode,
         command_held,
-        on_pan: Box::new(on_pan),
     })
 }
 
 #[derive(Default)]
 struct PanState {
-    press_origin: Option<Point>,
-    last: Option<Point>,
+    pressed: bool,
     dragging: bool,
+    command: Option<bool>,
 }
 
 struct PanSurface<'a, Message> {
     content: Element<'a, Message>,
     pan_mode: bool,
     command_held: bool,
-    on_pan: Box<dyn Fn(f32, f32) -> Message + 'a>,
 }
 
 impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for PanSurface<'a, Message> {
@@ -75,63 +72,48 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for PanSurface<'a, 
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<PanState>();
-        let active = self.pan_mode || self.command_held;
-        if !active && (state.dragging || state.press_origin.is_some()) {
-            state.dragging = false;
-            state.press_origin = None;
-            state.last = None;
+        // A focus change and the next move can arrive before the view rebuilds.
+        match event {
+            Event::Window(iced::window::Event::Unfocused) => state.command = Some(false),
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(keys)) => {
+                state.command = Some(keys.command() && !keys.control() && !keys.alt());
+            }
+            _ => {}
         }
-        if active {
+        let active = self.pan_mode || state.command.unwrap_or(self.command_held);
+        if !active
+            || matches!(
+                event,
+                Event::Mouse(mouse::Event::CursorLeft)
+                    | Event::Window(iced::window::Event::Unfocused)
+            )
+        {
+            state.pressed = false;
+            state.dragging = false;
+        } else {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                    if cursor.is_over(layout.bounds()) =>
+                    if cursor.is_over(*viewport) =>
                 {
-                    if let Some(pos) = cursor.position() {
-                        state.press_origin = Some(pos);
-                        state.last = Some(pos);
-                        if self.pan_mode {
-                            state.dragging = true;
-                            shell.capture_event();
-                            return;
-                        }
-                    }
-                }
-                Event::Mouse(mouse::Event::CursorMoved { position })
-                    if state.press_origin.is_some() =>
-                {
-                    let origin = state.press_origin.unwrap();
-                    if !state.dragging && origin.distance(*position) >= 4.0 {
-                        state.dragging = true;
-                    }
-                    if state.dragging {
-                        if let Some(prev) = state.last.replace(*position) {
-                            let dx = prev.x - position.x;
-                            let dy = prev.y - position.y;
-                            if dx != 0.0 || dy != 0.0 {
-                                shell.publish((self.on_pan)(dx, dy));
-                            }
-                        }
+                    state.pressed = true;
+                    if self.pan_mode {
                         shell.capture_event();
                         return;
                     }
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                    state.dragging = true;
+                    shell.capture_event();
+                    return;
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                    if state.press_origin.is_some() =>
+                    if state.pressed =>
                 {
-                    let was_dragging = state.dragging;
-                    state.dragging = false;
-                    state.press_origin = None;
-                    state.last = None;
-                    if was_dragging || self.pan_mode {
+                    state.pressed = false;
+                    if std::mem::take(&mut state.dragging) || self.pan_mode {
                         shell.capture_event();
                         return;
                     }
-                }
-                Event::Mouse(mouse::Event::CursorLeft)
-                | Event::Window(iced::window::Event::Unfocused) => {
-                    state.dragging = false;
-                    state.press_origin = None;
-                    state.last = None;
                 }
                 _ => {}
             }
@@ -157,10 +139,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for PanSurface<'a, 
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<PanState>();
-        if state.dragging {
+        if state.pressed {
             return mouse::Interaction::Grabbing;
         }
-        if (self.pan_mode || self.command_held) && cursor.is_over(layout.bounds()) {
+        if (self.pan_mode || state.command.unwrap_or(self.command_held))
+            && cursor.is_over(*viewport)
+        {
             return mouse::Interaction::Grab;
         }
         self.content.as_widget().mouse_interaction(

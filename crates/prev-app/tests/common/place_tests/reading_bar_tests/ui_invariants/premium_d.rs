@@ -388,7 +388,7 @@ fn ui_invariant_inspector_sits_under_the_reading_bar() {
         }
         for (at, name) in
             tabs.into_iter()
-                .zip(["Pages", "Contents", "Highlights and notes", "Bookmarks"])
+                .zip(["Pages", "Contents", "Highlights and Notes", "Bookmarks"])
         {
             s.pointer = mouse::Cursor::Unavailable;
             let _ = s.pass(&[Event::Mouse(mouse::Event::CursorLeft)]);
@@ -417,13 +417,24 @@ fn ui_invariant_inspector_sits_under_the_reading_bar() {
 }
 
 /// D8: Photo's More menu shows the bars' Assistant symbol, not the robot icon.
+/// So does Markdown's, where a narrow bar used to show a plain
+/// speech bubble. Both are narrow here: on a wider bar the Assistant is a
+/// button, not a row of the menu.
 #[test]
 fn ui_invariant_assistant_has_one_icon() {
     load_ui_fonts();
-    let theme = cove(false);
-    let mut photo = photo_app(1040.);
+    let mut photo = photo_app(420.);
     photo.send_image(I::ToggleOverflow);
-    let label = label_bounds(&mut photo, "Assistant").expect("Assistant in More");
+    assistant_row_has_the_bars_symbol(photo, "photo");
+    let mut markdown = markdown_app(600.);
+    markdown.send_markdown(M::More(true));
+    assistant_row_has_the_bars_symbol(markdown, "Markdown");
+}
+
+fn assistant_row_has_the_bars_symbol(mut photo: App, format: &str) {
+    let theme = cove(false);
+    let label = label_bounds(&mut photo, "Assistant")
+        .unwrap_or_else(|| panic!("{format}: Assistant in More"));
     let (w, _, rgba) = render_app_rgba(&mut photo, theme.clone());
     let (x0, y0) = (label.x - 22., label.center_y() - 7.5);
     let rgba = &rgba;
@@ -490,7 +501,7 @@ fn ui_invariant_assistant_has_one_icon() {
     let (as_symbol, as_robot) = (best(&symbol), best(&robot));
     assert!(
         as_symbol >= 0.6 && as_symbol > as_robot + 0.2,
-        "bars' Assistant symbol ({as_symbol:.2}), not robot ({as_robot:.2})"
+        "{format}: bars' Assistant symbol ({as_symbol:.2}), not robot ({as_robot:.2})"
     );
 }
 

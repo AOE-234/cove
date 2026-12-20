@@ -37,7 +37,7 @@ fn tab_routing_viewer_windows_settings_and_shortcuts() {
         (c_doc, vec![a, b, c_doc, d_doc])
     );
 
-    // 2. Viewer tabs stay in their own window and duplicates focus their existing tab.
+    // 2. Viewer tabs join the reading window and duplicates focus their existing tab.
     let (dir, first, _, mut driver, reading, a, b) = two_pdfs();
     let (photo, photo2) = (dir.path().join("One.png"), dir.path().join("Two.png"));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
@@ -50,36 +50,24 @@ fn tab_routing_viewer_windows_settings_and_shortcuts() {
     let photo_doc = driver.prev.tab_showing(&photo).unwrap();
     assert_eq!(driver.prev.tab_showing(&photo2), Some(photo_doc));
     let viewer = driver.prev.locate(photo_doc).unwrap().0;
-    assert_ne!(viewer, reading);
+    assert_eq!(viewer, reading);
     driver.send(Message::WindowFocused(viewer));
     let notes = dir.path().join("Field notes.md");
     std::fs::write(&notes, "# Observations").unwrap();
     driver.send(Message::External(External::OpenPaths(vec![notes])));
     assert!(driver.run_until(LIMIT, |dr| dr.prev.open_batches.is_empty()));
-    assert_eq!(
-        (
-            driver.prev.windows[&viewer].tabs.len(),
-            driver.prev.windows[&viewer].kind,
-            driver.prev.windows[&reading].kind,
-            driver.prev.doc(reading)
-        ),
-        (
-            2,
-            super::super::Kind::Viewer,
-            super::super::Kind::Reading,
-            b
-        )
-    );
+    assert_eq!(&driver.tabs(viewer)[..3], &[a, b, photo_doc]);
+    assert_eq!(driver.tabs(viewer).len(), 4);
     let fourth = dir.path().join("Later photo.png");
     std::fs::copy(&photo, &fourth).unwrap();
     driver.send(Message::External(External::OpenPaths(vec![fourth])));
     assert!(driver.run_until(LIMIT, |dr| dr.prev.open_batches.is_empty()));
-    assert_eq!(driver.prev.windows[&viewer].tabs.len(), 3);
+    assert_eq!(driver.prev.windows[&viewer].tabs.len(), 5);
     driver.send(Message::External(External::OpenPaths(vec![first])));
     assert!(driver.run_until(LIMIT, |dr| dr.prev.open_batches.is_empty()));
     assert_eq!(
         (driver.prev.doc(reading), driver.prev.windows.len()),
-        (a, 2)
+        (a, 1)
     );
     assert!(driver.run_until(LIMIT, |dr| dr.focused.contains(&reading)));
 
@@ -250,7 +238,8 @@ fn decoded_drop_share_binding_and_strip_miss_guards() {
         ("The chosen file", "")
     );
 
-    // 2. Strip miss refuses files and page moves; Open card opens PDF in tab & photo in Viewer window.
+    // 2. Refuse unannounced drops and page moves on the strip. A live
+    // Finder drop opens both files together, in request order.
     let (dir, first, second, mut driver, window, a, b) = two_pdfs();
     let surface = 19;
     let state = driver.prev.windows.get_mut(&window).unwrap();
@@ -324,13 +313,14 @@ fn decoded_drop_share_binding_and_strip_miss_guards() {
             driver.prev.windows[&window].tabs.len(),
             driver.prev.active(window)
         ),
-        (3, driver.prev.tab_showing(&third))
+        (4, driver.prev.tab_showing(&third))
     );
     let photo_doc = driver
         .prev
         .tab_showing(&photo)
         .expect("dropped photo opens");
-    assert_ne!(driver.prev.locate(photo_doc).map(|(w, _)| w), Some(window));
+    assert_eq!(driver.prev.locate(photo_doc), Some((window, 3)));
+    assert_eq!(driver.prev.windows.len(), 1);
     driver.prev.drag_origin = Some(a);
     driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
     let before = std::fs::read(&first).unwrap();

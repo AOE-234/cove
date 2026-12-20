@@ -56,6 +56,7 @@ pub use drag_ui::{
     drop_card_bounds, join_card, join_card_bounds, join_overlay, new_window_overlay,
 };
 mod laser_ui;
+use crate::ui::reading::frame::SIDEBAR_DIVIDER;
 pub use crate::ui::reading::laser;
 use crate::ui::reading::reading_scroll;
 pub(super) mod markup_ui;
@@ -100,8 +101,6 @@ pub use pages_ui::ExportMessage;
 pub use tips::sheet as tips_sheet;
 
 const SIDEBAR_WIDTH: Width = Width::new(232.0, 216.0, 480.0);
-/// The hairline between the sidebar and the page.
-const SIDEBAR_DIVIDER: f32 = 1.0;
 /// Space each side of the thumbnail list.
 const THUMBNAIL_MARGIN: f32 = 16.0;
 /// Sidebar width not taken by a thumbnail: the divider, the list's margins
@@ -737,11 +736,6 @@ pub struct PdfWindow {
     /// Latest `viewer.edits_sent()` count already covered by a completed save
     /// queued behind those edits on the document thread.
     edits_covered_by_save: u64,
-    /// A whole-document PDF export (no page selection; plain, password,
-    /// flattened or reduced) has been asked for in this window, after
-    /// which the file may never receive later edits intact. Set once and
-    /// never cleared; only File > Share reads it.
-    exported_unwritten: bool,
     original_kept: bool,
     /// Previous file paths whose version history could not be relocated on
     /// rename, kept so redaction still forgets them once storage recovers.

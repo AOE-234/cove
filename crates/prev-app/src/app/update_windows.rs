@@ -15,6 +15,14 @@ impl Prev {
         let Some(doc) = self.active(id) else {
             return Task::none();
         };
+        if self.focused == Some(id) {
+            self.modifiers = Modifiers::empty();
+            self.control = false;
+            prev::dnd::set_prefer_move(false);
+        }
+        if let Some(images) = self.images_mut(doc) {
+            images.set_modifiers(Modifiers::empty());
+        }
         let mut tasks = Vec::new();
         if self
             .window_drop
@@ -24,6 +32,7 @@ impl Prev {
             tasks.push(self.cancel_window_drop());
         }
         if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.set_modifiers(Modifiers::empty());
             if pdf.has_sibling_tabs() {
                 tasks.push(pdf.commit_typing().map(move |m| Message::Pdf(doc, m)));
             }
@@ -254,6 +263,9 @@ impl Prev {
         let Some(window) = self.windows.remove(&id) else {
             return self.exit_if_done();
         };
+        if self.windows.is_empty() && !self.quit_in_progress() {
+            let _ = self.remember_frame(&window);
+        }
         self.focus_order.retain(|&window| window != id);
         if self.focused == Some(id) {
             self.focused = self.focus_order.last().copied();
@@ -312,10 +324,12 @@ impl Prev {
             pdf.resize_customizer(size.width);
         }
         if let Some(window) = self.windows.get_mut(&id) {
-            // The native full-screen control reports the new size
-            // before the async mode query tells us why it changed.
+            // Several resizes can arrive before the native full-screen
+            // transition is confirmed. Keep the frame before the first.
             if !window.fullscreen {
-                window.windowed_frame = Some((window.size, window.position));
+                window
+                    .windowed_frame
+                    .get_or_insert((window.size, window.position));
             }
             window.size = size;
             window.strip.show_active();
@@ -328,6 +342,9 @@ impl Prev {
 
     pub(super) fn on_mode_known(&mut self, id: window::Id, mode: window::Mode) -> Task<Message> {
         if let Some(window) = self.windows.get_mut(&id) {
+            if mode == window::Mode::Windowed {
+                window.windowed_frame = None;
+            }
             window.show_fullscreen(mode == window::Mode::Fullscreen);
         }
         self.sync_title_bar(id, true)
@@ -493,6 +510,9 @@ impl Prev {
                 return shortcuts::lookup(&key, modifiers)
                     .map_or_else(Task::none, |action| self.shortcut(doc, action));
             }
+        }
+        if let Some(task) = self.folder_key(id, &key, modifiers) {
+            return task;
         }
         if let Some(task) = self.start_key(id, &key, modifiers) {
             return task;

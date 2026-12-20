@@ -334,3 +334,33 @@ fn windows_line_breaks_count_once() {
     };
     assert_eq!(height(&lines.replace('\n', "\r\n")), height(lines));
 }
+
+/// The form names no font that has these letters, so the Mac's own draw them
+/// and stay out of the file.
+#[cfg(target_os = "macos")]
+#[test]
+fn chinese_japanese_and_korean_entries_show_on_the_page() {
+    use prev_pdf::geometry::PixelRect;
+    let dir = tempfile::tempdir().unwrap();
+    let ink_with = |words: &str| {
+        let (handle, _, path) = open_handle(&dir, "form.pdf", &common::form_fixture());
+        set_field(&handle, 0, "name", words);
+        save_handle(&handle, &path);
+        assert!(std::fs::metadata(&path).unwrap().len() < 20_000);
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width: 612,
+            height: 792,
+        };
+        let page = MupdfEngine.open(&path).unwrap().display(0).unwrap();
+        let drawn = page.render(1.0, area).unwrap();
+        let pixels = drawn.pixels.as_chunks::<4>().0.iter();
+        pixels.filter(|px| px[..3].iter().all(|c| *c < 110)).count()
+    };
+    let empty = ink_with("");
+    for words in ["안녕하세요", "你好世界", "こんにちは"] {
+        let ink = ink_with(words) - empty;
+        assert!(ink > 30, "{words}: {ink}");
+    }
+}

@@ -730,13 +730,16 @@ impl PdfWindow {
             );
             let dismissible = !self.rename_in_progress();
             let panel = self.name_popover.as_ref().map(|popover| {
-                popover.wrapped_panel(
-                    &self.path,
-                    self.name_popover_id.clone(),
-                    Message::NamePopoverAction,
-                    Message::RenameSubmitted,
-                    Message::CloseNamePopover,
-                    Message::RevealInFinder,
+                self.folder.menu(
+                    popover.wrapped_panel(
+                        &self.path,
+                        self.name_popover_id.clone(),
+                        Message::NamePopoverAction,
+                        Message::RenameSubmitted,
+                        Message::CloseNamePopover,
+                        Message::RevealInFinder,
+                    ),
+                    Message::Side,
                 )
             });
             bar::rename::anchor_popover(
@@ -973,7 +976,7 @@ impl PdfWindow {
         let searching = !search.query.trim().is_empty();
         let matches = searching && !search.matches.is_empty();
         SearchPillSpec {
-            style: SearchStyle::Scaled(scale),
+            scale,
             input,
             query: &search.query,
             width,

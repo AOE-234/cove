@@ -328,22 +328,18 @@ fn revising_an_exported_photo_grade_cancels_system_quit_and_exports_the_revision
     );
     assert!(!export_revised.exists());
     system_quit(&mut d);
-    wait_for(&mut d, "refusal while revised export in flight", |d| {
+    // Quit waits for the in-flight revised export to finish writing before
+    // approving termination.
+    assert_eq!(d.prev.system_quit_replies, [false]);
+    wait_for(&mut d, "approved quit after revised export finishes", |d| {
         d.prev.system_quit_replies.len() == 2
     });
-    assert_eq!(d.prev.system_quit_replies, [false, false]);
-    wait_for(&mut d, "revised export", |_| export_revised.is_file());
-    d.run_for(Duration::from_millis(120));
+    assert!(export_revised.is_file());
+    assert_eq!(d.prev.system_quit_replies, [false, true]);
     assert_ne!(
         first_pixels.as_raw(),
         ::image::open(&export_revised).unwrap().to_rgba8().as_raw()
     );
-
-    system_quit(&mut d);
-    wait_for(&mut d, "approved quit after revised export", |d| {
-        d.prev.system_quit_replies.len() == 3
-    });
-    assert_eq!(d.prev.system_quit_replies, [false, false, true]);
 }
 
 #[test]

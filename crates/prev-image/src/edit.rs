@@ -144,7 +144,15 @@ fn tone_table(adjust: &ColorAdjust) -> [f32; 256] {
 }
 
 fn adjust_color(mut image: RgbaImage, adjust: &ColorAdjust) -> RgbaImage {
-    if adjust.is_identity() {
+    if *adjust
+        == (ColorAdjust {
+            sharpness: adjust.sharpness,
+            ..Default::default()
+        })
+    {
+        if adjust.sharpness > 0. {
+            sharpen(&mut image, adjust.sharpness);
+        }
         return image;
     }
     let table = tone_table(adjust);
@@ -183,9 +191,48 @@ fn adjust_color(mut image: RgbaImage, adjust: &ColorAdjust) -> RgbaImage {
         (*red, *green, *blue) = (r, g, b);
     }
     if adjust.sharpness > 0.0 {
-        image = imageops::unsharpen(&image, 1.0 + adjust.sharpness * 2.0, 2);
+        sharpen(&mut image, adjust.sharpness);
     }
     image
+}
+
+/// Sharpen luminance at a fixed Gaussian radius. The slider controls gain.
+/// Stay inside both the local brightness range and the headroom shared by
+/// all three channels, so ink cannot ring into paper or change hue.
+fn sharpen(image: &mut RgbaImage, strength: f32) {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let luma = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
+        let [r, g, b, _] = image[(x, y)].0.map(u32::from);
+        image::Luma([((54 * r + 183 * g + 19 * b + 128) >> 8) as u8])
+    });
+    let blur = imageops::blur(&luma, 1.35);
+    let samples = luma.as_raw();
+    for (i, p) in image.pixels_mut().enumerate() {
+        let center = samples[i];
+        let detail = i16::from(center) - i16::from(blur.as_raw()[i]);
+        if detail == 0 || p[3] != 255 {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        let (mut lo, mut hi) = (center, center);
+        for row in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+            for &neighbor in &samples[row * w + x.saturating_sub(1)..=row * w + (x + 1).min(w - 1)]
+            {
+                lo = lo.min(neighbor);
+                hi = hi.max(neighbor);
+            }
+        }
+        let [r, g, b, _] = p.0;
+        let darker = (center - lo).min(r.min(g).min(b)).min(32);
+        let lighter = (hi - center).min(255 - r.max(g).max(b)).min(32);
+        // Fade the correction in above typical paper-grain contrast.
+        let edge = (f32::from(hi - lo) - 8.).clamp(0., 24.) / 24.;
+        let boost = f32::from(detail) * edge * strength * 2.4;
+        let shift = (boost.round() as i16).clamp(-i16::from(darker), i16::from(lighter));
+        for channel in &mut p.0[..3] {
+            *channel = (i16::from(*channel) + shift) as u8;
+        }
+    }
 }
 
 /// Edits applied to one image, with undo and redo.
@@ -260,7 +307,17 @@ impl EditStack {
     }
 
     pub fn apply(&self, frame: &Frame) -> Frame {
-        let image = RgbaImage::from_raw(frame.width, frame.height, frame.pixels.clone())
+        self.apply_pixels(frame.width, frame.height, &frame.pixels, frame.delay)
+    }
+
+    pub fn apply_pixels(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        delay: std::time::Duration,
+    ) -> Frame {
+        let image = RgbaImage::from_raw(width, height, pixels.to_vec())
             .expect("frame pixels match its size");
         let image = self
             .operations()
@@ -279,7 +336,7 @@ impl EditStack {
             width: image.width(),
             height: image.height(),
             pixels: image.into_raw(),
-            delay: frame.delay,
+            delay,
         }
     }
 }

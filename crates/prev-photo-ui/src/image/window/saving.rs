@@ -127,7 +127,12 @@ impl ImageWindow {
     /// How far the files are from holding every edit the window shows.
     pub fn save_state(&self) -> crate::saving::SaveState {
         use crate::saving::SaveState;
-        if !self.saves_running.is_empty()
+        if self.exports_running > 0
+            || self
+                .items
+                .iter()
+                .any(|item| item.markup.as_ref().is_some_and(|m| m.exporting > 0))
+            || !self.saves_running.is_empty()
             || self.metadata_running > 0
             || !self.pending_edits.is_empty()
         {
@@ -139,7 +144,18 @@ impl ImageWindow {
         if self.unwritable_edits().is_some() {
             return SaveState::Failed;
         }
-        let mut state = SaveState::Saved;
+        let mut state = if self.has_unsaved_metadata() {
+            if self
+                .inspector
+                .as_ref()
+                .is_some_and(|i| i.save_failed || !i.writable_xmp)
+            {
+                return SaveState::Failed;
+            }
+            SaveState::Owed
+        } else {
+            SaveState::Saved
+        };
         for (index, _, drawn, rendering) in self.unsaved_rendering() {
             if self.items[index].save_failed {
                 return SaveState::Failed;
@@ -178,6 +194,14 @@ impl ImageWindow {
         // Written through, so the next edit waits the autosave's time.
         self.flushing = !unsaved.is_empty() || !self.pending_edits.is_empty();
         let mut tasks = Vec::new();
+        // Write the caption after pixel edits, so the last write includes both.
+        if !self.flushing
+            && self.saves_running.is_empty()
+            && self.metadata_running == 0
+            && self.has_unsaved_metadata()
+        {
+            tasks.push(self.update(Message::SaveMetadata));
+        }
         for (index, generation, drawn, rendering) in unsaved {
             if drawn {
                 tasks.push(self.autosave(index, generation));

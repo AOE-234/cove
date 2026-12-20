@@ -103,6 +103,16 @@ impl Prev {
                 }
                 Task::none()
             }
+            Message::StartDrag(id, data) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.pressed = None;
+                    start.drag_generation += 1;
+                    if !cfg!(headless) && ui::reading::left_mouse_button_down() {
+                        prev::drag::start(data, None, false);
+                    }
+                }
+                Task::none()
+            }
             Message::StartPress(id, path) => {
                 if let Some(start) = self.start_mut(id) {
                     start.pressed = Some(path);
@@ -225,7 +235,26 @@ impl Prev {
             Message::External(External::OpenFinderInNewWindow) => {
                 self.on_open_finder_in_new_window()
             }
-            Message::FilesProbed(batch, ready, done) => self.opened_probes(batch, ready, done),
+            Message::FilesProbed(batch, ready, done) => self.folder_probe(batch, ready, done),
+            Message::FolderFiles(doc, path, files) => {
+                if let Some(d) = self.document_mut(doc)
+                    && d.shown_path() == path
+                    && let Some(f) = d.folder_mut()
+                    && let Some(index) = files.iter().position(|p| *p == path)
+                {
+                    f.files = files;
+                    f.current = index;
+                }
+                Task::none()
+            }
+            Message::FolderPicture(doc, result) => {
+                if let Some(f) = self.document_mut(doc).and_then(Document::folder_mut)
+                    && let Some(path) = f.loading.take()
+                {
+                    f.previews.insert(path, result);
+                }
+                Task::none()
+            }
             Message::RecentFilesRead(read, found) => self.on_recent_files_read(read, found),
             Message::External(External::RecentsCleared) => self.clear_start_recents(None),
             Message::External(External::TrashAnswered(ticket, agreed, dont_ask)) => {
@@ -383,9 +412,12 @@ impl Prev {
             Message::Choose(ticket, choice) => self.choose(ticket, choice),
             Message::Pair(id, front, other, action) => self.pair_action(id, front, other, action),
             // The assistant's messages, back from the window's side.
-            Message::Pdf(_, pdf_window::Message::Side(outside))
-            | Message::Image(_, image_window::Message::Side(outside))
-            | Message::Markdown(_, markdown::Message::Side(outside)) => {
+            Message::Pdf(doc, pdf_window::Message::Side(outside))
+            | Message::Image(doc, image_window::Message::Side(outside))
+            | Message::Markdown(doc, markdown::Message::Side(outside)) => {
+                if let Some(action) = outside.take::<ui::reading::folder::Action>() {
+                    return self.folder_action(doc, action);
+                }
                 match outside.take::<Message>() {
                     Some(message) => self.update_inner(message),
                     None => Task::none(),

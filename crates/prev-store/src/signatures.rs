@@ -42,11 +42,16 @@ impl SignatureStore {
         paths::locations().map(|locations| Self::new(locations.signatures))
     }
 
+    fn read_index_for_update(&self) -> io::Result<Index> {
+        match std::fs::read_to_string(self.folder.join(INDEX)) {
+            Ok(text) => toml::from_str(&text).map_err(io::Error::other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Index::default()),
+            Err(error) => Err(error),
+        }
+    }
+
     fn index(&self) -> Index {
-        std::fs::read_to_string(self.folder.join(INDEX))
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default()
+        self.read_index_for_update().unwrap_or_default()
     }
 
     fn save_index(&self, index: &Index) -> io::Result<()> {
@@ -76,7 +81,7 @@ impl SignatureStore {
         // Before anything is made, even the folder.
         paths::refuse_real_folder_in_tests(&self.folder);
         std::fs::create_dir_all(&self.folder)?;
-        let mut index = self.index();
+        let mut index = self.read_index_for_update()?;
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
@@ -101,7 +106,7 @@ impl SignatureStore {
 
     pub fn remove(&self, signature: &Signature) -> io::Result<()> {
         paths::refuse_real_folder_in_tests(&self.folder);
-        let mut index = self.index();
+        let mut index = self.read_index_for_update()?;
         index.signatures.retain(|kept| kept.file != signature.file);
         self.save_index(&index)?;
         match std::fs::remove_file(self.folder.join(&signature.file)) {
@@ -141,5 +146,22 @@ mod tests {
         let signature = store.add("Gone", b"png").unwrap();
         std::fs::remove_file(store.path_of(&signature)).unwrap();
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn unreadable_index_is_not_overwritten_on_add_or_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SignatureStore::new(dir.path().to_path_buf());
+        let kept = store.add("Full name", b"png one").unwrap();
+        let index_path = dir.path().join(INDEX);
+        let corrupt = "[[signature]\nbroken = ";
+        std::fs::write(&index_path, corrupt).unwrap();
+
+        assert!(store.add("Initials", b"png two").is_err());
+        assert_eq!(std::fs::read_to_string(&index_path).unwrap(), corrupt);
+
+        assert!(store.remove(&kept).is_err());
+        assert_eq!(std::fs::read_to_string(&index_path).unwrap(), corrupt);
+        assert!(store.path_of(&kept).is_file());
     }
 }

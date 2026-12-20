@@ -52,7 +52,6 @@ impl PdfWindow {
         other.save_failed = self.save_failed;
         other.original_kept = self.original_kept;
         other.lasting_notice.clone_from(&self.lasting_notice);
-        other.exported_unwritten = self.exported_unwritten;
         other.sidebar = self.sidebar;
         let ready = other.ready_in_tab(owner.info.clone(), Some(owner));
         let place = other

@@ -65,7 +65,10 @@ pub struct SvgTileDraw<'a> {
 
 pub struct ImageCanvas<'a, Message> {
     handle: Option<&'a Handle>,
+    turns: u8,
     svg_tile: Option<SvgTileDraw<'a>>,
+    hits: &'a [prev_pdf::text::Hit],
+    current: usize,
     zoom_locked: bool,
     is_svg: bool,
     pixel_grid: bool,
@@ -74,6 +77,7 @@ pub struct ImageCanvas<'a, Message> {
     next_frame: Option<Instant>,
     /// Dragging draws a selection instead of panning.
     selecting: bool,
+    hand: bool,
     shadow: bool,
     cropping: bool,
     selection: Option<Selection>,
@@ -91,19 +95,34 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     ) -> Self {
         Self {
             handle,
+            turns: 0,
             svg_tile: None,
+            hits: &[],
+            current: 0,
             zoom_locked: false,
             is_svg: false,
             pixel_grid: false,
             placement,
             next_frame,
             selecting: false,
+            hand: false,
             shadow: false,
             cropping: false,
             selection: None,
             device_scale: 1.0,
             on_event: Box::new(on_event),
         }
+    }
+
+    pub(super) fn turns(mut self, turns: u8) -> Self {
+        self.turns = turns;
+        self
+    }
+
+    pub fn search(mut self, hits: &'a [prev_pdf::text::Hit], current: usize) -> Self {
+        self.hits = hits;
+        self.current = current;
+        self
     }
 
     pub fn lock_zoom(mut self, locked: bool) -> Self {
@@ -129,6 +148,11 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     pub fn selection(mut self, selecting: bool, selection: Option<Selection>) -> Self {
         self.selecting = selecting;
         self.selection = selection;
+        self
+    }
+
+    pub fn hand(mut self, hand: bool) -> Self {
+        self.hand = hand;
         self
     }
 
@@ -194,18 +218,36 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     }
 }
 
+fn uncovered(view: Rectangle, sharp: Rectangle) -> [Rectangle; 4] {
+    let bottom = sharp.y + sharp.height;
+    let right = sharp.x + sharp.width;
+    [
+        Rectangle {
+            height: sharp.y - view.y,
+            ..view
+        },
+        Rectangle {
+            y: bottom,
+            height: view.y + view.height - bottom,
+            ..view
+        },
+        Rectangle {
+            x: view.x,
+            width: sharp.x - view.x,
+            ..sharp
+        },
+        Rectangle {
+            x: right,
+            width: view.x + view.width - right,
+            ..sharp
+        },
+    ]
+}
+
 #[derive(Default)]
 struct State {
     /// A drag that pans is under way.
     panning: bool,
-    /// Where that drag last had the pointer, in window coordinates.
-    drag_from: Option<iced::Point>,
-    /// Where the pointer last moved to, in window coordinates, which a pan
-    /// starts from, so the content follows the pointer from the press on.
-    /// The cursor a press comes with is offset by the scroll position.
-    /// `None` until a move since this state was made, when the pan starts
-    /// at its first move instead.
-    pointer: Option<iced::Point>,
     /// Image pixel where a selection drag started.
     select_from: Option<(f32, f32)>,
     /// A handle of the selection being dragged: the selection as the drag
@@ -217,6 +259,12 @@ struct State {
     /// used as a widget-level cooldown guard against accidental Command+scroll
     /// zoom during trackpad or smooth-scroll mouse momentum coasting.
     last_plain_wheel: Option<Instant>,
+}
+
+impl State {
+    fn pan_command(&self) -> bool {
+        self.modifiers.command() && !self.modifiers.control() && !self.modifiers.alt()
+    }
 }
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message> {
@@ -288,16 +336,26 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             }
         }
 
-        let pointer = state.pointer;
+        if matches!(
+            event,
+            Event::Window(window::Event::Unfocused) | Event::Mouse(mouse::Event::CursorLeft)
+        ) {
+            state.panning = false;
+            state.select_from = None;
+            state.resize = None;
+            state.modifiers = Modifiers::empty();
+        }
         match event {
-            Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                state.pointer = Some(*position);
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.panning => {
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 // A pinch zooms only over the page, not lists and sliders.
                 winit::platform::pinch::set_zooms(cursor.is_over(*viewport));
             }
             // Positions from before may be in another scale, or stale.
             Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Rescaled(_)) => {
-                state.pointer = None;
                 winit::platform::pinch::set_zooms(false);
             }
             _ => {}
@@ -308,17 +366,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(position) = cursor.position_over(*viewport) {
-                    if self.selecting
+                    let selecting = self.selecting && !state.pan_command();
+                    if selecting
                         && let Some(handle) = self.handle_at(bounds, position)
                         && let Some(rect) = self.selection_rect()
                     {
                         state.resize = Some((rect, handle, self.to_image(bounds, position)));
-                    } else if self.selecting {
+                    } else if selecting {
                         state.select_from = Some(self.to_image(bounds, position));
                         shell.publish((self.on_event)(CanvasEvent::Selection(None)));
                     } else {
-                        state.panning = true;
-                        state.drag_from = pointer;
+                        let (width, height) = self.placement.content;
+                        state.panning = self.hand
+                            || state.pan_command()
+                            || width > viewport.width + 0.5
+                            || height > viewport.height + 0.5;
                     }
                     shell.capture_event();
                 }
@@ -348,25 +410,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                     shell.publish((self.on_event)(CanvasEvent::Selection(Some((
                         x0, y0, x1, y1,
                     )))));
-                } else if state.panning
-                    && let Some(from) = state.drag_from.replace(*position)
-                {
-                    // The content moves under the cursor, so pan against it.
-                    let (dx, dy) = (from.x - position.x, from.y - position.y);
-                    if dx != 0.0 || dy != 0.0 {
-                        shell.publish((self.on_event)(CanvasEvent::Pan { dx, dy }));
-                    }
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.panning = false;
-                state.drag_from = None;
                 state.select_from = None;
                 state.resize = None;
             }
-            // A wheel or touchpad brushed during a pan would zoom about the
-            // pointer and throw the view; the drag keeps it.
-            Event::Mouse(mouse::Event::WheelScrolled { .. }) if state.panning => {
+            // A plain wheel or touchpad brushed during a pan would scroll and
+            // fight the drag, while Cmd+wheel still zooms.
+            Event::Mouse(mouse::Event::WheelScrolled { .. })
+                if state.panning && !state.modifiers.command() =>
+            {
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -405,18 +460,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             return handle_interaction(handle);
         }
         if self.selecting
+            && !state.panning
+            && !state.pan_command()
             && let Some(position) = cursor.position_over(*viewport)
         {
             return self
                 .handle_at(layout.bounds(), position)
                 .map_or(mouse::Interaction::Crosshair, handle_interaction);
         }
-        let (content_width, content_height) = self.placement.content;
-        let scrolls =
-            content_width > viewport.width + 0.5 || content_height > viewport.height + 0.5;
-        // An open hand where a drag pans, and a closed one while it does.
-        match (scrolls, state.panning) {
-            (true, true) => mouse::Interaction::Grabbing,
+        match (self.hand || state.pan_command(), state.panning) {
+            (_, true) => mouse::Interaction::Grabbing,
             (true, false) if cursor.is_over(*viewport) => mouse::Interaction::Grab,
             _ => mouse::Interaction::None,
         }
@@ -478,27 +531,90 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 ),
                 Size::new(tile.size_px.0 as f32 * ratio, tile.size_px.1 as f32 * ratio),
             );
-            let covers_visible = tile_rect.x <= visible_artboard.x + 1.0
-                && tile_rect.y <= visible_artboard.y + 1.0
-                && tile_rect.x + tile_rect.width
-                    >= visible_artboard.x + visible_artboard.width - 1.0
-                && tile_rect.y + tile_rect.height
-                    >= visible_artboard.y + visible_artboard.height - 1.0;
-            if covers_visible {
+            if let Some(sharp) = tile_rect.intersection(&visible_artboard) {
+                // Never paint a translucent pixel twice. Only the newly
+                // exposed strips use the base while the next tile renders.
+                for clip in uncovered(visible_artboard, sharp) {
+                    if clip.width > 0. && clip.height > 0. {
+                        renderer.draw_image(
+                            Image::new(handle.clone()).filter_method(filter),
+                            rect,
+                            clip,
+                        );
+                    }
+                }
                 renderer.draw_image(
                     Image::new(tile.handle.clone()).filter_method(FilterMethod::Linear),
                     tile_rect,
-                    visible_artboard,
+                    sharp,
                 );
                 drew_svg_tile = true;
             }
         }
         if !drew_svg_tile {
+            // The renderer rotates around the centre of the unturned bounds.
+            let bounds = if self.turns % 2 == 1 {
+                Rectangle::new(
+                    iced::Point::new(
+                        rect.center_x() - rect.height / 2.,
+                        rect.center_y() - rect.width / 2.,
+                    ),
+                    Size::new(rect.height, rect.width),
+                )
+            } else {
+                rect
+            };
             renderer.draw_image(
-                Image::new(handle.clone()).filter_method(filter),
-                rect,
+                Image::new(handle.clone())
+                    .filter_method(filter)
+                    .rotation(iced::Radians(
+                        f32::from(self.turns) * std::f32::consts::FRAC_PI_2,
+                    )),
+                bounds,
                 *viewport,
             );
+        }
+        if !self.hits.is_empty() {
+            use crate::ui::reading::find_marks as marks;
+            renderer.with_layer(*viewport, |renderer| {
+                for (index, hit) in self.hits.iter().enumerate() {
+                    for quad in &hit.quads {
+                        let b = quad.bounds();
+                        let (bounds, radius) = marks::mark(Rectangle {
+                            x: rect.x + b.x0 * rect.width,
+                            y: rect.y + b.y0 * rect.height,
+                            width: b.width() * rect.width,
+                            height: b.height() * rect.height,
+                        });
+                        let current = index == self.current;
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds,
+                                border: iced::border::rounded(radius),
+                                ..Default::default()
+                            },
+                            if current {
+                                marks::CURRENT
+                            } else {
+                                marks::MATCH
+                            },
+                        );
+                        if current {
+                            let (bounds, radius) = marks::ring_bounds(bounds, radius, 0.);
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds,
+                                    border: iced::border::rounded(radius)
+                                        .width(marks::RING_WIDTH)
+                                        .color(marks::RING),
+                                    ..Default::default()
+                                },
+                                Color::TRANSPARENT,
+                            );
+                        }
+                    }
+                }
+            });
         }
         // Subtle 1-device-pixel artboard hairline + optional SVG pixel grid.
         if self.is_svg {
@@ -676,6 +792,98 @@ impl<'a, Message: 'a> From<ImageCanvas<'a, Message>> for Element<'a, Message> {
 mod tests {
     use super::*;
     use crate::image::view::Rect as Area;
+
+    #[test]
+    fn panning_past_a_transparent_tile_exposes_only_the_new_strip() {
+        let view = Rectangle {
+            x: 301.,
+            y: 10.,
+            width: 800.,
+            height: 500.,
+        };
+        let tile = Rectangle {
+            x: 100.,
+            y: 0.,
+            width: 1000.,
+            height: 600.,
+        };
+        let sharp = view.intersection(&tile).unwrap();
+        let strips = uncovered(view, sharp);
+        assert_eq!(strips.iter().map(|r| r.area()).sum::<f32>(), 500.);
+        assert!(strips.iter().all(|r| !r.intersects(&sharp)));
+    }
+
+    #[test]
+    fn picture_releases_the_hand_on_focus_loss_or_cursor_exit() {
+        use iced::advanced::renderer::Headless;
+        use iced_runtime::user_interface::{Cache, State, UserInterface};
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(16.),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        for exit in [
+            Event::Window(window::Event::Unfocused),
+            Event::Mouse(mouse::Event::CursorLeft),
+        ] {
+            let picture = canvas(1., (0., 0., 1., 1.), false).selection(false, None);
+            let mut ui = UserInterface::build(
+                picture,
+                Size::new(400., 300.),
+                Cache::default(),
+                &mut renderer,
+            );
+            let mut cursor = |events: &[Event]| {
+                let (
+                    State::Updated {
+                        mouse_interaction, ..
+                    },
+                    _,
+                ) = ui.update(
+                    events,
+                    Cursor::Available(iced::Point::new(50., 50.)),
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut vec![],
+                )
+                else {
+                    panic!()
+                };
+                mouse_interaction
+            };
+            assert_eq!(
+                cursor(&[
+                    Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::LOGO)),
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                ]),
+                mouse::Interaction::Grabbing
+            );
+            assert_eq!(cursor(&[exit]), mouse::Interaction::None);
+            assert_eq!(
+                cursor(&[
+                    Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::LOGO)),
+                    Event::Mouse(mouse::Event::CursorMoved {
+                        position: iced::Point::new(50., 50.)
+                    }),
+                ]),
+                mouse::Interaction::Grab
+            );
+            assert_eq!(
+                cursor(&[Event::Mouse(mouse::Event::ButtonPressed(
+                    mouse::Button::Left
+                ))]),
+                mouse::Interaction::Grabbing
+            );
+            assert_eq!(
+                cursor(&[
+                    Event::Window(window::Event::Unfocused),
+                    Event::Window(window::Event::Focused)
+                ]),
+                mouse::Interaction::None
+            );
+        }
+    }
 
     /// A 400 by 300 photo shown at `zoom` from the canvas's top left, with
     /// `selection` (image pixels) drawn on it.

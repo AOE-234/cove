@@ -140,6 +140,8 @@ fn photo_folder_navigation_preserves_zoom_and_trash_respects_safety_guards() {
         versions: Vec::new(),
         keywords: String::new(),
         description: "Unsaved student caption".into(),
+        saving: None,
+        save_failed: false,
     });
     assert!(!win.item_matches_clean_disk_file(1));
     let _ = win.update(Message::TrashCurrent);
@@ -466,6 +468,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
         !svg_win.can_live_reload_current(),
         "in-flight export must keep deferring live reload until completion"
     );
+    assert_eq!(svg_win.save_state(), crate::saving::SaveState::Saving);
     drop(export_task);
     let _ = svg_win.update(Message::Exported(
         0,
@@ -473,8 +476,99 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
         Ok(dir.path().join("exported-from-svg.png")),
     ));
     assert_eq!(svg_win.exports_running, 0);
+    assert_eq!(svg_win.save_state(), crate::saving::SaveState::Saved);
     assert!(
         svg_win.can_live_reload_current(),
         "live reload must resume cleanly once Export finishes"
     );
+}
+
+#[test]
+fn inspector_flush_preserves_later_typing_and_failed_drafts() {
+    use crate::saving::SaveState;
+    use iced::futures::{StreamExt, executor::block_on};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    image::RgbImage::new(20, 20).save(&path).unwrap();
+    let mut win = open_loaded(vec![(
+        path.clone(),
+        Source::Raster(prev_image::ImageFormat::Jpeg),
+    )]);
+    let _ = win.update(Message::InspectorLoaded(
+        0,
+        Details::default(),
+        true,
+        vec![],
+    ));
+    let _ = win.update(Message::DescriptionChanged("First".into()));
+    let _ = win.update(Message::KeywordsChanged("graded, student".into()));
+    let finish = |win: &mut ImageWindow, task| {
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(msg) = action {
+                let _ = win.update(msg);
+            }
+        }
+    };
+    assert_eq!(win.save_state(), SaveState::Owed);
+    let first = win.flush();
+    assert_eq!(win.save_state(), SaveState::Saving);
+    let _ = win.update(Message::DescriptionChanged("Second".into()));
+    finish(&mut win, first);
+    assert_eq!(win.save_state(), SaveState::Owed);
+    let second = win.flush();
+    finish(&mut win, second);
+    assert_eq!(win.save_state(), SaveState::Saved);
+    let details = prev_image::metadata::read(&std::fs::read(&path).unwrap());
+    assert_eq!(details.description.as_deref(), Some("Second"));
+    assert_eq!(details.keywords, ["graded", "student"]);
+    let _ = win.update(Message::DescriptionChanged("Keep this".into()));
+    let replacement = dir.path().join("new.jpg");
+    image::RgbImage::new(10, 10).save(&replacement).unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    let failed = win.flush();
+    finish(&mut win, failed);
+    assert_eq!(win.save_state(), SaveState::Failed);
+    assert_eq!(win.inspector.unwrap().description, "Keep this");
+    assert_eq!(image::image_dimensions(path).unwrap(), (10, 10));
+}
+
+#[test]
+fn photo_side_margins_scale_past_fit_in_both_panes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "photo.png", 800, 400, [0, 0, 0, 255]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    win.view = (0., 0., 848., 600.);
+    let mut split = SplitImagePane::new(848., 600.);
+    for (fit, gap) in [
+        (Fit::Fit, 24.),
+        (Fit::Width, 0.),
+        (Fit::Zoom(0.5), 224.),
+        (Fit::Zoom(2.), 48.),
+        (Fit::Zoom(4.), 96.),
+    ] {
+        win.fit = fit;
+        split.fit = fit;
+        for p in [win.placement().unwrap(), split.placement((800., 400.))] {
+            assert!((p.image.x - gap).abs() < 0.001);
+            assert!((p.content.0 - p.image.width - 2. * gap).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn command_delete_never_requests_trash_while_opening_markup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "grade.png", 120, 80, [255; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let delete = |w: &mut ImageWindow| {
+        let task = w
+            .key(&Key::Named(Named::Backspace), Modifiers::LOGO)
+            .unwrap();
+        iced_runtime::task::into_stream(task).is_some()
+    };
+    assert!(delete(&mut win));
+    let _ = win.update(Message::ToggleMarkup);
+    assert!(win.is_marking_up());
+    assert!(!delete(&mut win));
 }

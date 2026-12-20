@@ -166,6 +166,7 @@ impl PdfViewer {
             serial_in_flight: HashSet::new(),
             ahead_in_flight: HashSet::new(),
             scroll_speed: 0.0,
+            horizontal_speed: 0.0,
             scrolled_at: None,
             tile_costs: HashMap::new(),
             edits_sent: 0,

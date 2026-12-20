@@ -1,7 +1,8 @@
 //! Editing one image: the edit stack over the decoded original, rendering
 //! results off the UI thread, and saving, exporting and metadata changes.
 
-use std::sync::Arc;
+use bytes::Bytes;
+use std::sync::{Arc, OnceLock};
 
 use crate::i18n::Describe;
 pub use crate::picture_export::*;
@@ -18,9 +19,11 @@ pub struct Editor {
     // Sharpen and a slider adjustment both render as Operation::Color.
     pub(super) labels: Vec<prev_chrome::undo::Label>,
     /// The decoded original, orientation applied.
-    source: Arc<Frame>,
+    source: Bytes,
+    size: (u32, u32),
+    delay: std::time::Duration,
     /// A small copy of the original, for quick previews.
-    preview_source: Arc<Frame>,
+    preview_source: Arc<OnceLock<Frame>>,
     /// Increments on every change; results for older ones are dropped.
     pub generation: u64,
     /// The generation whose result was last written to disk.
@@ -32,38 +35,39 @@ pub struct Editor {
     pub original_kept: bool,
 }
 
-fn scaled_copy(frame: &Arc<Frame>, longest: u32) -> Arc<Frame> {
-    let scale = longest as f32 / frame.width.max(frame.height).max(1) as f32;
-    if scale >= 1.0 {
-        return Arc::clone(frame);
-    }
-    let image = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(
-        frame.width,
-        frame.height,
-        frame.pixels.as_slice(),
-    )
-    .expect("frame size");
-    let width = ((frame.width as f32 * scale).round() as u32).max(1);
-    let height = ((frame.height as f32 * scale).round() as u32).max(1);
+fn scaled_copy((w, h): (u32, u32), pixels: &[u8], delay: std::time::Duration) -> Frame {
+    let scale = PREVIEW_SIDE as f32 / w.max(h) as f32;
+    let image =
+        image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(w, h, pixels).expect("frame size");
+    let width = ((w as f32 * scale).round() as u32).max(1);
+    let height = ((h as f32 * scale).round() as u32).max(1);
     let small =
         image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
-    Arc::new(Frame {
+    Frame {
         width,
         height,
         pixels: small.into_raw(),
-        delay: frame.delay,
-    })
+        delay,
+    }
 }
 
 impl Editor {
     pub fn new(source: Frame) -> Self {
-        let source = Arc::new(source);
-        let preview_source = scaled_copy(&source, PREVIEW_SIDE);
+        Self::from_pixels(
+            (source.width, source.height),
+            source.pixels.into(),
+            source.delay,
+        )
+    }
+
+    pub(super) fn from_pixels(size: (u32, u32), source: Bytes, delay: std::time::Duration) -> Self {
         Self {
             stack: EditStack::default(),
             labels: Vec::new(),
             source,
-            preview_source,
+            size,
+            delay,
+            preview_source: Default::default(),
             generation: 0,
             saved_generation: 0,
             saved_operations: Some(Vec::new()),
@@ -72,11 +76,11 @@ impl Editor {
     }
 
     pub(super) fn protected_bytes(&self) -> usize {
-        self.source.pixels.len() + self.preview_source.pixels.len()
+        self.source.len() + self.preview_source.get().map_or(0, |p| p.pixels.len())
     }
 
     pub fn source_size(&self) -> (u32, u32) {
-        (self.source.width, self.source.height)
+        self.size
     }
 
     pub fn output_size(&self) -> (u32, u32) {
@@ -109,9 +113,16 @@ impl Editor {
 
     /// A job rendering the edits at preview size.
     pub fn render_preview(&self) -> impl FnOnce() -> Frame + Send + 'static {
-        let (stack, source) = (self.stack.clone(), Arc::clone(&self.preview_source));
+        let (stack, source) = (self.stack.clone(), self.source.clone());
+        let preview = Arc::clone(&self.preview_source);
         let (full_width, full_height) = self.source_size();
+        let delay = self.delay;
         move || {
+            if full_width.max(full_height) <= PREVIEW_SIDE {
+                return stack.apply_pixels(full_width, full_height, &source, delay);
+            }
+            let source =
+                preview.get_or_init(|| scaled_copy((full_width, full_height), &source, delay));
             // Crops and resizes are in full-size pixels; scale them down.
             let scale = source.width as f32 / full_width.max(1) as f32;
             let scale_y = source.height as f32 / full_height.max(1) as f32;
@@ -131,14 +142,15 @@ impl Editor {
                     other => other,
                 });
             }
-            scaled.apply(&source)
+            scaled.apply(source)
         }
     }
 
     /// A job rendering the edits at full size.
     pub fn render_full(&self) -> impl FnOnce() -> Frame + Send + 'static {
-        let (stack, source) = (self.stack.clone(), Arc::clone(&self.source));
-        move || stack.apply(&source)
+        let (stack, source) = (self.stack.clone(), self.source.clone());
+        let ((w, h), delay) = (self.size, self.delay);
+        move || stack.apply_pixels(w, h, &source, delay)
     }
 }
 
@@ -514,8 +526,8 @@ mod tests {
             pixels: vec![100, 80, 70, 255, 20, 10, 5, 255],
             delay: Duration::ZERO,
         });
-        assert!(Arc::ptr_eq(&editor.source, &editor.preview_source));
         assert_eq!(editor.render_full()(), editor.render_preview()());
+        assert_eq!(editor.protected_bytes(), 8);
     }
 
     #[test]

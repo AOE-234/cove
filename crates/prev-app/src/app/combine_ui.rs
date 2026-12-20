@@ -79,6 +79,13 @@ impl CombineDialog {
 
 impl Prev {
     pub fn open_combine_dialog(&mut self, window_id: window::Id) -> Task<Message> {
+        if self
+            .combine_dialog
+            .as_ref()
+            .is_some_and(CombineDialog::is_busy)
+        {
+            return Task::none();
+        }
         let mut initial_paths = Vec::new();
         if let Some(win) = self.windows.get(&window_id)
             && let Content::Document(Document {

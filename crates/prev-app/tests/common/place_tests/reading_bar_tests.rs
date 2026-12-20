@@ -308,7 +308,7 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
     app.absorb(loading.map(move |m| Message::Image(id, m)));
     app.frame(TITLE_BAR, Size::new(1700., 640.), false);
     finish(&mut app);
-    let (mut rotate, mut seen) = (None, [false; 5]);
+    let (mut rotate, mut seen) = (None, [false; 6]);
     for x in (12..1700).step_by(14) {
         for msg in click(&mut app, x as f32) {
             if let Message::Image(mid, cmd) = msg
@@ -320,13 +320,16 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
                     I::ToggleMarkup => seen[2] = true,
                     I::ActualSize => seen[3] = true,
                     I::ToggleSidebar => seen[4] = true,
-                    I::Edit(image_window::Edit::RotateLeft) => rotate = Some(x as f32),
+                    // the Assistant is on the photo bar too, and the
+                    // bar's one rotate button turns right.
+                    I::OpenReadingAssistant => seen[5] = true,
+                    I::Edit(image_window::Edit::RotateRight) => rotate = Some(x as f32),
                     _ => {}
                 }
             }
         }
     }
-    assert_eq!(seen, [true; 5]);
+    assert_eq!(seen, [true; 6]);
     app.pointer = mouse::Cursor::Available(iced::Point::new(rotate.unwrap(), 27.));
     app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,
@@ -602,8 +605,8 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
                 "{page:?}"
             ),
             1 => assert!(
-                matches!(page.as_slice(), [PdfMessage::Pan { dx, dy }] if *dx < 0. && *dy == 0.),
-                "{page:?}"
+                page.is_empty(),
+                "the hand must not queue a second scroll: {page:?}"
             ),
             _ => assert!(
                 matches!(page.as_slice(), [PdfMessage::Panning(false)]),
@@ -637,7 +640,11 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
     check_pan(&app.mouse(ButtonReleased(Left)), 2);
     assert_eq!(app.viewer().current, 0);
     check_pan(&app.mouse(ButtonPressed(Left)), 0);
-    check_pan(&move_pointer(&mut app, end), 1);
+    let before = app.offset();
+    let target = iced::Point::new(end.x, end.y - 3.);
+    check_pan(&move_pointer(&mut app, target), 1);
+    assert_eq!(app.offset().y, before.y + 3.);
+    std::thread::sleep(Duration::from_millis(40));
     check_pan(&app.mouse(ButtonReleased(Left)), 2);
     assert!(app.viewer().selection().is_none());
 
@@ -783,6 +790,8 @@ fn cursor_and_hand_on_the_marking_strip_work_in_a_small_window() {
         app.mouse(ButtonPressed(Left));
         move_pointer(app, iced::Point::new(from.x + 60., from.y));
         move_pointer(app, iced::Point::new(from.x + 60., from.y - 40.));
+        // A held hand must stop at the release point without drifting.
+        std::thread::sleep(Duration::from_millis(40));
         app.mouse(ButtonReleased(Left));
         finish(app);
         let (_, _, after) = app.scroller();
@@ -1386,20 +1395,21 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
         );
     }
     let cmds = points.map(|p| click_at(&mut narrow, p.x, p.y));
-    assert!(cmds[0].iter().any(|m| matches!(m, P::OpenReadingAssistant)));
+    // Back and Forward lead the hidden tools, as they lead the bar.
+    assert!(cmds[2].iter().any(|m| matches!(m, P::OpenReadingAssistant)));
     assert!(
-        cmds[1]
+        cmds[3]
             .iter()
             .any(|m| matches!(m, P::Viewer(PdfMessage::Zoom(Zoom::FitWidth))))
     );
-    assert!(cmds[4].iter().any(|m| matches!(m, P::ToggleMarkupBar)));
-    assert!(cmds[6].iter().any(|m| matches!(m, P::ShowShareMenu)));
-    toolbar_click(&mut narrow, points[1]);
+    assert!(cmds[6].iter().any(|m| matches!(m, P::ToggleMarkupBar)));
+    assert!(cmds[8].iter().any(|m| matches!(m, P::ShowShareMenu)));
+    toolbar_click(&mut narrow, points[3]);
     assert!(
         narrow.viewer().fit == prev::pdf::layout::Fit::Width
             && label_bounds(&mut narrow, &prev::fl!("reading-tools")).is_some()
     );
-    toolbar_click(&mut narrow, points[4]);
+    toolbar_click(&mut narrow, points[6]);
     assert!(narrow.pdf().markup_bar_shown());
 
     let mut daily = fixture(889.);
@@ -2088,7 +2098,7 @@ fn compact_search_dropdown_shortcuts_exclusivity_clear_and_resize() {
     );
     app.pointer = mouse::Cursor::Unavailable;
     assert_eq!(
-        reading_image(&mut app, false).get_pixel(674, 34).0,
+        reading_image(&mut app, false).get_pixel(664, 34).0,
         [230, 223, 213, 255]
     );
     assert_eq!(app.viewer().search.current, Some(0));

@@ -32,9 +32,9 @@ pub(crate) const HIDE_ORDER: [Item; 21] = [
     Item::RotateRight,
     Item::FitWidth,
     Item::MarkUp,
-    Item::Sidebar,
     Item::Back,
     Item::Forward,
+    Item::Sidebar,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -995,6 +995,24 @@ fn answer(viewer: &PdfViewer, field: usize) -> String {
 }
 
 #[test]
+fn a_checked_box_can_be_undone_without_leaving_the_field_first() {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let checkbox = |handle: &DocumentHandle| {
+        flatten(block_on(handle.markup(0)))
+            .unwrap()
+            .fields
+            .into_iter()
+            .find(|field| field.name == "agree")
+            .unwrap()
+    };
+    viewer.focus_field(0, checkbox(&viewer.handle));
+    step(&mut viewer, EditMessage::ToggleField);
+    assert!(checkbox(&viewer.handle).is_on());
+    step(&mut viewer, EditMessage::Undo);
+    assert!(!checkbox(&saved(&viewer, &dir)).is_on());
+}
+
+#[test]
 fn a_quick_change_of_mind_keeps_the_last_round_button_and_undoes_one_at_a_time() {
     let (_dir, mut viewer, buttons) = shared_answers();
     // The page still shows its old answer while each press is on its way.
@@ -1058,4 +1076,146 @@ fn a_color_chosen_with_nothing_selected_is_for_the_whole_box() {
     let mark = &page.annotations[0];
     assert_eq!(mark.style.text_color, blue);
     assert!(mark.runs.iter().all(|run| run.bold), "{:?}", mark.runs);
+}
+
+#[test]
+fn text_box_undo_restores_styled_selection_and_discards_replaced_redo() {
+    use iced::widget::text_editor::{Action, Edit};
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    for message in [
+        EditMessage::CreateContextText {
+            page: 0,
+            point: Point::new(60., 60.),
+            note: false,
+        },
+        paste("Units"),
+        EditMessage::TextAction(Action::SelectAll),
+        EditMessage::TextRun(prev_pdf::rich::RunChange::Bold),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(message));
+    }
+    let styled = viewer.typing_box().unwrap().1;
+    assert!(styled.runs[0].bold);
+    for message in [
+        EditMessage::TextAction(Action::SelectAll),
+        EditMessage::TextAction(Action::Edit(Edit::Backspace)),
+        EditMessage::Undo,
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(message));
+    }
+    assert_eq!(viewer.typing_box().unwrap().1, styled);
+    let _ = viewer.update(PdfMessage::Editing(paste("Time")));
+    assert!(!viewer.undo_state().available(true));
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    assert_eq!(page.annotations[0].contents, "Time");
+}
+
+#[test]
+fn text_box_eraser_protects_clicks_and_swipes_until_enabled_in_pdf_and_photo() {
+    use editing::ToolSetting;
+    for image in [false, true] {
+        let (dir, mut viewer) = super::tests::navigation_pdf();
+        viewer.edit.image_mode = image;
+        viewer.view.width = 900.;
+        viewer.view.height = 900.;
+        let mut mark = Annotation::new("box", Kind::FreeText, Rect::new(60., 60., 180., 90.));
+        mark.contents = "Keep".into();
+        let added = agent(
+            &mut viewer,
+            AgentEdit::Add {
+                page: 0,
+                annotation: mark,
+            },
+        );
+        deliver(&mut viewer, added);
+        viewer.edit.tool = crate::pdf::markup::Tool::Eraser;
+        let (x, y) = viewer.layout.to_document(0, Point::new(70., 70.)).unwrap();
+        let (left, _) = viewer.layout.to_document(0, Point::new(30., 70.)).unwrap();
+        let press = |x| PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        };
+        assert!(viewer.eraser_at(x, y).is_none());
+        let _ = viewer.update(press(x));
+        let _ = viewer.update(PdfMessage::Release { x, y });
+        let _ = viewer.update(press(left));
+        let _ = viewer.update(PdfMessage::Drag { x, y });
+        let _ = viewer.update(PdfMessage::Release { x, y });
+        assert_eq!(
+            flatten(block_on(saved(&viewer, &dir).markup(0)))
+                .unwrap()
+                .annotations
+                .len(),
+            1
+        );
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::ToolSetting(
+            ToolSetting::EraseTextBoxes(true),
+            false,
+        )));
+        assert_eq!(viewer.eraser_at(x, y).unwrap().1.contents, "Keep");
+        let _ = viewer.update(press(left));
+        let erased = reply(viewer.update(PdfMessage::Drag { x, y }));
+        deliver(&mut viewer, erased);
+        let _ = viewer.update(PdfMessage::Release { x, y });
+        assert!(
+            flatten(block_on(saved(&viewer, &dir).markup(0)))
+                .unwrap()
+                .annotations
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn undone_text_box_formatting_stays_out_of_the_saved_page_and_its_history() {
+    use iced::widget::text_editor::Action;
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    for message in [
+        EditMessage::CreateContextText {
+            page: 0,
+            point: Point::new(60., 60.),
+            note: false,
+        },
+        paste("Units"),
+        EditMessage::TextAction(Action::SelectAll),
+        EditMessage::TextRun(prev_pdf::rich::RunChange::Bold),
+        EditMessage::Undo,
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(message));
+    }
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    assert_eq!(page.annotations[0].contents, "Units");
+    assert!(page.annotations[0].runs.iter().all(|run| !run.bold));
+    step(&mut viewer, EditMessage::Undo);
+    assert!(
+        flatten(block_on(saved(&viewer, &dir).markup(0)))
+            .unwrap()
+            .annotations
+            .is_empty()
+    );
+}
+
+#[test]
+fn untouched_field_keeps_focus_and_the_previous_grade_on_undo() {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let field = name_field(&viewer.handle);
+    let change = agent(
+        &mut viewer,
+        AgentEdit::Field {
+            page: 0,
+            field: Box::new(field),
+            value: "Grade A".into(),
+        },
+    );
+    deliver(&mut viewer, change);
+    assert!(viewer.undo_state().available(false));
+    viewer.focus_field(0, name_field(&viewer.handle));
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::Undo));
+    assert!(viewer.edit.field.is_some());
+    assert!(!viewer.undo_state().available(false));
+    assert_eq!(name_field(&saved(&viewer, &dir)).value, "Grade A");
 }

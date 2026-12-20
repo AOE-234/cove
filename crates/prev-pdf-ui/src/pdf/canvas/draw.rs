@@ -255,6 +255,39 @@ impl<Message> PageCanvas<'_, Message> {
                     drawn.push(preview.id());
                     renderer.draw_image(image(preview), page_rect, *viewport);
                 }
+                // Draw the same GPU tiles throughout the turn, under the
+                // replacement tiles. Rotate each centre about the page centre.
+                if let crate::pdf::viewer::PageMove::Turned {
+                    pages,
+                    quarter_turns,
+                } = viewer.last_page_move()
+                    && pages.contains(&page)
+                {
+                    let rotation = angle + *quarter_turns as f32 * std::f32::consts::FRAC_PI_2;
+                    let (w, h) = if quarter_turns % 2 != 0 {
+                        (page_rect.height, page_rect.width)
+                    } else {
+                        (page_rect.width, page_rect.height)
+                    };
+                    for (key, handle) in viewer.turned_tiles(page) {
+                        let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+                            continue;
+                        };
+                        let scale = points_to_pixels * 1000. / key.scale as f32;
+                        let tile = Rectangle {
+                            x: page_rect.center_x() - w / 2. + key.x as f32 * scale,
+                            y: page_rect.center_y() - h / 2. + key.y as f32 * scale,
+                            width: *width as f32 * scale,
+                            height: *height as f32 * scale,
+                        };
+                        drawn.push(handle.id());
+                        renderer.draw_image(
+                            image(handle).rotation(iced::Radians(rotation)),
+                            glide::turned(tile, page_rect, rotation),
+                            *viewport,
+                        );
+                    }
+                }
                 let clip = (angle == 0.0).then_some(*viewport);
                 for (rect, handle) in
                     viewer.visible_stand_ins(page, page_rect, points_to_pixels, clip)
@@ -691,7 +724,11 @@ impl<Message> PageCanvas<'_, Message> {
                     overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
                 }
             }
-            if let Some(position) = cursor.position_over(*viewport) {
+            if !viewer.hand_active()
+                && !viewer.command()
+                && !viewer.panning()
+                && let Some(position) = cursor.position_over(*viewport)
+            {
                 let (x, y) = (position.x - bounds.x, position.y - bounds.y);
                 match viewer.edit.tool {
                     Tool::Eraser => {

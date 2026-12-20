@@ -263,6 +263,9 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   under the pointer, so a covered window cannot take the front app's cursor.
   Cursor rects still handle ordinary focused movement. Setting the cursor
   directly also keeps a change on key press or drag start immediate.
+  Toolbar hit regions forward movement as well as clicks. An exposed move
+  or first click recovers a missed entry. The document and toolbar share
+  one keyboard responder when clicked, leaving native sheets alone.
 - `src/platform_impl/macos/window_delegate.rs`: each window also
   watches the application's `effectiveAppearance`, which follows the
   system. iced sets every window's appearance to the app's theme, and

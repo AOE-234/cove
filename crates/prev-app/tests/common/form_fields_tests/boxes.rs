@@ -1225,3 +1225,323 @@ fn a_letter_taken_back_leaves_the_page_itself_showing() {
     assert_eq!(shown(&app), before);
     assert!(app.viewer().lift_images(0).is_none());
 }
+
+/// Where a point of the window is on the first page, which it may be off.
+fn on_page(app: &mut AppHarness, at: iced::Point) -> Point {
+    let canvas = app.scroller().0;
+    let viewer = app.viewer();
+    let (x, y) = (
+        at.x - canvas.x + viewer.view.x,
+        at.y - canvas.y + viewer.view.y,
+    );
+    viewer.layout.to_page(0, x, y).unwrap()
+}
+
+/// One page 612 points wide and 396 tall as the window shows it, the whole
+/// of it in view unless it is `Zoomed`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sheet {
+    Plain,
+    /// Stored on its side and turned.
+    Turned,
+    /// Cut out of a larger sheet.
+    Cut,
+    /// Larger than the window, so their edges are apart.
+    Zoomed,
+}
+
+fn sheet(sheet: Sheet) -> AppHarness {
+    load_toolbar_picture_fonts();
+    let boxes = match sheet {
+        Sheet::Plain | Sheet::Zoomed => "/MediaBox [0 0 612 396]",
+        Sheet::Turned => "/MediaBox [0 0 396 612] /Rotate 90",
+        Sheet::Cut => "/MediaBox [0 0 700 500] /CropBox [44 52 656 448]",
+    };
+    let mut app = pdf_fixture_with(900., "Graded.pdf", |path| {
+        let page = format!("<< /Type /Page /Parent 2 0 R {boxes} /Resources << >> >>");
+        let file = prev_test_kit::PdfBuilder::V1_7.assemble(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            page.into_bytes(),
+        ]);
+        std::fs::write(path, file).unwrap();
+    });
+    if sheet == Sheet::Zoomed {
+        app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(2.5)));
+    }
+    finish_sharp(&mut app);
+    app
+}
+
+/// The pointer goes out of the window, as macOS reports it during a drag.
+fn leave(app: &mut AppHarness) {
+    app.pointer = mouse::Cursor::Unavailable;
+    app.mouse(mouse::Event::CursorLeft);
+}
+
+fn glide(app: &mut AppHarness, from: iced::Point, to: iced::Point) {
+    for step in 1..=8 {
+        move_pointer(app, from + (to - from) * (step as f32 / 8.));
+    }
+}
+
+/// A box dragged towards `edge` of the window, out of it and back, with or
+/// without letting go out there. A box being typed in is held by the side of
+/// its frame, which stretches it, and one only chosen by its words, which
+/// moves it. Wherever the pointer is, the box is there, as far as the page
+/// allows, and the saved page has it where it was left.
+fn drag_out_and_back(on: Sheet, words: &str, edge: (i8, i8), typed: bool, let_go: bool) {
+    let case = format!("{on:?} {words:?} {edge:?} typed {typed} let go {let_go}");
+    let mut app = sheet(on);
+    let view = app.viewer().view;
+    let middle = (view.x + view.width / 2., view.y + view.height / 2.);
+    let (_, at) = app.viewer().layout.hit(middle.0, middle.1).unwrap();
+    start(&mut app, at);
+    type_text_in_app(&mut app, words);
+    if !typed {
+        toolbar_click(&mut app, AWAY);
+        finish_sharp(&mut app);
+        // Beside where it is held next, which would be a double click.
+        let chosen = outline(&mut app).center() + iced::Vector::new(8., 0.);
+        toolbar_click(&mut app, chosen);
+        finish_sharp(&mut app);
+    }
+    assert_eq!(app.viewer().edit.text.is_some(), typed, "{case}");
+    let page = app.viewer().info.page_sizes[0];
+    let grip = |app: &mut AppHarness| {
+        if typed {
+            handle(app, edge.0, edge.1)
+        } else {
+            outline(app).center()
+        }
+    };
+    // Where the box is once the pointer has gone from `from` to `to`.
+    let follows = |was: &Annotation, now: &Annotation, from: Point, to: Point, when: &str| {
+        let by = (to.x - from.x, to.y - from.y);
+        let (frame, is) = (was.snug_text(), now.snug_text());
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.05, "{case}, {when}: {is:?}");
+        match edge {
+            _ if !typed => {
+                let x = by.0.clamp(-frame.x0, page.width - frame.x1);
+                let y = by.1.clamp(-frame.y0, page.height - frame.y1);
+                near(is.x0, frame.x0 + x);
+                near(is.y0, frame.y0 + y);
+                near(is.width(), frame.width());
+            }
+            (1, _) => near(is.x1, (frame.x1 + by.0).min(page.width)),
+            (-1, _) => near(is.x0, (frame.x0 + by.0).max(0.)),
+            (_, 1) => near(is.y1, (frame.y1 + by.1).min(page.height)),
+            _ => near(is.y0, (frame.y0 + by.1).max(0.)),
+        }
+    };
+    let towards = iced::Vector::new(edge.0 as f32, edge.1 as f32);
+    let from = grip(&mut app);
+    let outside = iced::Point::new(
+        [-40., from.x, app.size.width + 40.][(edge.0 + 1) as usize],
+        [-40., from.y, app.size.height + 40.][(edge.1 + 1) as usize],
+    );
+    let back = from + towards * 20.;
+    let mut was = shown(&app);
+    move_pointer(&mut app, from);
+    let mut held = on_page(&mut app, from);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    finish(&mut app);
+    glide(&mut app, from, outside - towards * 41.);
+    leave(&mut app);
+    move_pointer(&mut app, outside);
+    let out = on_page(&mut app, outside);
+    follows(&was, &shown(&app), held, out, "out of the window");
+    let mut last = outside;
+    if let_go {
+        app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        finish_sharp(&mut app);
+        assert!(app.viewer().dragged_handle().is_none(), "{case}: let go");
+        follows(&was, &shown(&app), held, out, "let go out there");
+        was = shown(&app);
+        last = grip(&mut app);
+        move_pointer(&mut app, last);
+        held = on_page(&mut app, last);
+        app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        finish(&mut app);
+    }
+    glide(&mut app, last, back);
+    let to = on_page(&mut app, back);
+    follows(&was, &shown(&app), held, to, "pulled back");
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    finish_sharp(&mut app);
+    assert!(app.viewer().dragged_handle().is_none(), "{case}: the end");
+    let left = shown(&app);
+    follows(&was, &left, held, to, "let go");
+    let (saved, text) = close_and_read(app, "Pulled");
+    assert_eq!(saved.contents, words, "{case}");
+    assert!(text.contains(words.split(' ').next().unwrap()), "{case}");
+    let (left, saved) = (left.snug_text(), saved.snug_text());
+    assert!(
+        (saved.x0 - left.x0).abs() < 0.05 && (saved.y0 - left.y0).abs() < 0.05,
+        "{case}: saved at {saved:?}, left at {left:?}"
+    );
+}
+
+const EDGES: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, -1), (0, 1)];
+const GRADE: &str = "9/10";
+
+#[test]
+fn a_box_dragged_out_of_the_window_follows_the_pointer_back() {
+    for edge in EDGES {
+        for typed in [false, true] {
+            drag_out_and_back(Sheet::Plain, GRADE, edge, typed, false);
+            drag_out_and_back(Sheet::Zoomed, GRADE, edge, typed, false);
+        }
+    }
+}
+
+#[test]
+fn a_box_let_go_outside_the_window_rests_at_the_edge_and_can_be_dragged_back() {
+    for edge in EDGES {
+        drag_out_and_back(Sheet::Plain, GRADE, edge, false, true);
+        // The top of the frame of a box at the top of the page is above the
+        // window, so no pointer reaches it there.
+        if edge != (0, -1) {
+            drag_out_and_back(Sheet::Plain, GRADE, edge, true, true);
+        }
+    }
+}
+
+#[test]
+fn a_box_on_a_turned_or_cut_page_or_with_wrapped_words_follows_the_pointer_back() {
+    let wrapped = "Explain your reasoning and check the final result with units.";
+    for (at, edge) in EDGES.into_iter().enumerate() {
+        // Each kind of page with each state of the box, let go and not.
+        let (typed, let_go) = (at % 2 == 0, at < 2);
+        for on in [Sheet::Turned, Sheet::Cut] {
+            drag_out_and_back(on, GRADE, edge, typed, let_go);
+            drag_out_and_back(on, GRADE, edge, !typed, !let_go);
+        }
+        drag_out_and_back(Sheet::Plain, wrapped, edge, typed, let_go);
+        drag_out_and_back(Sheet::Plain, wrapped, edge, !typed, !let_go);
+    }
+}
+
+/// The pointer can leave and the button come up with no move in between, so
+/// the release comes without a place.
+#[test]
+fn a_box_let_go_just_as_the_pointer_leaves_stays_where_it_was_dragged() {
+    let mut app = sheet(Sheet::Plain);
+    start(&mut app, Point::new(300., 200.));
+    type_text_in_app(&mut app, GRADE);
+    toolbar_click(&mut app, AWAY);
+    finish_sharp(&mut app);
+    let from = outline(&mut app).center();
+    move_pointer(&mut app, from);
+    let was = shown(&app).snug_text();
+    let held = on_page(&mut app, from);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    finish(&mut app);
+    let to = from + iced::Vector::new(60., 40.);
+    glide(&mut app, from, to);
+    let to = on_page(&mut app, to);
+    leave(&mut app);
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    finish_sharp(&mut app);
+    assert!(app.viewer().dragged_handle().is_none());
+    let (saved, _) = close_and_read(app, "Dropped");
+    let is = saved.snug_text();
+    let moved = (is.x0 - was.x0, is.y0 - was.y0);
+    assert!(
+        (moved.0 - to.x + held.x).abs() < 0.05 && (moved.1 - to.y + held.y).abs() < 0.05,
+        "{is:?} from {was:?}"
+    );
+}
+
+fn text_tool(app: &mut AppHarness) {
+    use prev::pdf::markup::Tool;
+    app.tell_pdf(PdfMessage::Editing(EditMessage::SetTool(Tool::TextBox)));
+}
+
+/// The text boxes of the first page of the file at `path`, by their words.
+fn saved_boxes(path: &std::path::Path) -> Vec<Annotation> {
+    use prev_pdf::{engine::Engine, mupdf_engine::MupdfEngine};
+    let mut marks = MupdfEngine.open(path).unwrap().annotations(0).unwrap();
+    marks.sort_by(|a, b| a.contents.cmp(&b.contents));
+    marks
+}
+
+/// With the text tool on, a click on a box made earlier types in it where it
+/// was clicked, a drag moves it, and a click on the bare page still makes a
+/// new box. The words being typed elsewhere are kept, and nothing empty is
+/// left on the saved page.
+#[test]
+fn the_text_tool_types_in_and_moves_the_boxes_already_made() {
+    let mut app = feedback(900.);
+    let path = app.pdf().path().to_owned();
+    text_tool(&mut app);
+    let (first, second) = (iced::Point::new(200., 200.), iced::Point::new(200., 400.));
+    toolbar_click(&mut app, first);
+    type_text_in_app(&mut app, "First");
+    toolbar_click(&mut app, second);
+    type_text_in_app(&mut app, "Second");
+    let made = typing(&app).annotation.id.clone();
+    // Into the first, before its words, while the second is typed in.
+    finish_sharp(&mut app);
+    toolbar_click(&mut app, first + iced::Vector::new(3., 12.));
+    finish_sharp(&mut app);
+    let edit = typing(&app);
+    assert_eq!(
+        edit.content.text().trim_end(),
+        "First",
+        "the first box opens"
+    );
+    assert_ne!(edit.annotation.id, made);
+    type_text_in_app(&mut app, "My ");
+    // A drag moves the second and types in neither. The pointer shows
+    // which it will be: a box to hold, or bare page for a new one.
+    let words = second + iced::Vector::new(20., 12.);
+    move_pointer(&mut app, iced::Point::new(500., 300.));
+    assert_eq!(reading_cursor(&mut app), mouse::Interaction::Crosshair);
+    move_pointer(&mut app, words);
+    assert_eq!(reading_cursor(&mut app), mouse::Interaction::Idle);
+    let before = app.viewer().markup[&0].annotations.clone();
+    let was = before.iter().find(|mark| mark.id == made).unwrap();
+    drag(&mut app, words, iced::Vector::new(90., 60.), |_, _| {});
+    finish_sharp(&mut app);
+    assert!(app.viewer().edit.text.is_none(), "a drag only moves");
+    let scale = prev::pdf::layout::points_to_pixels(app.viewer().layout.zoom);
+    let moved = app.viewer().annotation(0, &made).unwrap().rect;
+    assert!(
+        (moved.x0 - was.rect.x0 - 90. / scale).abs() < 0.05
+            && (moved.y0 - was.rect.y0 - 60. / scale).abs() < 0.05,
+        "{moved:?} from {:?}",
+        was.rect
+    );
+    // The bare page still takes a new box, and an empty one leaves nothing.
+    toolbar_click(&mut app, iced::Point::new(500., 300.));
+    assert!(typing(&app).fresh && typing(&app).content.text().trim().is_empty());
+    toolbar_click(&mut app, iced::Point::new(500., 500.));
+    type_text_in_app(&mut app, "Third");
+    assert_eq!(app.viewer().edit.tool, prev::pdf::markup::Tool::TextBox);
+
+    let mut driver = super::Driver::new();
+    driver.prev = app.prev;
+    driver.close_and_wait(app.id, super::LIMIT);
+    let saved = saved_boxes(&path);
+    let words: Vec<_> = saved.iter().map(|mark| mark.contents.as_str()).collect();
+    assert_eq!(words, ["My First", "Second", "Third"]);
+    let at = |mark: &Annotation| (mark.rect.x0, mark.rect.y0);
+    let (x, y) = at(&saved[0]);
+    let kept = at(before.iter().find(|mark| mark.id != made).unwrap());
+    assert!((x - kept.0).abs() < 0.05 && (y - kept.1).abs() < 0.05);
+    let (x, y) = at(&saved[1]);
+    assert!((x - moved.x0).abs() < 0.05 && (y - moved.y0).abs() < 0.05);
+    let output = std::process::Command::new("pdftotext")
+        .arg(&path)
+        .arg("-")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        ["My First", "Second", "Third"]
+            .iter()
+            .all(|word| text.matches(word).count() == 1),
+        "{text}"
+    );
+}

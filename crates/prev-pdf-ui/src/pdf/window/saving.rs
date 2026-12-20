@@ -165,6 +165,9 @@ impl PdfWindow {
     /// How far the file is from holding every edit the window shows.
     pub fn save_state(&self) -> crate::saving::SaveState {
         use crate::saving::SaveState;
+        if self.has_exports_running() {
+            return SaveState::Saving;
+        }
         let State::Ready(viewer) = &self.state else {
             return SaveState::Saved;
         };

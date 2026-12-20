@@ -93,6 +93,35 @@ struct Swap {
     }
 }
 
+// Only retire the recorded exchange after the replacement has proved it launched.
+// Leave failed swaps, outstanding session restores and unrelated stages alone.
+func retireConfirmedStage(root: URL, app: URL, running: Identity) {
+    let record = root.appendingPathComponent("launch.json")
+    guard root.path == files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/prev/Updates").path,
+          let data = try? Data(contentsOf: record),
+          let launch = try? JSONDecoder().decode(Launch.self, from: data),
+          launch.path == app.path, launch.version == running.release.version, launch.build == running.release.build,
+          launch.folder.hasPrefix("stage-"), !launch.folder.contains("/"), UUID(uuidString: launch.nonce) != nil
+    else { return }
+    let stage = root.appendingPathComponent(launch.folder)
+    let journal = stage.appendingPathComponent("recovery.json")
+    let backup = stage.appendingPathComponent("unpacked/Cove.app")
+    guard !files.fileExists(atPath: stage.appendingPathComponent("relaunch.toml").path),
+          let previous = try? Identity.inspect(backup), previous.release == launch.fallback,
+          previous.signer == running.signer, (try? previous.release.precedes(running.release)) == true,
+          confirmed(launch, at: stage, hash: running.hash, alive: { (try? runningHash($0)) == $1 }, seconds: 0, grace: 0)
+    else { return }
+    // Only this exact successful exchange can finish its recovery journal.
+    if let bytes = try? Data(contentsOf: journal),
+       let ticket = try? JSONDecoder().decode(Ticket.self, from: bytes),
+       ticket.new == running, ticket.old == previous {
+        try? files.removeItem(at: journal)
+    }
+    guard let names = try? files.contentsOfDirectory(atPath: stage.path),
+          !names.contains("recovery.json"), !names.contains("relaunch.toml") else { return }
+    try? files.removeItem(at: stage)
+}
+
 func install(_ ticket: Ticket, app: URL, stage: URL, pid: pid_t, restart: Bool, enabled: @escaping () -> Bool) throws {
     let lock = app.deletingLastPathComponent().appendingPathComponent(".Cove-install.lock")
     let candidate = stage.appendingPathComponent("unpacked/Cove.app")
@@ -108,6 +137,9 @@ func install(_ ticket: Ticket, app: URL, stage: URL, pid: pid_t, restart: Bool, 
         healthy: { confirmed($0, at: stage, hash: ticket.new.hash, alive: { (try? runningHash($0)) == $1 }) })
     do {
         try swap.perform()
+        if restart, (try? Identity.inspect(app)) == ticket.new {
+            retireConfirmedStage(root: stage.deletingLastPathComponent(), app: app, running: ticket.new)
+        }
     } catch {
         // Only discard the verified download before an exchange. A recovery
         // record means this folder could now contain the user's previous app.

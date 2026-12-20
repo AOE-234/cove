@@ -1094,14 +1094,19 @@ async fn run_instance<P>(
                                         })
                                         .collect();
 
+                                let handled = messages.len();
+                                let _ = prev_frame_timing::take_redraw_scope(0);
                                 let actions = update(
                                     &mut program,
                                     &mut runtime,
                                     &mut messages,
                                 );
+                                let local = pass != Pass::Ordinary
+                                    || prev_frame_timing::take_redraw_scope(handled)
+                                        .is_some_and(|scope| scope.len() == 1 && scope.contains(&id));
 
                                 ui_caches.extend(caches);
-                                user_interfaces = ManuallyDrop::new(if pass == Pass::Ordinary {
+                                user_interfaces = ManuallyDrop::new(if !local {
                                     build_user_interfaces(
                                         &program,
                                         &mut window_manager,
@@ -1149,7 +1154,7 @@ async fn run_instance<P>(
                                     window_manager.iter_mut()
                                 {
                                     // We are already redrawing this window
-                                    if window_id == id || pass != Pass::Ordinary {
+                                    if window_id == id || local {
                                         continue;
                                     }
 
@@ -1421,14 +1426,16 @@ async fn run_instance<P>(
                         #[cfg(target_os = "macos")]
                         if events.is_empty()
                             && let Some(id) = prev_frame_timing::render_result_window(&messages)
-                            && window_manager
-                                .get(id)
-                                .is_some_and(|w| w.raw.document_link_running())
+                            && let Some(window) = window_manager.get(id)
                         {
-                            // The next tick consumes these replies with its input. Mixed
-                            // batches, commands and other windows use ordinary dispatch.
-                            continue;
+                            // Deliver the first reply immediately. Coalesce the rest
+                            // with the display tick even after button zoom or a pan.
+                            if window.raw.document_link_running() {
+                                continue;
+                            }
+                            window.raw.animate_document();
                         }
+
                         let mut uis_stale = false;
 
                         for (id, window) in window_manager.iter_mut() {
@@ -1440,7 +1447,9 @@ async fn run_instance<P>(
                                 window_events.push(event, cursor);
                             }
 
-                            if window_events.is_empty() && messages.is_empty() {
+                            // A sleeping window has no input to deliver. Keep its cache
+                            // until the batch says which windows changed.
+                            if window_events.is_empty() && (messages.is_empty() || ui_caches.contains_key(&id)) {
                                 continue;
                             }
 

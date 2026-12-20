@@ -7,7 +7,7 @@ use iced::{Center, Element, Fill, Task, Theme};
 use super::{Action, MarkdownWindow, Message, position, step_size};
 use crate::ui::reading::controls::{self, Control, Panel as Group};
 use crate::ui::reading::rename::RenameController;
-use crate::ui::reading::search_pill::{SearchPillSpec, SearchStyle, StatusAttach};
+use crate::ui::reading::search_pill::{self, SearchPillSpec, StatusAttach};
 use crate::ui::reading::{self as bar, Glyph, document as doc, laser, popover, reading_scroll};
 use crate::ui::{self, Icon};
 
@@ -223,7 +223,7 @@ const SEARCH_TYPED: f32 = 340.;
 /// match count of up to "8888 of 8888" beside it.
 fn search_with_count() -> f32 {
     let count = crate::fl!("markdown-match", current = 8888usize, total = 8888usize);
-    SearchStyle::Text.widths(&count).1
+    search_pill::widths(doc::SCALE, &count).1
 }
 
 #[derive(Debug, PartialEq)]
@@ -245,6 +245,17 @@ struct Layout {
     width: f32,
 }
 
+/// What the window is showing that decides which tools the bar has room for.
+#[derive(Debug, Clone, Copy)]
+struct Bar {
+    outline: bool,
+    active_search: bool,
+    editing: bool,
+    laser_active: bool,
+    /// Full screen has no window buttons to leave room for.
+    fullscreen: bool,
+}
+
 /// The stepper's room besides its own width: the clear room its
 /// four equal spaces keep beside the ink of Back or Forward, the stepper's
 /// outline, the name and Search.
@@ -259,26 +270,11 @@ const STEPPER_MARGINS: f32 = 12.;
 /// row), a match count hanging under Search would cover it, so while a
 /// search is typed the Cursor and Hand pill steps into `…` when that is
 /// what gives the field room for the count beside the word.
-fn layout(
-    width: f32,
-    outline: bool,
-    active_search: bool,
-    editing: bool,
-    laser_active: bool,
-    name: f32,
-    second_row: bool,
-) -> Layout {
+fn layout(width: f32, bar: Bar, name: f32, second_row: bool) -> Layout {
+    let active_search = bar.active_search;
     let pick = |pan: bool| {
         if width >= 860. {
-            let with = layout_with(
-                width,
-                outline,
-                active_search,
-                editing,
-                laser_active,
-                true,
-                pan,
-            );
+            let with = layout_with(width, bar, true, pan);
             let room = with.stepper_room();
             if room >= name.min(doc::NAME_CAP) {
                 // A wide desktop field can use spare room after the actual
@@ -296,15 +292,7 @@ fn layout(
                 };
             }
         }
-        layout_with(
-            width,
-            outline,
-            active_search,
-            editing,
-            laser_active,
-            false,
-            pan,
-        )
+        layout_with(width, bar, false, pan)
     };
     let first = pick(true);
     if active_search
@@ -334,15 +322,14 @@ impl Layout {
     }
 }
 
-fn layout_with(
-    width: f32,
-    outline: bool,
-    active_search: bool,
-    editing: bool,
-    laser_active: bool,
-    stepper: bool,
-    pan_allowed: bool,
-) -> Layout {
+fn layout_with(width: f32, bar: Bar, stepper: bool, pan_allowed: bool) -> Layout {
+    let Bar {
+        outline,
+        active_search,
+        editing,
+        laser_active,
+        fullscreen,
+    } = bar;
     // Follows design spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
     let pan_inline = pan_allowed && width >= 700.;
     // Laser stays in the `…` menu by default and only appears on the bar while active.
@@ -364,7 +351,7 @@ fn layout_with(
         + doc::PITCH; // More always stays on the bar
     let stepper_w = if stepper { STEPPER + 12. } else { 0. };
     let fixed =
-        doc::TRAFFIC_LIGHT_ROOM + lead + history_w + right_tools + stepper_w + doc::END + 8.;
+        doc::leading_room(fullscreen) + lead + history_w + right_tools + stepper_w + doc::END + 8.;
     let room = (width - fixed - doc::NAME_FIRST - doc::NAME_GAP).max(0.);
 
     let idle = if width < 760. {
@@ -411,6 +398,15 @@ fn layout_with(
 }
 
 impl MarkdownWindow {
+    pub fn folder_blocked(&self) -> bool {
+        self.export_open()
+            || self
+                .chrome
+                .name
+                .as_ref()
+                .is_some_and(|n| n.phase != bar::rename::RenamePhase::Editing)
+    }
+
     pub fn blocks_shortcut_input(&self) -> bool {
         self.export_open()
             || self.edit.active
@@ -831,13 +827,6 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::PanBy(_, _) if self.reading.locks.vertical => self.update(Message::Reading(
-                crate::ui::reading::controls::Control::Blocked,
-            )),
-            Message::PanBy(dx, dy) => operation::scroll_by(
-                self.scroll_id.clone(),
-                scrollable::AbsoluteOffset { x: dx, y: dy },
-            ),
             Message::HistoryMenu(menu) => {
                 self.chrome.history_menu = menu;
                 Task::none()

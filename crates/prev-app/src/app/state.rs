@@ -228,7 +228,16 @@ impl Window {
         let Content::Document(d) = &self.active_tab().content else {
             return None;
         };
-        d.drop_area()?.intersection(&self.below_toolbar())
+        // Folder controls are part of the document for tab and split drops.
+        let mut area = d.drop_area()?;
+        if let Some(f) = d.folder()
+            && f.files.len() > 1
+            && !f.prefs.hide_bar
+        {
+            let frame = f.bounds.get();
+            area.height = area.height.max(frame.y + frame.height - area.y);
+        }
+        area.intersection(&self.below_toolbar())
     }
 
     pub fn card_bounds(&self) -> iced::Rectangle {
@@ -236,11 +245,17 @@ impl Window {
         pdf_window::join_card_bounds(area.size()) + iced::Vector::new(area.x, area.y)
     }
 
+    /// Every document window can host tabs of any supported format.
+    pub(super) fn accepts_tabs(&self) -> bool {
+        self.kind != Kind::Single
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| matches!(tab.content, Content::Document(_)))
+    }
+
     pub fn integrated_reading_bar(&self) -> bool {
-        self.kind == Kind::Reading
-            || matches!(self.active_tab().content, Content::Start(_))
-            || (self.kind == Kind::Viewer
-                && matches!(self.active_tab().content, Content::Document(_)))
+        self.accepts_tabs() || matches!(self.active_tab().content, Content::Start(_))
     }
 
     pub fn show_fullscreen(&mut self, fullscreen: bool) {
@@ -339,6 +354,28 @@ macro_rules! on_reader {
 }
 
 impl Document {
+    pub fn folder(&self) -> Option<&ui::reading::folder::Folder> {
+        on_reader!(self, r => &r.folder)
+    }
+
+    pub(super) fn folder_mut(&mut self) -> Option<&mut ui::reading::folder::Folder> {
+        if let Some(r) = self.pdf.as_deref_mut() {
+            return Some(&mut r.folder);
+        }
+        if let Some(r) = self.images.as_deref_mut() {
+            return Some(&mut r.folder);
+        }
+        self.markdown.as_deref_mut().map(|r| &mut r.folder)
+    }
+
+    pub(super) fn folder_blocked(&self) -> bool {
+        self.pdf
+            .as_ref()
+            .is_some_and(|p| p.rename_in_progress() || p.waiting_rename_target().is_some())
+            || self.images.as_ref().is_some_and(|i| i.folder_blocked())
+            || self.markdown.as_ref().is_some_and(|m| m.folder_blocked())
+    }
+
     /// A title or a probed format is not permission to act on a path.
     fn file_available(&self) -> bool {
         self.pdf.is_some()
@@ -588,6 +625,8 @@ impl Content {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    FolderFiles(DocId, PathBuf, std::sync::Arc<[PathBuf]>),
+    FolderPicture(DocId, Option<iced::widget::image::Handle>),
     MarkupSettingsWritten(std::thread::ThreadId),
     #[cfg(feature = "public-updates")]
     Updates(updates::Event),
@@ -664,6 +703,7 @@ pub enum Message {
     /// The pointer itself moved over a recent file.
     StartPointed(window::Id, PathBuf),
     StartPress(window::Id, PathBuf),
+    StartDrag(window::Id, Vec<(String, Vec<u8>)>),
     /// A ⌘-click or ⇧-click on a recent file picks it, as do
     /// its selection circle and, while files are picked, a plain click
     ///.

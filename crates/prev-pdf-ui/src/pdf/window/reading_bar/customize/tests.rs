@@ -415,8 +415,9 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
             .contains(&Redo)
     );
     let first_wide = (1000..1450)
-        .find(|&w| fullscreen::can_expand(w as f32, 100., BarScale::Windowed))
-        .unwrap() as f32;
+        .map(|w| w as f32)
+        .find(|&w| super::super::BarRoom::new(w, true, BarScale::Windowed, 100., 0.).can_expand())
+        .unwrap();
     let mut crowded = standard.clone();
     crowded.right.push(Laser);
     assert!(
@@ -472,7 +473,7 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
             "Fit Width".into(),
             "Rotate Right".into(),
             "One Page".into(),
-            "Mark Up".into()
+            "Markup".into()
         )
     );
 }

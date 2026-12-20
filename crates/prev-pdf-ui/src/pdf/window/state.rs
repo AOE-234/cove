@@ -399,7 +399,7 @@ impl PdfWindow {
                 + self.pending_note_colors as u64,
             saved: self.saved_generation,
             draft: self.rename_in_progress() || self.has_sibling_draft(),
-            stale: self.exported_unwritten,
+            stale: false,
         }
     }
 
@@ -521,12 +521,6 @@ impl PdfWindow {
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Notes, for File > Share, that a whole-document PDF export is being
-    /// asked for: Share stays off for this window until it closes.
-    pub fn note_whole_export(&mut self) {
-        self.exported_unwritten = true;
     }
 
     /// Marks an export as running until the returned guard is dropped.

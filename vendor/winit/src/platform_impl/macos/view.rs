@@ -131,6 +131,7 @@ pub struct ViewState {
     modifiers: Cell<Modifiers>,
     phys_modifiers: RefCell<HashMap<Key, ModLocationMask>>,
     tracking_area: RefCell<Option<Retained<NSTrackingArea>>>,
+    pointer_inside: Cell<bool>,
     ime_state: Cell<ImeState>,
     input_source: RefCell<String>,
 
@@ -232,12 +233,16 @@ declare_class!(
             }
         }
 
+        #[method(mouseMoved:)]
+        fn mouse_moved(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseMoved: event] };
+            }
+        }
+
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             if let Some(superview) = unsafe { self.superview() } {
-                if let Some(window) = self.window() {
-                    let _ = window.makeFirstResponder(Some(&superview));
-                }
                 let _: () = unsafe { msg_send![&*superview, mouseDown: event] };
             }
         }
@@ -777,6 +782,16 @@ declare_class!(
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
+            // The activation click may arrive before windowDidBecomeKey.
+            // Preserve native Command-drag without raising a background window.
+            let window = self.window();
+            if unsafe { window.attachedSheet() }.is_none() {
+                if !window.isKeyWindow() && !event_mods(event).state().super_key() {
+                    window.makeKeyAndOrderFront(None);
+                }
+                let _ = window.makeFirstResponder(Some(self));
+            }
+            self.enter_if_needed();
             let seq = LEFT_PRESS_SEQ.with(|counter| {
                 let next = counter.get().wrapping_add(1).max(1);
                 counter.set(next);
@@ -853,11 +868,7 @@ declare_class!(
         #[method(mouseMoved:)]
         fn mouse_moved(&self, event: &NSEvent) {
             if window_under_pointer(&self.window()) {
-                if !self.window().isKeyWindow() {
-                    // Cursor rectangles are inactive here. This also applies
-                    // to the transparent cursor beneath a Laser or eraser.
-                    unsafe { self.effective_cursor().set() };
-                }
+                self.enter_if_needed();
                 self.mouse_motion(event);
             }
         }
@@ -881,9 +892,7 @@ declare_class!(
         fn mouse_entered(&self, event: &NSEvent) {
             trace_scope!("mouseEntered:");
             if window_under_pointer(&self.window()) {
-                self.queue_event(WindowEvent::CursorEntered {
-                    device_id: DEVICE_ID,
-                });
+                self.enter_if_needed();
                 // Entry may be the only event when the pointer stops just
                 // inside an inactive window. CursorEntered has no position.
                 // Leave held-button motion to the native drag events.
@@ -896,6 +905,10 @@ declare_class!(
         #[method(mouseExited:)]
         fn mouse_exited(&self, _event: &NSEvent) {
             trace_scope!("mouseExited:");
+            self.ivars().pointer_inside.set(false);
+            if !self.window().isKeyWindow() {
+                self.reset_modifiers();
+            }
             self.cancel_force_click();
             self.ivars().wheel.take();
 
@@ -1098,7 +1111,7 @@ declare_class!(
         }
 
         #[method(acceptsFirstMouse:)]
-        fn accepts_first_mouse(&self, _event: &NSEvent) -> bool {
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             trace_scope!("acceptsFirstMouse:");
             self.ivars().accepts_first_mouse
         }
@@ -1173,6 +1186,7 @@ impl WinitView {
             modifiers: Default::default(),
             phys_modifiers: Default::default(),
             tracking_area: Default::default(),
+            pointer_inside: Cell::new(false),
             ime_state: Default::default(),
             input_source: Default::default(),
             ime_allowed: Default::default(),
@@ -1625,8 +1639,21 @@ impl WinitView {
         });
     }
 
+    // Entry while covered is filtered out. AppKit may then deliver only
+    // movement or a click when the window is exposed under the pointer.
+    fn enter_if_needed(&self) {
+        if !self.ivars().pointer_inside.replace(true) {
+            self.queue_event(WindowEvent::CursorEntered { device_id: DEVICE_ID });
+        }
+    }
+
     fn mouse_motion(&self, event: &NSEvent) {
+        // Non-key windows get no flagsChanged and no active cursor rects.
+        // Read the event flags before dispatch, including on a Command drag.
         self.motion(event, false);
+        if !self.window().isKeyWindow() && window_under_pointer(&self.window()) {
+            unsafe { self.effective_cursor().set() };
+        }
     }
 
     fn motion(&self, event: &NSEvent, gesture_anchor: bool) {

@@ -230,9 +230,10 @@ impl Prev {
                     .map_or_else(Task::none, |doc| self.perform(doc, Action::Settings));
                 Task::batch([opened, settings])
             }
-            (None, Action::Open | Action::NewTab) => {
-                Task::perform(dialog::open_files(), Message::OpenChosen)
-            }
+            (None, Action::Open | Action::OpenFolder | Action::NewTab) => Task::perform(
+                dialog::open_selection(action == Action::OpenFolder),
+                Message::OpenChosen,
+            ),
             (None, Action::CombineFiles) => {
                 let opened = self.new_start_window();
                 let combine = self

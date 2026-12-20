@@ -20,6 +20,7 @@ pub enum LaserMode {
 }
 
 pub struct ReaderShell<Overflow = bool> {
+    pub folder: super::folder::Folder,
     pub reading: Reading,
     pub laser: laser::LaserState,
     pub open_menu: OpenMenuState,
@@ -98,6 +99,7 @@ pub use crate::reader_shell;
 impl<O: Default> Default for ReaderShell<O> {
     fn default() -> Self {
         Self {
+            folder: Default::default(),
             reading: Reading::default(),
             laser: laser::LaserState::default(),
             open_menu: OpenMenuState::default(),

@@ -77,12 +77,15 @@ impl PdfWindow {
         }
         // The page worker will rebuild annotation positions. Settle the
         // draft before sending an action that can replace that page map.
-        let commit =
-            if changes_pages || matches!(action, PageAction::InsertFile | PageAction::Redact) {
-                self.commit_typing()
-            } else {
-                Task::none()
-            };
+        let commit = if changes_pages
+            || matches!(
+                action,
+                PageAction::InsertFile | PageAction::Redact | PageAction::Copy
+            ) {
+            self.commit_typing()
+        } else {
+            Task::none()
+        };
         if matches!(
             action,
             PageAction::InsertFile
@@ -122,9 +125,15 @@ impl PdfWindow {
                 let pages = viewer.target_pages();
                 let receiver = viewer.handle.extract(pages.clone());
                 let count = pages.len();
-                return Task::perform(receiver, move |result| {
-                    Message::PagesCopied(count, flatten(result).map_err(|error| error.describe()))
-                });
+                return Task::batch([
+                    commit,
+                    Task::perform(receiver, move |result| {
+                        Message::PagesCopied(
+                            count,
+                            flatten(result).map_err(|error| error.describe()),
+                        )
+                    }),
+                ]);
             }
             PageAction::InsertFile => {
                 return Task::batch([

@@ -12,7 +12,7 @@ use super::stretch_324_clicks::graded_form;
 use super::*;
 use crate::app::save_tests::{qpdf_fields, qpdf_run};
 use prev::pdf::markup::Tool;
-use prev::pdf::viewer::editing::EditMessage;
+use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
 use winit::platform::scroll_touch::{Touch, set_touch};
 
 fn swatch(k: usize) -> [u8; 3] {
@@ -264,6 +264,13 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
         std::fs::copy(&path, std::path::Path::new(&out).join("original.pdf")).unwrap();
     }
     app.send_pdf(P::Edit(EditMessage::SetTool(tool)));
+    if tool == Tool::Eraser {
+        //  protects text boxes by default; this test checks stretched-page eraser hit-testing on Grade 3.
+        app.send_pdf(P::Edit(EditMessage::ToolSetting(
+            ToolSetting::EraseTextBoxes(true),
+            false,
+        )));
+    }
     finish(&mut app);
     let mut stage = Stage::new(app, true);
     let (bounds, _, _) = content(&mut stage.app);

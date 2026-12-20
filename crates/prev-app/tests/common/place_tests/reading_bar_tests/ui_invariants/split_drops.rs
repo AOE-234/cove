@@ -428,31 +428,44 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         );
     }
 
-    // 2. Off-target strip/settings drops leave both tabs & bytes untouched.
-    let mut app = named_fixture(1120., "One.pdf");
-    let b = paired_pdfs::add(&mut app, "Two.pdf", &[(540, 790); 5]);
-    let area = prepare(&mut app, Size::new(1120., 700.));
-    let open = pdf_window::drop_card_bounds(area).1.center();
-    let strip = iced::Point::new(560., 70.);
-    assert!(app.window().strip.contains(strip));
-    let snaps = ["One.pdf", "Two.pdf"].map(|n| {
-        let p = app._dir.path().join(n);
-        let d = std::fs::read(&p).unwrap();
-        (p, d)
-    });
+    // 2. The tab strip accepts files, even after crossing the PDF cards.
+    // Settings still blocks the drop.
     for settings_open in [false, true] {
+        let mut app = named_fixture(1120., "One.pdf");
+        let b = paired_pdfs::add(&mut app, "Two.pdf", &[(540, 790); 5]);
+        let area = prepare(&mut app, Size::new(1120., 700.));
+        let open = pdf_window::drop_card_bounds(area).1.center();
+        let strip = app.window().strip.bounds.get().unwrap().center();
+        let snaps = ["One.pdf", "Two.pdf"].map(|n| {
+            let p = app._dir.path().join(n);
+            let d = std::fs::read(&p).unwrap();
+            (p, d)
+        });
+        enter(&mut app, strip);
+        dispatch_real_escape(&mut app);
+        drop_file(&mut app, strip);
+        assert_eq!((app.window().tabs.len(), app.doc()), (2, b));
+
         enter(&mut app, open);
         assert!(app.pdf().has_canvas_drop_overlay());
         app.prev.windows.get_mut(&app.id).unwrap().settings_open = settings_open;
         let at = if settings_open { open } else { strip };
         hover(&mut app, at);
+        assert_eq!(prev::dnd::surface_takes_drop(SURFACE), !settings_open);
+        assert_eq!(prev::dnd::surface_badge_at(SURFACE, at), !settings_open);
         drop_file(&mut app, at);
-        assert!(
-            app.prev.windows.len() == 1
-                && app.window().tabs.len() == 2
-                && app.doc() == b
-                && !app.pdf().has_canvas_drop_overlay()
-        );
+        assert_eq!(app.prev.windows.len(), 1);
+        if settings_open {
+            assert_eq!((app.window().tabs.len(), app.doc()), (2, b));
+        } else {
+            assert_eq!(app.window().tabs.len(), 3);
+            assert!(app.pdf().path().ends_with("Incoming.pdf"));
+            assert_eq!(app.viewer().page_count(), 2);
+        }
+        let behind = app.prev.pdf_mut(b).unwrap();
+        assert!(!behind.has_canvas_drop_overlay());
+        assert_eq!(behind.viewer().unwrap().page_count(), 5);
+        assert!(!behind.viewer().unwrap().page_change_pending());
         assert!(
             snaps
                 .iter()
@@ -460,7 +473,7 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         );
     }
 
-    // 3. Non-image drop on Photo markup / SVG blank does not open; card center still opens.
+    // 3. Missing a visible card cancels. A fallback without a card opens a tab.
     for (mut app, markup) in [(photo_app(1024.), true), (svg_app(1024.), false)] {
         let owner = app.doc();
         if markup {
@@ -484,20 +497,27 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         drop_file(&mut app, blank);
         assert!(app.doc() == owner && app.prev.windows.len() == 1 && app.window().tabs.len() == 1);
         let path = app._dir.path().join("Incoming.pdf");
+        assert!(app.prev.tab_showing(&path).is_none());
+        enter(&mut app, card.center());
+        drop_file(&mut app, card.center());
+        assert!(app.prev.tab_showing(&path).is_some());
+        app.send(Message::Strip(app.id, tabs::StripMessage::Select(owner)));
+        finish(&mut app);
+        let fallback = app._dir.path().join("Fallback.pdf");
+        numbered_packet(&fallback, &[(430, 610)]);
         app.deliver(vec![Message::DropDecodedTargeted(
             owner,
             blank.x,
             blank.y,
             prev::drag::Action::Copy,
-            prev::drag::Dropped::Files(vec![path.clone()]),
+            prev::drag::Dropped::Files(vec![fallback.clone()]),
             false,
             pdf_window::DropTarget::Default,
         )]);
         finish(&mut app);
-        assert!(app.prev.tab_showing(&path).is_none());
-        enter(&mut app, card.center());
-        drop_file(&mut app, card.center());
-        assert!(app.prev.tab_showing(&path).is_some());
+        assert_eq!(app.prev.tab_showing(&fallback), Some(app.doc()));
+        assert_eq!(app.window().tabs.len(), 3);
+        assert!(app.prev.images_mut(owner).is_some());
     }
 
     // 4. BriefHold waits for preview wake before dropping into split.
@@ -640,7 +660,7 @@ fn ui_invariant_wave_b_finder_drop_and_edge_drag_settings() {
         app.prev.settings_tab = settings_view::SettingsTab::General;
         prep(&mut app, Size::new(1080., 850.), dark);
         let header = label_bounds(&mut app, "Edge-Drag Split").unwrap();
-        let buttons = ["Brief hold", "Instant", "Off"].map(|s| label_bounds(&mut app, s).unwrap());
+        let buttons = ["Brief Hold", "Instant", "Off"].map(|s| label_bounds(&mut app, s).unwrap());
         assert!(buttons[0].y > header.y && buttons[2].y + buttons[2].height < app.size.height);
         for pair in buttons.windows(2) {
             assert!(
@@ -650,7 +670,7 @@ fn ui_invariant_wave_b_finder_drop_and_edge_drag_settings() {
         }
         assert_eq!(app.prev.settings.edge_split_delay, BriefHold);
         for (label, state) in [
-            ("Brief hold", BriefHold),
+            ("Brief Hold", BriefHold),
             ("Instant", Immediate),
             ("Off", Off),
         ] {
@@ -661,6 +681,69 @@ fn ui_invariant_wave_b_finder_drop_and_edge_drag_settings() {
             app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
         }
     }
+}
+
+#[test]
+fn finder_plural_card_and_strip_open_each_file_in_drop_order() {
+    hold_finder_drag();
+    load_ui_fonts();
+    let mut app = named_fixture(1120., "One.pdf");
+    let owner = paired_pdfs::add(&mut app, "Two.pdf", &[(540, 790); 5]);
+    let area = prepare(&mut app, Size::new(1120., 700.));
+    let open = pdf_window::drop_card_bounds(area).1.center();
+    let strip = app.window().strip.bounds.get().unwrap().center();
+    let files = ["First.png", "Notes.md", "Last.png"].map(|name| app._dir.path().join(name));
+    for path in [&files[0], &files[2]] {
+        ImageFixture::rgba(path, 32, 24, [200, 30, 30, 255]);
+    }
+    std::fs::write(&files[1], "# Lab").unwrap();
+    let info = DragPayloadInfo {
+        file_count: files.len(),
+        is_single_image: false,
+    };
+    prev::dnd::set_surface_drag(SURFACE, info);
+    let task = app.prev.handle_surface_drag(
+        DragEvent::Entered {
+            surface: SURFACE,
+            accepted: true,
+            x: open.x.into(),
+            y: open.y.into(),
+        },
+        SURFACE,
+        info,
+    );
+    app.absorb(task);
+    app.settle(vec![]);
+    assert!(label_bounds(&mut app, "Open in New Tabs").is_some());
+    assert!(prev::dnd::surface_badge_at(SURFACE, strip));
+    let task = app.prev.handle_surface_drag(
+        DragEvent::Dropped {
+            surface: SURFACE,
+            x: strip.x.into(),
+            y: strip.y.into(),
+            mime: prev::dnd::URI_LIST_MIME.into(),
+            data: files.iter().flat_map(|p| prev::drag::uri_list(p)).collect(),
+            action: prev::drag::Action::Copy,
+        },
+        SURFACE,
+        info,
+    );
+    app.absorb(task);
+    finish(&mut app);
+    assert_eq!(app.prev.windows.len(), 1);
+    assert_eq!(app.window().tabs.len(), 5);
+    for (tab, file) in app.window().tabs[2..].iter().zip(&files) {
+        assert_eq!(app.prev.tab_showing(file), Some(tab.id));
+    }
+    assert_eq!(
+        app.prev
+            .pdf_mut(owner)
+            .unwrap()
+            .viewer()
+            .unwrap()
+            .page_count(),
+        5
+    );
 }
 
 #[test]
@@ -690,13 +773,13 @@ fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
     assert!(app.pdf().path().ends_with("Incoming.pdf"));
     assert_eq!(app.viewer().page_count(), 2);
 
-    // A normal open from the PDF still groups Markdown separately. An
+    // Open Markdown explicitly in a separate window. An
     // explicit drop on its Open card must not follow that other window.
     let other = app._dir.path().join("Other.md");
     std::fs::write(&other, "# Separate notes").unwrap();
     let task = app.prev.open_from(
         vec![other.clone()],
-        prev::app::tab_open::OpenFrom::Window(app.id),
+        prev::app::tab_open::OpenFrom::NewWindow,
     );
     app.absorb(task);
     finish(&mut app);
@@ -715,4 +798,104 @@ fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
     assert_ne!(app.doc(), owner);
     let active = app.doc();
     assert_eq!(app.prev.markdown_mut(active).unwrap().path(), other);
+}
+
+#[test]
+fn start_card_and_row_drag_to_tabs_split_and_pdf_cards() {
+    use prev_store::settings::StartView;
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+    for (i, destination) in ["strip", "split", "open", "add"].into_iter().enumerate() {
+        let mut start = start_app(960., false);
+        let file = start._dir.path().join("Homework.pdf");
+        numbered_packet(&file, &[(430, 610); 2]);
+        start.recent(std::slice::from_ref(&file));
+        let view = if i % 2 == 0 {
+            StartView::Grid
+        } else {
+            StartView::List
+        };
+        start.send(Message::StartView(start.id, view));
+        start.settle(vec![]);
+        let at = label_bounds(&mut start, "Homework.pdf").unwrap().center();
+        start.pointer = mouse::Cursor::Available(at);
+        start.mouse(mouse::Event::CursorMoved { position: at });
+        start.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let mut move_by = |dx| {
+            let position = iced::Point::new(at.x + dx, at.y);
+            start.pointer = mouse::Cursor::Available(position);
+            start.mouse(mouse::Event::CursorMoved { position })
+        };
+        assert!(
+            !move_by(2.)
+                .iter()
+                .any(|m| matches!(m, Message::StartDrag(..)))
+        );
+        let (mime, data) = move_by(12.)
+            .into_iter()
+            .find_map(|m| match m {
+                Message::StartDrag(_, mut payload) => payload.pop(),
+                _ => None,
+            })
+            .expect("a file drag");
+        assert!(
+            !start
+                .mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                .iter()
+                .any(|m| matches!(m, Message::StartOpen(..) | Message::StartPick(..)))
+        );
+        // AppKit can consume the original release. A later release over
+        // the card must not complete that old click either.
+        assert!(
+            !start
+                .pass(&[Event::Mouse(mouse::Event::ButtonReleased(
+                    mouse::Button::Left
+                ))])
+                .iter()
+                .any(|m| matches!(m, Message::StartOpen(..) | Message::StartPick(..)))
+        );
+        let mut app = fixture(1120.);
+        if destination == "strip" {
+            paired_pdfs::add(&mut app, "Two.pdf", &[(540, 790); 5]);
+        }
+        let area = prepare(&mut app, Size::new(1120., 780.));
+        app.prev.settings.edge_split_delay = Immediate;
+        let (add, open) = pdf_window::drop_card_bounds(area);
+        let owner = app.doc();
+        let pages = app.viewer().page_count();
+        let to = match destination {
+            "strip" => app.window().strip.bounds.get().unwrap().center(),
+            "split" => app.window().split_targets(false).unwrap()[1]
+                .bounds()
+                .center(),
+            "open" => open.center(),
+            _ => add.center(),
+        };
+        enter(&mut app, to);
+        if matches!(destination, "open" | "add") {
+            for label in ["Add to This PDF", "Open in New Tab"] {
+                assert!(label_bounds(&mut app, label).is_some(), "{label}");
+            }
+        }
+        send(
+            &mut app,
+            DragEvent::Dropped {
+                surface: SURFACE,
+                x: to.x.into(),
+                y: to.y.into(),
+                mime,
+                data,
+                action: prev::drag::Action::Copy,
+            },
+        );
+        finish(&mut app);
+        match destination {
+            "add" => assert_eq!(app.viewer().page_count(), pages + 2),
+            "split" => assert_eq!(
+                app.prev.tab_showing(&file),
+                Some(app.window().pair().unwrap().other(owner).unwrap())
+            ),
+            _ => assert_eq!(app.prev.tab_showing(&file), Some(app.doc())),
+        }
+    }
 }

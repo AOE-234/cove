@@ -326,6 +326,15 @@ impl Prev {
                 return task.map(move |message| Message::Markdown(id, message));
             }
         }
+        if action == Action::Escape
+            && self.close_prompts.contains_key(&id)
+            && self.images_mut(id).is_some()
+        {
+            return self.on_image_message(
+                id,
+                image_window::Message::Close(image_window::CloseChoice::Cancel),
+            );
+        }
         match self
             .images_mut(id)
             .and_then(|images| images.shortcut(action))
@@ -340,7 +349,7 @@ impl Prev {
             return Task::none();
         };
         match action {
-            Action::Open | Action::NewTab => {
+            Action::Open | Action::OpenFolder | Action::NewTab => {
                 let from = if self.start_mut(window_id).is_some() {
                     OpenFrom::Start(window_id)
                 } else if action == Action::NewTab {
@@ -348,9 +357,10 @@ impl Prev {
                 } else {
                     OpenFrom::Window(window_id)
                 };
-                Task::perform(dialog::open_files(), move |result| {
-                    Message::DialogFinished(from, id, result)
-                })
+                Task::perform(
+                    dialog::open_selection(action == Action::OpenFolder),
+                    move |result| Message::DialogFinished(from, id, result),
+                )
             }
             Action::CombineFiles => self.open_combine_dialog(window_id),
             Action::NewWindow => self.new_start_window(),

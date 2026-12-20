@@ -420,6 +420,7 @@ mod tests {
 
     fn check_batched_clicks(target: usize, thumbnail_y: f32) {
         use super::super::{Edit, Message};
+        use crate::ui::reading::document as bar;
         use ::image::{Rgba, RgbaImage, imageops};
         use iced::advanced::{clipboard, renderer::Headless};
         use iced::{Event, Point, Size, mouse};
@@ -447,14 +448,16 @@ mod tests {
             Some("tiny-skia"),
         ))
         .unwrap();
+        let size = Size::new(900.0, 700.0);
         let mut ui = UserInterface::build(
-            window.view_with(None, None, 900.0),
-            Size::new(900.0, 700.0),
+            window.view_with(None, None, size.width),
+            size,
             Cache::default(),
             &mut renderer,
         );
         let mut batch = iced_winit::input::Batch::default();
-        let rotate = Point::new(742.0, 27.0);
+        // Rotate Right sits just before Markup, Share and More.
+        let rotate = Point::new(size.width - bar::END - 3.5 * bar::PITCH, bar::HEIGHT / 2.);
         for position in [Point::new(62.0, thumbnail_y), rotate] {
             let cursor = mouse::Cursor::Available(position);
             for event in [
@@ -499,14 +502,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             commands,
-            [format!("select {index}"), format!("{:?}", Edit::RotateLeft)],
+            [
+                format!("select {index}"),
+                format!("{:?}", Edit::RotateRight)
+            ],
             "selected {selected:?}, changed {changed:?}, prior turned 180 degrees = {}",
             saved[0] == imageops::rotate180(&originals[0])
         );
         assert_eq!(queued, usize::from(target == 2));
         assert_eq!(selected, paths[target]);
         assert_eq!(changed, [target]);
-        assert_eq!(saved[target], imageops::rotate270(&originals[target]));
+        assert_eq!(saved[target], imageops::rotate90(&originals[target]));
     }
 
     #[test]

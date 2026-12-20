@@ -46,11 +46,18 @@ impl ImageWindow {
                 }
                 (Glyph::Page, tip, Some(action), true)
             }
-            Tool::Rotate => (
+            Tool::RotateLeft => (
                 Glyph::RotateLeft,
                 shortcuts::hint(crate::fl!("reading-rotate-left"), Action::RotateLeft),
                 self.can_rotate_or_flip()
                     .then_some(Message::Edit(Edit::RotateLeft)),
+                false,
+            ),
+            Tool::Rotate => (
+                Glyph::Rotate,
+                shortcuts::hint(crate::fl!("reading-rotate-right"), Action::RotateRight),
+                self.can_rotate_or_flip()
+                    .then_some(Message::Edit(Edit::RotateRight)),
                 false,
             ),
             Tool::Laser => {
@@ -64,6 +71,18 @@ impl ImageWindow {
                 self.can_edit_current().then_some(Message::ToggleMarkup),
                 // Not active while the photo is still being prepared.
                 self.markup_ready_shown(),
+            ),
+            Tool::Assistant => (
+                Glyph::Assistant,
+                crate::fl!("assistant-title"),
+                Some(Message::OpenReadingAssistant),
+                self.assistant_shown,
+            ),
+            Tool::Share => (
+                Glyph::Share,
+                crate::fl!("menu-share"),
+                Some(Message::Share),
+                false,
             ),
             Tool::Play => {
                 let (icon, label) = if self.chrome.playing.unwrap_or(true) {
@@ -103,23 +122,149 @@ impl ImageWindow {
         }
     }
 
-    pub(in super::super) fn toolbar(&self) -> Element<'_, Message> {
+    fn search_pill(&self, width: f32) -> Element<'_, Message> {
+        use bar::search_pill::{SearchPillSpec, StatusAttach};
+        let search = &self.chrome.search;
+        let label = crate::fl!("markdown-search");
+        let previous = Message::StepMatch { previous: true };
+        let next = Message::StepMatch { previous: false };
+        let input = if let Some(id) = search.field.as_ref() {
+            let field = iced::widget::text_input(&label, &search.query)
+                .id(id.clone())
+                .width(Fill)
+                .size(bar::SEARCH_TEXT)
+                .padding(0)
+                .style(bar::search_input_style);
+            let input = ui::text_field::search(
+                field,
+                !search.query.is_empty(),
+                Message::SearchChanged,
+                Some((search.focused, Message::SearchFocus)),
+                ui::text_field::SearchKeys {
+                    next: next.clone(),
+                    previous: previous.clone(),
+                    dismiss: None,
+                    enabled: !self.overflow && !self.export_dialog_open(),
+                },
+            );
+            ui::bound::Bound::new(id.clone(), input)
+                .observe(move |event, _, _| {
+                    (search.focused
+                        && !self.overflow
+                        && !self.export_dialog_open()
+                        && matches!(
+                            event,
+                            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                                ..
+                            })
+                        ))
+                    .then_some((Message::DismissSearch, true))
+                })
+                .into()
+        } else {
+            button(text(label).size(bar::SEARCH_TEXT))
+                .width(Fill)
+                .padding(0)
+                .on_press(Message::FocusSearch)
+                .style(|theme, _| button::Style {
+                    text_color: bar::field_hint(theme),
+                    ..Default::default()
+                })
+                .into()
+        };
+        let pill = SearchPillSpec {
+            scale: doc::SCALE,
+            input,
+            query: &search.query,
+            width,
+            focused: search.focused,
+            inert: false,
+            attach: StatusAttach::Below,
+            status: self.search_status(),
+            results: None,
+            arrows: Some([previous, next]),
+            clear: (!search.query.is_empty()).then_some(Message::DismissSearch),
+        };
+        iced::widget::opaque(pill.view())
+    }
+
+    fn search_control(&self, width: f32) -> Element<'_, Message> {
+        if width > doc::PITCH {
+            return self.search_pill(width);
+        }
+        let open = self.chrome.search.field.is_some();
+        let icon = doc::tool(
+            Glyph::SearchTool,
+            shortcuts::hint(crate::fl!("markdown-search"), Action::Find),
+            Some(if open {
+                Message::DismissSearch
+            } else {
+                Message::FocusSearch
+            }),
+            open,
+            doc::PITCH,
+        );
+        bar::popover::anchored_popover_escape(
+            icon,
+            open.then(|| {
+                container(self.search_pill(340.))
+                    .padding(5)
+                    .style(|t| bar::search_drop_surface(t, doc::SCALE))
+                    .into()
+            }),
+            bar::popover::Placement::Search {
+                top: 58. + bar::TAB_ROW_HEIGHT,
+            },
+            true,
+            Message::DismissSearch,
+            Message::DismissSearch,
+        )
+    }
+
+    pub(in super::super) fn toolbar(&self, scrolled: bool) -> Element<'_, Message> {
         let bar = container(iced::widget::responsive(move |size| {
-            self.toolbar_at(size.width)
+            self.toolbar_at(size.width, scrolled)
         }))
         .width(Fill)
         .height(doc::HEIGHT);
         ui::bound::Bound::new((self.current, self.items[self.current].load), bar).into()
     }
 
-    pub(in super::super) fn toolbar_at(&self, width: f32) -> Element<'_, Message> {
+    pub(in super::super) fn toolbar_at(&self, width: f32, scrolled: bool) -> Element<'_, Message> {
         let svg = self.is_svg();
         let multiple = self.order.len() > 1;
         let frames = self.shown().map_or(0, |shown| shown.image.frames.len());
         let split = self.active_split().is_some();
         let available = if split { width - doc::PITCH } else { width };
-        let (tools, hidden, room, free) =
-            layout(available, multiple, svg, frames > 1, self.laser.active);
+        let (tools, hidden, room, free) = layout(
+            available,
+            multiple,
+            svg,
+            frames > 1,
+            self.laser.active,
+            self.fullscreen,
+        );
+        // Layout already reserves the magnifier. Expand it before spending
+        // spare room on zoom, keeping a readable filename beside it.
+        let space_for_search = free + doc::PITCH - doc::NAME_FIRST - doc::NAME_GAP;
+        let search_width = if available < 700. || space_for_search < bar::search_pill::SEARCH_BASIS
+        {
+            doc::PITCH
+        } else {
+            space_for_search.min(if self.chrome.search.field.is_some() {
+                340.
+            } else {
+                (available * 0.22).min(320.)
+            })
+        };
+        let extra = search_width - doc::PITCH;
+        let (room, free) = (room - extra, free - extra);
+        let glass = if search_width == doc::PITCH {
+            doc::tool_margin(Glyph::SearchTool)
+        } else {
+            0.
+        };
         let leading = multiple.then(|| {
             doc::tool(
                 Glyph::Sidebar,
@@ -134,21 +279,26 @@ impl ImageWindow {
             )
         });
         // Zoom Out and Zoom In before the name once every tool
-        // is on the bar and the three equal spaces keep `doc::ZOOM_SPACE`
+        // is on the bar and the four equal spaces keep `doc::ZOOM_SPACE`
         // with the name at its full width.
         let (zoom_left, zoom_right) = doc::zoom_margins();
         let margins = self.name_margin_before(multiple)
             + zoom_left
             + zoom_right
+            + 2. * glass
             + self.tool_margin(tools.first().copied());
         // The widest the name may be while each space keeps its room.
-        let zoom_room = free - doc::ZOOM_PAIR + margins - 3. * doc::ZOOM_SPACE;
-        let zoom = hidden.is_empty() && {
+        let zoom_room = free - doc::ZOOM_PAIR + margins - 4. * doc::ZOOM_SPACE;
+        let zoom = available >= 860. && hidden.is_empty() && {
             let (_, second) = self.detail_line(f32::INFINITY, frames);
             let natural = doc::heading_fit(self.filename(), f32::INFINITY, second).width;
             zoom_room >= natural.min(doc::NAME_CAP)
         };
-        let room = if zoom { room.min(zoom_room) } else { room };
+        let room = if zoom {
+            room.min(zoom_room)
+        } else {
+            room.min((free - 2. * doc::NAME_GAP).max(80.))
+        };
         let (details, second) = self.detail_line(room, frames);
         let fit = doc::heading_fit(self.filename(), room, second);
         let name = doc::heading(
@@ -159,53 +309,53 @@ impl ImageWindow {
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
-        // With no Search here, the clear space before the name
-        // equals the space after it, ink to ink, so the name sits centred
-        // between the window buttons (or the filmstrip button) and the tools.
+        // Equal gaps between visible ink, including the compact Search icon.
         let before = self.name_margin_before(multiple) + fit.ink.left;
-        let after = fit.width - fit.ink.right + self.tool_margin(tools.first().copied());
-        let (lead, to_name) = if zoom {
-            let [lead, to_name, _] = doc::even_spaces(
+        let after = fit.width - fit.ink.right + glass;
+        let last = glass + self.tool_margin(tools.first().copied());
+        let (lead, to_name, to_search) = if zoom {
+            let [lead, to_name, to_search, _] = doc::even_spaces(
                 free - doc::ZOOM_PAIR - fit.width,
                 [
                     self.name_margin_before(multiple) + zoom_left,
                     zoom_right + fit.ink.left,
                     after,
+                    last,
                 ],
             );
-            (lead, to_name)
+            (lead, to_name, to_search)
         } else {
-            let [lead, _] = doc::even_spaces(free - fit.width, [before, after]);
-            (lead, 0.)
+            let [lead, to_search, _] = doc::even_spaces(free - fit.width, [before, after, last]);
+            (lead, 0., to_search)
         };
         let name = bar::rename::anchor_popover(
             name,
             self.chrome.name.as_ref().map(|name| {
-                name.panel(
-                    self.current_path(),
-                    self.chrome.name_id.clone(),
-                    Message::ImageNamed,
-                    Message::ImageRename,
-                    Message::RevealFile,
+                self.folder.menu(
+                    name.panel(
+                        self.current_path(),
+                        self.chrome.name_id.clone(),
+                        Message::ImageNamed,
+                        Message::ImageRename,
+                        Message::RevealFile,
+                    ),
+                    Message::Side,
                 )
             }),
             doc::HEIGHT,
             true,
             Message::Named(false),
-            None,
+            Some(Message::Named(false)),
         );
 
-        let (share, drag) = (
-            Some(Message::Share),
-            (!self.fullscreen).then_some(Message::BarPressed),
-        );
+        let drag = (!self.fullscreen).then_some(Message::BarPressed);
         if !self.overflow {
             self.chrome.clear_more_tools();
         }
         let more = self.shell.more_button(
             Message::ToggleOverflow,
             Message::CloseOverflow,
-            None,
+            Some(std::convert::identity),
             || {
                 let key = MoreBar {
                     width: available,
@@ -214,6 +364,7 @@ impl ImageWindow {
                     svg,
                     animated: frames > 1,
                     markup: self.markup_shown(),
+                    fullscreen: self.fullscreen,
                 };
                 let tools = self.chrome.more_tools.for_bar(key, || hidden);
                 self.more(&tools)
@@ -223,7 +374,8 @@ impl ImageWindow {
             self.shell
                 .split_button(Message::Reading, || self.more_panel(Group::Split))
         });
-        let mut controls = doc::leading(leading, split_button).push(space().width(lead));
+        let mut controls =
+            doc::leading(leading, split_button, self.fullscreen).push(space().width(lead));
         if zoom {
             controls = controls
                 .push(doc::zoom_pair(
@@ -234,41 +386,40 @@ impl ImageWindow {
         }
         let controls = controls
             .push(name)
+            .push(space().width(to_search))
+            .push(self.search_control(search_width))
             .push(space().width(Fill))
-            .extend(tools.iter().map(|tool| self.tool(*tool, false)))
-            .push(doc::tool(
-                Glyph::Share,
-                crate::fl!("menu-share"),
-                share,
-                false,
-                doc::PITCH,
-            ));
-        doc::bar(controls, more, drag, false)
+            .extend(tools.iter().map(|tool| self.tool(*tool, false)));
+        doc::bar(controls, more, drag, scrolled)
     }
 
     /// The room from the window buttons' ink (or the filmstrip button's
-    /// symbol) to where the space before the name, or the zoom pair, starts.
+    /// symbol; in full screen, the screen's edge) to where the space before
+    /// the name, or the zoom pair, starts.
     fn name_margin_before(&self, multiple: bool) -> f32 {
         let edge = if multiple {
             (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2.
         } else if self.active_split().is_some() {
             doc::tool_margin(Glyph::Split)
         } else {
-            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK
+            doc::leading_clear(self.fullscreen)
         };
         edge + 8.
     }
 
     /// The room between the first tool's edge and its symbol (`None`:
-    /// Share). Fit counts its fitted symbol in both states, so the name stays
+    /// More). Fit counts its fitted symbol in both states, so the name stays
     /// put while zooming.
     fn tool_margin(&self, tool: Option<Tool>) -> f32 {
         match tool {
-            None => doc::tool_margin(Glyph::Share),
+            None => doc::tool_margin(Glyph::More),
+            Some(Tool::Share) => doc::tool_margin(Glyph::Share),
             Some(Tool::Fit) => doc::tool_margin(Glyph::Page),
-            // The bundled symbols drawn for Play and Grid.
+            // The bundled Play symbol.
             Some(Tool::Play | Tool::Grid) => (doc::PITCH - 20.) / 2.,
-            Some(Tool::Rotate) => doc::tool_margin(Glyph::RotateLeft),
+            Some(Tool::RotateLeft) => doc::tool_margin(Glyph::RotateLeft),
+            Some(Tool::Rotate) => doc::tool_margin(Glyph::Rotate),
+            Some(Tool::Assistant) => doc::tool_margin(Glyph::Assistant),
             Some(Tool::Laser) => doc::tool_margin(Glyph::Laser),
             Some(Tool::Markup) => doc::tool_margin(Glyph::Pen),
             // The background chooser's field, inside six points of padding.
@@ -370,7 +521,13 @@ impl ImageWindow {
         let mut menu = more.start(Message::StartScreen);
         let hidden_tools: Vec<_> = hidden
             .iter()
-            .filter(|tool| !matches!(tool, Tool::Backdrop | Tool::Laser))
+            .filter(|tool| {
+                !matches!(
+                    tool,
+                    Tool::Backdrop | Tool::Laser | Tool::Assistant | Tool::Share
+                )
+            })
+            .chain(svg.then_some(&Tool::Grid))
             .collect();
         if !hidden_tools.is_empty() {
             menu = menu
@@ -411,7 +568,26 @@ impl ImageWindow {
             Message::Reading,
             |p| self.more_panel(p),
         );
-        let assistant = Message::OpenReadingAssistant;
+        // On the bar while it has room; here once it has stepped off.
+        let assistant = hidden.contains(&Tool::Assistant).then(|| {
+            commands.row(
+                Icon::SmartToy,
+                crate::fl!("assistant-title"),
+                "",
+                Some(Message::OpenReadingAssistant),
+                "Open or choose your reading assistant.",
+            )
+        });
+        let share = hidden.contains(&Tool::Share).then(|| {
+            commands.row(
+                Icon::Upload,
+                crate::fl!("reading-share"),
+                "",
+                Some(Message::Share),
+                "Choose how to share this image.",
+            )
+        });
+        let inspector_key = shortcuts::label(Action::Inspector).unwrap_or_default();
         menu = menu
             .push(self.reading.locks_row(Message::Reading, true))
             .extend((!svg).then(|| {
@@ -423,18 +599,21 @@ impl ImageWindow {
             .push(more.divider())
             .push(more.laser_menu_row(Some(Message::Laser(bar::laser::Event::Toggle))))
             .push(more.open_file(Message::OpenMenu))
-            .push(commands.row(
-                Icon::SmartToy,
-                crate::fl!("assistant-title"),
-                "",
-                Some(assistant),
-                "Open or choose your reading assistant.",
-            ))
+            .extend(assistant)
+            .extend(share)
             .push(more.divider())
+            // At the top level, as in the Markdown menu.
+            .push(commands.row(
+                Icon::Info,
+                crate::fl!("reading-image-details"),
+                &inspector_key,
+                Some(Message::TogglePanel(Panel::Inspector)),
+                "Show or hide information about this image.",
+            ))
             .push(commands.row(
                 Icon::ContentCopy,
                 if svg {
-                    "Copy as PNG @2x".to_owned()
+                    crate::fl!("svg-copy-png")
                 } else {
                     crate::fl!("reading-copy-image")
                 },
@@ -449,7 +628,7 @@ impl ImageWindow {
         menu = if svg {
             menu.push(commands.row(
                 Icon::ContentCopy,
-                "Copy SVG Source",
+                crate::fl!("svg-copy-source"),
                 "",
                 Some(Message::CopySvg),
                 "Copy the original SVG code to the clipboard.",
@@ -457,7 +636,7 @@ impl ImageWindow {
             .push(more.divider())
             .push(commands.row(
                 Icon::FileExport,
-                "Export PNG @2x…",
+                crate::fl!("svg-export-png"),
                 "",
                 loaded.then_some(Message::QuickExportSvg2x),
                 "Save a PNG at twice the original width and height.",
@@ -524,16 +703,6 @@ impl ImageWindow {
                         Fit::Zoom(1.),
                         Message::ActualSize,
                         "Return the image to its original size."
-                    ),
-                    doc::divider(),
-                    controls::explain(
-                        doc::menu_row(
-                            Icon::Info,
-                            crate::fl!("reading-image-details"),
-                            &shortcuts::label(Action::Inspector).unwrap_or_default(),
-                            Some(Message::TogglePanel(Panel::Inspector)),
-                        ),
-                        "Show or hide information about this image.",
                     ),
                     doc::divider(),
                     self.reading.speed_section(Message::Reading),

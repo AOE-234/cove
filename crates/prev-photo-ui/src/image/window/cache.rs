@@ -272,11 +272,18 @@ pub(super) fn thumbnail_of(frame: &Frame) -> Handle {
 }
 
 pub(super) fn downscale(pixels: &[u8], width: u32, height: u32, divisor: u32) -> Option<Handle> {
-    if divisor == 2
+    if divisor >= 2
+        && divisor.is_power_of_two()
         && let Some(resized) = half::resize(pixels, width, height)
     {
-        return Some(resized);
+        if divisor == 2 {
+            return Some(resized);
+        }
+        if let Handle::Rgba { pixels, .. } = resized {
+            return downscale(&pixels, width / 2, height / 2, divisor / 2);
+        }
     }
+
     let buffer = ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(width, height, pixels)?;
     let small = ::image::imageops::resize(
         &buffer,
@@ -399,10 +406,32 @@ impl crate::memory_budget::Cache for ImageWindow {
             if let Some((_, handle)) = &shown.reduced {
                 pictures.keep(handle);
             }
+            if !shown.levels.is_empty() {
+                let primary = selected.then(|| self.display_handle()).flatten();
+                let secondary = self
+                    .split_pane
+                    .as_ref()
+                    .filter(|_| selected)
+                    .and_then(|pane| {
+                        let (w, h) = item.size?;
+                        self.display_handle_at(Some(pane.placement((w as f32, h as f32))))
+                    });
+                for allocation in shown.levels.values() {
+                    let handle = allocation.handle();
+                    if [primary, secondary]
+                        .into_iter()
+                        .flatten()
+                        .any(|h| h.id() == handle.id())
+                    {
+                        pictures.keep(handle);
+                    } else {
+                        pictures.add(handle, Priority::Prefetch, used);
+                    }
+                }
+            }
             for allocation in shown
-                .levels
+                .frame_allocations
                 .values()
-                .chain(shown.frame_allocations.values())
                 .chain(shown.full_allocation.iter())
                 .chain(shown.preview.iter().map(|(_, allocation)| allocation))
                 .chain(shown.render.iter().map(|(_, allocation)| allocation))
@@ -434,6 +463,9 @@ impl crate::memory_budget::Cache for ImageWindow {
                 self.prefetch_limited = true;
             }
             if let ItemState::Loaded(shown) = &mut item.state {
+                shown
+                    .levels
+                    .retain(|_, a| !victims.contains(&a.handle().id()));
                 for slot in 0..2 {
                     if shown.svg_tile[slot]
                         .as_ref()

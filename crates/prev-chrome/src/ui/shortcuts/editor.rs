@@ -54,8 +54,8 @@ macro_rules! catalog {
 
 catalog! {
     TOOLS => [
-        Action::Pointer(true), "pointer-hand", "Hand (Pan)";
-        Action::Pointer(false), "pointer-cursor", "Select Text";
+        Action::Pointer(true), "pointer-hand", "Hand";
+        Action::Pointer(false), "pointer-cursor", "Cursor";
         Action::LaserPointer, "laser-pointer", "Laser Pointer";
         Action::Tool(ToolKey::Pen), "pen", "Pen (Freehand)";
         Action::Tool(ToolKey::Highlight), "highlight", "Highlight";
@@ -98,17 +98,17 @@ catalog! {
         Action::GoToPage, "go-to-page", "Go to Page";
         Action::ToggleBookmark, "bookmark", "Toggle Bookmark";
         Action::HideSidebar, "hide-sidebar", "Hide Sidebar";
-        Action::Thumbnails, "thumbnails", "Thumbnails";
-        Action::Contents, "contents", "Table of Contents";
-        Action::NotesSidebar, "notes", "Notes Sidebar";
-        Action::BookmarksSidebar, "bookmarks", "Bookmarks Sidebar";
+        Action::Thumbnails, "thumbnails", "Pages";
+        Action::Contents, "contents", "Contents";
+        Action::NotesSidebar, "notes", "Highlights and Notes";
+        Action::BookmarksSidebar, "bookmarks", "Bookmarks";
         Action::RecognizeText, "recognize-text", "Recognize Text";
     ]
     VIEW => [
         Action::ZoomIn, "zoom-in", "Zoom In";
         Action::ZoomOut, "zoom-out", "Zoom Out";
         Action::ActualSize, "actual-size", "Actual Size";
-        Action::ZoomToFit, "zoom-to-fit", "Fit Page";
+        Action::ZoomToFit, "zoom-to-fit", "Fit Page / Zoom to Fit";
         Action::FitWidth, "fit-width", "Fit Width";
         Action::Layout(Layout::OnePage), "one-page", "One Page";
         Action::Layout(Layout::TwoPages), "two-pages", "Two Pages";
@@ -125,8 +125,8 @@ catalog! {
         Action::Paper(PaperMode::Original), "paper-original", "Original Paper";
         Action::Paper(PaperMode::Night), "paper-night", "Night Paper";
         Action::Paper(PaperMode::Hearth), "paper-hearth", "Hearth Paper";
-        Action::CycleBackdrop(false), "next-backdrop", "Next SVG Backdrop";
-        Action::CycleBackdrop(true), "previous-backdrop", "Previous SVG Backdrop";
+        Action::CycleBackdrop(false), "next-backdrop", "Next Backdrop";
+        Action::CycleBackdrop(true), "previous-backdrop", "Previous Backdrop";
         Action::PixelGrid, "pixel-grid", "SVG Pixel Grid";
         Action::Slideshow, "slideshow", "Slideshow";
         Action::ToggleFullscreen, "full-screen", "Full Screen";
@@ -134,6 +134,7 @@ catalog! {
     ]
     DOCUMENT => [
         Action::Open, "open", "Open";
+        Action::OpenFolder, "open-folder", "Open Folder";
         Action::CombineFiles, "combine-files", "Combine Files";
         Action::NewWindow, "new-window", "New Window";
         Action::NewTab, "new-tab", "New Tab";

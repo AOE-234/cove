@@ -56,6 +56,7 @@ mod boot;
 mod closing;
 mod dispatch;
 mod documents;
+mod folder;
 mod menu_state;
 mod preferences;
 mod recents;
@@ -298,6 +299,8 @@ pub struct Prev {
     pub recent_again: bool,
     /// The recent files' previews, made and to be made.
     pub previews: start::preview::Previews,
+    grading: Option<std::sync::Arc<ui::reading::folder::Preferences>>,
+    folder_steps: BTreeMap<DocId, folder::Step>,
     /// The size and place the next document window opens with: the Start
     /// window it replaces, so opening a file from Start keeps the frame.
     pub next_frame: Option<(Size, Option<iced::Point>)>,

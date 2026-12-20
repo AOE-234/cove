@@ -33,7 +33,7 @@ use prev_store::settings::{SplitOrientation, WidthMargins};
 thread_local! {
     static LAST_MENU_STATE: Cell<Option<MenuState>> = const { Cell::new(None) };
     /// The menu bar in use; AppKit only borrows it.
-    static TOOL_KEYS: RefCell<Vec<(shortcuts::ToolKey, MenuItem)>> = const { RefCell::new(Vec::new()) };
+    static TOOL_KEYS: RefCell<Vec<(shortcuts::ToolKey, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
     static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
     static ITEMS: RefCell<HashMap<&'static str, MenuItem>> = RefCell::new(HashMap::new());
     static READING: RefCell<Vec<(Control, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
@@ -54,7 +54,6 @@ struct FormatMenus {
     split: SplitMenu,
     actions: [Submenu; 3],
     zoom: [MenuItem; 2],
-    inspector: MenuItem,
     current: usize,
 }
 
@@ -160,8 +159,7 @@ impl FormatMenus {
                 parent.remove(&choices[self.current])?;
             }
         }
-        // Text Size already contains the zoom commands in Markdown, and
-        // Image Display contains Inspector. Keep each accelerator unique.
+        // Text Size already contains the zoom commands in Markdown.
         let index = |id: &str| {
             self.view
                 .items()
@@ -177,13 +175,6 @@ impl FormatMenus {
         {
             self.view
                 .insert_items(&[&self.zoom[0], &self.zoom[1]], at)?;
-        }
-        if next == 2 {
-            self.view.remove(&self.inspector)?;
-        } else if self.current == 2
-            && let Some(at) = index("slideshow")
-        {
-            self.view.insert(&self.inspector, at)?;
         }
         self.current = next;
         Ok(())
@@ -240,6 +231,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("settings", Action::Settings),
     ("quit", Action::Quit),
     ("open", Action::Open),
+    ("open-folder", Action::OpenFolder),
     ("combine-files", Action::CombineFiles),
     ("new-window", Action::NewWindow),
     ("new-tab", Action::NewTab),
@@ -293,7 +285,6 @@ const ACTIONS: &[(&str, Action)] = &[
     ("image-fit", Action::ZoomToFit),
     ("fit-width", Action::FitWidth),
     ("inspector", Action::Inspector),
-    ("image-details", Action::Inspector),
     ("slideshow", Action::Slideshow),
     ("laser-pointer", Action::LaserPointer),
     ("split-view", Action::ToggleSplitView),

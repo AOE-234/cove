@@ -14,29 +14,7 @@
 //! them written ([`share_pending`]), checked again as when chosen. If the
 //! write fails or takes too long, nothing is shared ([`drop_pending`]).
 //!
-//! Once a whole-document PDF export (no page selection: plain, with a
-//! password, flattened or reduced alike) has been asked for in a PDF
-//! window, from the export dialog or the automation tool, Share stays off
-//! for that window until it closes. The rule is unconditional, because
-//! the engine's whole-document export changes the open document in ways
-//! the window cannot see: it can take a pending edit with it so the file
-//! never receives it, and on a password-protected PDF it removes the
-//! encryption entry, so a later save of the original, even one made long
-//! after a clean export, writes it without its password and with notes
-//! unreadable. Whether the export succeeded, what was unwritten when it
-//! was asked for, and any acknowledgement that arrives later therefore do
-//! not matter. Exports of selected pages and to images do not write the
-//! open document and leave Share as it was.
-//!
-//! Not caught: the file itself after such an export (Share is off in that
-//! window, but a later save can still damage the original on disk, and
-//! closing and reopening it, another prev window with the same file open,
-//! the Finder and other apps all share it as it is); two writes of the
-//! same image that overlap and finish in the other order, leaving older
-//! pixels in the file; an ink stroke or shape still being drawn; a
-//! caption draft left behind when the inspector closes; and writes from
-//! elsewhere, by another app or another prev window with the same file
-//! open.
+//! Whole-PDF exports operate on a copy, leaving the original available.
 
 #![allow(
     unsafe_code,
@@ -99,8 +77,7 @@ pub struct ShareStatus {
     /// write when asked: a caption not yet applied, or markup over an
     /// image.
     pub draft: bool,
-    /// A whole-document PDF export was asked for in the window, after
-    /// which the file may hold neither its edits nor its password intact.
+    /// The file on disk no longer matches the open document.
     pub stale: bool,
 }
 

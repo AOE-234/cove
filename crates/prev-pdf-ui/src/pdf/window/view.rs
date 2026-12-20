@@ -144,28 +144,16 @@ impl PdfWindow {
                     Element<'_, Message>,
                 ) = match self.sidebar {
                     Some(sidebar) => {
-                        let divider = container(space())
-                            .width(SIDEBAR_DIVIDER)
-                            .height(Fill)
-                            .style(|t| {
-                                container::Style::default().background(ui::reading::hairline(t))
-                            });
-                        let panel = iced::widget::row![
-                            container(self.sidebar_view(viewer, sidebar))
-                                .clip(true)
-                                .width(Fill)
-                                .height(Fill)
-                                .style(style::chrome),
-                            divider,
-                        ]
-                        .width(self.sidebar_width.value)
-                        .height(Fill);
+                        let panel = ui::reading::frame::sidebar(
+                            self.sidebar_view(viewer, sidebar),
+                            self.sidebar_width.value,
+                        );
                         let straddle_x = (self.sidebar_width.value - 4.0).max(0.0);
                         let handle = container(resize::handle(Message::SidebarResized))
                             .padding(iced::Padding::default().left(straddle_x))
                             .width(Fill)
                             .height(Fill);
-                        (Some(panel.into()), handle.into())
+                        (Some(panel), handle.into())
                     }
                     None => (None, space().into()),
                 };
@@ -264,7 +252,12 @@ impl PdfWindow {
                         iced::widget::column![
                             secondary_strip,
                             container(iced::widget::stack![
-                                iced::widget::row![sidebar, reading_viewport, inspector, assistant],
+                                iced::widget::row![
+                                    sidebar,
+                                    self.folder.frame(reading_viewport, Message::Side),
+                                    inspector,
+                                    assistant
+                                ],
                                 handle_overlay,
                             ])
                             .height(Fill)
@@ -290,6 +283,11 @@ impl PdfWindow {
                 }
                 window.into()
             }
+        };
+        let body = if matches!(self.state, State::Ready(_)) {
+            body
+        } else {
+            self.folder.frame(body, Message::Side)
         };
         let body = if !self.fullscreen && !matches!(self.state, State::Ready(_)) {
             let title = container(self.reading_title_surface())
@@ -477,11 +475,6 @@ impl PdfWindow {
         if let Some(color) = backdrop {
             canvas = canvas.backdrop(color);
         }
-        let scrollbar = if backdrop.is_some() {
-            Scrollbar::hidden()
-        } else {
-            component::thin_scrollbar()
-        };
         // Boxes over the page are placed from the unstretched offset, so the
         // page holds still while one is open.
         let editors = self.page_editors(viewer);
@@ -508,25 +501,30 @@ impl PdfWindow {
                     scrollable::AbsoluteOffset::default()
                 },
             )
-            .direction(Direction::Both {
-                vertical: scrollbar,
-                horizontal: scrollbar,
+            .direction(if backdrop.is_some() {
+                Direction::Both {
+                    vertical: Scrollbar::hidden(),
+                    horizontal: Scrollbar::hidden(),
+                }
+            } else {
+                Direction::Both {
+                    vertical: reading_scroll::Kind::Page.native(),
+                    horizontal: component::thin_scrollbar(),
+                }
             })
-            .style(style::scrollbar)
+            // A photo keeps its own backdrop under the markup.
+            .style(if backdrop.is_some() || self.image_mode {
+                reading_scroll::style
+            } else {
+                paper_page_scrollbar
+            })
             .width(Fill)
             .height(Fill);
-        let scroll = if backdrop.is_none() && !self.image_mode {
-            scroll
-                .direction(Direction::Both {
-                    vertical: reading_scroll::Kind::Page.native(),
-                    horizontal: scrollbar,
-                })
-                .style(paper_page_scrollbar)
-        } else {
-            scroll
-        };
         let (scroll, from_input) = if self.image_mode {
-            (scroll, std::rc::Rc::new(std::cell::Cell::new(false)))
+            (
+                scroll.grab_pan(),
+                std::rc::Rc::new(std::cell::Cell::new(false)),
+            )
         } else {
             track_pdf_scroll(scroll, Message::Viewer)
         };
@@ -537,7 +535,7 @@ impl PdfWindow {
         if backdrop.is_some() {
             return scroll.into();
         }
-        let scroll = if !self.image_mode && self.active_split().is_none() {
+        let scroll = if self.active_split().is_none() {
             reading_scroll::decorate(scroll, reading_scroll::Kind::Page)
         } else {
             scroll.into()
@@ -580,10 +578,10 @@ impl PdfWindow {
 }
 
 fn paper_page_scrollbar(theme: &iced::Theme, status: scrollable::Status) -> scrollable::Style {
-    let mut s = style::scrollbar(theme, status);
-    s.container = ui::reading::paper(theme);
-    reading_scroll::transparent(&mut s);
-    s
+    scrollable::Style {
+        container: ui::reading::paper(theme),
+        ..reading_scroll::style(theme, status)
+    }
 }
 
 fn track_pdf_scroll<'a>(
@@ -595,7 +593,7 @@ fn track_pdf_scroll<'a>(
 ) {
     let from_input = std::rc::Rc::new(std::cell::Cell::new(false));
     let flag = std::rc::Rc::clone(&from_input);
-    let scroll = scroll.on_scroll(move |viewport| {
+    let scroll = scroll.grab_pan().on_scroll(move |viewport| {
         let offset = viewport.absolute_offset();
         let bounds = viewport.bounds();
         let view = Area {
@@ -604,11 +602,13 @@ fn track_pdf_scroll<'a>(
             width: bounds.width,
             height: bounds.height,
         };
-        wrap(if flag.get() && viewport.direct_gesture().is_none() {
-            PdfMessage::UserViewChanged(view)
-        } else {
-            PdfMessage::ViewChanged(view)
-        })
+        wrap(
+            if (flag.get() || viewport.hand_pan()) && viewport.direct_gesture().is_none() {
+                PdfMessage::UserViewChanged(view)
+            } else {
+                PdfMessage::ViewChanged(view)
+            },
+        )
     });
     (scroll, from_input)
 }

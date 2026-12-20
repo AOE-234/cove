@@ -159,6 +159,13 @@ fn frame(window: &Window) -> Option<Frame> {
 }
 
 impl Prev {
+    pub(super) fn remember_frame(&self, window: &Window) -> std::io::Result<()> {
+        if matches!(window.active_tab().content, Content::Start(_)) {
+            return Ok(());
+        }
+        frame(window).map_or(Ok(()), |frame| self.session.store.remember_frame(frame))
+    }
+
     pub fn open_at_launch(&mut self, paths: Vec<PathBuf>, path: Option<PathBuf>) -> Task<Message> {
         self.session.store = saved::Store::new(path);
         let windows = match self.session.store.begin() {
@@ -340,9 +347,6 @@ impl Prev {
         let restart = self.updates.restart_path();
         #[cfg(not(feature = "public-updates"))]
         let restart: Option<PathBuf> = None;
-        if !self.session.enabled() && restart.is_none() {
-            return Ok(());
-        }
         let mut windows = self
             .windows
             .iter()
@@ -355,17 +359,26 @@ impl Prev {
                 self.focus_order.iter().position(|other| other == *id),
             )
         });
+        // A failed geometry preference must never prevent saving the session
+        // or preparing a restart. Report it after the session write on Quit.
+        let geometry = windows
+            .iter()
+            .rev()
+            .find(|(_, w)| matches!(w.active_tab().content, Content::Document(_)))
+            .map_or(Ok(()), |(_, front)| self.remember_frame(front));
+        if !self.session.enabled() && restart.is_none() {
+            return geometry;
+        }
         let groups = windows
             .into_iter()
             .filter_map(|(_, window)| self.snapshot_window(window))
-            .flat_map(by_format)
             .collect();
         #[cfg(feature = "public-updates")]
         if let Some(path) = restart {
             saved::restart::save(&path, groups)?;
             return self.session.store.finish(vec![]);
         }
-        self.session.store.finish(groups)
+        self.session.store.finish(groups).and(geometry)
     }
 
     /// One entry per completed close. Closing an entire window preserves
@@ -421,38 +434,4 @@ impl Prev {
             intent: Intent::Reopen(slot),
         })
     }
-}
-
-/// A dropped file can share a window with another format, but a saved window
-/// holds PDFs or other documents, not both, so such a window is saved as one
-/// window per kind, with the active tab's kind in front.
-fn by_format(window: saved::Window) -> Vec<saved::Window> {
-    let is_pdf = |tab: &saved::Tab| matches!(tab.view, View::Pdf { .. });
-    let front_pdf = is_pdf(&window.tabs[window.active]);
-    if window.tabs.iter().all(|tab| is_pdf(tab) == front_pdf) {
-        return vec![window];
-    }
-    let (mut front, mut back, mut active) = (Vec::new(), Vec::new(), 0);
-    for (index, tab) in window.tabs.into_iter().enumerate() {
-        if is_pdf(&tab) != front_pdf {
-            back.push(tab);
-            continue;
-        }
-        if index == window.active {
-            active = front.len();
-        }
-        front.push(tab);
-    }
-    vec![
-        saved::Window {
-            frame: window.frame,
-            active: 0,
-            tabs: back,
-        },
-        saved::Window {
-            frame: window.frame,
-            active,
-            tabs: front,
-        },
-    ]
 }

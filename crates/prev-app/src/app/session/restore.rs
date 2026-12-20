@@ -163,14 +163,9 @@ impl Prev {
                 Intent::Reopen(slot) => slot,
                 Intent::Launch => None,
             };
-            let mut target = slot.map(|(id, _)| id).filter(|&id| {
-                let kind = if matches!(tabs[0].tab.view, View::Pdf { .. }) {
-                    Kind::Reading
-                } else {
-                    Kind::Viewer
-                };
-                self.tab_target(id, kind)
-            });
+            let mut target = slot
+                .map(|(id, _)| id)
+                .filter(|&id| self.tab_window(id).is_some());
             if target.is_none() {
                 self.next_frame = group.frame.map(displays::fit);
             }

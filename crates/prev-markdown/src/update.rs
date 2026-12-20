@@ -287,6 +287,9 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
+            Message::Replay { redo } => self
+                .shortcut(if redo { Action::Redo } else { Action::Undo })
+                .unwrap_or_else(Task::none),
             Message::SaveEdit => {
                 if !self.edit.is_dirty() {
                     return Task::none();
@@ -524,7 +527,6 @@ impl MarkdownWindow {
             | Message::PillCopiedDone(_)
             | Message::TogglePan
             | Message::SetPanMode(_)
-            | Message::PanBy(_, _)
             | Message::HistoryMenu(_)
             | Message::Tips(_)
             | Message::MoreTips(_) => self.update_chrome(message),
@@ -585,11 +587,9 @@ impl MarkdownWindow {
             }
             Message::Export => {
                 self.overflow = false;
-                if self.edit.is_dirty() || self.edit.active {
-                    let _ = self.sync_preview_from_buffer();
-                }
+                let preview = self.prepare_output();
                 if !self.has_content() {
-                    return Task::none();
+                    return preview;
                 }
                 self.export_height = self
                     .picture_layout()
@@ -601,7 +601,7 @@ impl MarkdownWindow {
                     open: false,
                 });
                 choice.open = true;
-                Task::none()
+                preview
             }
             msg @ (Message::ExportFormat(_)
             | Message::ExportQuality(_)

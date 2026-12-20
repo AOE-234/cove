@@ -26,7 +26,7 @@ fn ui_invariant_photo_save_row_describes_the_destination() {
     send_image(&mut app, I::ToggleOverflow);
     assert!(label_bounds(&mut app, "Save").is_some());
     assert!(label_bounds(&mut app, "Save Copy…").is_none());
-    toolbar_click_label(&mut app, "Image Display");
+    // at the menu's top level, without opening Image Display.
     assert!(label_bounds(&mut app, "Inspector").is_some());
     drop(app);
 
@@ -53,9 +53,12 @@ fn ui_invariant_photo_save_row_describes_the_destination() {
     send_image(&mut heic, I::Edit(image_window::Edit::RotateLeft));
     finish(&mut heic);
     send_image(&mut heic, I::ToggleOverflow);
-    for photo in [&mut app, &mut heic] {
-        assert!(label_bounds(photo, "Save").is_none());
-        let row = label_bounds(photo, "Save Copy…").expect("exporting a copy");
+    for (photo, action, other) in [
+        (&mut app, "Save Copy…", "Save"),
+        (&mut heic, "Save", "Save Copy…"),
+    ] {
+        assert!(label_bounds(photo, other).is_none());
+        let row = label_bounds(photo, action).expect("photo save command");
         move_pointer(photo, row.center());
         photo.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         // Inspect the command without running a native save dialog.

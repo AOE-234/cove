@@ -289,6 +289,7 @@ impl ImageWindow {
             file: Some(file),
             scale,
             exported: 0,
+            discarded_for_quit: None,
             exporting: 0,
         });
         Task::batch([opening, device]).map(wrap(index))
@@ -536,14 +537,60 @@ impl ImageWindow {
         Task::none()
     }
 
+    pub fn confirm_quit_discard(&mut self) {
+        for m in self
+            .items
+            .iter_mut()
+            .filter_map(|item| item.markup.as_mut())
+        {
+            if m.unexported() && m.exporting == 0 {
+                m.discarded_for_quit = Some((m.window.edits(), m.window.is_typing()));
+            }
+        }
+    }
+
+    pub fn reset_quit_discard(&mut self) {
+        for m in self
+            .items
+            .iter_mut()
+            .filter_map(|item| item.markup.as_mut())
+        {
+            m.discarded_for_quit = None;
+        }
+    }
+
+    /// Wait for running exports, then ask only about markup still at risk.
+    pub fn request_quit(&mut self) -> bool {
+        self.close_prompt = self
+            .items
+            .iter()
+            .filter_map(|item| item.markup.as_ref())
+            .any(|m| {
+                m.exporting == 0
+                    && m.unexported()
+                    && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
+            });
+        !self.close_prompt
+    }
+
+    pub fn has_unexported_markup(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.markup.as_ref().is_some_and(Markup::unexported))
+    }
+
+    pub fn folder_blocked(&self) -> bool {
+        self.chrome.rename_target.is_some()
+            || self.close_prompt
+            || self.unsaved_prompt
+            || self.export_dialog_open()
+            || self.cropping
+    }
+
     /// Whether the window can close now. If markup would be lost, it asks
     /// first and the answer comes as `Message::Close`.
     pub fn request_close(&mut self) -> bool {
-        if self
-            .items
-            .iter()
-            .any(|item| item.markup.as_ref().is_some_and(Markup::unexported))
-        {
+        if self.has_unexported_markup() {
             self.close_prompt = true;
             return false;
         }
@@ -556,6 +603,9 @@ impl ImageWindow {
     }
 
     pub(super) fn close_choice(&mut self, choice: CloseChoice) -> Task<Message> {
+        if !self.close_prompt {
+            return Task::none();
+        }
         self.close_prompt = false;
         match choice {
             CloseChoice::Cancel => Task::none(),

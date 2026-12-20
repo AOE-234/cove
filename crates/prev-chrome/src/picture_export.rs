@@ -144,7 +144,7 @@ pub fn default_format_choice(format: ImageFormat, animated: bool) -> &'static st
         Some(SaveFormat::WebP) => "webp",
         Some(SaveFormat::Tiff) => "tiff",
         Some(SaveFormat::Bmp) => "bmp",
-        Some(SaveFormat::Jpeg { .. }) | None => "jpeg",
+        Some(SaveFormat::Jpeg { .. } | SaveFormat::Heic) | None => "jpeg",
     }
 }
 

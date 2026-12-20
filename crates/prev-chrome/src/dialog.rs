@@ -64,6 +64,17 @@ pub async fn open_files() -> Result<Vec<PathBuf>, String> {
     pick_documents(true).await
 }
 
+pub async fn open_selection(folder: bool) -> Result<Vec<PathBuf>, String> {
+    if folder {
+        Ok(choose_folder("Open Folder".into(), None)
+            .await?
+            .into_iter()
+            .collect())
+    } else {
+        open_files().await
+    }
+}
+
 pub async fn open_split_file() -> Result<Vec<PathBuf>, String> {
     pick_documents(false).await
 }

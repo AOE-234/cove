@@ -307,11 +307,9 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                 );
             }
             3 => {
-                choices(
-                    &mut app,
-                    "Slow",
-                    &["Actual Size", "Zoom to Fit", "Inspector", "Inspector"],
-                );
+                choices(&mut app, "Slow", &["Actual Size", "Zoom to Fit"]);
+                // Inspector is a row of the menu itself, as in Markdown.
+                choices(&mut app, "Reading Locks", &["Inspector", "Inspector"]);
                 choices(
                     &mut app,
                     "Checkerboard",
@@ -320,11 +318,9 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                 choices(&mut app, "Reading Locks", &["Copy SVG Source"]);
             }
             _ => {
-                choices(
-                    &mut app,
-                    "Slow",
-                    &["Actual Size", "Zoom to Fit", "Inspector", "Inspector"],
-                );
+                choices(&mut app, "Slow", &["Actual Size", "Zoom to Fit"]);
+                // Inspector is a row of the menu itself, as in Markdown.
+                choices(&mut app, "Reading Locks", &["Inspector", "Inspector"]);
                 choices(
                     &mut app,
                     "Checkerboard",
@@ -374,6 +370,10 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                 check(&mut app, "Save", "Crop");
                 choices(&mut app, "Crop", &["Crop"]);
                 app.prev.settings.assistant_mode = prev_store::settings::AssistantMode::SidePanel;
+                // the Assistant is a button on the bar at this width.
+                // Its row is in the menu only while the bar has no room.
+                assert!(label_bounds(&mut app, "Assistant").is_none());
+                app.frame(TITLE_BAR, Size::new(420., 820.), false);
                 choices(&mut app, "Reading Locks", &["Assistant"]);
             }
         }

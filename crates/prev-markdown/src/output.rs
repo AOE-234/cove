@@ -83,21 +83,28 @@ impl MarkdownWindow {
         })
     }
 
+    pub(super) fn prepare_output(&mut self) -> Task<Message> {
+        if self.edit.is_dirty() || self.edit.active {
+            self.sync_preview_from_buffer()
+        } else {
+            Task::none()
+        }
+    }
+
     /// Prints the document, drawn on pages of paper.
     pub(super) fn print(&mut self) -> Task<Message> {
-        if self.edit.is_dirty() || self.edit.active {
-            let _ = self.sync_preview_from_buffer();
-        }
+        let preview = self.prepare_output();
         if self.items.is_empty() {
-            return Task::none();
+            return preview;
         }
-        match self.printout() {
+        let printing = match self.printout() {
             Ok((printout, title)) => Task::perform(printout.print(title), Message::PrintFinished),
             Err(error) => {
                 self.notice = Some(error);
                 Task::none()
             }
-        }
+        };
+        Task::batch([preview, printing])
     }
 
     /// The document drawn on pages of paper, with the name the print
@@ -272,25 +279,24 @@ impl MarkdownWindow {
         else {
             return Task::none();
         };
-        if self.edit.is_dirty() || self.edit.active {
-            let _ = self.sync_preview_from_buffer();
-        }
+        let preview = self.prepare_output();
         let frame = match self.draw_picture(picture_scale(&choice.size)) {
             Ok(frame) => frame,
             Err(error) => {
                 self.notice = Some(error);
-                return Task::none();
+                return preview;
             }
         };
         let original = self.path.clone();
-        Task::perform(
+        let exporting = Task::perform(
             crate::bg::spawn(move || {
                 crate::saving::picture::export(&original, &frame, &target, format).map(|()| target)
             }),
             |result| {
                 Message::Exported(result.unwrap_or_else(|_| Err(crate::fl!("export-stopped"))))
             },
-        )
+        );
+        Task::batch([preview, exporting])
     }
 
     pub(super) fn draw_picture(&self, scale: f32) -> Result<prev_image::decode::Frame, String> {

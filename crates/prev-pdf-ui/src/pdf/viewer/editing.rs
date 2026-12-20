@@ -207,6 +207,11 @@ pub(in crate::pdf) struct OpenText {
     hover: Option<Box<EditMessage>>,
     /// Distinct undo steps, before the page owns them.
     steps: Vec<Annotation>,
+    // Steps past this point belong to a redo until the next change.
+    active_steps: usize,
+    undo: Vec<text_field::BoxSnapshot>,
+    redo: Vec<text_field::BoxSnapshot>,
+    typing: Option<std::time::Instant>,
     /// Whether the box was made taller than its words, and keeps its height.
     /// Any other is as tall as they are.
     tall: bool,

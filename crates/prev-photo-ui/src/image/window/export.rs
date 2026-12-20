@@ -298,16 +298,34 @@ impl ImageWindow {
         result: Result<PathBuf, String>,
     ) {
         if let Ok(path) = &result
-            && let Some(generation) = generation
             && let Some(item) = self.items.get_mut(index)
-            && let ItemState::Loaded(shown) = &mut item.state
-            && let Some(editor) = &mut shown.editor
         {
-            shown.exported_generation = shown.exported_generation.max(generation);
-            if crate::saving::same_file(path, &item.path) {
-                editor.saved(generation, None);
-                item.save_failed = false;
-                if self.unsaved().next().is_none() {
+            let same = crate::saving::same_file(path, &item.path);
+            let mut photo_saved = false;
+            if let Some(generation) = generation
+                && let ItemState::Loaded(shown) = &mut item.state
+                && let Some(editor) = &mut shown.editor
+            {
+                shown.exported_generation = shown.exported_generation.max(generation);
+                if same {
+                    editor.saved(generation, None);
+                    item.save_failed = false;
+                    photo_saved = editor.is_saved();
+                }
+            }
+            if same {
+                if let Some(file) = self.shared_files.get_mut(&index) {
+                    file.publish(());
+                }
+                if photo_saved
+                    && self
+                        .save_failed_notice
+                        .as_ref()
+                        .is_some_and(|(failed_path, _)| *failed_path == item.path)
+                {
+                    self.save_failed_notice = None;
+                }
+                if self.unsaved().next().is_none() && self.pending_edits.is_empty() {
                     self.flushing = false;
                 }
             }
@@ -402,5 +420,37 @@ impl ImageWindow {
             })));
         }
         shown.latest_frame()
+    }
+}
+
+#[cfg(test)]
+mod export_sync_tests {
+    use super::*;
+
+    #[test]
+    fn exporting_over_original_notifies_sibling_tab_and_clears_save_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 40, 60, 255]))
+            .save(&path)
+            .unwrap();
+        let source = Source::Raster(prev_image::ImageFormat::Png);
+        let (mut owner, _) = ImageWindow::open(vec![(path.clone(), source)]);
+        let _ = owner.update(Message::Loaded(0, owner.items[0].load, load(&path, source)));
+        let (mut peer, _) = ImageWindow::open(vec![(path.clone(), source)]);
+        let _ = peer.update(Message::Loaded(0, peer.items[0].load, load(&path, source)));
+        assert!(peer.share_edits_with(&mut owner, &path));
+
+        let _ = owner.update(Message::Edit(Edit::RotateRight));
+        let _ = owner.update(Message::Saved(0, 1, Err("disk full".into())));
+        assert!(owner.save_failed_notice.is_some());
+
+        let _ = owner.update(Message::Exported(0, Some(1), Ok(path.clone())));
+        assert!(owner.save_failed_notice.is_none());
+        let _ = owner.sync_saved_photos();
+        assert!(
+            peer.sync_saved_photos().is_some(),
+            "sibling tab must reload after export overwrites the original"
+        );
     }
 }

@@ -165,7 +165,9 @@ impl ImageWindow {
         }
         self.unsaved_prompt
             || self.close_prompt
-            || self.export_choice.is_some()
+            || self.export_dialog_open()
+            || self.pending_export.is_some()
+            || self.export_picker_open > 0
             || self.export_menu
             || (self.overflow
                 && !(from_split
@@ -525,5 +527,48 @@ impl ImageWindow {
                 index, load, generation, level, None,
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod export_block_tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_export_stops_blocking_title_bar_split_and_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 40, 60, 255]))
+            .save(&path)
+            .unwrap();
+        let source = Source::Raster(prev_image::ImageFormat::Png);
+        let (mut win, _) = ImageWindow::open(vec![(path.clone(), source)]);
+        let _ = win.update(Message::Loaded(0, win.items[0].load, load(&path, source)));
+
+        assert!(!win.blocks_title_bar_drag());
+        assert!(!win.blocks_split_command(false));
+        assert!(!win.blocks_shortcut_input());
+
+        let _ = win.update(Message::Export);
+        assert!(win.blocks_title_bar_drag());
+        assert!(win.blocks_split_command(false));
+        assert!(win.blocks_shortcut_input());
+
+        let _ = win.update(Message::ExportCancel);
+        assert!(!win.blocks_title_bar_drag());
+        assert!(!win.blocks_split_command(false));
+        assert!(!win.blocks_shortcut_input());
+
+        let _ = win.update(Message::Export);
+        let _ = win.update(Message::ExportChoose);
+        assert!(win.blocks_title_bar_drag());
+        assert!(win.blocks_split_command(false));
+        assert!(win.blocks_shortcut_input());
+
+        let load_id = win.items[0].load;
+        let _ = win.update(Message::ExportTargetFor(0, load_id, Ok(None)));
+        assert!(!win.blocks_title_bar_drag());
+        assert!(!win.blocks_split_command(false));
+        assert!(!win.blocks_shortcut_input());
     }
 }

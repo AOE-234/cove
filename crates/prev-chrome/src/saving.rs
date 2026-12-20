@@ -217,6 +217,14 @@ pub mod picture {
         format: SaveFormat,
         keep_original: bool,
     ) -> Result<(), String> {
+        if format == SaveFormat::Heic {
+            return revision.write(path, keep_original, |original| {
+                let bytes = prev_image::apple::encode_heic(frame, Some(original))
+                    .map_err(|error| error.describe())?;
+                check_picture(&bytes, format, frame)?;
+                Ok(bytes)
+            });
+        }
         let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
         revision.write(path, keep_original, |original| {
             Ok(encode::carry_metadata(&original, encoded))
@@ -324,6 +332,7 @@ pub mod picture {
             SaveFormat::WebP => ImageFormat::WebP,
             SaveFormat::Tiff => ImageFormat::Tiff,
             SaveFormat::Bmp => ImageFormat::Bmp,
+            SaveFormat::Heic => ImageFormat::Heif,
         };
         let failed = |why: String| crate::fl!("export-failed", error = why);
         let decoded =

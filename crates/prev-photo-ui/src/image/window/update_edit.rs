@@ -246,6 +246,7 @@ impl ImageWindow {
             self.last_shown = None;
         }
         let selection = if is_current { self.selection } else { None };
+        let center = is_current.then(|| self.zoomed_center()).flatten();
         let size_input = self.size_input.clone();
         let Some(shown) = self.shown_mut(index) else {
             return Task::none();
@@ -256,14 +257,11 @@ impl ImageWindow {
                 .full
                 .clone()
                 .expect("editable images have pixels");
-            let frame = Frame {
-                width: shown.image.width,
-                height: shown.image.height,
-                pixels: full.to_vec(),
-                delay: Duration::ZERO,
-            };
-            crate::memory_budget::incoming(crate::memory_budget::total());
-            shown.editor = Some(Editor::new(frame));
+            shown.editor = Some(Editor::from_pixels(
+                (shown.image.width, shown.image.height),
+                full,
+                Duration::ZERO,
+            ));
         }
         let editor = shown.editor.as_mut().expect("editor was just created");
         let size = editor.output_size();
@@ -282,6 +280,7 @@ impl ImageWindow {
                 true
             })
         };
+        let previous = editor.stack.operations().last().copied();
         let changed = match edit {
             Edit::RotateLeft => push(editor, Operation::Rotate(3)),
             Edit::RotateRight => push(editor, Operation::Rotate(1)),
@@ -344,6 +343,16 @@ impl ImageWindow {
         if matches!(edit, Edit::Color(_)) {
             return self.render_preview(index);
         }
+        let turns = match (edit, previous, editor.stack.operations().last()) {
+            (Edit::Undo, Some(Operation::Rotate(n)), _) => (4 - n % 4) % 4,
+            (
+                Edit::RotateLeft | Edit::RotateRight | Edit::Redo | Edit::Apply(_),
+                _,
+                Some(Operation::Rotate(n)),
+            ) => *n % 4,
+            _ => 0,
+        };
+        shown.pending_turns = (shown.pending_turns + turns) % 4;
         let output = editor.output_size();
         self.items[index].size = Some(output);
         if is_current
@@ -371,15 +380,29 @@ impl ImageWindow {
                 .and_then(|shown| shown.editor.as_ref())
                 .map_or_else(ColorAdjust::default, |editor| editor.stack.current_color());
         }
-        Task::batch([
-            self.render_preview(index),
-            self.render_full(index),
-            if is_current {
-                self.schedule()
-            } else {
-                Task::none()
-            },
-        ])
+        let view = if !is_current {
+            Task::none()
+        } else if turns != 0
+            && let Some((_, (x, y))) = center
+        {
+            self.zoom_anchor = None;
+            self.pending_scroll_to = None;
+            let fraction = match turns {
+                1 => (1. - y, x),
+                2 => (1. - x, 1. - y),
+                _ => (y, 1. - x),
+            };
+            self.center_photo(fraction)
+        } else {
+            self.schedule()
+        };
+        // A turn can draw the resident pixels directly, without a smaller preview.
+        let preview = if turns == 0 {
+            self.render_preview(index)
+        } else {
+            Task::none()
+        };
+        Task::batch([preview, self.render_full(index), view])
     }
 
     pub(super) fn render_preview(&mut self, index: usize) -> Task<Message> {
@@ -514,6 +537,7 @@ impl ImageWindow {
         shown.levels.clear();
         shown.levels_pending.clear();
         shown.reduced = None;
+        shown.pending_turns = 0;
         shown.shown_generation = generation;
         self.schedule()
     }

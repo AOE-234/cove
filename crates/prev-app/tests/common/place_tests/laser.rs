@@ -274,12 +274,16 @@ fn ui_invariant_photo_and_svg_laser_drags_leave_the_canvas_alone() {
                 )
             )
         };
-        let control = gesture(&mut app, &[start, end]);
-        assert!(
-            control.iter().any(page_action),
-            "{name} must have a live canvas: {control:?}"
-        );
+        app.shortcut(Action::Pointer(true));
+        for _ in 0..4 {
+            app.shortcut(Action::ZoomIn);
+        }
+        let before = app.offset();
+        gesture(&mut app, &[end, start]);
+        let moved = app.offset();
+        assert_ne!(moved, before, "{name} must have a live canvas");
         app.shortcut(Action::LaserPointer);
+
         for tail in [false, true] {
             app.deliver(vec![Message::Image(doc, I::Laser(Laser::SetTail(tail)))]);
             for options in [false, true] {
@@ -287,6 +291,7 @@ fn ui_invariant_photo_and_svg_laser_drags_leave_the_canvas_alone() {
                     app.deliver(vec![Message::Image(doc, I::Laser(Laser::Button))]);
                 }
                 let events = gesture(&mut app, &[start, WindowPoint::new(300., 40.), end]);
+                assert_eq!(app.offset(), moved, "{name} moved under the laser");
                 assert!(
                     !events.iter().any(page_action),
                     "{name} tail {tail} options {options}: {events:?}"

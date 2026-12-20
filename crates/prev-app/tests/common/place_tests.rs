@@ -184,8 +184,16 @@ fn two_pages_targets_visible_paper_across_full_screen() {
             );
             assert!(on_screen && app.viewer().current == 4, "{what}");
             app.full_screen(!leaving);
+            // Check the pair's left edge before the edit changes its width
+            // and scaled margin. The scroller lands on a whole pixel.
             let offsets = offsets(&app.scrollers());
+            let edge = app.viewer().layout.page_area(0).unwrap().x;
+            assert!(
+                offsets.len() == 1 && offsets[0].y == 0.0 && (offsets[0].x - edge).abs() <= 1.0,
+                "{what}: {offsets:?} vs {edge}"
+            );
             let (shown, on_screen) = app.shown();
+            assert_eq!(shown, [0, 1], "{what}");
             assert!(on_screen, "{what}: target not in {shown:?}");
             assert_eq!(app.viewer().target_pages(), [0], "{what}");
             let mut wanted = app.page_sizes();
@@ -197,20 +205,12 @@ fn two_pages_targets_visible_paper_across_full_screen() {
                 delete_page(&mut app);
             }
             assert_eq!(app.page_sizes(), wanted, "{what}");
+            assert!(app.shown().1, "{what}: target off screen after edit");
             assert_eq!(
                 app.saved_and_reopened().page_sizes(),
                 wanted,
                 "{what}: saved"
             );
-            // Scrolled to the pair's left edge, past its gap.
-            // The gap is a share of the pane, so the edge can fall between
-            // whole pixels; the scroll lands on one of the two.
-            let edge = app.viewer().layout.page_area(0).unwrap().x;
-            assert!(
-                offsets.len() == 1 && offsets[0].y == 0.0 && (offsets[0].x - edge).abs() <= 1.0,
-                "{what}: {offsets:?} vs {edge}"
-            );
-            assert_eq!(shown, [0, 1], "{what}");
         }
     }
 }
@@ -959,7 +959,11 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
         }),
     ]);
     assert_eq!(app.viewer().layout.zoom, 2.0);
-    assert_eq!(app.offset(), Vector::new(380.0, 3916.0));
+    // The pointer starts tracking at fit width. With the scaled margins,
+    // the whole column grows from the 892 px pane (900 less the 8 px rail)
+    // to the zoomed paper width divided by the default 95% fill.
+    let anchored_x = |paper_width: f32| (450.0 * (paper_width / 0.95) / 892.0 - 450.0).round();
+    assert_eq!(app.offset(), Vector::new(anchored_x(1600.0), 3916.0));
     assert_eq!(copied(&mut app), [2]);
 
     // Clamped Page Down keeps choice for zoom
@@ -978,7 +982,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
             anchor: (450.0, 600.0),
         },
     );
-    assert_eq!(app.offset(), Vector::new(178.0, 1768.0));
+    assert_eq!(app.offset(), Vector::new(anchored_x(1200.0), 1768.0));
     assert_eq!(copied(&mut app), [2]);
 }
 

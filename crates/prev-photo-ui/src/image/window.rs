@@ -50,7 +50,7 @@ mod markup;
 mod siblings;
 
 pub use crate::ui::reading::actions::CanvasBackdrop;
-pub use folder::image_source_by_extension;
+pub use folder::{compare_names, image_source_by_extension};
 
 mod cache;
 mod commands;
@@ -59,6 +59,7 @@ mod export;
 mod loading;
 mod saving;
 mod schedule;
+mod search;
 mod session;
 mod split;
 mod types;
@@ -144,6 +145,14 @@ struct SvgTile {
     allocation: Allocation,
 }
 
+/// A worker holds only a weak reference, so replacing or closing the
+/// viewport cancels the old render at its next strip.
+struct PendingTile {
+    scale: f32,
+    bounds: iced::Rectangle,
+    live: Arc<()>,
+}
+
 struct Shown {
     image: LoadedImage,
     /// Downscaled copies by divisor, held on the GPU.
@@ -157,8 +166,10 @@ struct Shown {
     /// Tier-2 viewport-cropped Retina SVG tile for crisp deep zoom.
     svg_tile: [Option<SvgTile>; 2],
     svg_tile_req: [u64; 2],
-    svg_tile_pending: [bool; 2],
+    svg_tile_pending: [Option<PendingTile>; 2],
     editor: Option<Editor>,
+    /// Quarter turns to draw on the resident image until its replacement is ready.
+    pending_turns: u8,
     /// Latest quick preview of the edits and its generation.
     preview: Option<(u64, Allocation)>,
     /// Keeps the edited full image on the GPU while it is shown.
@@ -190,7 +201,7 @@ struct Shown {
 impl Shown {
     fn discard_svg_tile(&mut self, slot: usize) {
         self.svg_tile[slot] = None;
-        if std::mem::take(&mut self.svg_tile_pending[slot]) {
+        if self.svg_tile_pending[slot].take().is_some() {
             self.svg_tile_req[slot] = self.svg_tile_req[slot].wrapping_add(1);
         }
     }
@@ -205,8 +216,9 @@ impl Shown {
             svg_req: 0,
             svg_tile: [None, None],
             svg_tile_req: [0; 2],
-            svg_tile_pending: [false; 2],
+            svg_tile_pending: [None, None],
             editor: None,
+            pending_turns: 0,
             preview: None,
             full_allocation: None,
             preview_running: false,
@@ -357,6 +369,7 @@ struct Markup {
     scale: f32,
     /// The markup's edit count when it was last exported.
     exported: u64,
+    discarded_for_quit: Option<(u64, bool)>,
     /// Number of marked-up exports currently in flight to disk.
     exporting: usize,
 }
@@ -400,12 +413,13 @@ struct SplitImagePane {
 impl SplitImagePane {
     fn placement(&self, size: (f32, f32)) -> Placement {
         let viewport = (self.view.2, self.view.3);
-        let fit = if self.fit == Fit::Fit {
-            ((viewport.0 - 48.).max(1.), (viewport.1 - 48.).max(1.))
-        } else {
-            viewport
-        };
-        view::place(size, view::resolve_zoom(self.fit, size, fit), viewport)
+        let fit = view::zoom_view(self.fit, viewport);
+        view::place_in_pane(
+            size,
+            view::resolve_zoom(self.fit, size, fit),
+            viewport,
+            self.fit,
+        )
     }
 
     fn new(width: f32, height: f32) -> Self {
@@ -454,6 +468,8 @@ struct Inspector {
     versions: Vec<Version>,
     keywords: String,
     description: String,
+    saving: Option<(String, String)>,
+    save_failed: bool,
 }
 
 pub struct ImageWindow {

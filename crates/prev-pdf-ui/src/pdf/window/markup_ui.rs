@@ -287,11 +287,7 @@ pub(super) fn menu_scroll<'a>(
         .direction(Direction::Vertical(
             Scrollbar::new().width(3).scroller_width(3).margin(3),
         ))
-        .style(|theme, status| {
-            let mut st = style::scrollbar(theme, status);
-            super::reading_scroll::transparent(&mut st);
-            st
-        })
+        .style(super::reading_scroll::style)
 }
 
 /// The Notes sidebar's one utility row and the 28-point controls in it.

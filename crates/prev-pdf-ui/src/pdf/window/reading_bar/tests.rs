@@ -439,14 +439,17 @@ fn smallest_window_split_priority_thresholds_and_green_button_spacing() {
         let row = OrdinaryBar::fit(420., false, scale, natural, 69., &layout);
         let zones = place_zones(&row, &layout, scale);
         assert!(row.compact && (row.leading, row.trailing, row.gap) == (90.5, 5., 23.));
+        // Back and Forward give their room to a name that would otherwise
+        // show one letter before the dots. A short name leaves them in place.
+        let (hidden, left) = if natural > 89. { (9, 134.) } else { (7, 198.) };
         assert_eq!(
             row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
-            HIDE_FIRST[1..8]
+            HIDE_FIRST[1..1 + hidden]
         );
-        assert_eq!(row.title_width, 89_f32.min(natural));
+        assert_eq!(row.title_width, NAME_READS.min(natural));
         let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
         assert!(
-            (left_end - 198.).abs() <= 2.
+            (left_end - left).abs() <= 2.
                 && zones.right.is_empty()
                 && (zones.right_start - 361.).abs() <= 2.
         );
@@ -478,24 +481,24 @@ fn smallest_window_split_priority_thresholds_and_green_button_spacing() {
         assert!(!fit(&[Item::Split]).hidden.contains(&Item::Split));
     }
 
-    let first_uncompact = (460..=480)
+    let first_uncompact = (460..=500)
         .find(|&w| !windowed_row(w as f32, 166., 69.).compact)
-        .expect("compact search expands near 468 pt");
+        .expect("compact search expands near 492 pt");
     assert!(
-        (466..=472).contains(&first_uncompact),
+        (490..=494).contains(&first_uncompact),
         "first_uncompact={first_uncompact}"
     );
     for (width, compact, hidden) in [
-        (420., true, 7),
-        (474., false, 7),
-        (512., false, 6),
-        (552., false, 5),
-        (592., false, 4),
-        (613., false, 4),
-        (632., false, 3),
-        (674., false, 2),
-        (712., false, 1),
-        (756., false, 0),
+        (420., true, 9),
+        (430., true, 7),
+        (496., false, 7),
+        (536., false, 6),
+        (576., false, 5),
+        (615., false, 4),
+        (655., false, 3),
+        (697., false, 2),
+        (737., false, 1),
+        (780., false, 0),
     ] {
         let row = windowed_row(width, 166., 69.);
         assert_eq!(
@@ -505,13 +508,14 @@ fn smallest_window_split_priority_thresholds_and_green_button_spacing() {
         );
         if hidden > 0 {
             assert!(
-                row.title_width >= 89.
-                    && row.title_width < 90.
-                    && row.search_width == if compact { 0. } else { 90. },
+                row.title_width == NAME_READS && row.search_width == if compact { 0. } else { 90. },
                 "{width}"
             );
         } else {
-            assert!(row.title_width >= 89. && row.search_width >= 90., "{width}");
+            assert!(
+                row.title_width >= NAME_READS && row.search_width >= 90.,
+                "{width}"
+            );
         }
     }
 
@@ -533,7 +537,7 @@ fn smallest_window_split_priority_thresholds_and_green_button_spacing() {
     }
     assert_eq!(
         OrdinaryBar::fit(900., true, scale, 144., 73., &layout).leading,
-        8.
+        doc::END
     );
 }
 
@@ -545,7 +549,7 @@ fn search_name_priority_last_word_elision_and_page_number_spacing() {
         let natural = name_width(name, name_size(BarScale::Windowed))
             .ceil()
             .max(fl);
-        let first = natural.min(NAME_FIRST);
+        let first = natural.min(NAME_READS);
         for w in 420..=1728 {
             let row = windowed_row(w as f32, natural, fl);
             if row.search_width == 0. {
@@ -772,7 +776,7 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
     let std_long = name_width(LONG, name_size(BarScale::Standard)).ceil();
     let std_floor = floor(BarScale::Standard);
     for (width, gap, st, ss, lt, ls) in [
-        (613., 17., 80., 90., 80., 90.),
+        (613., 17., std_short, 90., NAME_READS, 90.),
         (712., 17., std_short, 119., 117., 110.),
         (800., 17., std_short, 160., 205., 110.),
         (900., 17., std_short, 160., 255., 160.),
@@ -802,9 +806,9 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
     let win_floor = floor(scale);
     let win_short = name_width(SHORT, name_size(scale)).ceil();
     for (width, gap, st, ss, lt, ls, hidden) in [
-        (613., 23., 89., 90., 89., 90., 4),
-        (712., 23., 89., 90., 89., 90., 1),
-        (800., 23., 100., 102., 100., 102., 0),
+        (613., 23., NAME_READS, 90., NAME_READS, 90., 4),
+        (712., 23., NAME_READS, 90., NAME_READS, 90., 2),
+        (800., 23., NAME_READS, 110., NAME_READS, 110., 0),
         (889., 23., win_short, 160., 181., 110., 0),
         (900., 23., win_short, 160., 192., 110., 0),
         (1200., 23., win_short, 160., 442., 160., 0),

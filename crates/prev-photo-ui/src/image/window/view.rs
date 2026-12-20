@@ -1,4 +1,6 @@
 use super::{column, *};
+use crate::info;
+use crate::ui::reading::reading_scroll::{self, Kind as Bar};
 
 struct PhotoPane<'a> {
     reading: ui::reading::controls::Reading,
@@ -23,6 +25,7 @@ impl ImageWindow {
     fn photo_scroll_pane<'a>(&'a self, pane: PhotoPane<'a>) -> Element<'a, Message> {
         let mut canvas =
             ImageCanvas::new(pane.handle, pane.placement, self.next_frame, pane.on_canvas)
+                .turns(self.shown().map_or(0, |s| s.pending_turns))
                 .lock_zoom(self.reading.locks.zoom)
                 .svg(self.is_svg())
                 .svg_tile(
@@ -35,8 +38,10 @@ impl ImageWindow {
                             tile_scale: t.scale,
                         }),
                 )
+                .search(&self.chrome.search.hits, self.chrome.search.current)
                 .pixel_grid(self.chrome.pixel_grid)
                 .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
+                .hand(self.chrome.hand && !self.selecting)
                 .device_scale(self.device_scale);
         if pane.primary {
             canvas = canvas
@@ -46,25 +51,31 @@ impl ImageWindow {
                 )
                 .cropping(self.cropping);
         }
-        laser::note_bars(
-            pane.reading
-                .configure(scroll(canvas), Message::Reading)
-                .split_page(!pane.primary || self.active_split().is_some())
-                .id(pane.id)
-                .initial_offset(scrollable::AbsoluteOffset {
-                    x: pane.offset.0,
-                    y: pane.offset.1,
-                })
-                .direction(Direction::Both {
-                    vertical: component::thin_scrollbar(),
-                    horizontal: component::thin_scrollbar(),
-                })
-                .style(style::scrollbar)
-                .width(Fill)
-                .height(Fill),
-            laser::THIN,
-            pane.bars,
-        )
+        let split = !pane.primary || self.active_split().is_some();
+        let scroll = pane
+            .reading
+            .configure(scroll(canvas), Message::Reading)
+            .grab_pan()
+            .split_page(split)
+            .id(pane.id)
+            .initial_offset(scrollable::AbsoluteOffset {
+                x: pane.offset.0,
+                y: pane.offset.1,
+            })
+            .direction(Direction::Both {
+                vertical: Bar::Page.native(),
+                horizontal: component::thin_scrollbar(),
+            })
+            .style(reading_scroll::style)
+            .width(Fill)
+            .height(Fill);
+        // The divider draws both panes' bars in a split.
+        let scroll = if split {
+            scroll.into()
+        } else {
+            reading_scroll::decorate(scroll, Bar::Page)
+        };
+        laser::note_bars(scroll, laser::READING, pane.bars)
     }
 
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
@@ -209,15 +220,8 @@ impl ImageWindow {
         use ui::reading::frame;
         let bottom = markup_bar.is_some();
         let canvas = ui::probe::probe(self.with_canvas_chrome(canvas), &self.split_bounds);
-        let filmstrip =
-            (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get()).then(|| {
-                container(self.sidebar_view())
-                    .clip(true)
-                    .width(self.sidebar_width.value)
-                    .height(Fill)
-                    .style(ui::reading::paper)
-                    .into()
-            });
+        let filmstrip = (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get())
+            .then(|| frame::sidebar(self.sidebar_view(), self.sidebar_width.value));
         // The photo moves over as these come and go.
         let panels = u8::from(filmstrip.is_some())
             | u8::from(self.panel.is_some()) << 1
@@ -256,7 +260,9 @@ impl ImageWindow {
             .subject(self.photo_shown())
             .backdrop(move |theme| container::Style::default().background(backdrop.color(theme)))
             .into();
-        let mut top_bars = vec![self.toolbar()];
+        // A row under the bar draws its own edge.
+        let scrolled = self.view.1 > 0.5 && strip.is_none() && !bottom;
+        let mut top_bars = vec![self.toolbar(scrolled)];
         if let Some(strip) = strip {
             top_bars.push(strip);
         }
@@ -270,7 +276,7 @@ impl ImageWindow {
         let page = frame::compose_window(
             top_bars,
             Some(frame::left_panel(filmstrip)),
-            body,
+            self.folder.frame(body, Message::Side),
             panel,
             side,
         );
@@ -627,45 +633,46 @@ impl ImageWindow {
         };
         // The file first, as Preview's inspector shows it.
         let item = &self.items[self.current];
-        let mut file = crate::info::file_facts(&item.path);
-        file.push((
+        let mut file = vec![(
             crate::fl!("image-format"),
             match item.source {
                 Source::Raster(format) => crate::i18n::format_name(format),
                 Source::Svg => "SVG".to_owned(),
             },
-        ));
+        )];
         if let Some((width, height)) = item.size {
             file.push((
                 crate::fl!("image-dimensions-label"),
                 crate::fl!("image-pixels", width = width, height = height),
             ));
         }
-        let mut content = column![reader::menu_label(crate::fl!("image-file"))].spacing(6);
-        for (label, value) in file
-            .into_iter()
-            .filter(|(_, value)| !value.trim().is_empty())
-        {
-            content = content.push(reader::fact(label, value));
-        }
-        let mut section = None;
-        for field in &inspector.details.fields {
-            if section != Some(field.section) {
-                section = Some(field.section);
-                content = content.push(reader::menu_label(meta_section(field.section)));
-            }
-            content = content.push(reader::fact(
-                meta_label(field.label),
-                meta_value(&field.value),
-            ));
-        }
-        if inspector.details.fields.is_empty() {
+        let mut content = column![info::file_facts_one_line(
+            crate::fl!("image-file"),
+            &item.path,
+            self.panel_width.value,
+            file,
+        )]
+        .spacing(6);
+        let fields = &inspector.details.fields;
+        content = content.push(info::sections_view(
+            fields
+                .chunk_by(|a, b| a.section == b.section)
+                .map(|group| {
+                    let facts = group
+                        .iter()
+                        .map(|field| (meta_label(field.label), meta_value(&field.value)))
+                        .collect();
+                    (meta_section(group[0].section), facts)
+                })
+                .collect(),
+        ));
+        if fields.is_empty() {
             content = content.push(
                 ui::styled(crate::fl!("image-no-camera"), Type::BodyMedium)
                     .style(style::on_surface_variant),
             );
         }
-        content = content.push(reader::menu_label(crate::fl!("image-location")));
+        content = content.push(component::section(crate::fl!("image-location")));
         content = match inspector.details.location {
             Some((latitude, longitude)) => content
                 .push(
@@ -690,7 +697,7 @@ impl ImageWindow {
             ),
         };
         content = content
-            .push(reader::menu_label(crate::fl!("image-keywords-description")))
+            .push(component::section(crate::fl!("image-keywords-description")))
             .push(component::text_field(
                 crate::fl!("image-keywords-hint"),
                 &inspector.keywords,
@@ -719,7 +726,7 @@ impl ImageWindow {
                     .style(style::on_surface_variant),
             ));
         }
-        content = content.push(reader::menu_label(crate::fl!("image-revert-to")));
+        content = content.push(component::section(crate::fl!("image-revert-to")));
         if inspector.versions.is_empty() {
             content = content.push(
                 ui::styled(crate::fl!("image-no-versions"), Type::BodyMedium)

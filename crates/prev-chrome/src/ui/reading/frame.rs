@@ -14,6 +14,29 @@ pub fn left_panel<'a, M: 'a>(panel: Option<Element<'a, M>>) -> Element<'a, M> {
     fade::slot(panel, fade::Look::FROM_LEFT).settled().into()
 }
 
+/// The line between a left sidebar and the page.
+pub const SIDEBAR_DIVIDER: f32 = 1.0;
+
+/// A left sidebar `width` points wide, its divider included.
+pub fn sidebar<'a, M: 'a>(content: impl Into<Element<'a, M>>, width: f32) -> Element<'a, M> {
+    Row::with_children([
+        container(content)
+            .clip(true)
+            .width(Fill)
+            .height(Fill)
+            .style(crate::ui::style::chrome)
+            .into(),
+        container(space())
+            .width(SIDEBAR_DIVIDER)
+            .height(Fill)
+            .style(|t| container::Style::default().background(super::hairline(t)))
+            .into(),
+    ])
+    .width(width)
+    .height(Fill)
+    .into()
+}
+
 pub fn right_panel<'a, M: 'a>(panel: Option<Element<'a, M>>) -> Element<'a, M> {
     fade::slot(panel, fade::Look::FROM_RIGHT).settled().into()
 }

@@ -19,6 +19,7 @@ pub enum ToolSetting {
     TextSize(f32),
     NoteColor(Rgb),
     EraseHighlights(bool),
+    EraseTextBoxes(bool),
     EraserMode(EraserMode),
     EraserSize(CircleSize),
     RedactFill(RedactFill),
@@ -63,6 +64,7 @@ impl ToolSetting {
             Self::TextSize(size) => tools.text_size = size,
             Self::NoteColor(color) => tools.note_color = color.channels(),
             Self::EraseHighlights(enabled) => tools.erase_highlights = enabled,
+            Self::EraseTextBoxes(enabled) => tools.erase_text_boxes = enabled,
             Self::EraserMode(mode) => tools.eraser_mode = mode,
             Self::EraserSize(size) => tools.eraser_size = size,
             Self::RedactFill(fill) => tools.redact_fill = fill,
@@ -94,7 +96,10 @@ impl ToolSetting {
             Self::HighlightColor(_, _) => Tool::Highlight(edit.highlight_style()),
             Self::TextColor(_) | Self::TextFont(_) | Self::TextSize(_) => Tool::TextBox,
             Self::NoteColor(_) => Tool::Note,
-            Self::EraserMode(_) | Self::EraserSize(_) | Self::EraseHighlights(_) => Tool::Eraser,
+            Self::EraserMode(_)
+            | Self::EraserSize(_)
+            | Self::EraseHighlights(_)
+            | Self::EraseTextBoxes(_) => Tool::Eraser,
             Self::RedactFill(_) => Tool::Redact,
         }
     }

@@ -1285,3 +1285,30 @@ fn words_sized_to_fill_a_box_save_as_they_were_shown() {
         );
     }
 }
+
+#[test]
+fn editing_an_upright_text_box_clears_old_rotation() {
+    let (_dir, mut doc) = open_doc(&assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /FreeText /Rotate 90 /DA (/Helv 12 Tf 0 g) /Contents (Old) /Rect [72 600 300 640] >>".to_vec(),
+    ]));
+    let mut mark = doc.annotations(0).unwrap().remove(0);
+    mark.contents = "Grade B".into();
+    doc.update_annotation(0, &mark, None).unwrap();
+    let saved = doc.save().unwrap();
+    let raw = mupdf::pdf::PdfDocument::from_bytes(&saved).unwrap();
+    let page = raw.load_pdf_page(0).unwrap();
+    let object = page.annotations().next().unwrap().object();
+    assert_eq!(
+        object
+            .get_dict("Contents")
+            .unwrap()
+            .unwrap()
+            .as_string()
+            .unwrap(),
+        "Grade B"
+    );
+    assert!(object.get_dict("Rotate").unwrap().is_none());
+}

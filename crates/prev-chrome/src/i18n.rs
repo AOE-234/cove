@@ -549,4 +549,98 @@ mod tests {
         assert_eq!(crate::fl!("pdf-context-bookmark"), "Add Bookmark");
         assert_eq!(crate::fl!("pdf-context-remove-bookmark"), "Remove Bookmark");
     }
+
+    /// one thing has one name
+    /// in the bars' tooltips, the menu bar, the sidebar's tabs, Customize
+    /// Toolbar and the Shortcuts list.
+    #[test]
+    fn one_thing_has_one_name_wherever_it_is_offered() {
+        use crate::shortcuts::{self, Action};
+        // The sidebars.
+        for (name, action, keys) in [
+            (
+                "Pages",
+                Action::Thumbnails,
+                [crate::fl!("pdf-tab-pages"), crate::fl!("menu-thumbnails")],
+            ),
+            (
+                "Contents",
+                Action::Contents,
+                [crate::fl!("pdf-tab-contents"), crate::fl!("menu-contents")],
+            ),
+            (
+                "Highlights and Notes",
+                Action::NotesSidebar,
+                [crate::fl!("pdf-tab-notes"), crate::fl!("menu-notes")],
+            ),
+        ] {
+            assert_eq!(shortcuts::title(action), name);
+            assert_eq!(keys, [name, name]);
+        }
+        // Markup and Inspector.
+        for name in [crate::fl!("pdf-markup"), crate::fl!("reading-markup")] {
+            assert_eq!(name, "Markup");
+            assert_eq!(crate::fl!("toolbar-item-mark-up"), name);
+        }
+        assert!(shortcuts::title(Action::ShowMarkup).contains("Markup"));
+        assert!(crate::fl!("menu-markup").contains("Markup"));
+        for name in [
+            crate::fl!("pdf-inspector"),
+            crate::fl!("markdown-inspector"),
+            crate::fl!("reading-image-details"),
+            crate::fl!("toolbar-item-info"),
+        ] {
+            assert_eq!(name, shortcuts::title(Action::Inspector));
+        }
+        // Cursor and Hand.
+        for (hand, tips) in [
+            (
+                false,
+                [
+                    crate::fl!("markup-tool-select"),
+                    crate::fl!("reading-pointer-cursor"),
+                ],
+            ),
+            (
+                true,
+                [
+                    crate::fl!("reading-move-page"),
+                    crate::fl!("reading-pointer-hand"),
+                ],
+            ),
+        ] {
+            let name = shortcuts::title(Action::Pointer(hand));
+            assert_eq!(name, if hand { "Hand" } else { "Cursor" });
+            assert_eq!(tips, [name, name]);
+        }
+        // One key fits a PDF page and a photo; the list names both.
+        let fit = shortcuts::title(Action::ZoomToFit);
+        for name in [crate::fl!("pdf-fit-page"), crate::fl!("reading-fit")] {
+            assert!(fit.contains(&name), "{fit} lacks {name}");
+        }
+        assert_eq!(crate::fl!("pdf-fit-page"), crate::fl!("reading-fit-page"));
+        assert_eq!(
+            crate::fl!("pdf-fit-page"),
+            crate::fl!("toolbar-item-fit-page")
+        );
+        // Title Case, as the menus have it.
+        assert_eq!(crate::fl!("pdf-fit-width"), crate::fl!("menu-fit-width"));
+        assert_eq!(
+            crate::fl!("pdf-rotate-right"),
+            crate::fl!("menu-rotate-right")
+        );
+        assert_eq!(
+            crate::fl!("pdf-remove-bookmark"),
+            crate::fl!("menu-remove-bookmark")
+        );
+        // B changes the backdrop behind photos as well as SVGs.
+        assert_eq!(
+            shortcuts::title(Action::CycleBackdrop(false)),
+            "Next Backdrop"
+        );
+        assert_eq!(
+            shortcuts::title(Action::CycleBackdrop(true)),
+            "Previous Backdrop"
+        );
+    }
 }

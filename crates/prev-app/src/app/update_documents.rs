@@ -247,10 +247,8 @@ impl Prev {
             image_window::Message::Close(
                 image_window::CloseChoice::Cancel | image_window::CloseChoice::Export
             )
-        ) && let Some(Scope::Window(window)) = self.close_prompts.remove(&id)
-            && let Some(window) = self.windows.get_mut(&window)
-        {
-            window.confirmed_photo_closes.clear();
+        ) {
+            self.cancel_close_prompt(id);
         }
         if self.system_terminating
             && matches!(
@@ -324,11 +322,7 @@ impl Prev {
             message,
             markdown::Message::LeaveDecision(markdown::LeaveChoice::Cancel)
         ) {
-            if let Some(Scope::Window(window)) = self.close_prompts.remove(&id)
-                && let Some(window) = self.windows.get_mut(&window)
-            {
-                window.confirmed_photo_closes.clear();
-            }
+            self.cancel_close_prompt(id);
             if self.system_terminating {
                 self.stop_closing(id);
             }

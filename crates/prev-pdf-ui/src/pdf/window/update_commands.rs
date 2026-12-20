@@ -946,7 +946,6 @@ impl PdfWindow {
                 {
                     if self.has_pending_edits_for_live_reload()
                         || self.saves_running > 0
-                        || self.exported_unwritten
                         || !self.disk_identity_matches()
                     {
                         self.notice = Some("Finish saving edits before dragging this file.".into());

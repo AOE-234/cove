@@ -300,8 +300,28 @@ impl Svg {
         width: u32,
         height: u32,
     ) -> Result<Frame, DecodeError> {
+        self.render_viewport_while(scale, origin_x, origin_y, width, height, || true)
+    }
+
+    /// Check whether the pane still needs this detail before each strip.
+    pub fn render_viewport_while(
+        &self,
+        scale: f32,
+        origin_x: i32,
+        origin_y: i32,
+        width: u32,
+        height: u32,
+        live: impl Fn() -> bool,
+    ) -> Result<Frame, DecodeError> {
+        let check = || {
+            live()
+                .then_some(())
+                .ok_or_else(|| DecodeError::Invalid("superseded viewport".into()))
+        };
+        check()?;
         let area = u64::from(width) * u64::from(height);
-        if area <= MAX_REGION_PIXELS {
+        const STRIP: u64 = 3 * 1024 * 1024;
+        if area <= STRIP || (area <= MAX_REGION_PIXELS && u64::from(width) * 256 > STRIP) {
             return self.render_region(scale, origin_x, origin_y, width, height);
         }
         const BLEED: u32 = 64;
@@ -309,7 +329,8 @@ impl Svg {
         if area > MAX_VIEW_PIXELS {
             return Err(too_large());
         }
-        let rows = (MAX_REGION_PIXELS / u64::from(width)) as u32;
+        let rows =
+            (STRIP.max(u64::from(width) * 256).min(MAX_REGION_PIXELS) / u64::from(width)) as u32;
         let rows = rows
             .checked_sub(2 * BLEED)
             .filter(|&n| n != 0)
@@ -320,6 +341,7 @@ impl Svg {
             .try_reserve_exact(area as usize * 4)
             .map_err(|_| too_large())?;
         for first in (0..height).step_by(rows as usize) {
+            check()?;
             let top = first.saturating_sub(BLEED);
             let end = (first + rows).min(height);
             let bottom = (end + BLEED).min(height);
@@ -575,7 +597,17 @@ mod tests {
         )
         .unwrap();
         let (width, height) = (5120, 2880);
+        let live = std::cell::Cell::new(2);
+        let cancelled = svg.render_viewport_while(2., 1000, 800, width, height, || {
+            live.set(live.get() - 1);
+            live.get() >= 0
+        });
+        assert!(
+            cancelled.is_err(),
+            "a superseded viewport must not reach the renderer"
+        );
         let view = svg.render_viewport(2., 1000, 800, width, height).unwrap();
+
         let reference = svg.render_region(2., 1000, 800, width, 1).unwrap();
         assert_eq!(view.pixels.len(), width as usize * height as usize * 4);
         assert_eq!(&reference.pixels[500 * 4..501 * 4], &[255, 0, 0, 102]);

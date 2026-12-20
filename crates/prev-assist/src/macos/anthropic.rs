@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use stream::invalid;
 
 fn max_tokens(model: &str) -> u64 {
-    const LARGE: [&str; 10] = [
+    const LARGE: [&str; 11] = [
+        "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-fable-5",
         "claude-opus-5-5",
@@ -204,4 +205,11 @@ impl Blocks {
         }
         Ok(())
     }
+}
+
+#[test]
+fn high_capacity_model_reply_limit() {
+    assert_eq!(max_tokens("claude-fable-5-2"), 128_000);
+    assert_eq!(max_tokens("claude-fable-5-2-20261201"), 128_000);
+    assert_eq!(max_tokens("claude-fable-5-21"), ANTHROPIC_REPLY);
 }

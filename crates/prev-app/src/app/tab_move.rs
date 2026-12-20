@@ -1,5 +1,5 @@
 //! Moving a tab out of its window: pulled out of the tab row and
-//! let go over another Cove window of the same kind, it joins that window;
+//! let go over another Cove document window, it joins that window;
 //! let go anywhere else, it gets a window of its own there, over its own
 //! window's page too when that window keeps other tabs.
 //!
@@ -158,7 +158,7 @@ impl Prev {
             .position
             .map(|corner| iced::Point::new(corner.x + to.x, corner.y + to.y));
         let under = match screen {
-            Some(screen) => self.window_under(screen, id, source.kind),
+            Some(screen) => self.window_under(screen, id),
             None if iced::Rectangle::new(iced::Point::ORIGIN, source.size).contains(to) => {
                 Under::Own
             }
@@ -230,7 +230,7 @@ impl Prev {
                 let source = &self.windows[&id];
                 let corner = source.position?;
                 let screen = iced::Point::new(corner.x + at.x, corner.y + at.y);
-                match self.window_under(screen, id, source.kind) {
+                match self.window_under(screen, id) {
                     Under::Takes(target, local) => Some((target, local.x - grab.x)),
                     _ => None,
                 }
@@ -313,7 +313,7 @@ impl Prev {
         }
         window.position.is_none_or(|corner| {
             let screen = iced::Point::new(corner.x + at.x, corner.y + at.y);
-            self.window_under(screen, id, window.kind) == Under::Own
+            self.window_under(screen, id) == Under::Own
         })
     }
 
@@ -325,31 +325,17 @@ impl Prev {
         }
     }
 
-    /// Whether window `id` shows its tab row: with two tabs or more, and
-    /// with one while another Cove window of its kind is open, so that tab
-    /// can be dragged into that window and back. Not in full
-    /// screen with one tab, where no tab leaves its window.
+    /// Show even a single tab when it can be dragged to another window.
     pub(super) fn shows_tab_row(&self, id: window::Id) -> bool {
-        let Some(window) = self.windows.get(&id) else {
-            return false;
-        };
-        let document = |window: &Window| {
-            window
-                .tabs
-                .iter()
-                .any(|tab| matches!(tab.content, Content::Document(_)))
-        };
-        window.tabs.len() > 1
-            || window.tabs.len() == 1
-                && window.kind != Kind::Single
-                && !window.fullscreen
-                && document(window)
-                && self.windows.iter().any(|(&other, partner)| {
-                    other != id
-                        && partner.kind == window.kind
-                        && !partner.closing_native
-                        && document(partner)
-                })
+        self.windows.get(&id).is_some_and(|window| {
+            window.tabs.len() > 1
+                || !window.fullscreen
+                    && self.mergeable(id)
+                    && self
+                        .windows
+                        .keys()
+                        .any(|&other| other != id && self.mergeable(other))
+        })
     }
 
     /// The Cove windows, front to back, in the order they last had the
@@ -370,82 +356,55 @@ impl Prev {
         order
     }
 
-    /// Whether window `id` holds documents whose tabs may join another
-    /// window: not a single-file window, not one closing.
     fn mergeable(&self, id: window::Id) -> bool {
-        self.windows.get(&id).is_some_and(|window| {
-            window.kind != Kind::Single
-                && !window.closing_native
-                && window
-                    .tabs
-                    .iter()
-                    .any(|tab| matches!(tab.content, Content::Document(_)))
-        })
+        self.windows
+            .get(&id)
+            .is_some_and(|w| !w.closing_native && w.accepts_tabs())
     }
 
-    /// Whether Window > Merge All Windows has windows to merge: two of one
-    /// kind or more.
     pub fn can_merge_windows(&self) -> bool {
-        [Kind::Reading, Kind::Viewer].into_iter().any(|kind| {
-            self.windows
-                .iter()
-                .filter(|&(&id, window)| window.kind == kind && self.mergeable(id))
-                .count()
-                > 1
-        })
+        self.windows
+            .keys()
+            .filter(|&&id| self.mergeable(id))
+            .nth(1)
+            .is_some()
     }
 
-    /// Window > Merge All Windows: every Cove window's tabs join
-    /// window `into`, after its own, window by window from front to back,
-    /// and the emptied windows close. PDFs and Markdown or photos keep to
-    /// their own windows, as a tab dragged between them does: the other
-    /// kind gathers in its front window. Each tab moves as one dragged
-    /// does, edits and place and all; one that may not move now (asking
-    /// about unsaved edits, being renamed, in full screen) stays where it
-    /// is. The tab shown in `into` stays shown.
+    /// Gather movable tabs front to back and keep the chosen window's selection.
     pub(super) fn merge_all_windows(&mut self, into: window::Id) -> Task<Message> {
-        let order = self.front_to_back();
+        let windows: Vec<_> = self
+            .front_to_back()
+            .into_iter()
+            .filter(|&id| self.mergeable(id))
+            .collect();
+        let target = if windows.contains(&into) {
+            into
+        } else if let Some(&front) = windows.first() {
+            front
+        } else {
+            return Task::none();
+        };
+        if self.window_busy(target) || self.windows[&target].fullscreen && target != into {
+            return Task::none();
+        }
         let mut tasks = Vec::new();
-        for kind in [Kind::Reading, Kind::Viewer] {
-            let windows: Vec<_> = order
+        let shown = self.active(target);
+        for source in windows.into_iter().filter(|&id| id != target) {
+            let docs: Vec<_> = self.windows[&source]
+                .tabs
                 .iter()
-                .copied()
-                .filter(|&id| {
-                    self.windows
-                        .get(&id)
-                        .is_some_and(|window| window.kind == kind)
-                        && self.mergeable(id)
-                })
+                .map(|tab| tab.id)
                 .collect();
-            let target = if windows.contains(&into) {
-                into
-            } else {
-                match windows.first() {
-                    Some(&front) => front,
-                    None => continue,
-                }
-            };
-            if self.window_busy(target) || self.windows[&target].fullscreen && target != into {
-                continue;
-            }
-            let shown = self.active(target);
-            for source in windows.into_iter().filter(|&id| id != target) {
-                let docs: Vec<_> = self.windows[&source]
-                    .tabs
-                    .iter()
-                    .map(|tab| tab.id)
-                    .collect();
-                for doc in docs {
-                    if self.can_move_tab(doc) && !self.window_busy(target) {
-                        tasks.push(self.move_tab(doc, Destination::Window(target, None)));
-                    }
+            for doc in docs {
+                if self.can_move_tab(doc) && !self.window_busy(target) {
+                    tasks.push(self.move_tab(doc, Destination::Window(target, None)));
                 }
             }
-            if let Some(shown) = shown
-                && self.active(target) != Some(shown)
-            {
-                tasks.push(self.select(target, shown));
-            }
+        }
+        if let Some(shown) = shown
+            && self.active(target) != Some(shown)
+        {
+            tasks.push(self.select(target, shown));
         }
         if tasks.is_empty() {
             return Task::none();
@@ -500,18 +459,13 @@ impl Prev {
                 .any(|scope| *scope == Scope::Window(id))
     }
 
-    /// What is under `screen`, where a tab of window `source` (of `kind`)
+    /// What is under `screen`, where a tab of window `source`
     /// is carried or let go: the front Cove window there decides, as it is
     /// the one the user sees; a window behind it never gets the tab. Another
     /// window takes it only over its tab row. Windows are taken front to
     /// back in the order they last had the focus; a window in full screen
     /// is on a space of its own, not here.
-    pub(super) fn window_under(
-        &self,
-        screen: iced::Point,
-        source: window::Id,
-        kind: Kind,
-    ) -> Under {
+    pub(super) fn window_under(&self, screen: iced::Point, source: window::Id) -> Under {
         let order = self
             .focus_order
             .iter()
@@ -546,9 +500,8 @@ impl Prev {
                 return Under::Busy;
             }
             let local = iced::Point::new(screen.x - corner.x, screen.y - corner.y);
-            let takes = kind != Kind::Single
-                && window.kind == kind
-                && matches!(window.active_tab().content, Content::Document(_))
+            let takes = self.windows[&source].accepts_tabs()
+                && window.accepts_tabs()
                 && window.strip.contains(local);
             return if takes {
                 Under::Takes(id, local)

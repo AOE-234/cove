@@ -167,7 +167,8 @@ impl PdfWindow {
         let cards = if page_count.is_some() {
             WindowCards::ADD_ONLY
         } else {
-            self.drop_cards.unwrap_or(WindowCards::BOTH)
+            self.drop_cards
+                .unwrap_or(WindowCards::files(info.file_count))
         };
         let point = iced::Point::new(x, y);
         let control = self.drop_cards.is_none() && control;

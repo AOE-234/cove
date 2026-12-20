@@ -496,7 +496,7 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
     ] {
         assert!(label_bounds(&mut app, label).is_some(), "{label}");
     }
-    assert!(label_bounds(&mut app, "Add a model").is_none());
+    assert!(label_bounds(&mut app, "Add a Model").is_none());
     assert!(label_bounds(&mut app, "Clear").is_none());
     app.prev.settings.reading_assistant_app = Some("/Applications/Helper.app".into());
     assert!(label_bounds(&mut app, "Helper").is_some());
@@ -505,12 +505,12 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
 
     toolbar_click_label(&mut app, "Built-in side panel");
     assert_eq!(app.prev.settings.assistant_mode, AssistantMode::SidePanel);
-    assert!(label_bounds(&mut app, "Add a model").is_some());
+    assert!(label_bounds(&mut app, "Add a Model").is_some());
     assert!(label_bounds(&mut app, "No app chosen").is_none());
     assert!(label_bounds(&mut app, "Choose…").is_none());
     toolbar_click_label(&mut app, "Separate AI app");
     assert_eq!(app.prev.settings.assistant_mode, AssistantMode::ExternalApp);
-    assert!(label_bounds(&mut app, "Add a model").is_none());
+    assert!(label_bounds(&mut app, "Add a Model").is_none());
 }
 
 fn assistant_open(app: &App) -> bool {
@@ -581,12 +581,7 @@ fn assistant_routes_each_document_type_and_paints_coral_only_for_open_panel() {
             let active = reading_image(&mut app, dark);
             let active_tiles = coral_count(&active, region, dark);
             let inactive_tiles = coral_count(&inactive, region, dark);
-            if name == "Image.png" {
-                // Photo Assistant lives in More, leaving the reading bar's tools unchanged.
-                assert_eq!(active_tiles, inactive_tiles, "{name}, dark={dark}");
-            } else {
-                assert!(active_tiles > inactive_tiles, "{name}, dark={dark}");
-            }
+            assert!(active_tiles > inactive_tiles, "{name}, dark={dark}");
             app.deliver(vec![assistant(id)]);
             assert!(!assistant_open(&app), "{name}");
             app.deliver(vec![

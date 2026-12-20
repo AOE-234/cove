@@ -34,14 +34,21 @@ pub fn transparent(style: &mut scrollable::Style) {
     style.vertical_rail.scroller.border = Default::default();
 }
 
-pub fn page<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+/// The scroller's own style, leaving its vertical bar to [`decorate`].
+pub fn style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let mut style = crate::ui::style::scrollbar(theme, status);
+    transparent(&mut style);
+    style
+}
+
+/// A vertical scroller for [`decorate`] to draw the bar of.
+pub fn scroll<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    kind: Kind,
+) -> scrollable::Scrollable<'a, M> {
     scrollable(content)
-        .direction(scrollable::Direction::Vertical(Kind::Page.native()))
-        .style(|theme, status| {
-            let mut st = crate::ui::style::scrollbar(theme, status);
-            transparent(&mut st);
-            st
-        })
+        .direction(scrollable::Direction::Vertical(kind.native()))
+        .style(style)
 }
 
 pub fn decorate<'a, M: 'a>(child: impl Into<Element<'a, M>>, kind: Kind) -> Element<'a, M> {
@@ -163,24 +170,12 @@ impl Motion {
     }
 }
 
+#[derive(Default)]
 struct State {
     offset: f32,
     motion: Motion,
     grabbed: Option<f32>,
-    focused: bool,
     pointer_left: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            offset: 0.0,
-            motion: Motion::default(),
-            grabbed: None,
-            focused: true,
-            pointer_left: false,
-        }
-    }
 }
 
 struct Rail {

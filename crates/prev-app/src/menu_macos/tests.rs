@@ -117,3 +117,75 @@ fn menu_state_disables_inapplicable_items_and_guards_settings() {
     assert!(!md_zoom.enabled_for("larger-text"));
     assert!(!md_zoom.enabled_for("smaller-text"));
 }
+
+/// File ▸ Export… reads Export Image…
+/// while a Markdown file or an SVG is in front, as their ⋯ menus say, and
+/// Export… for a PDF or a photo. View ▸ Pages reads Filmstrip for pictures.
+#[test]
+fn file_export_and_view_pages_are_named_for_the_document_in_front() {
+    let pdf = MenuState {
+        has_window: true,
+        export: true,
+        ..Default::default()
+    };
+    assert_eq!(pdf.export_title(), "Export…");
+    assert_eq!(pdf.thumbnails_title(), "Pages");
+    let photo = MenuState {
+        backdrop: Some(CanvasBackdrop::Warm),
+        ..pdf
+    };
+    assert_eq!(photo.export_title(), "Export…");
+    assert_eq!(photo.thumbnails_title(), "Filmstrip");
+    let svg = MenuState {
+        export_image: true,
+        ..photo
+    };
+    assert_eq!(svg.export_title(), "Export Image…");
+    let markdown = MenuState {
+        export_image: true,
+        markdown_width: Some(false),
+        ..pdf
+    };
+    assert_eq!(markdown.export_title(), "Export Image…");
+    // Nothing about when the command is available changes with its name.
+    assert!(svg.enabled_for("export") && markdown.enabled_for("export"));
+    assert!(!MenuState::default().enabled_for("export"));
+}
+
+#[test]
+fn tools_follow_the_front_reader_and_keep_marking_separate_from_applying() {
+    use shortcuts::ToolKey::*;
+    let pdf = MenuState {
+        zoom: true,
+        markup: true,
+        ..Default::default()
+    };
+    let photo = MenuState {
+        backdrop: Some(CanvasBackdrop::Warm),
+        ..pdf
+    };
+    for (name, tool, on_photo) in [
+        ("pen", Pen, true),
+        ("eraser", Eraser, true),
+        ("highlight", Highlight, false),
+        ("text-box", Text, true),
+        ("shape", Shape, true),
+        ("add-note", Note, false),
+        ("signature", Signature, true),
+        ("redact", Redact, false),
+    ] {
+        assert_eq!(
+            menu_action(&format!("markup-tool-{name}")),
+            Some(Action::Tool(tool))
+        );
+        assert!(pdf.tool_enabled(tool));
+        assert_eq!(photo.tool_enabled(tool), on_photo);
+        assert!(!MenuState::default().tool_enabled(tool));
+    }
+    assert!(!pdf.enabled_for("redact"));
+    for (id, hand) in [("pointer-cursor", false), ("pointer-hand", true)] {
+        assert_eq!(menu_action(id), Some(Action::Pointer(hand)));
+        assert!(MenuState { hand, ..pdf }.checked(id));
+        assert!(!MenuState::default().enabled_for(id));
+    }
+}

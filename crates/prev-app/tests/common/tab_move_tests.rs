@@ -801,29 +801,17 @@ fn merge_all_windows_gathers_every_tab_with_its_edits() {
     assert!(driver.prev.can_merge_windows());
 
     driver.send(Message::Perform(window, Action::MergeAllWindows));
-    assert_eq!(
-        (driver.tabs(window), driver.prev.active(window)),
-        (vec![a, b, c], Some(a))
-    );
-    assert!(!driver.prev.windows.contains_key(&other));
-    let viewers: Vec<_> = driver
-        .prev
-        .windows
-        .iter()
-        .filter(|(_, w)| w.kind == Kind::Viewer)
-        .map(|(&id, _)| id)
-        .collect();
-    assert_eq!(
-        (
-            viewers.len(),
-            driver.tabs(viewers[0]).len(),
-            driver.prev.windows.len()
-        ),
-        (1, 2, 2)
-    );
+    assert_eq!(driver.prev.windows.len(), 1);
+    assert_eq!(driver.prev.active(window), Some(a));
+    let tabs = driver.tabs(window);
+    assert_eq!(&tabs[..3], &[a, b, c]);
+    assert_eq!(tabs.len(), 5);
+    for name in ["One.md", "Two.md"] {
+        assert!(tabs[3..].contains(&driver.prev.tab_showing(&dir.path().join(name)).unwrap()));
+    }
     assert!(!driver.prev.can_merge_windows() && !driver.exited);
-    assert!(driver.run_until(LIMIT, |d| d.closed.contains(&other)));
-    assert!(driver.run_until(LIMIT, |d| d.focused.contains(&viewers[0])
+    assert!(driver.run_until(LIMIT, |d| d.closed.contains(&other)
+        && notes.iter().all(|id| d.closed.contains(id))
         && d.focused.last() == Some(&window)));
     wait_saved_grade(&mut driver, c, &third, "C 74/100");
     wait_saved_grade(&mut driver, b, &second, "Merged in");

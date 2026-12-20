@@ -21,20 +21,8 @@ pub fn panel_title<'a>(title: impl text::IntoFragment<'a>) -> iced::widget::Text
         .wrapping(text::Wrapping::None)
 }
 
-/// The reading bar's search box as it is in a window, for Start's to be the
-/// same one: its height, its corners, the sizes of what is typed
-/// and of the shortcut beside it, and the room inside it.
-pub const SEARCH_HEIGHT: f32 = BarScale::Windowed.points(28.0);
-pub const SEARCH_RADIUS: f32 = BarScale::Windowed.points(8.0);
+/// The size of what is typed in a windowed bar's search box.
 pub const SEARCH_TEXT: f32 = BarScale::Windowed.points(11.5);
-pub const SEARCH_KEYS: f32 = BarScale::Windowed.points(10.5);
-pub const SEARCH_PADDING: f32 = 8.0;
-pub const SEARCH_SPACING: f32 = 5.0;
-
-/// The magnifying glass in that box.
-pub fn search_glass<'a, M: 'a>() -> Element<'a, M> {
-    Glyph::Search.image_at(BarScale::Windowed)
-}
 
 /// Only the filename receives hover feedback. The whole heading still
 /// determines the spacing of neighbouring toolbar controls.

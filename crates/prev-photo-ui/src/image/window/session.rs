@@ -214,11 +214,7 @@ impl ImageWindow {
             .or_else(|| self.last_shown.as_ref().map(|(_, size)| *size))?;
         let image = (width as f32, height as f32);
         let viewport = (self.view.2, self.view.3);
-        let zoom_view = if self.fit == Fit::Fit {
-            ((viewport.0 - 48.).max(1.), (viewport.1 - 48.).max(1.))
-        } else {
-            viewport
-        };
+        let zoom_view = view::zoom_view(self.fit, viewport);
         let zoom = if matches!(item.source, Source::Svg) && self.fit == Fit::Fit {
             let window_fit = (zoom_view.0 / image.0.max(1.0)).min(zoom_view.1 / image.1.max(1.0));
             let long_side = image.0.max(image.1);
@@ -232,6 +228,6 @@ impl ImageWindow {
         } else {
             view::resolve_zoom(self.fit, image, zoom_view)
         };
-        Some(view::place(image, zoom, viewport))
+        Some(view::place_in_pane(image, zoom, viewport, self.fit))
     }
 }

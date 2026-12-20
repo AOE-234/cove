@@ -13,6 +13,7 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
+    OpenFolder,
     CombineFiles,
     NewWindow,
     NewTab,

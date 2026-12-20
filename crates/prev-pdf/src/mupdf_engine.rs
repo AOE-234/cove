@@ -667,6 +667,9 @@ fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn Pag
 }
 
 struct MupdfPage {
+    /// Let the first detail tile populate MuPDF's shared scan cache before
+    /// other workers try to decode the same page in parallel.
+    first_detail: OnceLock<()>,
     page_transparency: Option<bool>,
     photo: Option<(Arc<photo::Background>, DisplayList)>,
     /// One cached variant per source display, shared across tiles and panes.
@@ -684,6 +687,7 @@ struct MupdfPage {
 impl MupdfPage {
     fn new(list: DisplayList, bounds: mupdf::Rect, transparent: bool) -> Self {
         MupdfPage {
+            first_detail: OnceLock::new(),
             page_transparency: None,
             photo: None,
             enhanced: Default::default(),
@@ -820,6 +824,18 @@ impl PageDisplay for MupdfPage {
     }
 
     fn render_for_display(&self, scale: f32, area: PixelRect) -> Result<Bitmap> {
+        if self.first_detail.get().is_none()
+            && self.photo.is_none()
+            && (area.width as f32 + 1. < self.bounds.width() * scale
+                || area.height as f32 + 1. < self.bounds.height() * scale)
+        {
+            let mut first = None;
+            self.first_detail
+                .get_or_init(|| first = Some(self.draw_page(scale, area, true)));
+            if let Some(result) = first {
+                return result;
+            }
+        }
         self.draw_page(scale, area, true)
     }
 

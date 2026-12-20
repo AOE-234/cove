@@ -503,6 +503,73 @@ pub fn run(dir: &Path, only: Option<&str>) {
     }
 }
 
+/// Press with no preceding move. Replay a 360-point drag and let the
+/// widget coast, timing input, view updates, layout and headless drawing.
+pub fn hand(dir: &Path) {
+    use iced::keyboard::{Event::ModifiersChanged, Modifiers};
+    use mouse::{Button::Left, Event::*};
+    let mut point = Point::new(800., 800.);
+    let mut window = open(&dir.join("packet-300.pdf"), mouse::Cursor::Unavailable);
+    let send = |window: &mut Window, event, point| {
+        let messages = window.events(&[event], mouse::Cursor::Available(point));
+        window.apply(messages);
+    };
+    send(
+        &mut window,
+        Event::Keyboard(ModifiersChanged(Modifiers::COMMAND)),
+        point,
+    );
+    send(&mut window, Event::Mouse(ButtonPressed(Left)), point);
+    let y = |window: &Window| window.window.viewer().unwrap().view.y;
+    let start = y(&window);
+    let mut samples = Vec::new();
+    let mut at_release = 0.;
+    let mut previous = start;
+    for frame in 1..=300 {
+        let tick = Instant::now();
+        let arrived = window.arrived();
+        window.apply(arrived);
+        if frame <= 120 {
+            point.y -= 3.;
+            send(
+                &mut window,
+                Event::Mouse(CursorMoved { position: point }),
+                point,
+            );
+        } else if frame == 121 {
+            at_release = y(&window);
+            send(&mut window, Event::Mouse(ButtonReleased(Left)), point);
+        }
+        send(
+            &mut window,
+            Event::Window(iced::window::Event::RedrawRequested(tick)),
+            point,
+        );
+        window.build_and_draw(mouse::Cursor::Available(point), true);
+        samples.push(ms(tick.elapsed()));
+        if frame <= 120 {
+            assert!(
+                (y(&window) - start - 3. * frame as f32).abs() < 0.01,
+                "pointer mismatch at {frame}"
+            );
+        } else {
+            assert!(y(&window) >= previous);
+        }
+        if frame == 300 {
+            assert_eq!(y(&window), previous);
+        }
+        previous = y(&window);
+        std::thread::sleep(FRAME.saturating_sub(tick.elapsed()));
+    }
+    assert!(previous > at_release);
+    println!(
+        "Command-drag: {} pt, glide {:.1} pt, {}",
+        at_release - start,
+        previous - at_release,
+        timings(&samples)
+    );
+}
+
 pub mod memory;
 
 pub(super) fn timings(samples: &[f64]) -> String {

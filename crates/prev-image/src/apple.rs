@@ -30,6 +30,8 @@ struct CGRect {
 }
 
 const CF_NUMBER_SINT64: CFIndex = 4;
+const CF_NUMBER_FLOAT64: CFIndex = 6;
+const CF_STRING_UTF8: u32 = 0x08000100;
 const CF_NUMBER_INT: CFIndex = 9;
 const CG_COLOR_SPACE_MODEL_RGB: c_int = 1;
 const CG_IMAGE_STATUS_COMPLETE: c_int = 0;
@@ -60,6 +62,12 @@ unsafe extern "C" {
     static kCFBooleanFalse: CFTypeRef;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFDataCreateMutable(allocator: CFTypeRef, capacity: CFIndex) -> CFTypeRef;
+    fn CFStringCreateWithCString(
+        allocator: CFTypeRef,
+        text: *const std::ffi::c_char,
+        encoding: u32,
+    ) -> CFTypeRef;
     fn CFRelease(object: CFTypeRef);
     fn CFAllocatorCreate(allocator: CFTypeRef, context: *mut CFAllocatorContext) -> CFTypeRef;
     fn CFDataCreateWithBytesNoCopy(
@@ -99,6 +107,31 @@ unsafe extern "C" {
     static kCGImagePropertyPixelWidth: CFTypeRef;
     static kCGImagePropertyPixelHeight: CFTypeRef;
     static kCGImagePropertyOrientation: CFTypeRef;
+    static kCGImageDestinationLossyCompressionQuality: CFTypeRef;
+    fn CGImageDestinationCreateWithData(
+        data: CFTypeRef,
+        kind: CFTypeRef,
+        count: usize,
+        options: CFTypeRef,
+    ) -> CFTypeRef;
+    fn CGImageSourceCopyMetadataAtIndex(
+        source: CFTypeRef,
+        index: usize,
+        options: CFTypeRef,
+    ) -> CFTypeRef;
+    fn CGImageMetadataCreateMutableCopy(metadata: CFTypeRef) -> CFTypeRef;
+    fn CGImageMetadataRemoveTagWithPath(
+        metadata: CFTypeRef,
+        parent: CFTypeRef,
+        path: CFTypeRef,
+    ) -> bool;
+    fn CGImageDestinationAddImageAndMetadata(
+        destination: CFTypeRef,
+        image: CFTypeRef,
+        metadata: CFTypeRef,
+        options: CFTypeRef,
+    );
+    fn CGImageDestinationFinalize(destination: CFTypeRef) -> bool;
     fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
     fn CGImageSourceGetType(source: CFTypeRef) -> CFTypeRef;
     fn CGImageSourceGetStatusAtIndex(source: CFTypeRef, index: usize) -> c_int;
@@ -491,38 +524,146 @@ impl DisplayProfile {
     }
 
     fn drawn(&self, frame: &Frame, colours: Colours) -> Option<Frame> {
-        let (w, h) = (frame.width as usize, frame.height as usize);
-        let row = w.checked_mul(4)?;
-        if row.checked_mul(h)? != frame.pixels.len() || w == 0 || h == 0 {
+        let data = held(&self.0)?;
+        // SAFETY: the ICC data lives through colour space creation.
+        let space = Owned::new(unsafe { CGColorSpaceCreateWithICCData(data.0) })?;
+        with_image(frame, space.0, |image| draw(image, colours))
+    }
+}
+
+/// Keep the provider's borrowed RGBA bytes alive through the synchronous operation.
+fn with_image<T>(
+    frame: &Frame,
+    space: CFTypeRef,
+    use_image: impl FnOnce(&Owned) -> Option<T>,
+) -> Option<T> {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let row = w.checked_mul(4)?;
+    if row.checked_mul(h)? != frame.pixels.len() || w == 0 || h == 0 {
+        return None;
+    }
+    // SAFETY: the provider borrows exactly h rows of immutable straight
+    // RGBA (alpha last). The synchronous draw finishes and all providers
+    // and images are dropped before the borrowed frame leaves scope.
+    unsafe {
+        let provider = Owned::new(CGDataProviderCreateWithData(
+            std::ptr::null_mut(),
+            frame.pixels.as_ptr().cast(),
+            frame.pixels.len(),
+            None,
+        ))?;
+        let image = Owned::new(CGImageCreate(
+            w,
+            h,
+            8,
+            32,
+            row,
+            space,
+            3,
+            provider.0,
+            std::ptr::null(),
+            false,
+            1,
+        ))?;
+        use_image(&image)
+    }
+}
+
+/// Save upright pixels in their source RGB space. ImageIO writes the new
+/// dimensions and orientation, while camera and XMP tags follow the photo.
+pub fn encode_heic(
+    frame: &Frame,
+    original: Option<Vec<u8>>,
+) -> Result<Vec<u8>, crate::encode::EncodeError> {
+    heic_bytes(frame, original)
+        .ok_or_else(|| crate::encode::EncodeError("ImageIO could not write this HEIC photo".into()))
+}
+
+fn heic_bytes(frame: &Frame, original: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    use std::ptr::null;
+    // SAFETY: all created objects are held through finalization. The source
+    // image owns its borrowed RGB space. The destination owns no file path.
+    unsafe {
+        let string = |text: &std::ffi::CStr| {
+            Owned::new(CFStringCreateWithCString(
+                null(),
+                text.as_ptr(),
+                CF_STRING_UTF8,
+            ))
+        };
+        let source_image;
+        let srgb;
+        let mut tags = None;
+        let space = if let Some(bytes) = original {
+            let source = open(&Arc::new(bytes))?;
+            // Never silently replace a collection with its first picture.
+            if CGImageSourceGetCount(source.source.0) != 1 {
+                return None;
+            }
+            source_image = primary(&source)?;
+            if let Some(metadata) = Owned::new(CGImageSourceCopyMetadataAtIndex(
+                source.source.0,
+                source.index,
+                null(),
+            )) {
+                let copy = Owned::new(CGImageMetadataCreateMutableCopy(metadata.0))?;
+                for path in [
+                    c"tiff:Orientation",
+                    c"tiff:ImageWidth",
+                    c"tiff:ImageLength",
+                    c"exif:PixelXDimension",
+                    c"exif:PixelYDimension",
+                ] {
+                    CGImageMetadataRemoveTagWithPath(copy.0, null(), string(path)?.0);
+                }
+                tags = Some(copy);
+            }
+            CGImageGetColorSpace(source_image.0)
+        } else {
+            srgb = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+            srgb.0
+        };
+        if space.is_null() || CGColorSpaceGetModel(space) != CG_COLOR_SPACE_MODEL_RGB {
             return None;
         }
-        let data = held(&self.0)?;
-        // SAFETY: the provider borrows exactly h rows of immutable straight
-        // RGBA (alpha last). The synchronous draw finishes and all providers
-        // and images are dropped before the borrowed frame leaves scope.
-        unsafe {
-            let space = Owned::new(CGColorSpaceCreateWithICCData(data.0))?;
-            let provider = Owned::new(CGDataProviderCreateWithData(
-                std::ptr::null_mut(),
-                frame.pixels.as_ptr().cast(),
-                frame.pixels.len(),
-                None,
-            ))?;
-            let image = Owned::new(CGImageCreate(
-                w,
-                h,
-                8,
-                32,
-                row,
-                space.0,
-                3,
-                provider.0,
-                std::ptr::null(),
-                false,
+        with_image(frame, space, |image| {
+            let data = Owned::new(CFDataCreateMutable(null(), 0))?;
+            let destination = Owned::new(CGImageDestinationCreateWithData(
+                data.0,
+                string(c"public.heic")?.0,
                 1,
+                null(),
             ))?;
-            draw(&image, colours)
-        }
+            let quality = 0.96f64;
+            let quality = Owned::new(CFNumberCreate(
+                null(),
+                CF_NUMBER_FLOAT64,
+                (&raw const quality).cast(),
+            ))?;
+            let options = Owned::new(CFDictionaryCreate(
+                null(),
+                &raw const kCGImageDestinationLossyCompressionQuality,
+                &quality.0,
+                1,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            ))?;
+            CGImageDestinationAddImageAndMetadata(
+                destination.0,
+                image.0,
+                tags.as_ref().map_or(null(), |t| t.0),
+                options.0,
+            );
+            if !CGImageDestinationFinalize(destination.0) {
+                return None;
+            }
+            let len = usize::try_from(CFDataGetLength(data.0)).ok()?;
+            let ptr = CFDataGetBytePtr(data.0);
+            if ptr.is_null() || len == 0 {
+                return None;
+            }
+            Some(std::slice::from_raw_parts(ptr, len).to_vec())
+        })
     }
 }
 

@@ -8,16 +8,13 @@ pub(super) struct State {
     pub(super) ink: std::cell::RefCell<Option<ink::InkCache>>,
     pub(super) last_ink: Option<(f32, f32)>,
     pub(super) pressed: bool,
+    /// Where the press under way was last dragged, for a release that comes
+    /// without a place once the pointer has left the window.
+    pub(super) last_drag: Option<(f32, f32)>,
     /// A release and another press may still be queued together. Never
     /// move the old selection with a point belonging to the next gesture.
     pub(super) highlight_press: bool,
-    /// Where a pan last had the pointer, in window coordinates.
-    pub(super) pan_from: Option<iced::Point>,
-    /// Where the pointer last moved to, in window coordinates, which a pan
-    /// starts from, so the content follows the pointer from the press on.
-    /// The cursor a press comes with is offset by the scroll position.
-    /// `None` until a move since this state was made, when the pan starts
-    /// at its first move instead.
+    /// Last known window point for Look Up and Force Click.
     pub(super) pointer: Option<iced::Point>,
     /// Whether a pan is under way, as this canvas last saw; `None` once its
     /// state is made anew, when the viewer's copy says.
@@ -71,7 +68,7 @@ impl Outline {
         bounds: Rectangle,
         viewport: &Rectangle,
     ) -> Option<(usize, String)> {
-        if viewer.edit.tool != Tool::Select
+        if !matches!(viewer.edit.tool, Tool::Select | Tool::TextBox)
             || viewer.hand_active()
             || viewer.dragged_handle().is_some()
             || viewer.is_dragging_selection()

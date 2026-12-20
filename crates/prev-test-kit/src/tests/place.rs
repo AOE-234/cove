@@ -705,14 +705,17 @@ pub fn does_nothing_after_full_screen(case: &str) {
         let got = kinds(&got);
         let acted = got.iter().any(|k| {
             k.split(' ')
-                .any(|w| ["Drag", "Pan", "Release", "PageInputChanged"].contains(&w))
+                .any(|w| ["Drag", "UserViewChanged", "Release", "PageInputChanged"].contains(&w))
         });
         let what = format!("{case}, full screen {change}: {got:?}");
         assert_eq!(acted, !change, "{what}");
         let expected: &[&str] = match (case, change) {
             ("pan", true) => &["Pdf DocId Viewer Panning"],
             (_, true) => &[],
-            ("pan", false) => &["Pdf DocId Viewer Pan", "Pdf DocId Viewer Panning"],
+            ("pan", false) => &[
+                "Pdf DocId Viewer UserViewChanged Area",
+                "Pdf DocId Viewer Panning",
+            ],
             ("selection", false) => &["Pdf DocId Viewer Drag", "Pdf DocId Viewer Release"],
             ("go to page", false) => &["Pdf DocId PageInputChanged"],
             _ => unreachable!(),

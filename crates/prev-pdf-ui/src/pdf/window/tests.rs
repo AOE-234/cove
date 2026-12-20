@@ -146,75 +146,70 @@ fn redaction_notice_waits_for_saved_disk_write_and_never_fires_on_error() {
 }
 
 #[test]
-fn share_stays_off_after_any_whole_export_is_asked_for() {
+fn whole_export_keeps_print_and_share_available() {
     let password = [
         ExportMessage::Encrypt(true),
         ExportMessage::Password("pass".into()),
         ExportMessage::Confirm("pass".into()),
     ];
-    let cases: [(&str, Vec<ExportMessage>, bool); 5] = [
-        ("plain", vec![], false),
-        ("password", password.to_vec(), false),
-        ("flatten", vec![ExportMessage::Flatten(true)], false),
-        ("reduce", vec![ExportMessage::Reduce(true)], false),
-        (
-            "selected pages",
-            vec![ExportMessage::SelectedOnly(true)],
-            true,
-        ),
-    ];
-    for (name, choices, shareable) in cases {
+    for choices in [
+        vec![],
+        password.to_vec(),
+        vec![ExportMessage::Flatten(true)],
+        vec![ExportMessage::Reduce(true)],
+        vec![ExportMessage::SelectedOnly(true)],
+    ] {
         let (dir, mut pdf) = open_test_pdf();
-        // Never exported: Share is on.
-        assert!(pdf.share_status().permits(true), "{name}");
-        // Every edit written: the generations are equal throughout.
-        let _ = pdf.perform_request(Request::Changed);
-        let _ = pdf.update(Message::Saved(1, 0, Ok(())));
-        assert!(pdf.share_status().permits(true), "{name}");
         let done = export_with(&mut pdf, &dir, &choices, "out.pdf");
-        assert_eq!(pdf.share_status().permits(true), shareable, "{name}");
-        assert!(dir.path().join("out.pdf").is_file(), "{name}");
         deliver(&mut pdf, done);
-        let status = pdf.share_status();
-        assert_eq!((status.edited, status.saved), (1, 1), "{name}");
-        assert_eq!(status.permits(true), shareable, "{name}");
-        // Later edits, saves and exports never turn it back on.
-        let _ = pdf.perform_request(Request::Changed);
-        let _ = pdf.update(Message::Saved(2, 0, Ok(())));
-        let done = export_with(
-            &mut pdf,
-            &dir,
-            &[ExportMessage::SelectedOnly(true)],
-            "pages.pdf",
-        );
-        deliver(&mut pdf, done);
-        assert_eq!(pdf.share_status().permits(true), shareable, "{name}");
+        MupdfEngine.open(&dir.path().join("out.pdf")).unwrap();
+        assert!(pdf.print_available() && pdf.share_available());
     }
 }
 
 #[test]
-fn share_stays_off_after_a_whole_export_that_failed() {
+fn failed_whole_export_keeps_print_and_share_available() {
     let (dir, mut pdf) = open_test_pdf();
-    let missing = dir.path().join("missing-folder");
-    let _ = pdf.update(Message::PageAction(PageAction::Export));
-    let done = all_outputs(pdf.update(Message::Export(ExportMessage::Target(Ok(Some(
-        missing.join("out.pdf"),
-    ))))));
-    assert!(!missing.exists());
+    let done = export_with(&mut pdf, &dir, &[], "missing-folder/out.pdf");
     assert!(
         done.iter()
-            .any(|message| matches!(message, Message::Export(ExportMessage::Done(Err(_))))),
-        "the export should report failing"
+            .any(|m| matches!(m, Message::Export(ExportMessage::Done(Err(_)))))
     );
     deliver(&mut pdf, done);
-    assert!(!pdf.share_status().permits(true));
-    // The automation tool notes its whole exports the same way.
-    let (_dir, mut pdf) = open_test_pdf();
-    pdf.note_whole_export();
-    assert!(!pdf.share_status().permits(true));
-    let _ = pdf.perform_request(Request::Changed);
-    let _ = pdf.update(Message::Saved(1, 0, Ok(())));
-    assert!(!pdf.share_status().permits(true));
+    assert!(pdf.print_available() && pdf.share_available());
+}
+
+#[test]
+fn export_holds_close_until_the_copy_is_written() {
+    use crate::saving::SaveState;
+    let (dir, mut pdf) = open_test_pdf();
+    let _ = pdf.update(Message::PageAction(PageAction::Export));
+    let _ = pdf.update(Message::Export(ExportMessage::Flatten(true)));
+    let task = pdf.update(Message::Export(ExportMessage::Target(Ok(Some(
+        dir.path().join("out.pdf"),
+    )))));
+    assert_eq!(pdf.save_state(), SaveState::Saving);
+    deliver(&mut pdf, all_outputs(task));
+    assert_eq!(pdf.save_state(), SaveState::Saved);
+    MupdfEngine.open(&dir.path().join("out.pdf")).unwrap();
+}
+
+#[test]
+fn numbered_export_refuses_collisions_before_writing_any_page() {
+    let (dir, _, mut pdf) = open_pages("Essay.pdf", 2);
+    let second = dir.path().join("Essay-2.png");
+    std::fs::write(&second, b"existing").unwrap();
+    let done = export_with(
+        &mut pdf,
+        &dir,
+        &[ExportMessage::Format(crate::pdf::export::Format::Png)],
+        "Essay.png",
+    );
+    assert_eq!(std::fs::read(&second).unwrap().as_slice(), b"existing");
+    assert!(!dir.path().join("Essay-1.png").exists());
+    assert!(done.iter().any(
+        |m| matches!(m, Message::Export(ExportMessage::Done(Err(e))) if e.contains("Essay-2.png"))
+    ));
 }
 
 #[test]
@@ -1378,4 +1373,60 @@ fn undo_names_and_restores_each_mark_including_custom_ink_and_signatures() {
     let ink = marks.iter().find(|a| a.id == "pen").unwrap();
     assert_eq!(ink.style.color.unwrap().channels(), [47, 95, 191]);
     assert_eq!(ink.style.line_width, 3.5);
+}
+
+#[test]
+fn text_box_shortcuts_stay_in_the_editor_until_commit() {
+    use iced::widget::text_editor::{Action as Input, Edit};
+    use prev_pdf::geometry::Point;
+    let (_dir, mut pdf) = open_test_pdf();
+    let _ = pdf.update(Message::Edit(EditMessage::CreateContextText {
+        page: 0,
+        point: Point::new(60., 60.),
+        note: false,
+    }));
+    let draft = |pdf: &PdfWindow| pdf.viewer().unwrap().typing_box().unwrap().1;
+    let key = Key::Character("z".into());
+    let undo = crate::shortcuts::lookup(&key, Modifiers::LOGO).unwrap();
+    let redo = crate::shortcuts::lookup(&key, Modifiers::LOGO | Modifiers::SHIFT).unwrap();
+    for c in "Good".chars() {
+        let _ = pdf.update(Message::Edit(EditMessage::TextAction(Input::Edit(
+            Edit::Insert(c),
+        ))));
+    }
+    assert_eq!(pdf.undo_state().title(false), "Undo Typing");
+    let _ = pdf.shortcut(undo).unwrap();
+    assert_eq!(draft(&pdf).contents, "");
+    assert_eq!(pdf.undo_state().title(true), "Redo Typing");
+    let _ = pdf.update(Message::ReadingShortcut(redo));
+    assert_eq!(draft(&pdf).contents, "Good");
+    let task = pdf.update(Message::Edit(EditMessage::CommitText));
+    deliver(&mut pdf, all_outputs(task));
+    let mark = pdf.viewer().unwrap().markup[&0].annotations[0].clone();
+    assert!(pdf.viewer_mut().unwrap().open_text(0, &mark));
+    assert_eq!(pdf.undo_state(), Default::default());
+    let task = pdf.shortcut(undo).unwrap();
+    deliver(&mut pdf, all_outputs(task));
+    assert_eq!(draft(&pdf).contents, "Good");
+    assert_eq!(pdf.viewer().unwrap().markup[&0].annotations.len(), 1);
+    for input in [Input::SelectAll, Input::Edit(Edit::Backspace)] {
+        let _ = pdf.update(Message::Edit(EditMessage::TextAction(input)));
+    }
+    assert!(draft(&pdf).contents.is_empty());
+    let _ = pdf.shortcut(undo).unwrap();
+    assert_eq!(draft(&pdf).contents, "Good");
+    let _ = pdf.shortcut(redo).unwrap();
+    assert!(draft(&pdf).contents.is_empty());
+    let _ = pdf.shortcut(undo).unwrap();
+    let task = pdf.update(Message::Edit(EditMessage::CommitText));
+    deliver(&mut pdf, all_outputs(task));
+    let task = pdf.shortcut(undo).unwrap();
+    deliver(&mut pdf, all_outputs(task));
+    assert!(pdf.viewer().unwrap().markup[&0].annotations.is_empty());
+    let task = pdf.shortcut(redo).unwrap();
+    deliver(&mut pdf, all_outputs(task));
+    assert_eq!(
+        pdf.viewer().unwrap().markup[&0].annotations[0].contents,
+        "Good"
+    );
 }

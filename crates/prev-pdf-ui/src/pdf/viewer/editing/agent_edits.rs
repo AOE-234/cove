@@ -27,12 +27,15 @@ impl PdfViewer {
     }
 
     pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
-        if self.page_change_pending()
-            || self.edit.text.is_some()
-            || self.edit.field_changed()
-            || self.edit.circle.is_some()
-        {
+        if self.page_change_pending() || self.edit.typing_field() || self.edit.circle.is_some() {
             return Default::default();
+        }
+        if self.edit.text.is_some() {
+            let typing = prev_chrome::undo::Label::Step("typing");
+            return prev_chrome::undo::UndoState {
+                undo: (!self.edit.open.undo.is_empty()).then_some(typing),
+                redo: (!self.edit.open.redo.is_empty()).then_some(typing),
+            };
         }
         self.edit.history.labels()
     }
@@ -157,6 +160,11 @@ impl PdfViewer {
                 if !self.undo_state().available(redo) {
                     return Task::none();
                 }
+                if let Some(edit) = &mut self.edit.text {
+                    self.search.cancel_pending_jump();
+                    self.edit.open.replay(edit, redo);
+                    return Task::none();
+                }
                 self.edit.selected = None;
                 self.edit.field = None;
                 self.edit.pending_tab = None;
@@ -198,15 +206,10 @@ impl PdfViewer {
             }
             EditMessage::TextAction(action) => {
                 self.edit.open.menu = None;
-                if let Some(edit) = self.edit.text.as_mut() {
-                    let edits = action.is_edit();
-                    edit.content.perform(action);
-                    if edits {
-                        // Typing can resume after Next, without a new canvas press.
-                        self.search.cancel_pending_jump();
-                        self.edit.open.clean = None;
-                        edit.runs = prev_pdf::rich::retext(&edit.runs, &edit.content.text());
-                    }
+                if let Some(edit) = self.edit.text.as_mut()
+                    && self.edit.open.perform(edit, action)
+                {
+                    self.search.cancel_pending_jump();
                 }
                 Task::none()
             }

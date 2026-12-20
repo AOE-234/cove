@@ -11,17 +11,11 @@ pub enum StatusAttach {
     InPanel,
 }
 
+/// An idle field at least this wide shows the Find shortcut after the word Search.
 pub const SEARCH_BASIS: f32 = 110.;
 
-/// A scaled field with a clickable result count, or the fixed-size text reader field.
-#[derive(Clone, Copy)]
-pub enum SearchStyle {
-    Scaled(BarScale),
-    Text,
-}
-
 pub struct SearchPillSpec<'a, M> {
-    pub style: SearchStyle,
+    pub scale: BarScale,
     pub input: Element<'a, M>,
     pub query: &'a str,
     pub width: f32,
@@ -34,113 +28,30 @@ pub struct SearchPillSpec<'a, M> {
     pub clear: Option<M>,
 }
 
-struct SearchRoom {
-    scale: BarScale,
-    height: f32,
-    padding: f32,
-    gap: f32,
-    radius: f32,
-    font: f32,
-    count: f32,
-    clear: f32,
-}
+const PADDING: f32 = 8.;
+const GAP: f32 = 5.;
+const COUNT: f32 = 12.;
 
 fn measure(word: &str, size: f32) -> f32 {
     doc::measure(word, size, ui::font::TEXT).ceil()
 }
 
-impl SearchStyle {
-    fn room(self) -> SearchRoom {
-        match self {
-            Self::Scaled(scale) => SearchRoom {
-                scale,
-                height: scale.points(28.),
-                padding: 8.,
-                gap: 5.,
-                radius: scale.points(8.),
-                font: scale.points(11.5),
-                count: 12.,
-                clear: scale.points(21.),
-            },
-            Self::Text => SearchRoom {
-                scale: doc::SCALE,
-                height: 37.8,
-                padding: 11.,
-                gap: 7.,
-                radius: 11.,
-                font: 15.5,
-                count: 13.5,
-                clear: 20.,
-            },
-        }
-    }
-
-    /// Minimum width with the count and Clear, and full width with arrows and glass.
-    pub fn widths(self, count: &str) -> (f32, f32) {
-        let r = self.room();
-        let base = r.base(r.text_room(), true);
-        let status = measure(count, r.count);
-        let min = base + (status + r.gap);
-        let full = match self {
-            Self::Scaled(_) => min + r.arrows() + Glyph::Search.width_at(r.scale),
-            Self::Text => base + r.arrows() + status + r.gap,
-        };
-        (min, full)
-    }
+/// Minimum width with the count and Clear, and full width with arrows and glass.
+pub fn widths(scale: BarScale, count: &str) -> (f32, f32) {
+    let min = base(scale, text_room(scale), true) + measure(count, COUNT) + GAP;
+    (min, min + arrows(scale) + Glyph::Search.width_at(scale))
 }
 
-impl SearchRoom {
-    fn base(&self, query: f32, clear: bool) -> f32 {
-        2. * self.padding + self.gap + query + if clear { self.clear + self.gap } else { 0. }
-    }
+fn base(scale: BarScale, query: f32, clear: bool) -> f32 {
+    2. * PADDING + GAP + query + if clear { scale.points(21.) + GAP } else { 0. }
+}
 
-    fn text_room(&self) -> f32 {
-        measure("glycogenesis", self.font) + 2.
-    }
+fn text_room(scale: BarScale) -> f32 {
+    measure("glycogenesis", scale.points(11.5)) + 2.
+}
 
-    fn arrows(&self) -> f32 {
-        2. * (self.scale.points(21.) + self.gap)
-    }
-
-    /// Keep the typed word and caret first. In a dropdown the arrows get priority
-    /// over the count, which can move down to the next row.
-    fn fit<M>(&self, spec: &SearchPillSpec<'_, M>, idle: bool) -> SearchParts {
-        if idle {
-            return SearchParts {
-                icon: true,
-                status: false,
-                arrows: false,
-            };
-        }
-        let text = self.text_room();
-        let width = (measure(spec.query, self.font) + 2.).clamp(36_f32.min(text), text);
-        let mut used = self.base(width, spec.clear.is_some());
-        let mut reserve = |space: Option<f32>| {
-            let Some(space) = space else { return false };
-            if spec.width < used + space {
-                return false;
-            }
-            used += space;
-            true
-        };
-        let status = spec
-            .status
-            .as_ref()
-            .map(|s| measure(s, self.count) + self.gap);
-        let arrows = spec.arrows.as_ref().map(|_| self.arrows());
-        let (status, arrows) = match spec.attach {
-            StatusAttach::Below => (reserve(status), reserve(arrows)),
-            StatusAttach::InPanel => {
-                let arrows = reserve(arrows);
-                (reserve(status), arrows)
-            }
-        };
-        SearchParts {
-            status,
-            arrows,
-            icon: spec.width >= used + Glyph::Search.width_at(self.scale),
-        }
-    }
+fn arrows(scale: BarScale) -> f32 {
+    2. * (scale.points(21.) + GAP)
 }
 
 struct SearchParts {
@@ -150,17 +61,50 @@ struct SearchParts {
 }
 
 impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
-    pub fn view(self) -> Element<'a, M> {
-        let r = self.style.room();
-        let scaled = matches!(self.style, SearchStyle::Scaled(_));
-        let idle = if scaled {
-            self.query.is_empty()
-        } else {
-            self.query.trim().is_empty()
+    /// Keep the typed word and caret first. In a dropdown the arrows get priority
+    /// over the count, which can move down to the next row.
+    fn fit(&self) -> SearchParts {
+        let scale = self.scale;
+        if self.query.is_empty() {
+            return SearchParts {
+                icon: true,
+                status: false,
+                arrows: false,
+            };
+        }
+        let room = text_room(scale);
+        let width = (measure(self.query, scale.points(11.5)) + 2.).clamp(36_f32.min(room), room);
+        let mut used = base(scale, width, self.clear.is_some());
+        let mut reserve = |space: Option<f32>| {
+            let Some(space) = space else { return false };
+            if self.width < used + space {
+                return false;
+            }
+            used += space;
+            true
         };
-        let parts = r.fit(&self, idle);
+        let status = self.status.as_ref().map(|s| measure(s, COUNT) + GAP);
+        let arrows = self.arrows.as_ref().map(|_| arrows(scale));
+        let (status, arrows) = match self.attach {
+            StatusAttach::Below => (reserve(status), reserve(arrows)),
+            StatusAttach::InPanel => {
+                let arrows = reserve(arrows);
+                (reserve(status), arrows)
+            }
+        };
+        SearchParts {
+            status,
+            arrows,
+            icon: self.width >= used + Glyph::Search.width_at(scale),
+        }
+    }
+
+    pub fn view(self) -> Element<'a, M> {
+        let parts = self.fit();
         let Self {
+            scale,
             input,
+            query,
             width,
             focused,
             inert,
@@ -169,36 +113,33 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
             results,
             arrows,
             clear,
-            ..
         } = self;
-        let scale = r.scale;
+        let height = scale.points(28.);
+        let radius = scale.points(8.);
         // Keep a slot for the magnifier so hiding it never remounts a focused input.
         let glass = if parts.icon {
             Glyph::Search.image_at(scale)
         } else {
             space().width(0.).into()
         };
-        let mut row = row![glass, input].align_y(Center).spacing(r.gap);
+        let mut row = row![glass, input].align_y(Center).spacing(GAP);
         let mut below = None;
-        let reach = |control| ui::reach::reach(control, r.gap / 2., r.height);
+        let reach = |control| ui::reach::reach(control, GAP / 2., height);
         let has_clear = clear.is_some();
-        if idle {
-            if scaled
-                && width >= SEARCH_BASIS
+        if query.is_empty() {
+            if width >= SEARCH_BASIS
                 && let Some(keys) = shortcuts::label(Action::Find)
             {
                 row = row.push(text(keys).size(scale.points(10.5)));
-            } else if !scaled && width >= 216. {
-                row = row.push(text(shortcuts::label(Action::Find).unwrap_or_default()).size(14));
             }
         } else {
             if let Some(line) = status {
-                let mut label = text(line).size(r.count).wrapping(text::Wrapping::None);
-                if scaled || !parts.status {
-                    label = label.style(|t| text::Style {
+                let label = text(line)
+                    .size(COUNT)
+                    .wrapping(text::Wrapping::None)
+                    .style(|t| text::Style {
                         color: Some(bar::ink(t)),
                     });
-                }
                 let count = match results {
                     Some(message) => bar::hover(
                         button(label)
@@ -218,22 +159,26 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
             if parts.arrows
                 && let Some([prev, next]) = arrows
             {
-                for (icon, action, message) in [
-                    (Icon::KeyboardArrowUp, Action::FindPrevious, prev),
-                    (Icon::KeyboardArrowDown, Action::FindNext, next),
+                for (icon, action, name, message) in [
+                    (
+                        Icon::KeyboardArrowUp,
+                        Action::FindPrevious,
+                        crate::fl!("menu-find-previous"),
+                        prev,
+                    ),
+                    (
+                        Icon::KeyboardArrowDown,
+                        Action::FindNext,
+                        crate::fl!("menu-find-next"),
+                        next,
+                    ),
                 ] {
-                    let size = if scaled { scale.points(14.) } else { 18. };
                     let mut arrow = bar::find_arrow(
-                        ui::icon(icon, size).into(),
+                        ui::icon(icon, scale.points(14.)).into(),
                         (!inert).then_some(message),
                         scale,
                     );
-                    if scaled && !inert {
-                        let name = if action == Action::FindNext {
-                            crate::fl!("menu-find-next")
-                        } else {
-                            crate::fl!("menu-find-previous")
-                        };
+                    if !inert {
                         arrow = bar::hover(arrow, shortcuts::hint(name, action));
                     }
                     row = row.push(reach(arrow));
@@ -241,41 +186,30 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
             }
             if let Some(clear) = clear {
                 let glyph = Glyph::ClearSearch;
-                if scaled {
-                    let mut control = bar::find_arrow(
-                        glyph.image_at_opacity(scale, 0.55),
-                        (!inert).then_some(clear),
-                        scale,
+                let mut control = bar::find_arrow(
+                    glyph.image_at_opacity(scale, 0.55),
+                    (!inert).then_some(clear),
+                    scale,
+                );
+                if !inert {
+                    control = bar::hover(
+                        ui::bound::Bound::new(glyph, control),
+                        crate::fl!("reading-search-clear"),
                     );
-                    if !inert {
-                        control = bar::hover(
-                            ui::bound::Bound::new(glyph, control),
-                            crate::fl!("reading-search-clear"),
-                        );
-                    }
-                    row = row.push(reach(control));
-                } else {
-                    row = row.push(doc::tool(
-                        glyph,
-                        crate::fl!("reading-clear-search"),
-                        Some(clear),
-                        false,
-                        r.clear,
-                    ));
                 }
+                row = row.push(reach(control));
             }
         }
 
-        let radius = r.radius;
         let field = container(row)
             .width(width)
-            .height(r.height)
+            .height(height)
             .align_y(Center)
-            .padding([0., r.padding])
+            .padding([0., PADDING])
             .clip(true)
             .style(move |t| {
                 let (weight, color) = if focused {
-                    (if scaled { 1.5 } else { 2. }, bar::search_focus_ring(t))
+                    (1.5, bar::search_focus_ring(t))
                 } else {
                     (1., bar::search_outline(t))
                 };
@@ -284,9 +218,7 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
                     .color(bar::field_hint(t))
                     .border(iced::border::rounded(radius).width(weight).color(color))
             });
-        let pill: Element<'a, M> = ui::drag_region::no_drag(if !scaled {
-            iced::widget::opaque(field)
-        } else if inert || has_clear {
+        let pill: Element<'a, M> = ui::drag_region::no_drag(if inert || has_clear {
             field.into()
         } else {
             bar::hover(
@@ -296,14 +228,10 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
         });
         let Some(count) = below else { return pill };
         let status = container(count)
-            .width(if scaled {
-                Length::Shrink
-            } else {
-                Length::Fixed(width)
-            })
-            .height(if scaled { 28. } else { 30. })
+            .width(Length::Shrink)
+            .height(28.)
             .align_y(Center)
-            .padding([0., r.padding])
+            .padding([0., PADDING])
             .style(move |t| {
                 container::Style::default()
                     .background(bar::field(t))

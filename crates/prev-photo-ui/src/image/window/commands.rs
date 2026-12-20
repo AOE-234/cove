@@ -327,7 +327,8 @@ impl ImageWindow {
     }
 
     pub fn blocks_shortcut_input(&self) -> bool {
-        self.blocks_title_bar_drag()
+        self.chrome.search.focused
+            || self.blocks_title_bar_drag()
             || self.tips
             || self.cropping
             || matches!(self.panel, Some(Panel::Inspector | Panel::AdjustSize))
@@ -335,6 +336,13 @@ impl ImageWindow {
             || self
                 .markup()
                 .is_some_and(|m| m.window.blocks_shortcut_input())
+    }
+
+    pub fn hand_active(&self) -> bool {
+        self.markup()
+            .map_or(self.chrome.hand && !self.selecting, |m| {
+                m.window.viewer().is_some_and(|v| v.hand_active())
+            })
     }
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
@@ -369,6 +377,18 @@ impl ImageWindow {
                 Message::Undo
             }));
         }
+        match action {
+            Action::Find => return Some(self.update(Message::FocusSearch)),
+            Action::FindNext | Action::FindPrevious => {
+                return Some(self.update(Message::StepMatch {
+                    previous: action == Action::FindPrevious,
+                }));
+            }
+            Action::Escape if self.chrome.search.field.is_some() && !self.modal_blocks_key() => {
+                return Some(self.dismiss_search());
+            }
+            _ => {}
+        }
         if action == Action::ShowMarkup {
             return Some(self.update(Message::ToggleMarkup));
         }
@@ -392,6 +412,13 @@ impl ImageWindow {
             }
         }
         let task = match action {
+            Action::Pointer(hand) if !self.marked() && !self.cropping => {
+                self.laser.deactivate();
+                self.chrome.hand = hand;
+                self.selecting = false;
+                self.selection = None;
+                Task::none()
+            }
             Action::Copy => self.update(Message::CopyImage),
             Action::Save => self.update(Message::Save),
             Action::Rename => self.update(Message::Named(true)),
@@ -421,7 +448,8 @@ impl ImageWindow {
             Action::RotateLeft => self.edit(Edit::RotateLeft),
             Action::RotateRight => self.edit(Edit::RotateRight),
             Action::Crop => self.update(Message::StartCrop),
-            Action::CycleBackdrop(reverse) if self.is_svg() => {
+            // Photos have the same backdrops as SVGs, so the same key.
+            Action::CycleBackdrop(reverse) => {
                 self.cycle_backdrop(reverse);
                 Task::none()
             }
@@ -446,7 +474,9 @@ impl ImageWindow {
     }
 
     fn escape_shortcut(&mut self) -> Option<Task<Message>> {
-        if self.reading.split_options {
+        if self.chrome.name.is_some() {
+            return Some(self.update(Message::Named(false)));
+        } else if self.reading.split_options {
             self.reading.split_options = false;
         } else if self.laser.options_open {
             return Some(self.update(Message::Laser(laser::Event::CloseOptions)));
@@ -467,6 +497,8 @@ impl ImageWindow {
             self.selecting = false;
         } else if self.panel.is_some() {
             self.panel = None;
+        } else if self.chrome.hand {
+            self.chrome.hand = false;
         } else {
             return None;
         }
@@ -485,6 +517,9 @@ impl ImageWindow {
 
     /// Arrow keys step through the images; Delete removes selected markup.
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        if self.chrome.search.focused {
+            return None;
+        }
         let index = self.current;
         if let Some(markup) = self.items[index].markup.as_mut()
             && let Some(task) = markup.window.key(key, modifiers)
@@ -501,9 +536,10 @@ impl ImageWindow {
             && !self.cropping
             && self.panel != Some(Panel::Inspector)
         {
-            // With markup drawn this says why the photo stays, as File >
-            // Move to Trash does; the markup's own ⌘⌫ (deleting
-            // what is picked) has already had the key above.
+            if self.markup_shown() {
+                self.explain_trash_refusal();
+                return Some(Task::none());
+            }
             return Some(Task::done(Message::AskTrash));
         }
         if modifiers.control() || modifiers.alt() || modifiers.logo() || self.modal_blocks_key() {

@@ -396,16 +396,9 @@ pub struct BarReach {
 /// `component::thin_scrollbar`: 6 points wide with a 2-point margin each side.
 pub const THIN_BAR: f32 = 10.;
 
-/// Photo and SVG: thin bars both ways.
-pub const THIN: BarReach = BarReach {
-    vertical_over: THIN_BAR,
-    vertical_grab: THIN_BAR,
-    horizontal: THIN_BAR,
-};
-
-/// PDF and Markdown pages: the warm reading bar on the right, which widens
+/// Every reader's page: the warm reading bar on the right, which widens
 /// from 22 points and takes presses within 14, and a thin bar along the
-/// bottom of a PDF zoomed wider than the window.
+/// bottom of a page zoomed wider than the window.
 pub const READING: BarReach = BarReach {
     vertical_over: super::reading_scroll::ZONE,
     vertical_grab: super::reading_scroll::GRAB,

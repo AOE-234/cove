@@ -75,16 +75,15 @@ impl ImageWindow {
                 self.schedule()
             }
             CanvasEvent::ZoomBy { factor, anchor } => {
-                let current_zoom = pane.placement(size).zoom;
-                let next_zoom = (current_zoom * factor).clamp(view::MIN_ZOOM, view::MAX_ZOOM);
-                let old_place = view::place(size, current_zoom, (pane.view.2, pane.view.3));
-                let new_place = view::place(size, next_zoom, (pane.view.2, pane.view.3));
-                let frac = view::image_fraction(
+                let old_place = pane.placement(size);
+                let next_zoom = (old_place.zoom * factor).clamp(view::MIN_ZOOM, view::MAX_ZOOM);
+                let frac = view::image_fraction_unclamped(
                     &old_place,
                     pane.view.0 + anchor.0,
                     pane.view.1 + anchor.1,
                 );
                 pane.fit = Fit::Zoom(next_zoom);
+                let new_place = pane.placement(size);
                 let content_pt = view::fraction_to_content(&new_place, frac);
                 let max_x = (new_place.content.0 - pane.view.2).max(0.0);
                 let max_y = (new_place.content.1 - pane.view.3).max(0.0);
@@ -129,12 +128,7 @@ impl ImageWindow {
             if let Some(pane) = self.split_pane.as_mut()
                 && let Some((w, h)) = self.items[self.current].size
             {
-                let viewport = if pane.fit == Fit::Fit {
-                    ((pane.view.2 - 48.).max(1.), (pane.view.3 - 48.).max(1.))
-                } else {
-                    (pane.view.2, pane.view.3)
-                };
-                pane.fit = Fit::Zoom(view::resolve_zoom(pane.fit, (w as f32, h as f32), viewport));
+                pane.fit = Fit::Zoom(pane.placement((w as f32, h as f32)).zoom);
             }
         }
         if self.reading.locks != before {

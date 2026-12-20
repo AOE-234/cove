@@ -555,7 +555,7 @@ pub fn search_fixture(width: f32, height: f32) -> App {
     })
 }
 
-pub const COMPACT_SEARCH: iced::Point = iced::Point::new(340., 27.);
+pub const COMPACT_SEARCH: iced::Point = iced::Point::new(321., 27.);
 pub const NARROW_MORE: iced::Point = iced::Point::new(383., 27.);
 
 pub fn type_text_in_app(app: &mut App, value: &str) {
@@ -568,13 +568,14 @@ pub fn query(app: &App) -> &str {
     &app.viewer().search.query
 }
 
-pub fn strip_points(app: &mut App) -> [iced::Point; 7] {
+/// The nine tools of the narrowest PDF bar's ⋯ menu, seven to a row.
+pub fn strip_points(app: &mut App) -> [iced::Point; 9] {
     let label = label_bounds(app, "Tools").unwrap();
     let width = (236. - 4. - 12.) / 7.;
     std::array::from_fn(|i| {
         iced::Point::new(
-            label.x + 2. + width / 2. + i as f32 * (width + 2.),
-            label.y + label.height + 2. + 2. + 13.,
+            label.x + 2. + width / 2. + (i % 7) as f32 * (width + 2.),
+            label.y + label.height + 2. + 2. + 13. + (i / 7) as f32 * 28.,
         )
     })
 }

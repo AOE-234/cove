@@ -48,7 +48,7 @@ impl Tab {
         }
     }
 
-    fn reading_pdf(&self) -> Option<&PdfWindow> {
+    pub(super) fn reading_pdf(&self) -> Option<&PdfWindow> {
         let Content::Document(d) = &self.content else {
             return None;
         };
@@ -143,7 +143,6 @@ impl Window {
     pub(super) fn can_compare(&self) -> bool {
         self.comparison_state.is_some()
             || (self.tabs.len() > 1
-                && self.kind == Kind::Reading
                 && self
                     .active_tab()
                     .reading_pdf()
@@ -242,8 +241,7 @@ impl Prev {
             let Some(tab) = window.tabs.get(window.active) else {
                 continue;
             };
-            // An explicit split can bring another reader format into this window.
-            // Subsequent drops and opens follow the front document.
+            // The active document determines the controls in a mixed window.
             if window.kind != Kind::Single
                 && let kind @ (Kind::Reading | Kind::Viewer) = Kind::of(&tab.content)
             {

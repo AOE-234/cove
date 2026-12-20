@@ -531,10 +531,8 @@ impl Layout {
     /// centred over them. Returns how far every row moved right, so a view
     /// moved by as much keeps the pages where they were on screen.
     ///
-    /// Where rows differ in width, the column grows by whole pixels on each
-    /// side: iced draws pages at whole-pixel scroll offsets, so a view moved
-    /// by a fraction would move the pages on screen by a hair. Pages all of
-    /// one width keep the column exactly as wide as they are.
+    /// Mixed rows widen the column in whole pixels. The scroll adjustment
+    /// also follows the change in the zoomed side margins.
     pub(super) fn centre_across(&mut self, shown: Option<std::ops::Range<usize>>) -> f32 {
         let widest = match (self.mixed, shown) {
             (true, Some(shown)) => {
@@ -565,15 +563,17 @@ impl Layout {
         if column == self.column {
             return 0.0;
         }
+        let margin = self.side_margin * (column / self.reading_width).max(1.0);
+        let width = column + 2.0 * margin + self.bar_reserve;
         let moved = if self.column.is_nan() {
             0.0
         } else {
-            (column - self.column) / 2.0
+            (width - self.content.width) / 2.0
         };
         self.column = column;
-        self.content.width = column + 2.0 * self.side_margin + self.bar_reserve;
+        self.content.width = width;
         for row in &self.rows {
-            let mut x = self.side_margin + (column - row.width) / 2.0;
+            let mut x = margin + (column - row.width) / 2.0;
             for area in self.pages[row.pages.clone()].iter_mut().flatten() {
                 area.x = x;
                 x += area.width + PAGE_GAP;

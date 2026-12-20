@@ -72,11 +72,26 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
     d.send(Message::WindowFocused(first));
     d.send(Message::Resized(first, Size::new(970., 745.)));
     d.send(Message::Moved(first, Some(iced::Point::new(64., 80.))));
+    use prev::pdf::layout::ViewMode;
+    let modes = [
+        ViewMode::Continuous,
+        ViewMode::SinglePage,
+        ViewMode::TwoPages,
+    ];
     let mut places = Vec::new();
     for (i, path) in files.iter().enumerate() {
         select(&mut d, path);
         let doc = d.prev.doc(first);
+        d.send(Message::Pdf(
+            doc,
+            pdf_window::Message::ModeSelected(pdf_window::ModeChoice(modes[i])),
+        ));
         for action in [
+            PdfMessage::ViewChanged(prev::pdf::layout::Area {
+                width: 640.,
+                height: 480.,
+                ..Default::default()
+            }),
             PdfMessage::Zoom(Zoom::To(1.35 + 0.25 * i as f32)),
             PdfMessage::ScrollBy {
                 dx: 11.,
@@ -116,6 +131,7 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
         select(&mut d, &files[i]);
         let doc = d.prev.doc(first);
         let (place, before) = places[i];
+        assert!(before.x > 0. && before.y > 0., "{before:?}");
         assert_eq!(d.pdf(first).unwrap().session_place(), Some(place));
         d.send_viewer(
             doc,
@@ -126,6 +142,7 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
             }),
         );
         let viewer = d.viewer(first);
+        assert_eq!(viewer.mode, modes[i]);
         assert_eq!(viewer.layout.zoom, place.zoom);
         assert!(
             (viewer.view.x - before.x).abs() < 0.001 && (viewer.view.y - before.y).abs() < 0.001
@@ -136,7 +153,7 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
 }
 
 #[test]
-fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
+fn mixed_window_restores_tab_order_selection_and_grade() {
     let dir = tempfile::tempdir().unwrap();
     let (notes, exam) = (dir.path().join("Notes.md"), dir.path().join("Exam.pdf"));
     fs::write(&notes, "# Notes\n").unwrap();
@@ -156,18 +173,40 @@ fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
     assert!(d.run_until(LIMIT, |d| {
         d.pdf(window).is_some_and(|pdf| pdf.viewer().is_some())
     }));
+    let photo = dir.path().join("Lab.png");
+    ImageFixture::rgba(&photo, 48, 30, [255, 0, 0, 255]);
+    let task = d
+        .prev
+        .open_from(vec![photo.clone()], OpenFrom::NewTab(window));
+    d.add(task);
+    loaded(&mut d);
+    assert_eq!(owner(&mut d, &photo), window);
+    assert!(d.run_until(
+        LIMIT,
+        |d| d.images(window).is_some_and(|i| i.shown_image().is_some())
+            && d.prev.session.photos.is_empty()
+    ));
+    select(&mut d, &exam);
     d.edit(window, fill(&exam, "97"));
     quit(&mut d, window);
     assert_eq!(field_on_disk(&exam, "name").value, "97");
     drop(d);
 
     let mut d = launch(&store, vec![]);
-    assert!(d.run_until(LIMIT, |d| {
-        !d.prev.session.checking() && d.prev.windows.len() == 2 && d.prev.session.opening.is_empty()
-    }));
-    assert_ne!(owner(&mut d, &exam), owner(&mut d, &notes));
+    loaded(&mut d);
+    assert_eq!(d.prev.windows.len(), 1);
     let window = owner(&mut d, &exam);
+    assert_eq!(
+        paths(&d, window),
+        [notes.clone(), exam.clone(), photo.clone()]
+    );
     assert_eq!(d.prev.title(window), "Exam.pdf");
+    select(&mut d, &photo);
+    assert!(d.run_until(LIMIT, |d| {
+        d.images(window).is_some_and(|i| i.shown_image().is_some())
+    }));
+    select(&mut d, &notes);
+    assert_eq!(d.prev.title(window), "Notes.md");
     assert_eq!(field_on_disk(&exam, "name").value, "97");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "# Notes\n");
 }
@@ -423,11 +462,13 @@ fn markdown_and_a_filmstrip_restore_their_individual_views_and_selected_picture(
     fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="880" height="640"><rect width="880" height="640" fill="blue"/></svg>"#).unwrap();
     let mut d = Driver::new();
     let store = enable(&mut d, dir.path());
-    d.send(Message::External(External::OpenPaths(vec![
-        md.clone(),
-        png.clone(),
-        svg.clone(),
-    ])));
+    // New Window keeps the pictures together in a filmstrip. Default mixed
+    // opens now give each document its own tab.
+    let open = d.prev.open_from(
+        vec![md.clone(), png.clone(), svg.clone()],
+        OpenFrom::NewWindow,
+    );
+    d.add(open);
     assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()
         && d.prev.session.photos.is_empty()
         && d.prev.all_docs().len() == 2
@@ -570,10 +611,11 @@ fn protected_pdf_reasks_password_and_refuses_trashing_a_replacement() {
 
 #[test]
 fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
-    // 1. Closing last document is final and keeps preference on.
+    // Closing the last document forgets the file but keeps the frame.
     let (dir, file) = form_in_folder();
     let (mut d, window) = Driver::new().with_file(&file);
     let store = enable(&mut d, dir.path());
+    d.send(Message::Resized(window, Size::new(987., 654.)));
     d.send(Message::Perform(window, Action::CloseWindow));
     assert!(d.run_until(LIMIT, |d| d.exited) && d.prev.windows.is_empty());
     let mut d = launch(&store, vec![]);
@@ -582,6 +624,11 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
         d.prev.start_windows().len() == 1
             && d.prev.session.enabled()
             && d.prev.session.closed.is_empty()
+    );
+
+    assert_eq!(
+        d.prev.windows.values().next().unwrap().size,
+        Size::new(987., 654.)
     );
 
     // 2. Damaged preference fails closed and failed write cannot claim success.
@@ -680,9 +727,11 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
         let store = enable(&mut d, dir.path());
         d.send(Message::Resized(window, Size::new(964., 709.)));
         d.send(Message::Moved(window, Some(iced::Point::new(80., 130.))));
+        d.send(Message::ModeKnown(window, window::Mode::Windowed));
         if menu {
             d.send(Message::Perform(window, Action::ToggleFullscreen));
         }
+        d.send(Message::Resized(window, Size::new(1500., 960.)));
         d.send(Message::Resized(window, Size::new(1600., 1024.)));
         d.send(Message::Moved(window, Some(iced::Point::ORIGIN)));
         d.send(Message::ModeKnown(window, window::Mode::Fullscreen));
@@ -796,5 +845,37 @@ fn undo_quit_and_reopen_windows_keep_saved_work_without_replaying_history() {
         }
         assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saved);
         assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn start_and_explicit_open_keep_the_last_frame_without_document_history() {
+    let (dir, file) = form_in_folder();
+    let store = dir.path().join("session.toml");
+    let mut d = launch(&store, vec![file.clone()]);
+    loaded(&mut d);
+    let id = owner(&mut d, &file);
+    let size = Size::new(952., 711.);
+    d.send(Message::Resized(id, size));
+    d.send(Message::Moved(id, Some(iced::Point::new(64., 80.))));
+    quit(&mut d, id);
+    assert!(!store.exists());
+    let frame = saved::Store::new(Some(store.clone())).last_frame().unwrap();
+    assert_eq!(frame.origin, Some([64., 80.]));
+    let area = iced::Rectangle::new(iced::Point::ORIGIN, Size::new(1512., 900.));
+    assert_eq!(
+        displays::within(frame, &[area]),
+        (size, Some(iced::Point::new(64., 80.)))
+    );
+    for paths in [vec![], vec![file]] {
+        let mut d = launch(&store, paths);
+        loaded(&mut d);
+        let (&id, window) = d.prev.windows.first_key_value().unwrap();
+        assert_eq!(window.size, size);
+        if matches!(window.active_tab().content, Content::Start(_)) {
+            d.send(Message::Resized(id, Size::new(1100., 760.)));
+        }
+        assert!(!d.prev.session.enabled());
+        quit(&mut d, id);
     }
 }

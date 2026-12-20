@@ -167,7 +167,7 @@ impl Prev {
             self.session_settings(),
             component::section("Edge-Drag Split"),
             choice_row([
-                delay("Brief hold", EdgeSplitDelay::BriefHold),
+                delay("Brief Hold", EdgeSplitDelay::BriefHold),
                 delay("Instant", EdgeSplitDelay::Instant),
                 delay("Off", EdgeSplitDelay::Off),
             ]),

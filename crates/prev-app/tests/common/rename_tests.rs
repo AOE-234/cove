@@ -341,7 +341,7 @@ fn rename_then_close_and_share_target_new_path_and_preserve_stale_latch() {
     assert!(!old2.exists());
     verify_pdf_on_disk(&new2, "Lab report");
 
-    // Share after rename targets new path, flushes new grade, and keeps stale latch.
+    // Share after rename targets the new path and flushes the new grade.
     let (_dir, old) = pdf_in_folder("student.pdf", "Homework 4");
     let new = old.with_file_name("Blue_A_minus.pdf");
     let (mut driver, id) = Driver::timed(15).with_file(&old);
@@ -388,8 +388,22 @@ fn rename_then_close_and_share_target_new_path_and_preserve_stale_latch() {
         && d.pdf(id2).is_some_and(|p| p.is_settled())));
     submit_rename(&mut driver, id2, "Exported_Renamed.pdf");
     assert_renamed(&mut driver, id2, &new2);
-    assert!(driver.pdf(id2).unwrap().share_status().stale);
-    assert!(!driver.pdf(id2).unwrap().share_status().permits(true));
+    // Exporting a copy leaves the renamed original shareable.
+    driver.send(Message::WindowFocused(id2));
+    driver.edit(id2, note("After export"));
+    driver.send(Message::External(External::SaveForShare));
+    assert!(driver.run_until(AMPLE, |d| d.prev.share_wait.is_none()));
+    assert_eq!(prev::share_macos::take_settled(), Some(true));
+    assert_eq!(notes_on_disk(&new2), ["After export"]);
+    assert!(notes_on_disk(&copy).is_empty() && !old2.exists());
+
+    // A different file at that same path must still block Share.
+    let replacement = text_form_pdf("Different student");
+    replace_on_disk(&new2, &replacement);
+    driver.send(Message::External(External::SaveForShare));
+    assert!(driver.run_until(AMPLE, |d| d.prev.share_wait.is_none()));
+    assert_eq!(prev::share_macos::take_settled(), Some(false));
+    assert_eq!(std::fs::read(&new2).unwrap(), replacement);
 }
 
 #[test]

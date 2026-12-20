@@ -261,9 +261,11 @@ impl PdfViewer {
     }
 
     fn can_erase(&self, annotation: &Annotation) -> bool {
-        self.edit.image_mode
-            || self.edit.tools.erase_highlights
-            || !matches!(annotation.kind, Kind::Markup { .. })
+        match annotation.kind {
+            Kind::FreeText => self.edit.tools.erase_text_boxes,
+            Kind::Markup { .. } => self.edit.image_mode || self.edit.tools.erase_highlights,
+            _ => true,
+        }
     }
 
     pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
@@ -424,8 +426,25 @@ impl PdfViewer {
                 return Some(Task::batch(tasks));
             }
             Tool::TextBox => {
-                self.edit.selected = None;
-                self.edit.drag = create(Creation::TextBox);
+                // A box made earlier is typed in where it is clicked, as a
+                // note is with its tool, and moved or reshaped by a drag,
+                // rather than covered by a new one.
+                let held = self
+                    .text_box_at(x, y)
+                    .map(|(page, text, handle, point)| (page, text.clone(), handle, point));
+                match held {
+                    Some((page, text, handle, point)) => {
+                        self.edit.selected = Some((page, text.id.clone()));
+                        tasks.push(self.start_move(page, text, handle, point));
+                        if let Some(Drag::Move { opens, .. }) = &mut self.edit.drag {
+                            *opens = handle == Handle::Body;
+                        }
+                    }
+                    None => {
+                        self.edit.selected = None;
+                        self.edit.drag = create(Creation::TextBox);
+                    }
+                }
                 return Some(Task::batch(tasks));
             }
             Tool::Note => {
@@ -600,6 +619,15 @@ impl PdfViewer {
         }
     }
 
+    /// Whether a drag is making, moving or reshaping a mark or the chosen
+    /// area, which it goes on doing while the pointer is out of the window.
+    pub fn shaping_mark(&self) -> bool {
+        matches!(
+            self.edit.drag,
+            Some(Drag::Create { .. } | Drag::Move { .. } | Drag::Area { .. })
+        )
+    }
+
     /// The handle being dragged, so the pointer keeps its shape all the
     /// way, wherever it goes.
     pub fn dragged_handle(&self) -> Option<Handle> {
@@ -636,13 +664,25 @@ impl PdfViewer {
     }
 
     /// The redaction mark a press with the redaction tool at `x`, `y` in
-    /// document space takes hold of, as the select tool would: a handle of
-    /// the selected mark, or any mark's body. With the mark come its page,
-    /// the part pressed and the point on the page.
+    /// document space takes hold of.
     pub fn redaction_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation, Handle, Point)> {
+        self.held_at(x, y, &Kind::Redact)
+    }
+
+    /// The text box a press with the text tool at `x`, `y` in document
+    /// space takes hold of.
+    pub fn text_box_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation, Handle, Point)> {
+        self.held_at(x, y, &Kind::FreeText)
+    }
+
+    /// The mark of `kind` a press with its own tool takes hold of, as the
+    /// select tool would: a handle of the selected mark, or any mark's body.
+    /// With the mark come its page, the part pressed and the point on the
+    /// page.
+    fn held_at(&self, x: f32, y: f32, kind: &Kind) -> Option<(usize, &Annotation, Handle, Point)> {
         let per_pixel = self.points_per_pixel();
         if let Some((page, mark)) = self.selected_annotation()
-            && mark.kind == Kind::Redact
+            && mark.kind == *kind
             && let Some(point) = self.layout.to_page(page, x, y)
             && let Some(handle) = markup::hit_handle(mark, point, per_pixel)
         {
@@ -651,7 +691,7 @@ impl PdfViewer {
         let (page, point) = self.layout.hit(x, y)?;
         let slop = markup::HIT_SLOP * per_pixel.max(1.0);
         let mark = self.markup.get(&page)?.hit(point, slop)?;
-        (mark.kind == Kind::Redact).then_some((page, mark, Handle::Body, point))
+        (mark.kind == *kind).then_some((page, mark, Handle::Body, point))
     }
 
     /// The chosen area as of `original` with `handle` dragged from `from`

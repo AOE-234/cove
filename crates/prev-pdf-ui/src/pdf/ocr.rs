@@ -17,6 +17,11 @@ pub fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
     macos::recognize_page(display)
 }
 
+/// Recognize a picture off the UI thread, with coordinates as fractions of its size.
+pub fn recognize_image(bitmap: prev_pdf::engine::Bitmap) -> Result<TextLayout, String> {
+    macos::recognize(bitmap, prev_pdf::geometry::Size::new(1., 1.), 1., 1.)
+}
+
 /// True when `layout` has too little embedded text to treat the page as
 /// natively searchable (empty or tiny watermark/page-number stubs).
 pub fn looks_scanned(layout: &TextLayout) -> bool {
@@ -261,10 +266,24 @@ mod macos {
                 },
             )
             .map_err(|err| err.to_string())?;
+        let width = bitmap.width as f32 / scale;
+        let height = bitmap.height as f32 / scale;
+        recognize(bitmap, size, width, height)
+    }
+
+    pub(super) fn recognize(
+        bitmap: prev_pdf::engine::Bitmap,
+        size: prev_pdf::geometry::Size,
+        width: f32,
+        height: f32,
+    ) -> Result<TextLayout, String> {
         if bitmap.width == 0 || bitmap.height == 0 || is_effectively_blank(&bitmap.pixels) {
             return Ok(TextLayout::default());
         }
-        let expected_len = bitmap.width as usize * bitmap.height as usize * 4;
+        let expected_len = (bitmap.width as usize)
+            .checked_mul(bitmap.height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or("Image dimensions too large")?;
         if bitmap.pixels.len() < expected_len {
             return Err("Rendered bitmap shorter than expected".to_owned());
         }
@@ -311,14 +330,12 @@ mod macos {
             image
         };
 
-        let bw = bitmap.width as f32;
-        let bh = bitmap.height as f32;
         // The CGImage owns its copy. Release the original before Vision can wait.
         drop(bitmap);
         let map_pt = |pt: NSPoint| -> Point {
             Point::new(
-                ((pt.x as f32) * bw / scale).clamp(0.0, size.width),
-                (((1.0 - pt.y as f32) * bh) / scale).clamp(0.0, size.height),
+                ((pt.x as f32) * width).clamp(0.0, size.width),
+                ((1.0 - pt.y as f32) * height).clamp(0.0, size.height),
             )
         };
 

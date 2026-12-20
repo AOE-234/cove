@@ -75,7 +75,7 @@ fn text_run_bar_stays_inside_right_and_top_viewport_edges() {
     assert!(above + TEXT_RUN_BAR_HEIGHT < 650.);
 
     let (top_x, top_y) = text_run_bar_position(400.0, 12.0, 32.0, width, viewport);
-    assert_eq!(top_x, 400.0, "in line with the card");
+    assert_eq!(top_x, 270., "centered under the card");
     assert!(
         top_y >= 12.0 + 32.0,
         "bar near top edge should flip below the field, got {top_y}"

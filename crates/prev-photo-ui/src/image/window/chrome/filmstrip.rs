@@ -1,4 +1,5 @@
 use super::{column, *};
+use crate::ui::reading::reading_scroll::{self, Kind};
 
 impl ImageWindow {
     pub(in super::super) fn sidebar_view(&self) -> Element<'_, Message> {
@@ -98,12 +99,15 @@ impl ImageWindow {
                             left: 7.,
                         })
                         .style(move |theme| {
-                            let style =
-                                container::Style::default().border(iced::border::rounded(8));
-                            if current {
-                                style.background(doc::selected(theme))
+                            let (background, border) = if current {
+                                bar::picked_row(theme)
                             } else {
-                                style
+                                Default::default()
+                            };
+                            container::Style {
+                                background,
+                                border,
+                                ..Default::default()
                             }
                         });
                     let entry = mouse_area(face)
@@ -129,13 +133,17 @@ impl ImageWindow {
                 .on_hide(Message::FilmstripRow(index, false))
                 .into()
         });
-        let list = mouse_area(column(entries).spacing(6).padding(10).width(Fill))
+        // The divider takes its point from the gap beside the pictures.
+        let gap = iced::Padding::new(10.).right(10. - bar::frame::SIDEBAR_DIVIDER);
+        let list = mouse_area(column(entries).spacing(6).padding(gap).width(Fill))
             .on_move(Message::SidebarMoved)
             .on_release(Message::SidebarReleased);
-        let scroll = component::scroll(list)
-            .id(self.sidebar_id.clone())
-            .height(Fill)
-            .into();
+        let scroll = reading_scroll::decorate(
+            reading_scroll::scroll(list, Kind::Sidebar)
+                .id(self.sidebar_id.clone())
+                .height(Fill),
+            Kind::Sidebar,
+        );
         let target = self
             .chrome
             .filmstrip_context

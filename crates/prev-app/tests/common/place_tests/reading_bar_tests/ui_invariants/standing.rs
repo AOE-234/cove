@@ -70,14 +70,14 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                     ],
                     "Markdown" => &[
                         "Outline",
+                        "SetPanMode",
                         "ZoomOut",
                         "TextSizeBegin",
                         "ZoomIn",
                         "Name",
                         "FocusSearch",
-                        "SetPanMode",
-                        "ToggleEdit",
                         "OpenReadingAssistant",
+                        "ToggleEdit",
                         "Share",
                         "More",
                     ],
@@ -85,8 +85,11 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "ZoomOut",
                         "ZoomIn",
                         "Named",
+                        "FocusSearch",
+                        "OpenReadingAssistant",
                         "ActualSize",
                         "Edit RotateLeft",
+                        "Edit RotateRight",
                         "ToggleMarkup",
                         "Share",
                         "ToggleOverflow",
@@ -95,12 +98,13 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "ZoomOut",
                         "ZoomIn",
                         "Named",
+                        "FocusSearch",
+                        "OpenReadingAssistant",
                         "ActualSize",
                         "Backdrop Warm",
                         "Backdrop Light",
                         "Backdrop Dark",
                         "Backdrop Check",
-                        "TogglePixelGrid",
                         "Share",
                         "ToggleOverflow",
                     ],
@@ -199,46 +203,7 @@ fn ui_invariant_scroll_thumb_matches_visible_fraction_and_retracts_promptly() {
             .max_by(|a, b| a.0.width.total_cmp(&b.0.width))
             .unwrap_or_else(|| panic!("{name}: no vertical scrolling"));
         let right = view.x + view.width;
-        let mut track = view.height - if content.width > view.width { 8. } else { 0. };
-        if name.ends_with(".png") || name.ends_with(".svg") {
-            // Images use the thin, translucent iced scroller. Its opacity
-            // changes immediately on hover; its width stays fixed.
-            let sample = |rgba: &[u8], x: usize, y: usize| -> [u8; 4] {
-                let i = 4 * (y * width as usize + x);
-                rgba[i..i + 4].try_into().unwrap()
-            };
-            let rest = stage.picture();
-            let x = right as usize - 5;
-            let rows = (view.y as usize..(view.y + track) as usize)
-                .filter(|&y| pixel_diff(sample(&rest, x, y), sample(&rest, x - 13, y)) > 20)
-                .collect::<Vec<_>>();
-            let height = rows.len();
-            assert!(height > 0, "{name} has no visible scroll thumb");
-            let row = rows[height / 2];
-            let normal = sample(&rest, x, row);
-            let rail = sample(&rest, x - 13, row);
-            let expected = track * view.height / content.height;
-            assert!(
-                (height as f32 - expected).abs() < 3.,
-                "{name} expected {expected}, got {height}, {normal:?} over {rail:?}"
-            );
-            stage.app.pointer = mouse::Cursor::Available(iced::Point::new(x as f32, row as f32));
-            stage.frame(vec![]);
-            let over = sample(&stage.picture(), x, row);
-            assert!(
-                pixel_diff(over, rail) > pixel_diff(normal, rail) + 10,
-                "{name}: no change on hover {normal:?} -> {over:?}"
-            );
-            stage.app.pointer = mouse::Cursor::Available(view.center());
-            stage.frame(vec![]);
-            assert_eq!(
-                sample(&stage.picture(), x, row),
-                normal,
-                "{name}: still highlighted after leaving"
-            );
-            continue;
-        }
-        track -= 18.;
+        let track = view.height - 18. - if content.width > view.width { 8. } else { 0. };
         let expected = (track * view.height / content.height).clamp(32., track);
         let length = |rgba: &[u8], inset: usize| {
             let x = right as usize - inset;
@@ -323,6 +288,7 @@ pub(super) fn reference_mac(name: &str, pictures: &str) -> bool {
 fn ui_invariant_complete_default_bars_keep_their_icons() {
     // 1280 pt at 2x, the entire 54 pt bar including disabled icons.
     // The five PNGs are offscreen samples of Cove 0.14.9 on macOS 27.2.1.
+    // Photo and SVG include Search before Assistant, as on Markdown.
     // Compare local patches so removing one small icon cannot be hidden
     // by a large expanse of blank paper. Allow minor antialiasing noise.
     if !reference_mac("default-bar", "standing/*.png") {
@@ -354,6 +320,16 @@ fn ui_invariant_complete_default_bars_keep_their_icons() {
         app.settle(vec![]);
         let theme = cove_theme(false);
         let (w, h, rgba) = render_top_rgba(&mut app, theme, 54.);
+        // Retake after a deliberate change, then check the pictures by eye
+        // and copy the changed ones over `standing/*.png`.
+        if let Some(out) = std::env::var_os("PREV_RETAKE_STANDING_PICTURES") {
+            let file = std::path::Path::new(&out).join(format!("{name}.png"));
+            ::image::RgbaImage::from_raw(w, h, rgba)
+                .unwrap()
+                .save(file)
+                .unwrap();
+            continue;
+        }
         let original = ::image::load_from_memory(reference).unwrap().to_rgba8();
         assert_eq!(original.dimensions(), (w, h));
         let mut changes = vec![0; (w / 32) as usize];

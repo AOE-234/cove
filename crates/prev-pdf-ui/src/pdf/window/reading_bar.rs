@@ -17,7 +17,7 @@ use super::*;
 use crate::ui::reading::controls::{self, Panel};
 use crate::ui::reading::{self as bar, BarScale, Glyph, document as doc};
 use bar::more::menu_row;
-use bar::search_pill::{SEARCH_BASIS, SearchPillSpec, SearchStyle, StatusAttach};
+use bar::search_pill::{self, SEARCH_BASIS, SearchPillSpec, StatusAttach};
 use customize::{BarLayout, Customize, Item, Layout, TargetBar, place_zones};
 use doc::measure;
 use iced::widget::{button, text as label};
@@ -54,7 +54,7 @@ impl SearchSizes {
     /// stay visible whenever room exists.
     pub fn searching(scale: BarScale) -> Self {
         let line = crate::fl!("pdf-search-match", current = 8888, total = 8888);
-        let (min, full) = SearchStyle::Scaled(scale).widths(&line);
+        let (min, full) = search_pill::widths(scale, &line);
         Self {
             min,
             basis: full,
@@ -71,9 +71,10 @@ const NAME_CAP: f32 = 240.;
 const WIDE_NAME_CAP: f32 = 520.;
 /// Room between the name and the Search icon ink or pill.
 const NAME_SPACE: f32 = 16.;
-/// How far the name grows past its page line before the pill returns.
-const NAME_RISE: f32 = 20.;
-/// Tools kept ahead of the Search pill.
+/// The name's width before Back and Forward, then the pill, return: enough
+/// for a shortened name to start with more than one letter.
+const NAME_READS: f32 = 112.;
+/// Tools kept ahead of the Search pill: the sidebar, then Back and Forward.
 const KEPT: usize = 3;
 /// The zoom pair appears only while each of the four equal
 /// spaces around it, the name and Search keeps at least this much, ink to
@@ -89,9 +90,9 @@ const HIDE_FIRST: [Glyph; 11] = [
     Glyph::Rotate,
     Glyph::Width,
     Glyph::Pen,
-    Glyph::Sidebar,
     Glyph::Back,
     Glyph::Forward,
+    Glyph::Sidebar,
 ];
 const RIGHT: [Glyph; 8] = [
     Glyph::Assistant,
@@ -110,7 +111,7 @@ const LEFT: [Glyph; 3] = [Glyph::Sidebar, Glyph::Back, Glyph::Forward];
 #[derive(Clone, Copy)]
 struct BarRoom {
     width: f32,
-    native_inset: f32,
+    fullscreen: bool,
     scale: BarScale,
     natural: f32,
     title_floor: f32,
@@ -120,7 +121,7 @@ impl BarRoom {
     fn new(width: f32, fullscreen: bool, scale: BarScale, natural: f32, title_floor: f32) -> Self {
         Self {
             width,
-            native_inset: fullscreen::native_inset(fullscreen),
+            fullscreen,
             scale,
             natural,
             title_floor,
@@ -128,7 +129,8 @@ impl BarRoom {
     }
 
     fn can_expand(self) -> bool {
-        fullscreen::can_expand(self.width - self.native_inset, self.natural, self.scale)
+        let usable = self.width - fullscreen::native_inset(self.fullscreen);
+        fullscreen::can_expand(usable, self.natural, self.scale)
     }
 }
 

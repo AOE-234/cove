@@ -30,22 +30,25 @@ fn resize_with(pixels: &[u8], width: u32, height: u32, parallel: bool) -> Option
     }
     let mut out = vec![0u8; w * h];
     // Split only the destination. Each worker samples the same immutable
-    // rows across the join and keeps its own scratch row. Keep the usual
-    // serial path if a second worker cannot start.
+    // rows across the join and keeps its own scratch row.
     let rows = |dest: &mut [u8], y| resize_rows(pixels, w, h, dest, y);
     let done = parallel
         && std::thread::scope(|scope| {
-            let middle = h / 4;
-            let (top, bottom) = out.split_at_mut(middle * (stride / 2));
-            let Ok(worker) = std::thread::Builder::new()
-                .name("prev-image-half".into())
-                .spawn_scoped(scope, move || rows(top, 0))
-            else {
-                return false;
-            };
-            rows(bottom, middle);
-            worker.join().is_ok()
+            let strip = (h / 2).div_ceil(4);
+            let mut chunks = out.chunks_mut(strip * (stride / 2));
+            let first = chunks.next().unwrap();
+            for (n, dest) in chunks.enumerate() {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, move || rows(dest, (n + 1) * strip))
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            rows(first, 0);
+            true
         });
+    // Keep the serial fallback if the system cannot create a worker.
     if !done {
         rows(&mut out, 0);
     }
@@ -104,6 +107,39 @@ mod tests {
                     position < width
                 );
             }
+        }
+    }
+
+    #[test]
+    fn quarter_size_reuses_the_half_size_filter() {
+        let large = std::env::var_os("PREV_SPEED_48MP").is_some();
+        let (w, h) = if large { (8064, 6048) } else { (96, 64) };
+        let image = image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 63, 255])
+        });
+        let start = std::time::Instant::now();
+        let old = reference(&image, w / 4, h / 4, FilterType::Triangle);
+        let direct = start.elapsed();
+        let start = std::time::Instant::now();
+        let Handle::Rgba {
+            pixels,
+            width,
+            height,
+            ..
+        } = super::super::downscale(image.as_raw(), w, h, 4).unwrap()
+        else {
+            unreachable!()
+        };
+        let pyramid = start.elapsed();
+        assert_eq!((width, height), old.dimensions());
+        let error: u64 = pixels
+            .iter()
+            .zip(old.as_raw())
+            .map(|(x, y)| u64::from(x.abs_diff(*y)))
+            .sum();
+        assert!(error < pixels.len() as u64);
+        if large {
+            println!("BENCH 48 MP to quarter size: direct {direct:?}, pyramid {pyramid:?}");
         }
     }
 

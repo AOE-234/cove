@@ -14,13 +14,37 @@ fn title_bars_from(var: impl Fn(&str) -> Option<String>) -> bool {
     var("SCRAMBLE_UI_TITLE_BARS").is_none_or(|choice| choice.trim() != "0")
 }
 
-/// Opens `uri` in the default app via `open`.
+fn link_command(uri: &str) -> Result<std::process::Command, String> {
+    let scheme = uri.split_once(':').map(|(scheme, _)| scheme).unwrap_or("");
+    if !["http", "https", "mailto"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+    {
+        return Err("Only web and email links can be opened.".into());
+    }
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.args(["--", uri]);
+    Ok(command)
+}
+
+/// Opens a web or email link and waits off the UI thread, even if the caller leaves.
 pub async fn open_uri(uri: String) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg(&uri)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    let mut command = link_command(&uri)?;
+    let (send, result) = iced::futures::channel::oneshot::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = send.send(command.status());
+        })
+        .map_err(|error| error.to_string())?;
+    let status = result
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(status.to_string())
+    }
 }
 
 /// Whether macOS animates, the opposite of its Reduce Motion setting.
@@ -55,6 +79,28 @@ pub fn accent_changes() -> impl iced::futures::Stream<Item = Option<(u8, u8, u8)
 #[cfg(test)]
 mod tests {
     use super::title_bars_from;
+
+    #[test]
+    fn document_links_only_open_web_and_mail() {
+        for uri in [
+            "file:///Apps/test",
+            "-a",
+            "custom:value",
+            "/tmp/doc",
+            "https",
+        ] {
+            assert!(super::link_command(uri).is_err());
+        }
+        for uri in [
+            "https://example.org",
+            "HTTP://example.org",
+            "mailto:a@example.org",
+        ] {
+            let command = super::link_command(uri).unwrap();
+            assert_eq!(command.get_program(), "/usr/bin/open");
+            assert!(command.get_args().eq(["--", uri]));
+        }
+    }
 
     fn with(vars: &[(&str, &str)]) -> bool {
         title_bars_from(|name| {

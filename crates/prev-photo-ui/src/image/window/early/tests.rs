@@ -115,13 +115,21 @@ fn svg_extreme_tile_and_upload_failure_do_not_spin() {
         let path = dir.path().join("poster.svg");
         std::fs::write(&path, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="red"/></svg>"#)).unwrap();
         let (mut window, task) = ImageWindow::open(vec![(path, Source::Svg)]);
+        let _ = window.update(Message::Canvas(CanvasEvent::ViewChanged {
+            x: 0.,
+            y: 0.,
+            width: 512.,
+            height: 512.,
+        }));
         run(&mut window, task);
         let task = window.update(Message::ActualSize);
         run(&mut window, task);
         window.shown_mut(0).unwrap().discard_svg_tile(0);
+        // Scroll to the artwork's far corner, including the zoomed inset.
+        let image = window.placement().unwrap().image;
         let task = window.update(Message::Canvas(CanvasEvent::ViewChanged {
-            x: (w - 512) as f32,
-            y: (h - 512) as f32,
+            x: image.x + (w - 512) as f32,
+            y: image.y + (h - 512) as f32,
             width: 512.,
             height: 512.,
         }));
@@ -141,7 +149,10 @@ fn svg_extreme_tile_and_upload_failure_do_not_spin() {
             }
         }
         assert!(failed == 1 && window.notices().iter().any(|s| s.contains("Zoom out")));
-        assert!(window.display_handle().is_some() && !window.shown().unwrap().svg_tile_pending[0]);
+        assert!(
+            window.display_handle().is_some()
+                && window.shown().unwrap().svg_tile_pending[0].is_none()
+        );
     }
 
     let path = dir.path().join("drawing.svg");
@@ -751,7 +762,7 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
         ))
         .unwrap();
         let mut ui = UserInterface::build(
-            w.toolbar_at(1200.),
+            w.toolbar_at(1200., false),
             Size::new(1200., 56.),
             Cache::default(),
             &mut renderer,
@@ -784,7 +795,7 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
     assert!(
         clicks
             .iter()
-            .any(|m| matches!(m, Message::Edit(Edit::RotateLeft)))
+            .any(|m| matches!(m, Message::Edit(Edit::RotateRight)))
     );
     assert!(!clicks.iter().any(|m| matches!(m, Message::ToggleMarkup)));
     let _ = window.update(decoded);
@@ -794,7 +805,7 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
     assert!(
         clicks
             .iter()
-            .any(|m| matches!(m, Message::Edit(Edit::RotateLeft)))
+            .any(|m| matches!(m, Message::Edit(Edit::RotateRight)))
     );
     assert!(clicks.iter().any(|m| matches!(m, Message::ToggleMarkup)));
 }
@@ -939,4 +950,147 @@ fn review_321_refused_upload_never_shows_an_older_picture() {
         profile.convert(&f2).unwrap().pixels
     );
     println!("REVIEW refused-upload path: correct picture each time, late older result ignored");
+}
+
+#[test]
+fn heic_rotation_saves_the_photo_and_refuses_a_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("turn.heic");
+    // A synthetic dark/light split with Display P3, EXIF Make and XMP dc:title.
+    let original = include_bytes!("test-turn.heic");
+    std::fs::write(&path, original).unwrap();
+    let (mut window, opening) =
+        small_screen(vec![(path.clone(), Source::Raster(ImageFormat::Heif))]);
+    run(&mut window, opening);
+    let task = window.update(Message::Edit(Edit::RotateRight));
+    assert!(saved(&run(&mut window, task)), "{:?}", window.notices());
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(&bytes[4..12], b"ftypheic");
+    assert!(bytes.windows(b"Turn test".len()).any(|s| s == b"Turn test"));
+    let png = dir.path().join("readback.png");
+    let read = std::process::Command::new("/usr/bin/sips")
+        .args(["-g", "profile", "-g", "make"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let properties = String::from_utf8_lossy(&read.stdout);
+    assert!(
+        properties.contains("Display P3") && properties.contains("Cove Test Camera"),
+        "{read:?}"
+    );
+    let read = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png"])
+        .arg(&path)
+        .arg("--out")
+        .arg(&png)
+        .output()
+        .unwrap();
+    assert!(read.status.success(), "{read:?}");
+    let pixels = image::open(png).unwrap().to_rgb8();
+    assert_eq!(pixels.dimensions(), (96, 128));
+    assert!(pixels[(48, 20)][0] < 60 && pixels[(48, 110)][0] > 190);
+
+    let other = dir.path().join("replacement.heic");
+    std::fs::write(&other, original).unwrap();
+    std::fs::rename(other, &path).unwrap();
+    let task = window.update(Message::Edit(Edit::RotateRight));
+    assert!(
+        run(&mut window, task)
+            .iter()
+            .any(|m| matches!(m, Message::Saved(_, _, Err(_))))
+    );
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn sharpened_export_keeps_paper_clean_and_increases_edge_contrast() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edge.png");
+    let pixels = image::RgbaImage::from_fn(40, 16, |x, y| {
+        let v = match x {
+            0..=16 => 40,
+            17..=22 => [48, 72, 108, 152, 188, 212][(x - 17) as usize],
+            _ => 220 + ((x + y) % 2) as u8 * 5,
+        };
+        image::Rgba([v, v + 10, v - 10, 255])
+    });
+    pixels.save(&path).unwrap();
+    let mut edits = prev_image::edit::EditStack::default();
+    assert!(edits.sharpen());
+    let frame = edits.apply(
+        &prev_image::decode::decode_file(&path, ImageFormat::Png)
+            .unwrap()
+            .frames[0],
+    );
+    let target = dir.path().join("sharpened.png");
+    crate::image::editor::export(&path, &frame, &target, prev_image::encode::SaveFormat::Png)
+        .unwrap();
+    let out = image::open(target).unwrap().into_rgba8();
+    assert!(out[(20, 8)][0] - out[(19, 8)][0] > 44);
+    for (x, y, p) in out.enumerate_pixels() {
+        assert!((40..=225).contains(&p[0]), "{x} {p:?}");
+        assert_eq!(p.0, [p[0], p[0] + 10, p[0] - 10, 255]);
+        if x > 28 {
+            assert_eq!(*p, pixels[(x, y)]);
+        }
+    }
+}
+
+#[test]
+fn rotation_keeps_zoomed_photo_point_centered_before_render_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edge.png");
+    photo(&path, 800, 600, 128);
+    let (mut w, opening) = small_screen(vec![(path, Source::Raster(ImageFormat::Png))]);
+    run(&mut w, opening);
+    let _ = w.show_centered(Some((4., (0.4, 0.35))));
+    let _ = w.update(Message::Edit(Edit::RotateRight));
+    let (_, (x, y)) = w.zoomed_center().unwrap();
+    assert!(
+        (x - 0.65).abs() < 0.001 && (y - 0.4).abs() < 0.001,
+        "{x},{y}"
+    );
+    let _ = w.update(Message::Edit(Edit::RotateLeft));
+    let (_, (x, y)) = w.zoomed_center().unwrap();
+    assert!(
+        (x - 0.4).abs() < 0.001 && (y - 0.35).abs() < 0.001,
+        "{x},{y}"
+    );
+}
+
+#[test]
+fn photo_turn_shows_the_rotated_pixels_while_the_save_is_pending() {
+    use iced::advanced::renderer::Headless;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("halves.png");
+    image::RgbImage::from_fn(400, 200, |x, _| {
+        image::Rgb([if x < 200 { 30u8 } else { 190 }; 3])
+    })
+    .save(&path)
+    .unwrap();
+    let (mut window, opening) = small_screen(vec![(path, Source::Raster(ImageFormat::Png))]);
+    run(&mut window, opening);
+    let _pending = window.update(Message::Edit(Edit::RotateRight));
+    let mut renderer = block_on(iced::Renderer::new(
+        crate::ui::font::TEXT,
+        iced::Pixels(14.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut ui = UserInterface::build(
+        window.comparison_canvas(),
+        iced::Size::new(1000., 700.),
+        Cache::default(),
+        &mut renderer,
+    );
+    ui.draw(
+        &mut renderer,
+        &iced::Theme::Light,
+        &Default::default(),
+        iced::mouse::Cursor::Unavailable,
+    );
+    let pixels = renderer.screenshot(iced::Size::new(2000, 1400), 2., iced::Color::WHITE);
+    let sample = |y: usize| pixels[(y * 2000 + 1000) * 4];
+    assert_eq!((sample(420), sample(980)), (30, 190));
 }

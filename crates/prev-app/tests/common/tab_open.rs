@@ -15,6 +15,114 @@ mod tests {
     }
 
     #[test]
+    fn mixed_files_share_the_current_window_in_request_order() {
+        let (dir, pdf) = crate::app::save_tests::form_in_folder();
+        let photo = dir.path().join("One.jpg");
+        image::RgbImage::new(20, 20).save(&photo).unwrap();
+        let notes = dir.path().join("Notes.md");
+        std::fs::write(&notes, "# Notes").unwrap();
+        let svg = dir.path().join("Map.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
+        )
+        .unwrap();
+        for paths in [
+            vec![&photo, &pdf],
+            vec![&pdf, &photo],
+            vec![&pdf, &photo, &notes],
+            vec![&photo, &notes, &pdf, &svg],
+        ] {
+            let mut d = Driver::new();
+            if paths.len() == 2 {
+                for path in &paths {
+                    open_one(&mut d, path);
+                }
+            } else {
+                let task = d.prev.open_paths(paths.iter().copied().cloned().collect());
+                d.add(task);
+                assert!(d.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+            }
+            let tabs: Vec<_> = paths
+                .iter()
+                .map(|p| d.prev.tab_showing(p).unwrap())
+                .collect();
+            assert_eq!(d.prev.windows.len(), 1);
+            let window = d.prev.locate(tabs[0]).unwrap().0;
+            assert_eq!(d.tabs(window), tabs);
+            assert_eq!(
+                d.prev.doc(window),
+                if paths.len() == 2 { tabs[1] } else { tabs[0] }
+            );
+        }
+    }
+
+    #[test]
+    fn plus_file_and_more_open_tabs_in_the_chosen_window_across_formats() {
+        use prev::ui::reading::open_menu::{OpenRequest, OpenTarget};
+        let (dir, exam) = crate::app::save_tests::form_in_folder();
+        let (mut d, window) = Driver::new().with_file(&exam);
+        d.send(Message::OpenInTabs(false));
+        let notes = dir.path().join("Notes.md");
+        let second = dir.path().join("Next.pdf");
+        let photo = dir.path().join("Lab.png");
+        std::fs::write(&notes, "# Notes").unwrap();
+        std::fs::copy(&exam, &second).unwrap();
+        ImageFixture::rgba(&photo, 48, 30, [255, 0, 0, 255]);
+        let original = d.prev.doc(window);
+        d.send(Message::Strip(
+            window,
+            tabs::StripMessage::OpenRecent(original, notes.clone()),
+        ));
+        assert!(d.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+        let md = d.prev.doc(window);
+        assert_eq!(d.prev.tab_showing(&notes), Some(md));
+        d.send(Message::DialogFinished(
+            OpenFrom::NewTab(window),
+            md,
+            Ok(vec![second.clone()]),
+        ));
+        assert!(d.run_until(Duration::from_secs(5), |d| {
+            d.pdf(window).is_some_and(|p| p.viewer().is_some())
+        }));
+        let pdf = d.prev.doc(window);
+        assert_eq!(d.prev.tab_showing(&second), Some(pdf));
+        d.send_pdf(
+            pdf,
+            pdf_window::Message::OpenFileRequest(OpenRequest::Recent(
+                OpenTarget::NewTab,
+                photo.clone(),
+            )),
+        );
+        assert!(d.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+        assert_eq!(d.prev.tab_showing(&photo), Some(d.prev.doc(window)));
+        assert_eq!(d.tabs(window).len(), 4);
+        assert_eq!(d.prev.windows.len(), 1);
+    }
+
+    #[test]
+    fn photo_drop_opens_non_image_files_in_the_same_window() {
+        let (dir, pdf) = crate::app::save_tests::form_in_folder();
+        let photo = dir.path().join("Exam.png");
+        ImageFixture::rgba(&photo, 48, 30, [255; 4]);
+        let (mut d, id) = Driver::new().with_file(&photo);
+        let task = d.prev.drop_in(
+            d.prev.doc(id),
+            20.,
+            100.,
+            prev::drag::Action::Copy,
+            prev::drag::Dropped::Files(vec![pdf.clone()]),
+            true,
+        );
+        d.add(task);
+        assert!(d.run_until(Duration::from_secs(5), |d| {
+            d.prev.tab_showing(&pdf).is_some()
+        }));
+        assert_eq!(d.tabs(id).len(), 2);
+        assert_eq!(d.prev.windows.len(), 1);
+    }
+
+    #[test]
     fn recents_track_drops_and_opens_without_start_or_disk_rescan() {
         let files = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
         let [first_svg, second_svg] = ["First.svg", "Second.svg"].map(|name| {
@@ -268,6 +376,39 @@ mod tests {
                 .filter(|(_, tab)| matches!(&tab.content, Content::Document(d) if d.path == path))
                 .map(|(id, tab)| (id, tab.id))
                 .collect()
+        }
+
+        #[test]
+        fn start_and_plus_use_the_intended_document_window_across_formats() {
+            let (dir, pdf) = crate::app::save_tests::form_in_folder();
+            let (mut d, first) = Driver::new().with_file(&pdf);
+            let other = dir.path().join("Other.md");
+            std::fs::write(&other, "# Other").unwrap();
+            let open = d.prev.open_from(vec![other.clone()], OpenFrom::NewWindow);
+            d.add(open);
+            settle(&mut d);
+            let second = showing(&d, &other)[0].0;
+            assert_ne!(first, second);
+            d.send(Message::WindowFocused(first));
+            let photo = dir.path().join("Table.jpg");
+            image::RgbImage::new(20, 20).save(&photo).unwrap();
+            let start = start_with(&mut d, std::slice::from_ref(&photo), &[]);
+            d.send(Message::WindowFocused(start));
+            d.send(Message::StartOpen(start, photo.clone()));
+            settle(&mut d);
+            assert_eq!(showing(&d, &photo)[0].0, first);
+
+            let notes = dir.path().join("Notes.md");
+            std::fs::write(&notes, "# Notes").unwrap();
+            let next = pdfs(dir.path(), &["Next.pdf"]).remove(0);
+            let open = d
+                .prev
+                .open_from(vec![notes.clone(), next.clone()], OpenFrom::NewTab(second));
+            d.add(open);
+            settle(&mut d);
+            assert_eq!(showing(&d, &notes)[0].0, second);
+            assert_eq!(showing(&d, &next)[0].0, second);
+            assert_eq!(d.prev.windows.len(), 2);
         }
 
         #[test]

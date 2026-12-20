@@ -1,5 +1,91 @@
 use super::*;
 
+pub(super) struct BoxSnapshot {
+    text: String,
+    cursor: text_editor::Cursor,
+    runs: Vec<prev_pdf::annotation::TextRun>,
+    annotation: Annotation,
+    tall: bool,
+    clean: bool,
+    steps: usize,
+}
+
+impl OpenText {
+    fn snapshot(&self, edit: &TextEdit) -> BoxSnapshot {
+        BoxSnapshot {
+            text: edit.content.text(),
+            cursor: edit.content.cursor(),
+            runs: edit.runs.clone(),
+            annotation: edit.annotation.clone(),
+            tall: self.tall,
+            clean: self.clean.is_some(),
+            steps: self.active_steps,
+        }
+    }
+
+    fn record(&mut self, before: BoxSnapshot) {
+        self.steps.truncate(self.active_steps);
+        self.redo.clear();
+        self.typing = None;
+        self.undo.push(before);
+        if self.undo.len() > 200 {
+            self.undo.remove(0);
+        }
+    }
+
+    pub(super) fn perform(&mut self, edit: &mut TextEdit, action: text_editor::Action) -> bool {
+        use std::time::{Duration, Instant};
+        use text_editor::{Action, Edit};
+
+        let last = self.typing.take();
+        let Action::Edit(change) = &action else {
+            edit.content.perform(action);
+            return false;
+        };
+        let now = Instant::now();
+        let insert = matches!(change, Edit::Insert(_));
+        let word = matches!(change, Edit::Insert(c) if !c.is_whitespace());
+        let starts_group =
+            !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        let before =
+            (edit.annotation.kind == Kind::FreeText && starts_group).then(|| self.snapshot(edit));
+        edit.content.perform(action);
+        let text = edit.content.text();
+        if let Some(before) = before {
+            if before.text == text {
+                return false;
+            }
+            self.record(before);
+        }
+        self.typing = word.then_some(now);
+        self.clean = None;
+        edit.runs = prev_pdf::rich::retext(&edit.runs, &text);
+        true
+    }
+
+    pub(super) fn replay(&mut self, edit: &mut TextEdit, redo: bool) {
+        let current = self.snapshot(edit);
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(saved) = from.pop() {
+            to.push(current);
+            self.typing = None;
+            self.menu = None;
+            self.hover = None;
+            edit.content = text_editor::Content::with_text(&saved.text);
+            edit.content.move_to(saved.cursor);
+            edit.runs = saved.runs;
+            edit.annotation = saved.annotation;
+            self.tall = saved.tall;
+            self.clean = saved.clean.then_some(saved.text);
+            self.active_steps = saved.steps;
+        }
+    }
+}
+
 impl PdfViewer {
     pub(super) fn open_new_note(&mut self, page: usize, rect: Rect) {
         let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
@@ -411,6 +497,7 @@ impl PdfViewer {
         if before == after {
             return Task::none();
         }
+        self.edit.open.record(self.edit.open.snapshot(edit));
         let steps = &mut self.edit.open.steps;
         if steps.is_empty() && !edit.fresh {
             steps.push(edit.annotation.clone());
@@ -421,6 +508,7 @@ impl PdfViewer {
         if !after.contents.is_empty() {
             steps.push(after.clone());
         }
+        self.edit.open.active_steps = steps.len();
         self.edit.open.tall = after.has_spare_height();
         edit.runs.clone_from(&after.runs);
         edit.annotation = after;
@@ -432,6 +520,7 @@ impl PdfViewer {
     // page mid-gesture would leave old words outside a narrower box.
     fn commit_box(&mut self, edit: TextEdit, open: OpenText, body: String) -> Task<PdfMessage> {
         let mut steps = open.steps;
+        steps.truncate(open.active_steps);
         let page = edit.page;
         if !edit.fresh && steps.is_empty() {
             steps.push(edit.annotation.clone());

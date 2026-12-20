@@ -106,6 +106,8 @@ impl Prev {
             recent_slow: false,
             recent_again: false,
             previews: Default::default(),
+            grading: folder::preferences(),
+            folder_steps: Default::default(),
             next_frame: None,
             documents_seen: Vec::new(),
             tile_shares_seen: prev::pdf::tile_budget::changes(),
@@ -245,10 +247,15 @@ impl Prev {
     pub fn open_window_with_doc(&mut self, content: Content) -> (DocId, Task<Message>) {
         let (size, min_size) = window_sizes(&content, self.recent().len());
         let start = matches!(content, Content::Start(_));
-        // A document opened from Start takes Start's frame, and Start Screen
-        // takes the document window's; any other new Start window opens in
-        // the middle of the screen.
-        let frame = self.next_frame.take();
+        // An explicit session or Start frame wins. Only the first window
+        // otherwise uses the last position, including a Finder launch.
+        let frame = self.next_frame.take().or_else(|| {
+            if self.windows.is_empty() {
+                self.session.store.last_frame().map(session::displays::fit)
+            } else {
+                None
+            }
+        });
         let size = frame.map_or(size, |(kept, _)| kept);
         let position = match frame {
             Some((_, Some(at))) => window::Position::Specific(at),

@@ -120,9 +120,6 @@ impl PdfWindow {
             .unwrap_or_default();
         self.shell.notice = Some(crate::fl!("pages-export-exporting", name = name.as_str()));
         if export.format == Format::Pdf {
-            if !export.selected_only {
-                self.exported_unwritten = true;
-            }
             let options = ExportOptions {
                 password: export.encrypt.then(|| export.password.clone()),
                 reduce: export.reduce.then_some(Reduce::DEFAULT),
@@ -161,15 +158,25 @@ impl PdfWindow {
         }
         let displays: Vec<_> = pages
             .iter()
-            .map(|page| viewer.handle.display(*page))
+            .map(|page| {
+                (
+                    viewer.handle.display(*page),
+                    viewer.image_edits(*page).to_vec(),
+                )
+            })
             .collect();
         let (format, dpi, quality) = (export.format, export.dpi, export.quality);
         let export_guard = self.start_export();
         let exported = Task::perform(
             async move {
                 let mut rendered: Vec<Arc<dyn PageDisplay>> = Vec::new();
-                for display in displays {
-                    rendered.push(flatten(display.await).map_err(|error| error.describe())?);
+                for (display, edits) in displays {
+                    let page = flatten(display.await).map_err(|error| error.describe())?;
+                    rendered.push(if edits.is_empty() {
+                        page
+                    } else {
+                        page.sharpened(&edits).map_err(|error| error.describe())?
+                    });
                 }
                 let result =
                     spawn(move || export::write_images(&target, &rendered, format, dpi, quality))

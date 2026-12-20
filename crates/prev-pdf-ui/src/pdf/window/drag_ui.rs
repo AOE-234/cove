@@ -56,8 +56,7 @@ pub struct CanvasDropHover {
 
 /// The cards a Cove window, or a tab pulled out of one, brings up
 /// over a PDF's pages: Add to This PDF for one PDF or a saved photo, and
-/// Open in New Tab for as many tabs as it brings (none for a photo, which
-/// cannot be a tab here).
+/// Open in New Tab for as many tabs as it brings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowCards {
     pub add: bool,
@@ -67,10 +66,17 @@ pub struct WindowCards {
 impl WindowCards {
     /// One PDF: both cards.
     pub const BOTH: Self = Self { add: true, tabs: 1 };
-    /// A photo or drawing: only Add to This PDF.
+    /// Dragged pages only offer insertion.
     pub const ADD_ONLY: Self = Self { add: true, tabs: 0 };
 
-    /// A window of `tabs` PDFs: only Open in New Tabs, for all of them.
+    pub(super) fn files(count: usize) -> Self {
+        Self {
+            add: true,
+            tabs: count,
+        }
+    }
+
+    /// Open all the tabs without offering insertion.
     pub fn opens(tabs: usize) -> Self {
         Self { add: false, tabs }
     }

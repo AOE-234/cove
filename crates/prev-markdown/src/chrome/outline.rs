@@ -105,10 +105,7 @@ impl MarkdownWindow {
                     .height(30)
                     .padding(iced::Padding::default().left(indent).right(1))
                     .style(move |t, status| {
-                        let mut style = bar::sidebar_row_style(t, status, false);
-                        if active {
-                            (style.background, style.border) = bar::picked_row(t);
-                        }
+                        let mut style = bar::sidebar_row_style(t, status, active);
                         style.text_color = if active || level == 1 {
                             bar::title(t)
                         } else {
@@ -135,25 +132,18 @@ impl MarkdownWindow {
         // widened scroll bar never covers the selected row's tint.
         let entries = entries.padding(iced::Padding::default().right(OUTLINE_BAR_GUTTER));
         let sidebar = container(reading_scroll::decorate(
-            scrollable(entries)
-                .direction(iced::widget::scrollable::Direction::Vertical(
-                    reading_scroll::Kind::Sidebar.native(),
-                ))
-                .height(Fill)
-                .style(|theme, status| {
-                    let mut st = ui::style::scrollbar(theme, status);
-                    reading_scroll::transparent(&mut st);
-                    st
-                }),
+            reading_scroll::scroll(entries, reading_scroll::Kind::Sidebar).height(Fill),
             reading_scroll::Kind::Sidebar,
         ))
-        .width(OUTLINE_WIDTH)
         .height(Fill)
         .padding(10);
         Some(if width >= OUTLINE_MIN {
-            sidebar.style(bar::paper).into()
+            // The divider takes its point from the gap beside the rows.
+            let gap = 10. - bar::frame::SIDEBAR_DIVIDER;
+            let sidebar = sidebar.padding(iced::Padding::new(10.).right(gap));
+            bar::frame::sidebar(sidebar, OUTLINE_WIDTH)
         } else {
-            sidebar.style(bar::menu_surface).into()
+            sidebar.width(OUTLINE_WIDTH).style(bar::menu_surface).into()
         })
     }
 }

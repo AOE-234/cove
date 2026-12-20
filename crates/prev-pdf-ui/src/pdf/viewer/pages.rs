@@ -456,14 +456,24 @@ impl PdfViewer {
             self.view.y + self.view.height / 2.0,
         );
         let anchor = self.layout.hit_nearest(self.view.x, self.view.y);
-        let rotate_anchor = if is_rotate {
+        let rotate_anchor = if let PageEdit::Rotate {
+            pages,
+            quarter_turns,
+        } = &sent.edit
+        {
             self.layout
                 .hit_nearest(view_center.0, view_center.1)
-                .map(|(page, point)| {
-                    let old_size = self.info.page_sizes[page];
-                    let fx = (point.x / old_size.width.max(1.0)).clamp(0.0, 1.0);
-                    let fy = (point.y / old_size.height.max(1.0)).clamp(0.0, 1.0);
-                    (page, fx, fy)
+                .map(|(page, mut point)| {
+                    if pages.contains(&page) {
+                        let size = self.info.page_sizes[page];
+                        let r = turned(
+                            Rect::new(point.x, point.y, point.x, point.y),
+                            size,
+                            *quarter_turns,
+                        );
+                        point = prev_pdf::geometry::Point::new(r.x0, r.y0);
+                    }
+                    (page, point)
                 })
         } else {
             None
@@ -478,19 +488,37 @@ impl PdfViewer {
         let slots = slots(&sent.edit, &restructured.outcome, count);
         let changed: HashSet<usize> = changed(&sent.edit, count).into_iter().collect();
         let pending_field = self.edit.field.take();
-        let rotated_standins: Vec<(usize, iced::widget::image::Handle)> = match &sent.edit {
-            PageEdit::Rotate {
-                pages,
-                quarter_turns,
-            } => pages
-                .iter()
-                .filter_map(|&page| {
-                    self.rotate_cached_standin(page, *quarter_turns)
-                        .map(|rotated| (page, rotated))
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        // Only the visible tiles follow a turn. Keep their original keys,
+        // below the new geometry generation, so ordinary draws cannot use them.
+        let mut turn_tiles = Vec::new();
+        let mut rotated_standins = Vec::new();
+        if let PageEdit::Rotate {
+            pages,
+            quarter_turns,
+        } = &sent.edit
+        {
+            for page in self
+                .layout
+                .visible_pages(&self.view)
+                .into_iter()
+                .filter(|p| pages.contains(p))
+            {
+                if let Some(area) = self.layout.page_area(page) {
+                    for tile in super::layout::visible_tiles(&area, &self.view, self.device_scale) {
+                        let key = self.tile_key(page, &tile);
+                        if let Some(entry) = self.tiles.remove(&key) {
+                            turn_tiles.push((key, entry));
+                        }
+                    }
+                }
+                if let Some(turned) = self
+                    .page_preview(page)
+                    .and_then(|p| rotate_preview_handle(p, *quarter_turns))
+                {
+                    rotated_standins.push((page, turned));
+                }
+            }
+        }
         // The current Find match, to keep through the edit.
         let was_current = self.search.current.map(|index| {
             let (page, ref hit) = self.search.matches[index];
@@ -518,6 +546,10 @@ impl PdfViewer {
             _ => Vec::new(),
         };
         let new_of = self.remap(&slots, &changed);
+        for (key, entry) in turn_tiles {
+            self.tile_bytes += entry.1;
+            self.tiles.insert(key, entry);
+        }
         for (old_page, patch) in turned_patches {
             if let Some(&page) = new_of.get(&old_page) {
                 self.ocr_patches.insert(page, patch);
@@ -626,18 +658,11 @@ impl PdfViewer {
             Some(page) => self.go_to(page, None),
             // Otherwise keep the reading position smoothly in view.
             None => {
-                if let Some((old_page, fx, fy)) = rotate_anchor
+                if let Some((old_page, target)) = rotate_anchor
                     && let Some(&new_page) = new_of.get(&old_page)
-                    && self.mode == super::ViewMode::Continuous
+                    && let Some((dx, dy)) = self.layout.to_document(new_page, target)
                 {
-                    let size = self.info.page_sizes[new_page];
-                    let target = prev_pdf::geometry::Point::new(
-                        (fx * size.width).clamp(0.0, size.width),
-                        (fy * size.height).clamp(0.0, size.height),
-                    );
-                    if let Some((dx, dy)) = self.layout.to_document(new_page, target) {
-                        self.scroll_to(dx - self.view.width / 2.0, dy - self.view.height / 2.0);
-                    }
+                    self.scroll_to(dx - self.view.width / 2.0, dy - self.view.height / 2.0);
                 } else if let Some((page, point)) = anchor
                     && let Some(page) = new_of.get(&page)
                 {
@@ -826,53 +851,24 @@ impl PdfViewer {
         new_of
     }
 
-    /// Builds an immediate rotated stand-in for `page` from a sharp cached tile
-    /// when a single tile covers the whole page (avoiding the blurry 200 px
-    /// preview flash on rotation), falling back to rotating the cached preview.
-    fn rotate_cached_standin(
+    pub(in crate::pdf) fn turned_tiles(
         &self,
         page: usize,
-        quarter_turns: i32,
-    ) -> Option<iced::widget::image::Handle> {
-        let size = self.info.page_sizes.get(page)?;
-        let scale = self.render_scale();
-        let (expected_w, expected_h) = prev_pdf::engine::page_pixels(*size, scale);
-        let page_gen = self.generation(page);
-        let sk = super::scale_key(scale);
-        let full_tile =
-            self.tiles
-                .range(super::page_tiles(page))
-                .find_map(|(key, (handle, _, _))| {
-                    if key.page != page
-                        || key.generation != page_gen
-                        || key.scale != sk
-                        || key.x != 0
-                        || key.y != 0
-                    {
-                        return None;
-                    }
-                    let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
-                        return None;
-                    };
-                    (*width + 2 >= expected_w && *height + 2 >= expected_h).then_some(handle)
-                });
-        if let Some(tile) = full_tile
-            && let Some(rotated) = rotate_preview_handle_capped(tile, quarter_turns, 1200)
-        {
-            return Some(rotated);
-        }
-        let preview = self.previews.get(&page)?;
-        rotate_preview_handle(preview, quarter_turns)
+    ) -> impl Iterator<Item = (TileKey, &iced::widget::image::Handle)> {
+        let generation = self.generation(page);
+        self.tiles
+            .range(super::page_tiles(page))
+            .filter_map(move |(key, (handle, _, _))| {
+                (key.generation.checked_add(2) == Some(generation)
+                    && self.geometry_generations.get(&page) == Some(&generation))
+                .then_some((*key, handle))
+            })
     }
 }
 
-/// Rotates an RGBA image handle by `quarter_turns` (clockwise), downsampling
-/// uniformly by an integer stride when its longest edge exceeds `max_edge` so
-/// crisp stand-ins rotate in ~1 ms without allocating multi-megabyte buffers.
-fn rotate_preview_handle_capped(
+fn rotate_preview_handle(
     handle: &iced::widget::image::Handle,
     quarter_turns: i32,
-    max_edge: usize,
 ) -> Option<iced::widget::image::Handle> {
     let iced::widget::image::Handle::Rgba {
         width,
@@ -887,30 +883,20 @@ fn rotate_preview_handle_capped(
     if w == 0 || h == 0 || pixels.len() < w * h * 4 {
         return None;
     }
-    let longest = w.max(h);
-    let stride = if longest > max_edge && max_edge > 0 {
-        longest.div_ceil(max_edge)
-    } else {
-        1
-    };
     let turns = quarter_turns.rem_euclid(4);
-    if stride == 1 && turns == 0 {
+    if turns == 0 {
         return Some(handle.clone());
     }
-    let sw = w.div_ceil(stride);
-    let sh = h.div_ceil(stride);
-    let (out_w, out_h) = if turns % 2 == 1 { (sh, sw) } else { (sw, sh) };
+    let (out_w, out_h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
     let src = pixels.as_ref();
     let mut dst = vec![0u8; out_w * out_h * 4];
-    for sy in 0..sh {
-        let y = (sy * stride).min(h - 1);
-        for sx in 0..sw {
-            let x = (sx * stride).min(w - 1);
+    for y in 0..h {
+        for x in 0..w {
             let (nx, ny) = match turns {
-                0 => (sx, sy),
-                1 => (sh - 1 - sy, sx),
-                2 => (sw - 1 - sx, sh - 1 - sy),
-                3 => (sy, sw - 1 - sx),
+                0 => (x, y),
+                1 => (h - 1 - y, x),
+                2 => (w - 1 - x, h - 1 - y),
+                3 => (y, w - 1 - x),
                 _ => unreachable!(),
             };
             let s = (y * w + x) * 4;
@@ -935,13 +921,6 @@ fn turned(rect: Rect, size: Size, quarter_turns: i32) -> Rect {
         3 => Rect::new(rect.y0, w - rect.x1, rect.y1, w - rect.x0),
         _ => rect,
     }
-}
-
-fn rotate_preview_handle(
-    handle: &iced::widget::image::Handle,
-    quarter_turns: i32,
-) -> Option<iced::widget::image::Handle> {
-    rotate_preview_handle_capped(handle, quarter_turns, usize::MAX)
 }
 
 #[cfg(test)]

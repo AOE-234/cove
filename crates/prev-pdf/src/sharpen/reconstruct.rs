@@ -298,7 +298,9 @@ fn band<const N: usize>(
         let j = y * width + x;
         let source = y / s * w + x / s;
         let [lo, hi] = bounds[source];
-        if hi - lo <= 2. {
+        // Keep the bounded interpolation on quiet paper. Deconvolution
+        // would otherwise turn small variations into speckled ink.
+        if hi - lo <= 2. || (N == 3 && hi - lo <= 8.) {
             continue;
         }
         let v = if x >= r && x + r < width && y >= r && y + r < h * s {
@@ -373,6 +375,35 @@ pub(in crate::sharpen) fn plane<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharpening_a_scan_keeps_paper_grain_and_ink_within_their_original_range() {
+        let (w, h) = (48, 16);
+        let input: Vec<_> = (0..w * h)
+            .map(|i| {
+                let v = match i % w {
+                    0..=19 => 40,
+                    20..=25 => [48, 72, 108, 152, 188, 212][i % w - 20],
+                    _ => 220 + ((i + i / w) % 2) as u8 * 5,
+                };
+                [v; 3]
+            })
+            .collect();
+        for strength in [Strength::Normal, Strength::Strong] {
+            let mut output = vec![[0; 3]; w * h];
+            plane::<3>(
+                input.as_flattened(),
+                output.as_flattened_mut(),
+                w,
+                1,
+                strength,
+            );
+            let row = &output[8 * w..9 * w];
+            assert!(row[23][0] - row[22][0] > 44);
+            assert!(row.iter().all(|p| (40..=225).contains(&p[0])));
+            assert_eq!(&row[30..], &input[8 * w + 30..9 * w]);
+        }
+    }
 
     // Measure the middle four fine samples under each original pixel.
     // An off-centre minimum elsewhere in the row cannot pass this test.

@@ -195,7 +195,7 @@ impl PdfWindow {
                     .width(field_width);
                     let bar = text_bar::Bar::new(viewer, &kept, viewport);
                     let at = text_run_bar_position(
-                        card_at.0,
+                        card_at.0 + card.width() * scale / 2.,
                         card_at.1,
                         card_height,
                         bar.width,

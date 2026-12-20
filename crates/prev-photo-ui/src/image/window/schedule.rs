@@ -387,8 +387,8 @@ impl ImageWindow {
                         let raw_y0 = ((vis_y0 - img.y) * device_scale).floor() as i32;
                         let raw_x1 = ((vis_x1 - img.x) * device_scale).ceil() as i32;
                         let raw_y1 = ((vis_y1 - img.y) * device_scale).ceil() as i32;
-                        let pad_x = ((raw_x1 - raw_x0) as f32 * 0.125).ceil() as i32;
-                        let pad_y = ((raw_y1 - raw_y0) as f32 * 0.125).ceil() as i32;
+                        let pad_x = ((raw_x1 - raw_x0) as f32 * 0.25).ceil() as i32;
+                        let pad_y = ((raw_y1 - raw_y0) as f32 * 0.25).ceil() as i32;
                         // Pan margins are optional. Never let them displace
                         // actual visible pixels on a larger display.
                         let padded = (i64::from(raw_x1) - i64::from(raw_x0) + 2 * i64::from(pad_x))
@@ -417,19 +417,44 @@ impl ImageWindow {
                                     && t.origin_px.0 + t.size_px.0 as i32 >= raw_x1
                                     && t.origin_px.1 + t.size_px.1 as i32 >= raw_y1
                             });
-                        if !covers
-                            && !shown.svg_tile_pending[usize::from(split)]
-                            && u64::from(tw) * u64::from(th) <= prev_image::svg::MAX_VIEW_PIXELS
+                        let slot = usize::from(split);
+                        let center = iced::Point::new(
+                            (raw_x0 as f32 + raw_x1 as f32) * 0.5,
+                            (raw_y0 as f32 + raw_y1 as f32) * 0.5,
+                        );
+                        let pending = &mut shown.svg_tile_pending[slot];
+                        // Let useful overlapping work finish during a continuous pan.
+                        // Supersede a jump or a scale change without waiting for it.
+                        if covers
+                            || u64::from(tw) * u64::from(th) > prev_image::svg::MAX_VIEW_PIXELS
                         {
-                            shown.svg_tile_req[usize::from(split)] = shown.svg_tile_req
-                                [usize::from(split)]
-                            .wrapping_add(1)
-                            .max(1);
-                            let req = shown.svg_tile_req[usize::from(split)];
-                            shown.svg_tile_pending[usize::from(split)] = true;
+                            if pending.take().is_some() {
+                                shown.svg_tile_req[slot] = shown.svg_tile_req[slot].wrapping_add(1);
+                            }
+                        } else if !pending.as_ref().is_some_and(|job| {
+                            (job.scale - wanted).abs() <= wanted * 0.05
+                                && job.bounds.contains(center)
+                        }) {
+                            let req = shown.svg_tile_req[slot].wrapping_add(1);
+                            shown.svg_tile_req[slot] = req;
+                            let job = pending.insert(PendingTile {
+                                scale: wanted,
+                                bounds: iced::Rectangle {
+                                    x: ox as f32,
+                                    y: oy as f32,
+                                    width: tw as f32,
+                                    height: th as f32,
+                                },
+                                live: Arc::new(()),
+                            });
+                            let live = Arc::downgrade(&job.live);
                             let svg = svg.clone();
                             tasks.push(Task::perform(
-                                spawn(move || svg.render_viewport(wanted, ox, oy, tw, th)),
+                                spawn(move || {
+                                    svg.render_viewport_while(wanted, ox, oy, tw, th, || {
+                                        live.strong_count() != 0
+                                    })
+                                }),
                                 move |result| {
                                     let handle = result
                                         .map_err(|_| crate::fl!("image-rendering-stopped"))
@@ -462,7 +487,7 @@ impl ImageWindow {
             }
             return Task::batch(tasks);
         }
-        if shown.image.frames.len() != 1 {
+        if shown.image.frames.len() != 1 || shown.pending_turns != 0 {
             return Task::none();
         }
         let mut tasks = Vec::new();
@@ -493,14 +518,26 @@ impl ImageWindow {
                 continue;
             }
             shown.levels_pending.insert(level);
-            let Some((Handle::Rgba { pixels, .. }, _)) = shown.image.frames.first() else {
-                break;
+            let (source_level, handle) = shown
+                .levels
+                .iter()
+                .filter(|(n, _)| **n < level)
+                .max_by_key(|(n, _)| **n)
+                .map_or((1, &shown.image.frames[0].0), |(&n, a)| (n, a.handle()));
+            let Handle::Rgba {
+                pixels,
+                width,
+                height,
+                ..
+            } = handle
+            else {
+                shown.levels_pending.remove(&level);
+                continue;
             };
-            let full = pixels.clone();
-            let (width, height) = (shown.image.width, shown.image.height);
+            let (pixels, width, height) = (pixels.clone(), *width, *height);
             let generation = shown.shown_generation;
             tasks.push(Task::perform(
-                spawn(move || downscale(&full, width, height, level)),
+                spawn(move || downscale(&pixels, width, height, level / source_level)),
                 move |result| {
                     Message::LevelReady(index, load, generation, level, result.ok().flatten())
                 },
@@ -510,7 +547,8 @@ impl ImageWindow {
     }
 
     /// A zoom can finish after another zoom or after closing split view.
-    /// Keep both panes' actual levels and one sharp fallback while waiting.
+    /// Retire temporary previews only once both panes have their own level.
+    /// The picture budget reclaims unused levels under memory pressure.
     pub(super) fn keep_display_levels(&mut self) {
         let Some(placement) = self.placement() else {
             return;
@@ -533,16 +571,6 @@ impl ImageWindow {
             item.fitted = None;
             shown.stepping = false;
             shown.reduced = None;
-            shown.levels.retain(|&n, _| n == primary || n == secondary);
-        } else if shown.levels.len() > 2 {
-            let closest = shown
-                .levels
-                .keys()
-                .copied()
-                .min_by_key(|&n| n.abs_diff(primary));
-            shown
-                .levels
-                .retain(|&n, _| n == primary || n == secondary || Some(n) == closest);
         }
     }
 
@@ -601,8 +629,12 @@ impl ImageWindow {
             return shown.image.frames.get(self.frame).map(|(handle, _)| handle);
         }
         let placement = placement?;
-        let level =
-            view::downscale_level(shown.image.width, placement.image.width * self.device_scale);
+        let across = if shown.pending_turns % 2 == 1 {
+            placement.image.height
+        } else {
+            placement.image.width
+        };
+        let level = view::downscale_level(shown.image.width, across * self.device_scale);
         shown
             .levels
             .get(&level)

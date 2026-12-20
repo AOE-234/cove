@@ -42,19 +42,16 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             _ => Instant::now(),
         };
         let rail = Rail::from_layout(layout, state.offset, self.kind);
-        let mut immediate = false;
         match event {
             Event::Window(window::Event::Unfocused) => {
-                state.focused = false;
+                state.pointer_left = true;
                 state.grabbed = None;
-                immediate = true;
             }
             Event::Window(window::Event::Focused) => {
-                state.focused = true;
+                state.pointer_left = false;
             }
             Event::Mouse(mouse::Event::CursorLeft) => {
                 state.pointer_left = true;
-                immediate = true;
             }
             Event::Mouse(
                 mouse::Event::CursorEntered
@@ -65,7 +62,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             }
             _ => {}
         }
-        let listening = state.focused && !state.pointer_left;
+        let listening = !state.pointer_left;
         let over = listening && rail.as_ref().is_some_and(|g| cursor.is_over(g.hover));
         let mut input = cursor;
         if let Some(g) = &rail
@@ -100,13 +97,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             released_drag = state.grabbed.take().is_some();
         }
         let engaged = state.grabbed.is_some() || over;
-        state.motion.tick(
-            now,
-            engaged,
-            immediate || !state.focused || state.pointer_left,
-            released_drag,
-            shell,
-        );
+        state
+            .motion
+            .tick(now, engaged, state.pointer_left, released_drag, shell);
         let child = self.child.as_widget_mut();
         child.update(
             &mut tree.children[0],

@@ -50,7 +50,7 @@ fn check_grade_with_qpdf(path: &Path, expected: Option<&str>) {
 fn finder_can_duplicate_the_background_form_without_grading_its_same_named_neighbor() {
     use iced::{Point, Rectangle, Size};
     use prev::dnd::{DragEvent, DragPayloadInfo};
-    for miss_strip_first in [true, false] {
+    for strip in [true, false] {
         let (_dir, path) = form_in_folder();
         let (_other_dir, other) = form_in_folder();
         assert_eq!(path.file_name(), other.file_name());
@@ -99,21 +99,11 @@ fn finder_can_duplicate_the_background_form_without_grading_its_same_named_neigh
             y: 212.,
             accepted: true,
         };
-        send(&mut d, enter.clone());
-        if miss_strip_first {
-            let (x, y) = (row.center_x().into(), row.center_y().into());
-            send(&mut d, DragEvent::Moved { surface, x, y });
-            assert!(!d.pdf(w).unwrap().has_canvas_drop_overlay());
-            send(&mut d, drop_ev(x, y));
-            assert_eq!(
-                (d.prev.windows[&w].tabs.len(), d.prev.doc(w)),
-                (2, neighbor)
-            );
-            send(&mut d, enter);
-        }
-        let (x, y) = (f64::from(open.x), f64::from(open.y));
+        send(&mut d, enter);
+        let point = if strip { row.center() } else { open };
+        let (x, y) = (f64::from(point.x), f64::from(point.y));
         send(&mut d, DragEvent::Moved { surface, x, y });
-        assert!(d.pdf(w).unwrap().has_canvas_drop_overlay());
+        assert_eq!(d.pdf(w).unwrap().has_canvas_drop_overlay(), !strip);
         send(&mut d, drop_ev(x, y));
         assert!(d.run_until(LIMIT, |d| d.prev.windows[&w].tabs.len() == 3));
         let copy = d.prev.doc(w);

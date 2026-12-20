@@ -34,9 +34,6 @@ impl Format {
             Self::Svg => ".svg",
         }
     }
-    fn has_search(self) -> bool {
-        matches!(self, Self::Pdf | Self::Markdown)
-    }
 }
 
 fn open(format: Format, stem: &str) -> App {
@@ -210,7 +207,14 @@ struct Spaces {
     spaces: [Option<f32>; 3],
 }
 
-fn spaces(shot: &Shot, h: Heading, search: bool) -> Spaces {
+/// Where the bar's first ink would be with nothing drawn before the name:
+/// the window buttons in a window. Full screen has none, so the space
+/// before the name is measured from the screen's edge.
+fn leading_ink(fullscreen: bool) -> f32 {
+    if fullscreen { 0. } else { WINDOW_BUTTONS_INK }
+}
+
+fn spaces(shot: &Shot, h: Heading, fullscreen: bool) -> Spaces {
     let rows = (h.name.y * 2.) as u32..(h.bottom() * 2.).ceil() as u32;
     let mut left = ((h.name.x - 3.) * 2.) as u32;
     while !shot.inked(left, rows.clone()) {
@@ -220,7 +224,7 @@ fn spaces(shot: &Shot, h: Heading, search: bool) -> Spaces {
     let before = (0..left)
         .rev()
         .find(|&x| shot.inked(x, band()))
-        .map_or(WINDOW_BUTTONS_INK, |x| (x + 1) as f32 / 2.);
+        .map_or(leading_ink(fullscreen), |x| (x + 1) as f32 / 2.);
     let mut out = Spaces {
         ink: (left as f32 / 2., right as f32 / 2.),
         spaces: [Some(left as f32 / 2. - before), None, None],
@@ -229,10 +233,8 @@ fn spaces(shot: &Shot, h: Heading, search: bool) -> Spaces {
         return out;
     };
     out.spaces[1] = Some((start - right) as f32 / 2.);
-    if search {
-        let end = shot.span_end(start, band());
-        out.spaces[2] = shot.next_ink(end).map(|n| (n - end) as f32 / 2.);
-    }
+    let end = shot.span_end(start, band());
+    out.spaces[2] = shot.next_ink(end).map(|n| (n - end) as f32 / 2.);
     out
 }
 
@@ -340,16 +342,14 @@ fn check(format: Format) {
                         &[false, true][..]
                     } {
                         let shot = Shot::take(&mut app, dark);
-                        let found = spaces(&shot, h, format.has_search());
+                        let found = spaces(&shot, h, fullscreen);
                         let at = format!(
                             "{format:?} fs={fullscreen} {width} dark={dark} markup={markup} {}",
                             &stem[..stem.len().min(11)]
                         );
                         let measured: Vec<f32> = found.spaces.iter().flatten().copied().collect();
                         let (low, high) = gap_range(&measured);
-                        if measured.len() != if format.has_search() { 3 } else { 2 }
-                            || high - low > SPACE_TOLERANCE
-                        {
+                        if measured.len() != 3 || high - low > SPACE_TOLERANCE {
                             failures.push(format!("{at}: {measured:?}"));
                         }
                         if width == 1000. && stem == STEMS[1] && !markup {
@@ -514,7 +514,7 @@ mod zoom_pair {
                             &stem[..stem.len().min(11)]
                         );
                         let shot = Shot::take(&mut app, dark);
-                        let found = spaces(&shot, h, format.has_search());
+                        let found = spaces(&shot, h, fullscreen);
                         let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
                         let zoom = zoom_before_name(&mut app, format, &before, &at, &mut failures);
                         if format == Format::Pdf && app.pdf().wide_full_screen_bar() {
@@ -545,12 +545,12 @@ mod zoom_pair {
                         let prev_x = if start > 0 {
                             before[start - 1].1 as f32 / 2.
                         } else {
-                            WINDOW_BUTTONS_INK
+                            leading_ink(fullscreen)
                         };
                         let mut measured = vec![first.0 as f32 / 2. - prev_x];
                         measured.extend(found.spaces.iter().flatten().copied());
                         let (low, high) = gap_range(&measured);
-                        if measured.len() != if format.has_search() { 4 } else { 3 }
+                        if measured.len() != 4
                             || high - low > SPACE_TOLERANCE
                             || low < ZOOM_SPACE - SPACE_TOLERANCE
                         {
@@ -596,11 +596,7 @@ mod zoom_pair {
             finish(&mut app);
             let (h, _) = heading(&mut app, STEMS[1], format.extension());
             let shot = Shot::take(&mut app, false);
-            let before = groups(
-                &shot,
-                0,
-                (spaces(&shot, h, format.has_search()).ink.0 * 2.) as u32,
-            );
+            let before = groups(&shot, 0, (spaces(&shot, h, false).ink.0 * 2.) as u32);
             let read = |a: &App| match format {
                 Format::Pdf => a.viewer().layout.zoom,
                 Format::Markdown => f32::from(a.prev.settings.markdown_text_size),
@@ -682,7 +678,7 @@ fn ui_invariant_wave_b_wide_names_tools_and_full_filename_hover() {
                 }
                 for dark in [false, true] {
                     let shot = Shot::take(&mut app, dark);
-                    let gaps: Vec<f32> = spaces(&shot, h, format.has_search())
+                    let gaps: Vec<f32> = spaces(&shot, h, fullscreen)
                         .spaces
                         .into_iter()
                         .flatten()

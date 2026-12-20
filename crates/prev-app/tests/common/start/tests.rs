@@ -367,7 +367,7 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
                 Pictures::new(&previews, &windows, on),
                 &start,
                 StartView::Grid,
-                0.0,
+                (0.0, false),
                 keyboard::Modifiers::empty(),
             );
             let mut ui = UserInterface::build(view, window_size(1), cache, &mut renderer);

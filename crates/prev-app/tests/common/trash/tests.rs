@@ -523,11 +523,15 @@ fn photo_trash_asks_first_blocks_unexported_markup_and_allows_blank_markup() {
         );
     }
 
-    // 3. Open markup with nothing drawn moves normally after confirmation.
+    // 3. In blank Markup only the explicit File menu can request a move.
     let (_dir, photo, original) = temp_photo("blankmarkup");
     let (mut driver, id) = Driver::new().with_file(&photo);
     let doc = driver.prev.doc(id);
     driver.open_photo_markup(id, None, LIMIT);
+    let (key, mods) = cmd_backspace();
+    driver.send(Message::Key(id, key, mods));
+    driver.run_for(Duration::from_millis(100));
+    assert!(driver.prev.trash_asked.is_empty() && photo.exists());
     let task = driver.prev.shortcut(doc, Action::MoveToTrash);
     driver.add(task);
     driver.run_for(Duration::from_millis(250));

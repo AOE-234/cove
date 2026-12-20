@@ -386,8 +386,83 @@ fn tab_and_multi_tab_window_drops_join_target_windows() {
 }
 
 #[test]
+fn photo_window_can_join_a_pdf_but_only_a_saved_photo_can_add_a_page() {
+    for edited in [false, true] {
+        let photo = ImageFixture::png(150, 100, [200, 30, 30, 255]);
+        let mut s = setup("Lab photo.png", Some(photo));
+        if edited {
+            s.driver
+                .edit_image(s.source_doc, image_window::Edit::RotateRight);
+        }
+        let open = if edited {
+            s.on_target(s.canvas.center())
+        } else {
+            s.card(false)
+        };
+        s.move_on(open);
+        assert!(s.cards_up());
+        let pdf = s.driver.pdf(s.target).unwrap();
+        let add = pdf_window::drop_card_bounds(s.canvas).0.center();
+        assert_eq!(
+            pdf.window_drop_spot(add.x, add.y),
+            (!edited).then_some(DropTarget::AddToThisPdf)
+        );
+        s.settle();
+        s.let_go();
+        assert_eq!(s.driver.tabs(s.target), [s.target_doc, s.source_doc]);
+        assert_eq!(s.driver.prev.active(s.target), Some(s.source_doc));
+        s.driver
+            .send(Message::Strip(s.target, StripMessage::Select(s.target_doc)));
+        assert_eq!(s.pages(s.target), 1);
+        TEST_POINTER.set(None);
+    }
+}
+
+#[test]
+fn svg_tab_can_join_a_pdf_by_card_or_tab_bar() {
+    for row in [false, true] {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60"/></svg>"#;
+        let mut s = setup("Chart.svg", Some(svg.to_vec()));
+        draw_target_row(&s);
+        let point = if row {
+            s.on_target(Point::new(220., 70.))
+        } else {
+            s.card(false)
+        };
+        let to = point - Vector::new(s.home.x, s.home.y);
+        carry_tab(
+            &mut s.driver,
+            s.source,
+            s.source_doc,
+            Some(to),
+            Vector::new(100., 12.),
+        );
+        if row {
+            assert_eq!(
+                s.driver.prev.windows[&s.target].strip.incoming(),
+                Some(s.source_doc)
+            );
+        } else {
+            next_drag_frame(&mut s.driver);
+            assert!(s.cards_up());
+            s.settle();
+        }
+        s.driver.send(Message::Strip(
+            s.source,
+            StripMessage::DragOut {
+                doc: s.source_doc,
+                from: Point::new(220., 70.),
+                to,
+            },
+        ));
+        assert_eq!(s.driver.prev.active(s.target), Some(s.source_doc));
+        assert_eq!(s.driver.tabs(s.target).len(), 2);
+    }
+}
+
+#[test]
 fn photo_and_markdown_window_drops_follow_format_rules() {
-    // Photo window adds a page; Markdown window brings no PDF cards
+    // Photo window adds a page; Markdown offers a tab only
     let photo = ImageFixture::png(150, 100, [200, 30, 30, 255]);
     let mut s = setup("Lab photo.png", Some(photo));
     assert!(s.driver.images(s.source).is_some());
@@ -402,21 +477,20 @@ fn photo_and_markdown_window_drops_follow_format_rules() {
     let notes = s.source_path.parent().unwrap().join("Notes.md");
     std::fs::write(&notes, "# Notes\n\nNothing to add.").unwrap();
     place(&mut s.driver, s.source, Point::new(3000.0, 100.0));
-    let (markdown, _) = own_window(&mut s.driver, &notes);
+    let (markdown, notes_doc) = own_window(&mut s.driver, &notes);
     place(&mut s.driver, markdown, s.home);
     s.source = markdown;
-    s.move_on(add);
-    assert!(s.driver.prev.window_drop.is_some());
-    past_settle(&mut s.driver);
-    assert!(!s.cards_up());
-    let drag = s.driver.prev.window_drop.as_ref().unwrap();
-    assert!(drag.spot.is_none() && !drag.chosen);
-    assert!(s.driver.prev.split_rails(s.target).is_some());
+    s.move_on(s.on_target(s.canvas.center()));
+    assert!(s.cards_up());
+    s.settle();
     s.let_go();
+    assert_eq!(s.driver.tabs(s.target), [s.target_doc, notes_doc]);
+    s.driver
+        .send(Message::Strip(s.target, StripMessage::Select(s.target_doc)));
     assert_eq!(s.pages(s.target), 2);
     TEST_POINTER.set(None);
 
-    // Markdown over another Markdown joins tabs; PDF over Markdown brings nothing
+    // Markdown over another Markdown joins tabs; PDF over Markdown joins too
     let (_dir, form) = form_in_folder();
     let root = form.parent().unwrap().to_path_buf();
     let notes = root.join("Notes.md");
@@ -473,14 +547,14 @@ fn photo_and_markdown_window_drops_follow_format_rules() {
     wait_gone(&mut driver, source, "joined markdown window closed");
 
     let pdf = student(&root, &form, "Student A.pdf");
-    let (pdf_win, _) = own_window(&mut driver, &pdf);
+    let (pdf_win, pdf_doc) = own_window(&mut driver, &pdf);
     place(&mut driver, pdf_win, home);
     driver.send(Message::WindowFocused(pdf_win));
     drag(&mut driver, card, pdf_win);
-    past_settle(&mut driver);
-    assert!(!shown(&driver));
+    assert!(shown(&driver));
+    settle(&mut driver);
     release(&mut driver);
-    assert_eq!(driver.tabs(target).len(), 2);
+    assert_eq!(driver.tabs(target), [target_doc, source_doc, pdf_doc]);
     TEST_POINTER.set(None);
 }
 

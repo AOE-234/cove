@@ -310,7 +310,7 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
                 == 3
     );
 
-    // 3. Pinch renders only at rest; short 45 ms pause draws nothing; old-zoom tile kept only as stand-in.
+    // 3. Pinch starts sharpening immediately, settles by 45 ms; old-zoom tile kept only as stand-in.
     let (_d7, mut v) = navigation_pdf();
     let _ = v.update(PdfMessage::DisplayReady(
         0,
@@ -340,11 +340,11 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
         }));
         let key = scale_key(v.render_scale());
         put4(&mut v, key);
-        assert!(v.tiles_in_flight.is_empty());
+        assert!(v.tiles_in_flight.keys().any(|tile| tile.scale == key));
     }
     assert_eq!(v.tiles.len(), 6);
     let _ = v.update(PdfMessage::ZoomStill);
-    assert!(v.tiles_in_flight.is_empty());
+    assert!(!v.tiles_in_flight.is_empty());
     std::thread::sleep(ZOOM_STILL);
     let _ = v.update(PdfMessage::ZoomStill);
     let cur_scale = scale_key(v.render_scale());
@@ -366,7 +366,7 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
     pause.tiles_in_flight.clear();
     pause.zooming = Some((Instant::now() - Duration::from_millis(45), r));
     let _ = pause.update(PdfMessage::ZoomStill);
-    assert!(pause.zooming.is_some() && pause.tiles_in_flight.is_empty());
+    assert!(pause.zooming.is_none() && !pause.tiles_in_flight.is_empty());
 
     let (_d9, mut late) = navigation_pdf();
     let cur_s = scale_key(late.render_scale());
@@ -665,8 +665,9 @@ fn tile_cost_lookahead_priorities_and_cancellation() {
     assert_eq!(v.ahead_room(share), 0);
     let real = super::super::tile_budget::per_window() * 8;
     v.tile_bytes = real / 4 * 3 - flight * tile_sz;
+    let queued = v.ahead_in_flight.clone();
     let _ = v.update(PdfMessage::ScrollBy { dx: 0., dy: 1. });
-    assert!(v.ahead_in_flight.is_empty());
+    assert!(v.ahead_in_flight.is_subset(&queued));
     v.tile_bytes = 0;
 
     let (_d4, mut v) = parsed_pdf();
@@ -680,8 +681,9 @@ fn tile_cost_lookahead_priorities_and_cancellation() {
     ));
     assert_eq!(v.tiles[&ak].2, 0);
     v.tile_bytes = super::super::tile_budget::per_window();
+    let queued = v.ahead_in_flight.clone();
     let _ = v.update(PdfMessage::ScrollBy { dx: 0., dy: 1. });
-    assert!(v.ahead_in_flight.is_empty());
+    assert_eq!(v.ahead_in_flight, queued);
     v.tile_bytes = 4;
 
     let (_d5, mut v) = navigation_pdf();
@@ -1460,4 +1462,25 @@ fn history_selection_drag_pen_overlay_and_coalesced_erase_flushing() {
     assert!(v.previews_requested[&0].ticket.is(&pending) && !pending.is_cancelled());
     let _ = v.update(next_out(req));
     assert!(v.previews.contains_key(&0) && !v.previews_requested.contains_key(&0));
+}
+
+#[test]
+fn rotation_keeps_the_same_point_in_the_middle_of_the_page_view() {
+    let (_dir, mut viewer) = navigation_pdf();
+    viewer.view = EDIT_VIEW;
+    let zoom = viewer.update(PdfMessage::Zoom(Zoom::To(3.)));
+    drain(&mut viewer, zoom, &mut None);
+    let (x, y) = viewer
+        .layout
+        .to_document(0, Point::new(240., 320.))
+        .unwrap();
+    viewer.scroll_to(x - 400., y - 300.);
+    let rotate = viewer.rotate_pages_at(1, Some(0));
+    drain(&mut viewer, rotate, &mut None);
+    let (page, p) = viewer
+        .layout
+        .hit(viewer.view.x + 400., viewer.view.y + 300.)
+        .unwrap();
+    assert_eq!(page, 0);
+    assert!((p.x - 480.).abs() < 1. && (p.y - 240.).abs() < 1., "{p:?}");
 }

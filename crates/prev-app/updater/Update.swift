@@ -45,6 +45,10 @@ struct Manifest: Codable {
     func validate(running: Version, installed: Version, fingerprint: String) throws {
         try require(try running.precedes(release))
         try require(try installed.precedes(release))
+        try validateDetails(fingerprint: fingerprint)
+    }
+
+    func validateDetails(fingerprint: String) throws {
         let os = try numbers(minimum, count: 2)
         try require(ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: os[0], minorVersion: os[1], patchVersion: 0)))
         try require(channel == "stable" && arch == "arm64" && bundle == bundleID &&
@@ -216,6 +220,8 @@ func stageUpdate(app: URL, stage: URL, running: Version, keys: [Data], parent: p
     guard eligible(app, stage) else { throw Failure.unavailable }
     let old = try Identity.inspect(app)
     try require(try runningHash(parent) == old.hash && old.release == running)
+    // A normal Quit installs without relaunching. The next check runs in the new app.
+    retireConfirmedStage(root: stage.deletingLastPathComponent(), app: app, running: old)
     return try stageRelease(stage: stage, running: running, old: old, keys: keys, enabled: enabled,
                             archiveName: "Cove.app", inspect: { try Identity.inspect($0, expectedMinimum: $1) }) { address, limit in
         guard let url = URL(string: address) else { throw Failure.invalid }
@@ -230,7 +236,10 @@ func stageRelease(stage: URL, running: Version, old: Identity, keys: [Data], ena
     let data = try fetch(releases + "/latest/download/cove-update.json", 8192)
     let sig = try fetch(releases + "/latest/download/cove-update.json.sig", 64)
     let m = try Manifest.verified(data, sig, keys: keys)
-    if m.release == running { return nil }
+    if try m.release == running || m.release.precedes(running) {
+        try m.validateDetails(fingerprint: old.signer)
+        return nil
+    }
     try m.validate(running: running, installed: old.release, fingerprint: old.signer)
     let blocked = stage.deletingLastPathComponent().appendingPathComponent("blocked-" + m.version)
     guard !files.fileExists(atPath: blocked.path) else { throw Failure.unavailable }

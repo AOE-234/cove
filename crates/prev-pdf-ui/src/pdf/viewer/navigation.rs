@@ -255,14 +255,15 @@ impl PdfViewer {
     pub(super) fn zoom(&mut self, zoom: Zoom) -> Task<PdfMessage> {
         self.wheel_zoom_queued.set(false);
         self.page_cause = PageChangeCause::Relaid(Some(self.current));
+        self.scrolled_at = None;
+        let previous = scale_key(self.render_scale());
         let timer = if matches!(zoom, Zoom::By { .. }) {
             let rested = match self.zooming {
                 Some((_, rested)) => rested,
-                None => scale_key(self.render_scale()),
+                None => previous,
             };
             // A pinch supersedes both the old scroll direction and every
             // speculative tile queued for that scroll. Cancel before layout.
-            self.scrolled_at = None;
             for key in self.ahead_in_flight.drain() {
                 if let Some((ticket, _)) = self.tiles_in_flight.remove(&key) {
                     ticket.cancel();
@@ -324,6 +325,9 @@ impl PdfViewer {
                     self.zoom_anchor = Some((anchor, page, point));
                 }
             }
+        }
+        if !pointer_zoom {
+            self.trim_zoom_levels(previous);
         }
         Task::batch([self.schedule(), timer])
     }
@@ -465,9 +469,7 @@ impl PdfViewer {
         Task::perform(crate::bg::delay(wait), |()| PdfMessage::ZoomStill)
     }
 
-    /// Once a zoom by steps has been still for [`ZOOM_STILL`]: drops the
-    /// tiles of the zooms it passed through, keeping this zoom's and the
-    /// one it rested at before, and draws this one.
+    /// Resume speculative work after the last zoom tick.
     pub(super) fn zoom_still(&mut self) -> Task<PdfMessage> {
         self.zoom_timer = false;
         let Some((moved, rested)) = self.zooming else {
@@ -479,17 +481,27 @@ impl PdfViewer {
         }
         self.zooming = None;
         self.zoom_anchor = None;
+        self.trim_zoom_levels(rested);
+        self.schedule()
+    }
+
+    fn trim_zoom_levels(&mut self, rested: u32) {
         let scale = scale_key(self.render_scale());
+        // Keep the widest coverage across successive zooms, and the previous
+        // view under the new tiles until they arrive.
+        let base = self.tiles.keys().map(|k| k.scale).min();
+        let visible = self.layout.visible_pages(&self.view);
         let mut freed = 0;
         self.tiles.retain(|key, (_, bytes, _)| {
-            let keep = key.scale == scale || key.scale == rested;
+            let keep = key.scale == scale
+                || Some(key.scale) == base
+                || (key.scale == rested && visible.contains(&key.page));
             if !keep {
                 freed += *bytes;
             }
             keep
         });
         self.tile_bytes -= freed;
-        self.schedule()
     }
 
     pub(super) fn go_to(&mut self, page: usize, point: Option<Point>) -> Task<PdfMessage> {
@@ -851,6 +863,13 @@ impl PdfViewer {
             _ => current + step,
         };
         let target = target.clamp(0, self.page_count() as i64 - 1) as usize;
+        // Page keys are direct input too. Anticipate the next step in
+        // that direction, instead of treating a page turn as a cold open.
+        if target != self.current {
+            self.scrolled_at = Some(Instant::now());
+            self.scroll_speed = step as f32 * AHEAD_SPEED * (AHEAD_MOST - AHEAD_LEAST);
+            self.horizontal_speed = 0.;
+        }
         self.go_to(target, None)
     }
 }

@@ -18,15 +18,19 @@ impl Window {
     pub(super) fn track_file_badge(
         &self,
         surface: usize,
-        may_split: bool,
-        instant: bool,
+        available: bool,
+        delay: settings::EdgeSplitDelay,
         control: bool,
     ) {
         let size = self.size;
         let strip = self.strip.bounds.get();
         let vacant = self.choosing().map(|_| self.companion_bounds.get());
         let paired = self.comparison_state.is_some();
-        let edges = may_split.then(|| self.split_targets(false)).flatten();
+        let may_join = available && self.accepts_tabs();
+        let instant = delay == settings::EdgeSplitDelay::Instant;
+        let edges = (available && delay.duration().is_some())
+            .then(|| self.split_targets(false))
+            .flatten();
         let held = self.file_split.map(|hold| hold.edge);
         let card = self.card_bounds();
         let Content::Document(document) = &self.active_tab().content else {
@@ -54,11 +58,11 @@ impl Window {
             .filter(|photo| photo.markup_ready_shown())
             .map(|photo| photo.drop_area());
         prev::dnd::set_file_badge(surface, move |at, info| {
-            if !(0.0..=size.width).contains(&at.x)
-                || !(0.0..=size.height).contains(&at.y)
-                || strip.is_some_and(|bar| bar.contains(at))
-            {
+            if !(0.0..=size.width).contains(&at.x) || !(0.0..=size.height).contains(&at.y) {
                 return false;
+            }
+            if strip.is_some_and(|bar| bar.contains(at)) {
+                return may_join;
             }
             if vacant.is_some_and(|pane| pane.contains(at)) {
                 return true;
@@ -168,11 +172,11 @@ impl Prev {
         // Both split spots and vacant panes let the chooser reuse the
         // original document, whether as another view or as a moved tab.
         let carried = self.carried_by_title(id, pages.is_some());
-        let may_split = self.settings.edge_split_delay.duration().is_some()
+        let available = !self.window_busy(id) && !self.quit_in_progress();
+        let may_split = available
+            && self.settings.edge_split_delay.duration().is_some()
             && (self.drag_origin.is_none() || carried.is_some())
-            && !to_panel
-            && !self.window_busy(id)
-            && !self.quit_in_progress();
+            && !to_panel;
         let window = self.windows.get_mut(&id).unwrap();
         if matches!(event, DragEvent::Left { .. } | DragEvent::Dropped { .. })
             || window.settings_open
@@ -288,6 +292,11 @@ impl Prev {
             _ => None,
         };
         let on_strip = point.is_some_and(|at| window.strip.contains(at));
+        let strip_takes = on_strip
+            && available
+            && window.accepts_tabs()
+            && self.drag_origin.is_none()
+            && drag_info.file_count > 0;
         let doc = window.active_tab().id;
         let outside_start = matches!(window.active_tab().content, Content::Start(_))
             && point.is_some_and(|at| !start::inside_drop_ring(window.size, at));
@@ -300,9 +309,11 @@ impl Prev {
         if let Some(at) = hover_at
             && (drag_info.file_count > 0 || pages.is_some())
             && let Content::Document(d) = &window.active_tab().content
-            && (d.pdf.as_ref().is_some_and(|pdf| {
-                !pdf.is_image_mode() && !(pdf.markup_bar_shown() && drag_info.is_single_image)
-            }) || d.markdown.is_some()
+            && (strip_takes
+                || d.pdf.as_ref().is_some_and(|pdf| {
+                    !pdf.is_image_mode() && !(pdf.markup_bar_shown() && drag_info.is_single_image)
+                })
+                || d.markdown.is_some()
                 || d.images.as_ref().is_some_and(|image| {
                     !drag_info.is_single_image || !image.drop_on_markup(at.x, at.y, to_panel)
                 }))
@@ -384,8 +395,11 @@ impl Prev {
         let blocked = renaming || on_strip || outside_start || outside_target || outside_window;
         // The same choices the release below makes, asked now.
         let takes = |accepted: bool, pdf: Option<&PdfWindow>, (x, y): (f32, f32)| {
-            if !accepted || outside_window || on_strip || outside_start || renaming {
+            if !accepted || outside_window || outside_start || renaming {
                 return false;
+            }
+            if on_strip {
+                return strip_takes;
             }
             if split_takes || vacant_takes {
                 return true;
@@ -466,7 +480,16 @@ impl Prev {
                     if let Some(pdf) = pdf {
                         pdf.drag_over(None);
                     }
-                    DropTarget::Cancel
+                    if strip_takes
+                        && !stale_file
+                        && !outside_window
+                        && !renaming
+                        && mime == prev::dnd::URI_LIST_MIME
+                    {
+                        DropTarget::OpenInNewTab
+                    } else {
+                        DropTarget::Cancel
+                    }
                 };
                 prev::dnd::clear_surface_drag(surface);
                 if drop_target == DropTarget::Cancel {
@@ -656,18 +679,11 @@ impl Prev {
                 ..
             })) = self.tab(doc).map(|t| &t.content)
         {
-            // The explicit Open card and split edges have already been
-            // routed. A markup or filmstrip drop must not open other files,
-            // even if the drag's filename suggested a raster image.
+            // Let markup handle a single drop before routing any leftover files.
             let markup = paths.len() == 1 && images.drop_on_markup(x, y, to_panel);
             paths.retain(|path| {
                 if !markup && self.tab_showing(path).is_some() {
-                    if matches!(
-                        filetype::detect_path(path),
-                        Ok(Some(FileKind::Image(_) | FileKind::Svg))
-                    ) {
-                        duplicates.push(path.clone());
-                    }
+                    duplicates.push(path.clone());
                     false
                 } else {
                     true
@@ -700,8 +716,8 @@ impl Prev {
             }) => {
                 let accepted = !matches!(dropped, prev::drag::Dropped::Pages(_));
                 let mut opened = Vec::new();
-                let (task, _) = images.drop_in(x, y, dropped, action, to_panel, |_paths| {
-                    for path in _paths {
+                let (task, others) = images.drop_in(x, y, dropped, action, to_panel, |paths| {
+                    for path in paths {
                         if let Some(info) = prev::recents_macos::note(path) {
                             opened.push(start::RecentFile::new(path.clone(), &info, previews));
                         }
@@ -709,7 +725,7 @@ impl Prev {
                 });
                 let task = task.map(move |message| Message::Image(doc, message));
                 let task = Task::batch([task, self.opened_recents(opened)]);
-                (task, Vec::new(), accepted)
+                (task, others, accepted)
             }
             _ => match dropped {
                 prev::drag::Dropped::Files(files) => (Task::none(), files, true),

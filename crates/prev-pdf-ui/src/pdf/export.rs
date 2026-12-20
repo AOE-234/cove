@@ -161,8 +161,24 @@ pub fn write_images(
         write_tiff(target, pages, dpi)?;
         return Ok(vec![target.to_owned()]);
     }
-    let mut written = Vec::new();
-    for (index, display) in pages.iter().enumerate() {
+    let paths: Vec<_> = (0..pages.len())
+        .map(|i| page_path(target, i, pages.len()))
+        .collect();
+    if paths.len() > 1 {
+        for path in &paths {
+            match path.symlink_metadata() {
+                Ok(_) => {
+                    return Err(format!(
+                        "{} already exists. Choose a different name.",
+                        path.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    }
+    for (path, display) in paths.iter().zip(pages) {
         let bitmap = render(display, dpi)?;
         let frame = Frame {
             width: bitmap.width,
@@ -172,11 +188,14 @@ pub fn write_images(
         };
         let bytes = encode::encode(&frame, format.save_format(quality))
             .map_err(|error| error.describe())?;
-        let path = page_path(target, index, pages.len());
-        prev_store::atomic::write_checked(&path, &bytes).map_err(|error| error.to_string())?;
-        written.push(path);
+        if paths.len() > 1 {
+            prev_store::atomic::write_create_new(path, &bytes)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        } else {
+            prev_store::atomic::write_checked(path, &bytes).map_err(|error| error.to_string())?;
+        }
     }
-    Ok(written)
+    Ok(paths)
 }
 
 #[cfg(test)]

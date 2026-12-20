@@ -61,8 +61,7 @@ pub(super) fn isolated(run: impl FnOnce()) {
 
 pub(super) fn photos() -> Vec<(&'static str, Vec<u8>)> {
     use ::image::{ImageFormat, Rgb, RgbImage};
-    // A solid 64x48 #d25028 rectangle encoded with macOS sips. The app
-    // decodes HEIC but intentionally ships no HEIC encoder.
+    // A solid 64x48 #d25028 rectangle encoded independently with macOS sips.
     let mut samples = vec![("heic", include_bytes!("corpus_tests/coral.heic").to_vec())];
     for (ext, format) in [
         ("png", ImageFormat::Png),

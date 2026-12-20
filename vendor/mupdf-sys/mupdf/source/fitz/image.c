@@ -1020,6 +1020,16 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 			l2factor++;
 	}
 
+	/* Adjacent screen tiles otherwise restart the same JPEG decoder and
+	 * skip rows from the beginning for each crop. Share a bounded RGB or
+	 * gray scan in the existing store. Keep huge images region-based. */
+	if (ctx->cove_display && subarea && image->n <= 3 && (int64_t)image->w * image->h <= 10000000)
+	{
+		fz_compressed_buffer *buf = fz_compressed_image_buffer(ctx, image);
+		if (buf && buf->params.type == FZ_IMAGE_JPEG)
+			subarea = NULL;
+	}
+
 	/* First, look through the store for existing tiles */
 	if (subarea)
 	{

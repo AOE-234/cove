@@ -108,6 +108,25 @@ fn closing_or_quitting_after_an_image_edit_writes_it_first() {
 }
 
 #[test]
+fn closing_or_quitting_during_heic_rotation_flushes_the_right_file() {
+    for quit in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("turn.heic");
+        std::fs::write(&path, include_bytes!("corpus_tests/coral.heic")).unwrap();
+        let (mut driver, id) = Driver::new().with_file(&path);
+        driver.edit_image(driver.prev.doc(id), image_window::Edit::RotateRight);
+        if quit {
+            driver.quit_and_wait(id, LIMIT);
+        } else {
+            driver.close_and_wait(id, LIMIT);
+        }
+        let reopened =
+            prev_image::decode::decode_file(&path, prev_image::ImageFormat::Heif).unwrap();
+        assert_eq!((reopened.width(), reopened.height()), (48, 64));
+    }
+}
+
+#[test]
 fn nothing_to_write_closes_and_quits_at_once() {
     let (_dir, path) = form_in_folder();
     let before = std::fs::read(&path).unwrap();
@@ -209,17 +228,19 @@ fn a_save_that_takes_too_long_leaves_the_window_open_and_says_so() {
         driver.prev.windows[&id].active_tab().notice.as_deref(),
         Some(prev::fl!("app-still-saving").as_str())
     );
-    driver.run_for(Duration::from_millis(400));
+    assert!(driver.run_until(LIMIT, |_| {
+        field_on_disk(&path, "name").value == "Katherine Johnson"
+    }));
+    driver.run_for(Duration::from_millis(100));
     assert!(!driver.closed.contains(&id));
-    assert_eq!(field_on_disk(&path, "name").value, "Katherine Johnson");
 
     driver.edit(id, note("Grade A"));
     driver.quit(id);
     let wait = driver.prev.closing[&driver.prev.doc(id)].ticket;
     driver.send(Message::CloseWaitOver(driver.prev.doc(id), wait));
-    driver.run_for(Duration::from_millis(400));
+    assert!(driver.run_until(LIMIT, |_| notes_on_disk(&path) == ["Grade A"]));
+    driver.run_for(Duration::from_millis(100));
     assert!(!driver.exited);
-    assert_eq!(notes_on_disk(&path), ["Grade A"]);
 }
 
 #[test]
@@ -322,7 +343,7 @@ fn protected_original_keeps_password_across_whole_exports() {
 }
 
 #[test]
-fn share_right_after_edits_writes_first_and_stops_on_replacement_or_stale() {
+fn share_right_after_edits_writes_first_and_stops_on_replacement() {
     // PDF: form + note + rotation flushed before Share permits.
     let (_dir, path) = form_in_folder();
     let (mut driver, id) = Driver::new().with_file(&path);
@@ -358,16 +379,22 @@ fn share_right_after_edits_writes_first_and_stops_on_replacement_or_stale() {
     assert_eq!(prev::share_macos::take_settled(), Some(false));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    // After a whole export, Share stays latched off.
+    // A whole export leaves subsequent edits saveable and shareable.
     let (dir, path) = form_in_folder();
     let (mut driver, id) = Driver::timed(25).with_file(&path);
     driver.send(Message::WindowFocused(id));
     driver.export(id, &[], &dir.path().join("copy.pdf"));
     driver.edit(id, note("Grade B"));
     driver.send(Message::External(External::SaveForShare));
-    driver.run_for(Duration::from_millis(250));
-    let status = driver.pdf(id).unwrap().share_status();
-    assert!(status.stale && !status.permits(true) && !status.waits_for_save(true));
+    assert!(driver.prev.share_wait.is_some());
+    assert!(driver.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    assert!(driver.pdf(id).unwrap().share_status().permits(true));
+    assert_eq!(notes_on_disk(&path), ["Grade B"]);
+    driver.send_pdf(driver.prev.doc(id), pdf_window::Message::Print);
+    assert!(driver.run_until(LIMIT, |d| !d.printed.is_empty()));
+    let printout = dir.path().join("print.pdf");
+    std::fs::write(&printout, &driver.printed[0]).unwrap();
+    assert_eq!(notes_on_disk(&printout), ["Grade B"]);
 }
 
 #[test]
@@ -788,3 +815,115 @@ fn perform_save_writes_grade_immediately_to_intended_same_named_pdf() {
     assert_eq!(std::fs::read(&path_b).unwrap(), b_before);
 }
 mod undo;
+
+#[test]
+fn quit_waits_for_combine_and_photo_exports() {
+    use super::combine_ui::CombineDialog;
+    let (dir, path) = png_in_folder(100, 100);
+    let (mut d, id) = Driver::new().with_file(&path);
+    d.prev.combine_dialog = Some(CombineDialog {
+        saving: true,
+        ..Default::default()
+    });
+    d.quit(id);
+    d.send(Message::Nothing);
+    assert!(d.prev.quit_in_progress());
+    d.prev.combine_dialog = None;
+    d.send(Message::Nothing);
+    assert!(d.run_until(Duration::from_secs(5), |d| d.exited));
+
+    for marked in [false, true] {
+        let (mut d, id) = Driver::new().with_file(&path);
+        if marked {
+            d.open_photo_markup(id, Some("Grade B"), LIMIT);
+        }
+        let target = dir.path().join(format!("export-{marked}.png"));
+        d.export_photo_png(id, &target);
+        assert_eq!(d.prev.save_state(d.prev.doc(id)), SaveState::Saving);
+        d.quit_and_wait(id, Duration::from_secs(5));
+        assert_eq!(image_size(&target), (100, 100));
+    }
+}
+
+#[test]
+fn quit_discard_and_cancel_cover_all_marked_photos() {
+    use image_window::{CloseChoice, Message as I};
+    let (_a, a) = png_in_folder(100, 100);
+    let (_b, b) = png_in_folder(100, 100);
+    let (_c, c) = form_in_folder();
+    let (mut d, first) = Driver::new().with_file(&a);
+    let second = d.open(&b);
+    d.open(&c);
+    d.open_photo_markup(first, Some("Grade A"), LIMIT);
+    d.open_photo_markup(second, Some("Grade B"), LIMIT);
+    let (one, two) = (d.prev.doc(first), d.prev.doc(second));
+    d.quit(first);
+    assert_eq!(d.prev.close_prompts.len(), 2);
+    d.send_image(one, I::Close(CloseChoice::Cancel));
+    assert!(d.prev.close_prompts.is_empty());
+    assert!(!d.images(second).unwrap().blocks_shortcut_input());
+    d.send_image(two, I::Close(CloseChoice::Discard));
+    assert!(d.prev.closing.is_empty());
+    d.quit(first);
+    d.send_image(one, I::Close(CloseChoice::Discard));
+    assert_eq!(d.prev.close_prompts.len(), 1);
+    d.send_image(two, I::Close(CloseChoice::Cancel));
+    d.quit(first);
+    assert_eq!(d.prev.close_prompts.len(), 2);
+    d.send_image(one, I::Close(CloseChoice::Discard));
+    d.send_image(two, I::Close(CloseChoice::Discard));
+    assert!(d.run_until(Duration::from_secs(5), |d| d.exited));
+    assert!(d.closed.is_empty());
+}
+
+#[test]
+fn close_and_quit_write_photo_inspector_drafts() {
+    use image_window::Message as I;
+    for quit in [false, true] {
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("photo.jpg");
+        ::image::RgbImage::new(20, 20).save(&path).unwrap();
+        let (mut d, id) = Driver::new().with_file(&path);
+        let doc = d.prev.doc(id);
+        d.send_image(doc, I::InspectorLoaded(0, Default::default(), true, vec![]));
+        d.send_image(doc, I::DescriptionChanged("Student work".into()));
+        d.send_image(doc, I::KeywordsChanged("lab, graded".into()));
+        assert_eq!(d.prev.save_state(doc), SaveState::Owed);
+        if quit {
+            d.quit_and_wait(id, Duration::from_secs(5));
+        } else {
+            d.close_and_wait(id, Duration::from_secs(5));
+        }
+        let details = prev_image::metadata::read(&std::fs::read(path).unwrap());
+        assert_eq!(details.description.as_deref(), Some("Student work"));
+        assert_eq!(details.keywords, ["lab", "graded"]);
+    }
+}
+
+#[test]
+fn cancel_quit_dismisses_sibling_markdown_and_photo_questions() {
+    use iced::widget::text_editor;
+    use markdown::{LeaveChoice, Message as M};
+    let (dir, path) = png_in_folder(100, 100);
+    let (mut d, window) = Driver::new().with_file(&path);
+    d.open_photo_markup(window, Some("Grade A"), LIMIT);
+    let photo = d.prev.doc(window);
+    let notes = dir.path().join("notes.md");
+    std::fs::write(&notes, "Notes").unwrap();
+    let (_, md) = d.open_markdown(&notes, LIMIT);
+    d.send_markdown(md, M::ToggleEdit);
+    d.send_markdown(
+        md,
+        M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
+    );
+    d.quit(window);
+    assert_eq!(d.prev.close_prompts.len(), 2);
+    d.send_markdown(md, M::LeaveDecision(LeaveChoice::Cancel));
+    assert!(d.prev.close_prompts.is_empty());
+    assert!(!d.images(window).unwrap().blocks_shortcut_input());
+    d.quit(window);
+    let _ = d.prev.shortcut(photo, Action::Escape);
+    assert!(d.prev.close_prompts.is_empty());
+    assert!(d.prev.markdown_mut(md).unwrap().edit_sheet_id().is_none());
+    assert!(d.prev.markdown_mut(md).unwrap().has_unsaved_edits());
+}

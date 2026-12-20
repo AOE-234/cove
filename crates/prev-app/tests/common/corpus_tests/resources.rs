@@ -123,9 +123,9 @@ fn exercise(d: &mut Driver, paths: &[PathBuf]) {
             }
         }
     }
-    // PDF and viewer tabs have separate kinds. Switch through every tab
-    // again in reverse order, then close each window normally.
-    assert_eq!(d.prev.windows.len(), 2);
+    // PDF and viewer tabs now share one window. Switch through every
+    // tab again in reverse order, then close the window normally.
+    assert_eq!(d.prev.windows.len(), 1);
     for &(w, doc) in tabs.iter().rev() {
         d.send(Message::Strip(w, tabs::StripMessage::Select(doc)));
         assert_eq!(d.prev.doc(w), doc);

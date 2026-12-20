@@ -400,3 +400,28 @@ fn flattened_copy_includes_open_field_without_writing_the_source() {
         "export changed source"
     );
 }
+
+#[test]
+fn copy_pages_includes_the_open_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("form.pdf");
+    std::fs::write(&source, crate::pdf::test_fixtures::form_fixture()).unwrap();
+    let (mut pdf, open) = PdfWindow::open(source.clone());
+    let _ = pdf.update(test_output(open));
+    pdf.viewer_mut().unwrap().edit.field = Some(FieldEdit {
+        page: 0,
+        field: name_field(&source),
+        value: "Ada".into(),
+    });
+    let task = pdf.update(Message::PageAction(PageAction::Copy));
+    let bytes = super::tests::all_outputs(task)
+        .into_iter()
+        .find_map(|m| match m {
+            Message::PagesCopied(1, Ok(bytes)) => Some(bytes),
+            _ => None,
+        })
+        .unwrap();
+    let copy = dir.path().join("copy.pdf");
+    std::fs::write(&copy, bytes).unwrap();
+    assert_eq!(name_field(&copy).value, "Ada");
+}

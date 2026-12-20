@@ -16,11 +16,12 @@ const SEARCH_CLEAR_MIN: f32 = 25.;
 const SEARCH_CLEAR_MAX: f32 = 65.;
 pub(super) const FULLSCREEN_SEARCH_MAX: f32 = 320.;
 
-/// Keep the native controls and eight points to their right clear of all
-/// button hit areas. The regular outside padding already supplies four.
+/// What the bar's start takes beyond its outside padding. In a window, the
+/// native controls and eight points to their right stay clear of all button
+/// hit areas. In full screen, the first symbol starts where every format's does.
 pub(super) fn native_inset(fullscreen: bool) -> f32 {
     if fullscreen {
-        0.
+        bar::document::full_screen_ink() - OUTER_PAD - GAP_MIN / 2.
     } else {
         GREEN_BUTTON_EDGE + 8. - OUTER_PAD
     }
@@ -147,11 +148,12 @@ impl OrdinaryBar {
     ) -> Option<Self> {
         let BarRoom {
             width,
-            native_inset,
+            fullscreen,
             natural,
             scale,
             ..
         } = room;
+        let native_inset = native_inset(fullscreen);
         let spacing = |hidden: &[Item], pill| {
             spacing_with_search(width - native_inset, natural, scale, layout, hidden, pill)
         };
@@ -179,10 +181,10 @@ impl OrdinaryBar {
             mut side,
             search_width,
         } = fit;
-        let extra = if native_inset > 0. {
-            ((gap - GAP_MIN) / 2.).max(0.)
+        let extra = if fullscreen {
+            (GAP_MIN - gap) / 2.
         } else {
-            0.
+            ((gap - GAP_MIN) / 2.).max(0.)
         };
         side -= extra / 2.;
         // Equalize the three clear spaces using the actual ink of both lines.
@@ -223,7 +225,7 @@ pub(super) fn fit_layout(
     keep: &[Item],
 ) -> Option<OrdinaryBar> {
     let room = BarRoom::new(width, true, scale, natural, 0.);
-    if !can_expand(width, natural, scale) {
+    if !room.can_expand() {
         return None;
     }
     OrdinaryBar::expanded(room, layout, keep, None, |title| {

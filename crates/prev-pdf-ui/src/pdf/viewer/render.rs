@@ -1,11 +1,7 @@
 use super::*;
 
 impl PdfViewer {
-    /// Renders what the view needs, cancels what it no longer needs.
-    /// Where other work on `page` goes, its preview and text: with its
-    /// tiles on the one-at-a-time thread unless the page is known to be
-    /// slow, as scans are. Side by side with the tiles of a typed page it
-    /// would only hold them up, all waiting on MuPDF in turn.
+    /// Background work on measured scans can also use the parallel pool.
     pub(super) fn pool_for(&self, page: usize) -> Arc<RenderPool> {
         let slow = self
             .tile_costs
@@ -15,7 +11,7 @@ impl PdfViewer {
         if slow {
             Arc::clone(&self.pool)
         } else {
-            self.serial_pool()
+            background_pool()
         }
     }
 
@@ -27,25 +23,32 @@ impl PdfViewer {
     /// Follows the scroll's speed and direction from each move of the view.
     pub(super) fn note_scroll(&mut self, view: &Area, resized: bool) {
         let now = Instant::now();
-        let moved = view.y - self.view.y;
-        if resized || moved == 0.0 {
+        let dx = view.x - self.view.x;
+        let dy = view.y - self.view.y;
+        if resized || (dx == 0. && dy == 0.) {
             return;
         }
-        let speed = match self.scrolled_at {
-            Some(at) if now.duration_since(at) < SCROLL_RESTED => {
-                let seconds = now.duration_since(at).as_secs_f32().max(0.001);
-                let instant = moved / seconds;
-                // A reversal is followed at once; otherwise smoothed.
-                if instant.signum() == self.scroll_speed.signum() {
-                    0.5 * self.scroll_speed + 0.5 * instant
-                } else {
-                    instant
-                }
+        let velocity = |delta: f32, previous: f32| {
+            if delta == 0. {
+                return 0.;
             }
-            // A first move after rest: its direction, at reading speed.
-            _ => moved.signum() * 500.0,
+            let Some(elapsed) = self
+                .scrolled_at
+                .map(|at| now.duration_since(at))
+                .filter(|dt| *dt < SCROLL_RESTED)
+            else {
+                return delta.signum() * 500.;
+            };
+            let instant = delta / elapsed.as_secs_f32().max(0.001);
+            if instant.signum() == previous.signum() {
+                (previous + instant) * 0.5
+            } else {
+                instant
+            }
         };
-        self.scroll_speed = speed;
+        self.horizontal_speed = velocity(dx, self.horizontal_speed);
+        self.scroll_speed = velocity(dy, self.scroll_speed);
+
         self.scrolled_at = Some(now);
     }
 
@@ -72,10 +75,19 @@ impl PdfViewer {
         let height = self.view.height;
         let top = (self.view.y - above * height).max(0.0);
         let bottom = (self.view.y + height + below * height).min(self.layout.content.height);
+        let vx = if moving { self.horizontal_speed } else { 0. };
+        let lead = (BEHIND + vx.abs() / AHEAD_SPEED).min(1.5);
+        let (left, right) = if vx < 0. {
+            (lead, BEHIND)
+        } else {
+            (BEHIND, lead)
+        };
+        let x = (self.view.x - left * self.view.width).max(0.);
+        let end = (self.view.x + (1. + right) * self.view.width).min(self.layout.content.width);
         Area {
-            x: self.view.x,
+            x,
             y: top,
-            width: self.view.width,
+            width: (end - x).max(0.),
             height: (bottom - top).max(0.0),
         }
     }
@@ -84,6 +96,13 @@ impl PdfViewer {
     /// changes the transparency of the whole page.
     pub(in crate::pdf) fn tiles_to_render(&self, page: usize, area: &Area) -> Vec<PixelRect> {
         let mut tiles = layout::visible_tiles(area, &self.view, self.device_scale);
+        let cx = (self.view.x + self.view.width * 0.5 - area.x) * self.device_scale;
+        let cy = (self.view.y + self.view.height * 0.5 - area.y) * self.device_scale;
+        tiles.sort_by_cached_key(|t| {
+            let dx = t.x as f32 + t.width as f32 * 0.5 - cx;
+            let dy = t.y as f32 + t.height as f32 * 0.5 - cy;
+            (dx * dx + dy * dy) as u64
+        });
         let bounds = self
             .pending_paint(page)
             .filter_map(|o| o.min_generation.map(|_| o.annotation.rect))
@@ -142,7 +161,6 @@ impl PdfViewer {
         self.trim_page_caches();
         let scale = self.render_scale();
         let mut wanted_tiles = HashSet::new();
-        // While a zoom moves, nothing new is drawn: its stand-ins show.
         let moving = self.zooming.is_some();
         if !moving {
             // A Copy or manual recognition started during a zoom must
@@ -190,7 +208,7 @@ impl PdfViewer {
             if let Some(slow) = known {
                 self.slow_pages = slow;
             }
-            for tile in self.tiles_to_render(page, &area) {
+            for (rank, tile) in self.tiles_to_render(page, &area).into_iter().enumerate() {
                 let key = self.tile_key(page, &tile);
                 let serial = self.goes_serial(&key, known);
                 wanted_tiles.insert(key);
@@ -203,9 +221,6 @@ impl PdfViewer {
                     entry.2 = self.use_clock;
                     continue;
                 }
-                if moving {
-                    continue;
-                }
                 // A tile waiting on the one-at-a-time thread for a page now
                 // known to be slow moves to the pool.
                 if self.serial_in_flight.contains(&key) && !serial {
@@ -214,7 +229,8 @@ impl PdfViewer {
                     }
                     self.serial_in_flight.remove(&key);
                 }
-                let priority = 16 + (order as u32).min(TEXT_PRIORITY - 32);
+                let priority =
+                    16 + (order as u32).min(TEXT_PRIORITY - 32) + (rank as u32 / 5).min(12);
                 if let Some((ticket, _)) = self.tiles_in_flight.get(&key) {
                     if was_ahead {
                         let pool = if self.serial_in_flight.contains(&key) {
@@ -335,8 +351,8 @@ impl PdfViewer {
             (false, false)
         };
         // A late tile no longer asked for, at a zoom no longer shown, is kept
-        // only as a stand-in for a page with nothing drawn: else the trim to
-        // two zooms after a pinch would not hold.
+        // only as a stand-in for a page with nothing drawn: otherwise stale scales
+        // would accumulate again after a pinch.
         let unasked = !answered && !self.tiles_in_flight.contains_key(&key);
         let old_zoom = key.scale != scale_key(self.render_scale())
             && self.tiles.range(page_tiles(key.page)).next().is_some();
@@ -429,12 +445,8 @@ impl PdfViewer {
     ) -> (Vec<TileKey>, Vec<(usize, PixelRect, TileKey)>, Vec<usize>) {
         let ahead = self.ahead_area();
         let view = self.view;
-        let distance = |y: f32, height: f32| {
-            if y + height <= view.y {
-                view.y - (y + height)
-            } else {
-                (y - (view.y + view.height)).max(0.0)
-            }
+        let gap = |start: f32, len: f32, origin: f32, size: f32| {
+            (origin - start - len).max(start - origin - size).max(0.)
         };
         let mut all = Vec::new();
         let mut chosen = Vec::new();
@@ -458,7 +470,10 @@ impl PdfViewer {
                 }
                 let y = area.y + tile.y as f32 / self.device_scale;
                 let height = tile.height as f32 / self.device_scale;
-                chosen.push((distance(y, height), page, tile, key));
+                let x = area.x + tile.x as f32 / self.device_scale;
+                let dx = gap(x, tile.width as f32 / self.device_scale, view.x, view.width);
+                let dy = gap(y, height, view.y, view.height);
+                chosen.push((dx + dy, page, tile, key));
             }
         }
         chosen.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -499,11 +514,19 @@ impl PdfViewer {
                 tasks.push(self.ensure_display(page));
             }
         }
-        let mut room = self.ahead_room(self.tile_share());
+        let (all, mut chosen, unparsed) = self.plan_ahead(wanted);
+        // Don't cancel an entire queue just because it fills the remaining room.
+        let already = all.len().saturating_sub(chosen.len());
+        wanted.extend(all);
+        let share = self.tile_share();
+        if !chosen.is_empty() && self.tile_bytes >= share * 5 / 8 && self.scrolled_at.is_some() {
+            self.trim_tiles(share / 2, Some(wanted));
+        }
+        let mut room = self.ahead_room(share);
         if room == 0 {
             return;
         }
-        let (all, mut chosen, unparsed) = self.plan_ahead(wanted);
+
         // Until a scroll gives us a direction, spend at most three tiles
         // speculatively. Count completed work too, so each reply doesn't
         // refill another screen of tiles at a zoom we may be leaving.
@@ -511,14 +534,11 @@ impl PdfViewer {
             .scrolled_at
             .is_none_or(|at| at.elapsed() >= SCROLL_RESTED)
         {
-            let already = all.len().saturating_sub(chosen.len());
             chosen.truncate(3usize.saturating_sub(already));
         }
         for page in unparsed {
             tasks.push(self.ensure_display(page));
         }
-        // Tiles ahead already on their way stay wanted while still ahead.
-        wanted.extend(all);
         let chosen: Vec<_> = chosen
             .into_iter()
             .filter_map(|(page, tile, key)| {

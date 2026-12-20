@@ -20,8 +20,11 @@ struct Group {
 pub struct Batch {
     from: OpenFrom,
     start: Option<window::Id>,
-    strip: Option<window::Id>,
-    reading: Group,
+    explicit: Option<window::Id>,
+    // Only a request for separate windows still groups by format.
+    prefer_tabs: bool,
+    mixed_pictures: bool,
+    primary: Group,
     viewer: Group,
     seen: std::collections::HashSet<PathBuf>,
     photo: Option<DocId>,
@@ -41,6 +44,10 @@ pub struct Batch {
 }
 
 impl Batch {
+    fn separate_photos(&self) -> bool {
+        self.apart() || self.mixed_pictures || self.explicit.is_some() && self.requested_count > 1
+    }
+
     /// Each file on its own: in a window of its own, or a pane of the split.
     fn apart(&self) -> bool {
         matches!(
@@ -65,8 +72,18 @@ pub(super) fn probe_paths(
             let _ = std::thread::Builder::new()
                 .name("prev-file-probe".into())
                 .spawn(move || {
-                    let canonical = prev_store::paths::canonical(&requested);
-                    let kind = detect(&canonical).map_err(|error| error.to_string());
+                    let mut canonical = prev_store::paths::canonical(&requested);
+                    let kind = if canonical.is_dir() {
+                        folder::files(&canonical).and_then(|paths| {
+                            canonical = paths.into_iter().next().ok_or_else(|| {
+                                std::io::Error::other("No supported files in this folder.")
+                            })?;
+                            detect(&canonical)
+                        })
+                    } else {
+                        detect(&canonical)
+                    }
+                    .map_err(|error| error.to_string());
                     // Explicit pictures may spend the entire visit as
                     // thumbnails. Remember the revision here on the probe
                     // thread, never by looking up the filename again at quit.
@@ -126,20 +143,6 @@ pub enum OpenFrom {
     Strip(window::Id),
 }
 
-/// Ordinary requests and file groups respect the window's format. An explicit
-/// single-file drop can share a window across formats, just like a split.
-#[derive(Clone, Copy)]
-pub enum TabTarget {
-    Matching(Option<window::Id>),
-    Dropped(window::Id),
-}
-
-impl From<Option<window::Id>> for TabTarget {
-    fn from(window: Option<window::Id>) -> Self {
-        Self::Matching(window)
-    }
-}
-
 enum Incoming {
     File(PathBuf, Result<Option<FileKind>, String>),
     Photos(Vec<(usize, PathBuf, Source)>),
@@ -192,14 +195,9 @@ impl Prev {
         ])
     }
 
-    pub(super) fn tab_target(&self, id: window::Id, kind: Kind) -> bool {
-        self.tab_window(id)
-            .is_some_and(|window| window.kind == kind)
-    }
-
-    fn tab_window(&self, id: window::Id) -> Option<&Window> {
+    pub(super) fn tab_window(&self, id: window::Id) -> Option<&Window> {
         self.windows.get(&id).filter(|window| {
-            window.kind != Kind::Single
+            window.accepts_tabs()
                 && self.keyboard_layer(id, window) == KeyboardLayer::Reader
                 && !window.closing_native
                 && !self
@@ -214,13 +212,13 @@ impl Prev {
         })
     }
 
-    fn recent_tab_target(&self, kind: Kind) -> Option<window::Id> {
+    fn recent_tab_target(&self) -> Option<window::Id> {
         self.focus_order
             .iter()
             .rev()
             .copied()
             .chain(self.windows.keys().rev().copied())
-            .find(|&id| self.tab_target(id, kind))
+            .find(|&id| self.tab_window(id).is_some())
     }
 
     pub fn open_from(&mut self, paths: Vec<PathBuf>, from: OpenFrom) -> Task<Message> {
@@ -275,25 +273,30 @@ impl Prev {
                     .is_some_and(|window| matches!(window.active_tab().content, Content::Start(_)))
             }),
         };
-        let strip = match from {
+        let explicit = match from {
             OpenFrom::Strip(id) => Some(id),
+            OpenFrom::NewTab(id) if paths.len() == 1 => Some(id),
             _ => None,
         };
         if self.quit_in_progress() || paths.is_empty() {
             return Task::none();
         }
         self.session.cancel_launch();
-        let prefer_tabs = !matches!(from, OpenFrom::NewWindow)
-            && (self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_)));
-        let target = |kind| {
-            if strip.is_some() || start.is_some() || !prefer_tabs {
-                return None;
-            }
-            source
-                .filter(|&id| self.tab_target(id, kind))
-                .or_else(|| self.recent_tab_target(kind))
+        let prefer_tabs = match several {
+            Some(how) => how == settings::OpenSeveral::Tabs,
+            None => match from {
+                OpenFrom::NewWindow => false,
+                OpenFrom::NewTab(_) | OpenFrom::Strip(_) => true,
+                _ => self.settings.open_in_tabs,
+            },
         };
-        let (reading, viewer) = (target(Kind::Reading), target(Kind::Viewer));
+        let target = if prefer_tabs {
+            source
+                .filter(|&id| self.tab_window(id).is_some())
+                .or_else(|| self.recent_tab_target())
+        } else {
+            None
+        };
         self.open_batch_id += 1;
         let id = self.open_batch_id;
         let requested_count = paths.len();
@@ -302,15 +305,22 @@ impl Prev {
             Batch {
                 from,
                 start,
-                strip,
-                reading: Group {
-                    target: reading,
+                explicit,
+                prefer_tabs,
+                // A selection of just photos still opens as a filmstrip.
+                mixed_pictures: prefer_tabs
+                    && requested_count > 1
+                    && paths.iter().any(|p| {
+                        !matches!(
+                            image_window::image_source_by_extension(p),
+                            Some(Source::Raster(_))
+                        )
+                    }),
+                primary: Group {
+                    target,
                     ..Group::default()
                 },
-                viewer: Group {
-                    target: viewer,
-                    ..Group::default()
-                },
+                viewer: Group::default(),
                 seen: Default::default(),
                 photo: None,
                 photos: Default::default(),
@@ -366,6 +376,10 @@ impl Prev {
     }
 
     fn open_probed(&mut self, batch: &mut Batch, ready: Vec<Probed>) -> Task<Message> {
+        // Two Finder requests can both start probing before the first window exists.
+        if batch.prefer_tabs && batch.primary.target.is_none() {
+            batch.primary.target = self.recent_tab_target();
+        }
         let mut entries = Vec::new();
         let mut photo_slot = None;
         let mut photo_revisions = BTreeMap::new();
@@ -412,7 +426,7 @@ impl Prev {
                 ));
             }
             if let Some(doc) = existing {
-                if let Some(target) = batch.strip
+                if let Some(target) = batch.explicit
                     && !self.closing.contains_key(&doc)
                     && matches!(kind, Ok(Some(FileKind::Pdf)))
                     && self
@@ -421,7 +435,7 @@ impl Prev {
                 {
                     self.pending_pdf_views.push((doc, target, path.clone()));
                 }
-                if batch.strip.is_some()
+                if batch.explicit.is_some()
                     && !self.closing.contains_key(&doc)
                     && let Some((id, _)) = self.locate(doc)
                     && self.tab_window(id).is_some()
@@ -465,7 +479,7 @@ impl Prev {
                         prev_store::atomic::FileIdentity::from_metadata(info),
                     );
                 }
-                if batch.apart() {
+                if batch.separate_photos() {
                     entries.push((order, Incoming::Photos(vec![(order, path, source)])));
                     continue;
                 }
@@ -495,6 +509,7 @@ impl Prev {
             .and_then(|id| self.windows.get(&id))
             .filter(|window| !window.fullscreen)
             .map(|window| (window.size, window.position));
+        let separate_photos = batch.separate_photos();
         let (split, apart) = (
             batch.several == Some(settings::OpenSeveral::SplitView),
             batch.apart(),
@@ -502,9 +517,9 @@ impl Prev {
         let (mut split_host, mut split_docs) = std::mem::take(&mut batch.split);
         for (order, entry) in entries {
             let group = match entry.kind() {
-                Kind::Reading => Some(&mut batch.reading),
-                Kind::Viewer => Some(&mut batch.viewer),
                 Kind::Single => None,
+                Kind::Viewer if !batch.prefer_tabs => Some(&mut batch.viewer),
+                _ => Some(&mut batch.primary),
             };
             if let Incoming::Existing(doc, path) = entry {
                 // Finder can ask for an already open document while a
@@ -545,22 +560,17 @@ impl Prev {
                 first.get_or_insert((doc, true));
                 continue;
             }
-            // Recheck after probing. An explicit drop chooses the window, even
-            // across formats. Ordinary opens still group by the front tab's kind.
-            let target = match batch.strip {
-                Some(id) if batch.requested_count == 1 && self.tab_window(id).is_some() => {
-                    TabTarget::Dropped(id)
-                }
-                Some(id) if self.tab_target(id, entry.kind()) => TabTarget::Matching(Some(id)),
-                Some(_) => TabTarget::Matching(self.recent_tab_target(entry.kind())),
-                // The second file joins the first one's window, whatever
-                // its kind, as a file chosen for Split View does.
-                None if split => match split_host {
-                    Some(host) => TabTarget::Dropped(host),
-                    None => TabTarget::Matching(None),
-                },
-                None if apart => TabTarget::Matching(None),
-                None => TabTarget::Matching(group.as_ref().and_then(|group| group.target)),
+            let target = if let Some(id) = batch.explicit {
+                Some(id)
+            } else if split {
+                split_host
+            } else if apart {
+                None
+            } else {
+                group
+                    .as_ref()
+                    .and_then(|group| group.target)
+                    .filter(|&id| self.tab_window(id).is_some())
             };
             let windows_before = self.windows.len();
             let (doc, task) = match entry {
@@ -638,7 +648,7 @@ impl Prev {
                         Task::batch([inserted, loading.map(move |m| Message::Image(doc, m))]),
                     )
                 }
-                Incoming::Photos(files) if apart => {
+                Incoming::Photos(files) if separate_photos => {
                     let revisions = files
                         .iter()
                         .filter_map(|(_, path, _)| {
@@ -656,7 +666,7 @@ impl Prev {
                     if let Some(doc) = batch.photo
                         && self
                             .locate(doc)
-                            .is_some_and(|(id, _)| self.tab_target(id, Kind::Viewer))
+                            .is_some_and(|(id, _)| self.tab_window(id).is_some())
                         && !self.closing.contains_key(&doc)
                     {
                         for (position, path, source) in files {
@@ -886,17 +896,15 @@ impl Prev {
     pub(super) fn insert_document(
         &mut self,
         content: Content,
-        target: impl Into<TabTarget>,
+        target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
-        let kind = Kind::of(&content);
-        match target.into() {
-            TabTarget::Matching(Some(id)) if self.tab_target(id, kind) => {
-                self.insert_tab(content, id)
-            }
-            TabTarget::Dropped(id) if kind != Kind::Single && self.tab_window(id).is_some() => {
-                self.insert_tab(content, id)
-            }
-            _ => self.open_window_with_doc(content),
+        if let Some(id) = target
+            && Kind::of(&content) != Kind::Single
+            && self.tab_window(id).is_some()
+        {
+            self.insert_tab(content, id)
+        } else {
+            self.open_window_with_doc(content)
         }
     }
 

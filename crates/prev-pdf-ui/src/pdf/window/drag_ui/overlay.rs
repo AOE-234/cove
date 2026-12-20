@@ -491,7 +491,7 @@ pub fn join_card_bounds(area: iced::Size) -> iced::Rectangle {
 }
 
 /// A Cove window of
-/// the same kind, or a tab pulled out of one, over a Markdown, photo or
+/// any format, or a tab pulled out of one, over a Markdown, photo or
 /// drawing window's page brings up this one card over `area` (the window
 /// below its tab row): Open in New Tab, for `tabs` tabs, drawn as `look`
 /// says.
@@ -587,7 +587,7 @@ impl PdfWindow {
         let both = if hover.page_count.is_some() {
             WindowCards::ADD_ONLY
         } else {
-            cards.unwrap_or(WindowCards::BOTH)
+            cards.unwrap_or(WindowCards::files(hover.file_count))
         };
         use crate::ui::{self, Icon, reading as bar};
         use iced::Center;
@@ -694,9 +694,9 @@ impl PdfWindow {
             &self.add_drop_card_bounds,
         );
         let open_title = if both.tabs > 1 {
-            title_for(open_shape, ["Open in New Tabs", "New Tabs"])
+            title_for(open_shape, JOIN_TITLES)
         } else {
-            title_for(open_shape, ["Open in New Tab", "New Tab"])
+            title_for(open_shape, JOIN_TITLE)
         };
         let open_card = open_shape.view(
             Icon::Add,
@@ -706,12 +706,8 @@ impl PdfWindow {
             look(CanvasDropCard::OpenInNewTab),
         );
         let card_pair: iced::Element<'a, Message> = if both.tabs == 0 {
-            // A photo or drawing from another Cove window can only be
-            // added here.
             add_card
         } else if !both.add {
-            // Several PDFs from another Cove window can only open here as
-            // tabs.
             ui::probe::probe(open_card, &self.open_drop_card_bounds)
         } else if stacked {
             column![add_card, open_card].spacing(DROP_ROW_GAP).into()

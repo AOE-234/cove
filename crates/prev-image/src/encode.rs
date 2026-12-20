@@ -23,6 +23,7 @@ pub enum SaveFormat {
     WebP,
     Tiff,
     Bmp,
+    Heic,
 }
 
 impl SaveFormat {
@@ -33,6 +34,7 @@ impl SaveFormat {
             Self::WebP => "webp",
             Self::Tiff => "tiff",
             Self::Bmp => "bmp",
+            Self::Heic => "heic",
         }
     }
 
@@ -51,9 +53,9 @@ impl SaveFormat {
             ImageFormat::WebP => Self::WebP,
             ImageFormat::Tiff => Self::Tiff,
             ImageFormat::Bmp => Self::Bmp,
+            ImageFormat::Heif => Self::Heic,
             ImageFormat::Gif
             | ImageFormat::Avif
-            | ImageFormat::Heif
             | ImageFormat::Ico
             | ImageFormat::Jpeg2000
             | ImageFormat::Raw => return None,
@@ -120,6 +122,7 @@ pub fn encode_with_matte(
                 ExtendedColorType::Rgb8,
             )?;
         }
+        SaveFormat::Heic => return crate::apple::encode_heic(frame, None),
         SaveFormat::WebP => image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?,
         SaveFormat::Png => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)?,
         // An opaque photo is written as 24-bit BMP with the original 40-byte
@@ -244,9 +247,6 @@ pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
     } else {
         profile
     };
-    if source.is_none() && profile.is_none() {
-        return encoded;
-    }
     if tiff_out {
         return profile
             .and_then(|p| crate::tiff_meta::with_profile(&encoded, p.to_vec()))
@@ -255,20 +255,23 @@ pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
     if bmp_out {
         return bmp_in_srgb(encoded, profile.as_deref());
     }
+    let xmp = crate::xmp::extract(original);
+    if source.is_none() && profile.is_none() && xmp.is_none() {
+        return encoded;
+    }
     let Ok(Some(mut target)) = DynImage::from_bytes(Bytes::from(encoded.clone())) else {
         return encoded;
     };
     target.set_icc_profile(profile);
-    let Some(source) = source else {
-        return into_bytes(target);
-    };
-    target.set_exif(source.exif().map(|exif| {
-        let mut exif = exif.to_vec();
-        crate::exif_edit::reset_orientation(&mut exif);
-        Bytes::from(exif)
-    }));
+    if let Some(source) = source {
+        target.set_exif(source.exif().map(|exif| {
+            let mut exif = exif.to_vec();
+            crate::exif_edit::reset_orientation(&mut exif);
+            Bytes::from(exif)
+        }));
+    }
     let mut out = into_bytes(target);
-    if let Some(packet) = crate::xmp::extract(original) {
+    if let Some(packet) = xmp {
         out = crate::xmp::embed(out, &packet);
     }
     crate::xmp::normalize_jpeg(out)
@@ -356,7 +359,10 @@ mod tests {
             None,
             "animations are export only"
         );
-        assert_eq!(SaveFormat::for_saving(ImageFormat::Heif, false), None);
+        assert_eq!(
+            SaveFormat::for_saving(ImageFormat::Heif, false),
+            Some(SaveFormat::Heic)
+        );
         assert_eq!(SaveFormat::for_saving(ImageFormat::Raw, false), None);
     }
 
@@ -479,6 +485,94 @@ mod tests {
         let saved = carry_metadata(&plain, plain.clone());
         assert!(decode(&saved, ImageFormat::Png).is_ok());
         assert_eq!(carry_metadata(b"garbage", plain.clone()), plain);
+    }
+
+    #[test]
+    fn tiff_exports_to_png_jpeg_and_webp_keep_xmp_with_or_without_profile() {
+        use exif::experimental::Writer;
+        use exif::{Context, Field, In, Tag, Value};
+
+        let make_tiff = |with_profile: bool| {
+            let pixels = vec![120u8; 4 * 3 * 3];
+            let mut fields = vec![
+                Field {
+                    tag: Tag::ImageWidth,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Long(vec![4]),
+                },
+                Field {
+                    tag: Tag::ImageLength,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Long(vec![3]),
+                },
+                Field {
+                    tag: Tag::BitsPerSample,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Short(vec![8, 8, 8]),
+                },
+                Field {
+                    tag: Tag::Compression,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Short(vec![1]),
+                },
+                Field {
+                    tag: Tag::PhotometricInterpretation,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Short(vec![2]),
+                },
+                Field {
+                    tag: Tag::SamplesPerPixel,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Short(vec![3]),
+                },
+                Field {
+                    tag: Tag::RowsPerStrip,
+                    ifd_num: In::PRIMARY,
+                    value: Value::Long(vec![3]),
+                },
+                Field {
+                    tag: Tag(Context::Tiff, 700),
+                    ifd_num: In::PRIMARY,
+                    value: Value::Byte(b"<x:xmpmeta>student note</x:xmpmeta>".to_vec()),
+                },
+            ];
+            if with_profile {
+                let icc =
+                    std::fs::read("/System/Library/ColorSync/Profiles/sRGB Profile.icc").unwrap();
+                fields.push(Field {
+                    tag: Tag(Context::Tiff, 34675),
+                    ifd_num: In::PRIMARY,
+                    value: Value::Undefined(icc, 0),
+                });
+            }
+            let strips: [&[u8]; 1] = [&pixels];
+            let mut writer = Writer::new();
+            for field in &fields {
+                writer.push_field(field);
+            }
+            writer.set_strips(&strips, In::PRIMARY);
+            let mut out = std::io::Cursor::new(Vec::new());
+            writer.write(&mut out, true).unwrap();
+            out.into_inner()
+        };
+
+        for with_profile in [false, true] {
+            let tiff = make_tiff(with_profile);
+            for (save_format, decode_format) in [
+                (SaveFormat::Png, ImageFormat::Png),
+                (SaveFormat::Jpeg { quality: 90 }, ImageFormat::Jpeg),
+                (SaveFormat::WebP, ImageFormat::WebP),
+            ] {
+                let encoded = encode(&frame(), save_format).unwrap();
+                let saved = carry_metadata(&tiff, encoded);
+                assert_eq!(
+                    crate::xmp::extract(&saved).as_deref(),
+                    Some(&b"<x:xmpmeta>student note</x:xmpmeta>"[..]),
+                    "with_profile={with_profile}, format={save_format:?}"
+                );
+                assert!(decode(&saved, decode_format).is_ok());
+            }
+        }
     }
 
     /// A BMP export of a tagged photo must open in macOS (ImageIO) and show

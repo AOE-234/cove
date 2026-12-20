@@ -478,10 +478,12 @@ impl Prev {
                     };
                 }
                 if manual && matches!(u.state, State::Download) {
-                    let _ = Command::new("/usr/bin/open")
-                        .arg("https://github.com/AOE-234/cove/releases/latest")
-                        .spawn();
-                    return Task::none();
+                    return Task::perform(
+                        prev::portal::open_uri(
+                            "https://github.com/AOE-234/cove/releases/latest".into(),
+                        ),
+                        |_| Message::Nothing,
+                    );
                 }
                 u.generation += 1;
                 u.problem = None;

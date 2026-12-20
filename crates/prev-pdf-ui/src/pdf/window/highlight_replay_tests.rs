@@ -520,7 +520,7 @@ fn highlighter_tile_compositing_priority_and_canvas_input_ordering() {
 
     let (_d5, mut v) = document();
     let area = v.layout.page_area(0).unwrap();
-    let normal = crate::pdf::layout::visible_tiles(&area, &v.view, v.device_scale);
+    let normal = v.tiles_to_render(0, &area);
     let (start, end) = (position(&v, 53, 0.78), position(&v, 53, 0.89));
     let (s, e) = highlight_between(&mut v, start, end);
     let task = v.update(PdfMessage::Edited(s, Ok(e)));

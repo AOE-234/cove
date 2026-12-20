@@ -118,6 +118,19 @@ pub enum Edit {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    FocusSearch,
+    SearchFocus(bool),
+    SearchChanged(String),
+    StepMatch {
+        previous: bool,
+    },
+    DismissSearch,
+    Recognized(
+        usize,
+        u64,
+        u64,
+        Result<Arc<prev_pdf::text::TextLayout>, String>,
+    ),
     Reading(crate::ui::reading::controls::Control),
     /// Turns floating, auto-hiding toolbars on or off; the app handles it.
     ToggleFloatingBars,

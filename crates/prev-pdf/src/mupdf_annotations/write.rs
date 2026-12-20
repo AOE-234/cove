@@ -629,6 +629,8 @@ fn write_properties(
                     PdfObject::new_int(rotation).map_err(engine_error)?,
                 )
                 .map_err(engine_error)?;
+        } else {
+            object.dict_delete("Rotate").map_err(engine_error)?;
         }
         match style.wrap_width {
             Some(width) => object.dict_put(

@@ -28,8 +28,7 @@ impl Prev {
         // Held by the top bar, not an edge being resized.
         let held = Point::new(pointer.x - corner.x, pointer.y - corner.y);
         if window.fullscreen
-            || window.kind == Kind::Single
-            || !matches!(window.active_tab().content, Content::Document(_))
+            || !window.accepts_tabs()
             || !TOP_BAR.contains(&held.y)
             || !(0.0..window.size.width).contains(&held.x)
             || self.window_busy(id)
@@ -288,7 +287,7 @@ impl Prev {
         let (target, local) = match drop.origin {
             // The window under the dragged one.
             Origin::TopBar { .. } => self.window_beneath(pointer, drop.source)?,
-            Origin::Tab => match self.window_under(pointer, drop.source, source.kind) {
+            Origin::Tab => match self.window_under(pointer, drop.source) {
                 Under::Own => {
                     let corner = source.position?;
                     let local = pointer - iced::Vector::new(corner.x, corner.y);
@@ -311,11 +310,11 @@ impl Prev {
                 .is_some_and(Tab::can_share_pane)
                 .then_some(Over::Vacant(ticket));
         }
-        let shows_document = matches!(window.active_tab().content, Content::Document(_));
+        if !source.accepts_tabs() || !window.accepts_tabs() {
+            return None;
+        }
         if window.strip.contains(local) {
-            let joins = matches!(drop.origin, Origin::TopBar { .. })
-                && window.kind == source.kind
-                && shows_document;
+            let joins = matches!(drop.origin, Origin::TopBar { .. });
             return joins.then_some(Over::Row(target, local));
         }
         let mut fallback = None;
@@ -334,9 +333,7 @@ impl Prev {
             }
         }
         if let Some(pdf) = self.pdf_shown_in(target) {
-            let Some(cards) = self.cards_for(drop) else {
-                return fallback;
-            };
+            let cards = self.cards_for(drop);
             let over_pages =
                 pdf.is_over_pages(local.x, local.y) || pdf.drops_on_pages(local.x, local.y);
             // The left edge opens the Pages sidebar, as for a dragged file.
@@ -346,14 +343,9 @@ impl Prev {
                 && local.y <= window.size.height;
             return (over_pages || left_edge).then_some(Over::Pages(target, local));
         }
-        // A Markdown, photo or drawing window's page takes the
-        // tabs of another such window.
+        // A viewer shows the join card alone.
         let (top, area) = self.page_area(target)?;
-        let joins = window.kind == Kind::Viewer
-            && source.kind == Kind::Viewer
-            && shows_document
-            && local.y >= top
-            && local.y <= top + area.height;
+        let joins = window.kind == Kind::Viewer && local.y >= top && local.y <= top + area.height;
         joins.then_some(Over::Join(target, local)).or(fallback)
     }
 
@@ -375,18 +367,12 @@ impl Prev {
             && matches!(self.drop_offer(doc), Some(Offer::Pdf))
     }
 
-    /// The cards window drag `drop` brings up over a PDF's pages: Add to
-    /// This PDF for one PDF or saved photo, Open in New Tab for PDFs, as
-    /// many as it brings.
-    pub(super) fn cards_for(&self, drop: &WindowDrop) -> Option<WindowCards> {
-        let source = self.windows.get(&drop.source)?;
-        let add = drop.docs.len() == 1 && self.drop_offer(drop.doc).is_some();
-        let tabs = if source.kind == Kind::Reading {
-            drop.docs.len()
-        } else {
-            0
-        };
-        (add || tabs > 0).then_some(WindowCards { add, tabs })
+    /// Only a single, up-to-date source can also offer page insertion.
+    pub(super) fn cards_for(&self, drop: &WindowDrop) -> WindowCards {
+        WindowCards {
+            add: drop.docs.len() == 1 && self.drop_offer(drop.doc).is_some(),
+            tabs: drop.docs.len(),
+        }
     }
 
     /// Window `id`'s page below its tab row: how far down it starts, and
@@ -492,14 +478,9 @@ impl Prev {
     /// The PDF window `id` shows, if it shows one.
     pub(super) fn pdf_shown_in(&self, id: window::Id) -> Option<&PdfWindow> {
         let window = self.windows.get(&id)?;
-        if window.kind != Kind::Reading {
-            return None;
-        }
-        match &window.active_tab().content {
-            Content::Document(Document { pdf: Some(pdf), .. }) if pdf.viewer().is_some() => {
-                Some(pdf)
-            }
-            _ => None,
-        }
+        window
+            .active_tab()
+            .reading_pdf()
+            .filter(|pdf| pdf.viewer().is_some())
     }
 }

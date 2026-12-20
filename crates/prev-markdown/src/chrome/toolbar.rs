@@ -20,10 +20,13 @@ impl MarkdownWindow {
         let available = if split { width - doc::PITCH } else { width };
         let layout = layout(
             available,
-            has_headings,
-            !self.query.is_empty(),
-            self.edit.active,
-            self.laser.active,
+            Bar {
+                outline: has_headings,
+                active_search: !self.query.is_empty(),
+                editing: self.edit.active,
+                laser_active: self.laser.active,
+                fullscreen: self.fullscreen,
+            },
             natural,
             tabs || self.edit.active,
         );
@@ -69,12 +72,15 @@ impl MarkdownWindow {
         let name = bar::rename::anchor_popover(
             name,
             self.chrome.name.as_ref().map(|name| {
-                name.panel(
-                    &self.path,
-                    self.chrome.name_id.clone(),
-                    Message::RenameInput,
-                    Message::Rename,
-                    Message::RevealFile,
+                self.folder.menu(
+                    name.panel(
+                        &self.path,
+                        self.chrome.name_id.clone(),
+                        Message::RenameInput,
+                        Message::Rename,
+                        Message::RevealFile,
+                    ),
+                    Message::Side,
                 )
             }),
             doc::HEIGHT,
@@ -200,30 +206,10 @@ impl MarkdownWindow {
             self.shell
                 .split_button(Message::Reading, || self.more_panel(Group::Split))
         });
-        let mut controls = doc::leading(leading, split_button);
+        let mut controls = doc::leading(leading, split_button, self.fullscreen);
         for button in history.into_iter().flatten() {
             controls = controls.push(button);
         }
-        if layout.stepper {
-            // Markdown's zoom is its text size, so the text size
-            // stepper is the zoom control just before the name.
-            controls = controls
-                .push(space().width(spaces[0]))
-                .push(ui::drag_region::no_drag(iced::widget::opaque(
-                    self.stepper(false),
-                )));
-        }
-        controls = controls
-            .push(space().width(spaces[1]))
-            .push(name)
-            .push(space().width(spaces[2]))
-            .push(search)
-            .push(space().width(Fill));
-        let (assistant, share, drag) = (
-            Message::OpenReadingAssistant,
-            Some(Message::Share),
-            (!self.fullscreen).then_some(Message::BarPressed),
-        );
         if layout.pan_inline {
             let seg_btn = |glyph: Glyph, tip: String, chosen: bool, target: bool| {
                 let face = container(glyph.image_at(doc::SCALE))
@@ -283,6 +269,26 @@ impl MarkdownWindow {
                 .push(ui::drag_region::no_drag(iced::widget::opaque(pointer_pill)))
                 .push(space().width(3));
         }
+        if layout.stepper {
+            // Markdown's zoom is its text size, so the text size
+            // stepper is the zoom control just before the name.
+            controls = controls
+                .push(space().width(spaces[0]))
+                .push(ui::drag_region::no_drag(iced::widget::opaque(
+                    self.stepper(false),
+                )));
+        }
+        controls = controls
+            .push(space().width(spaces[1]))
+            .push(name)
+            .push(space().width(spaces[2]))
+            .push(search)
+            .push(space().width(Fill));
+        let (assistant, share, drag) = (
+            Message::OpenReadingAssistant,
+            Some(Message::Share),
+            (!self.fullscreen).then_some(Message::BarPressed),
+        );
         if layout.laser_inline {
             controls = controls.push(self.shell.laser_toolbar_button(
                 false,
@@ -290,13 +296,6 @@ impl MarkdownWindow {
                 Some(|m| Message::EscapeDismiss(Box::new(m))),
             ));
         }
-        controls = controls.push(doc::tool(
-            Glyph::Pen,
-            crate::shortcuts::hint(crate::fl!("markdown-edit"), Action::EditMarkdown),
-            Some(Message::ToggleEdit),
-            self.edit.active,
-            doc::PITCH,
-        ));
         if layout.assistant_inline {
             controls = controls.push(doc::tool(
                 Glyph::Assistant,
@@ -306,6 +305,13 @@ impl MarkdownWindow {
                 doc::PITCH,
             ));
         }
+        controls = controls.push(doc::tool(
+            Glyph::Pen,
+            crate::shortcuts::hint(crate::fl!("markdown-edit"), Action::EditMarkdown),
+            Some(Message::ToggleEdit),
+            self.edit.active,
+            doc::PITCH,
+        ));
         if layout.share_inline {
             controls = controls.push(doc::tool(
                 Glyph::Share,
@@ -329,10 +335,10 @@ impl MarkdownWindow {
         let dot = if self.edit.is_dirty() { 12. } else { 0. };
         let ink_left = if dot > 0. { 0. } else { fit.ink.left };
         let group = dot + fit.width;
-        // The clear room after the last ink before the name: Forward's
-        // chevron, or with Back and Forward in `…`, the outline button or
-        // the window buttons.
-        let before = if !layout.forward_inline && !layout.outline && self.active_split().is_some() {
+        // The Cursor/Hand pill has three points of padding at either end.
+        let before = if layout.pan_inline {
+            3.
+        } else if !layout.forward_inline && !layout.outline && self.active_split().is_some() {
             doc::tool_margin(Glyph::Split) + 8.
         } else if layout.forward_inline {
             let (_, chevron_right) = bar::sf_symbol_ink("chevron.right", 13.5, 16, true);
@@ -340,17 +346,17 @@ impl MarkdownWindow {
         } else if layout.outline {
             (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2. + 8.
         } else {
-            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK + 8.
+            doc::leading_clear(self.fullscreen) + 8.
         } + ink_left;
         let search = if layout.search_width == doc::PITCH {
             doc::tool_margin(Glyph::SearchTool)
         } else {
             0.
         };
-        let next = if layout.pan_inline {
-            3.
-        } else if layout.laser_inline {
+        let next = if layout.laser_inline {
             doc::tool_margin(Glyph::Laser)
+        } else if layout.assistant_inline {
+            doc::tool_margin(Glyph::Assistant)
         } else {
             doc::tool_margin(Glyph::Pen)
         };
@@ -365,7 +371,14 @@ impl MarkdownWindow {
             )
         } else {
             let [a, b, c] = doc::even_spaces(free, [before, to_search, search + next]);
-            [0., a, b, c]
+            // A filled field may use nearly all the room beside a long name.
+            // Keep a draggable gap before the first tool's full hit area.
+            let shift = if self.query.is_empty() {
+                0.
+            } else {
+                (3. - c).clamp(0., b)
+            };
+            [0., a, b - shift, c + shift]
         }
     }
 
@@ -423,7 +436,7 @@ impl MarkdownWindow {
         let count = self.found.get();
         let input: Element<'_, Message> = if open {
             let input = text_input(&crate::fl!("markdown-search"), &self.query)
-                .size(15.5)
+                .size(bar::SEARCH_TEXT)
                 .padding(0)
                 .width(Fill)
                 .id(self.search_id.clone())
@@ -449,19 +462,23 @@ impl MarkdownWindow {
             } else {
                 crate::fl!("markdown-search")
             };
-            button(text(label).size(15.5).wrapping(text::Wrapping::None))
-                .width(Fill)
-                .padding(0)
-                .on_press(Message::FocusSearch)
-                .style(move |t, _| button::Style {
-                    text_color: if typed {
-                        bar::search_input_style(t, iced::widget::text_input::Status::Active).value
-                    } else {
-                        bar::field_hint(t)
-                    },
-                    ..Default::default()
-                })
-                .into()
+            button(
+                text(label)
+                    .size(bar::SEARCH_TEXT)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Fill)
+            .padding(0)
+            .on_press(Message::FocusSearch)
+            .style(move |t, _| button::Style {
+                text_color: if typed {
+                    bar::search_input_style(t, iced::widget::text_input::Status::Active).value
+                } else {
+                    bar::field_hint(t)
+                },
+                ..Default::default()
+            })
+            .into()
         };
         let count_label = (!empty).then(|| {
             if count == 0 {
@@ -474,8 +491,8 @@ impl MarkdownWindow {
                 )
             }
         });
-        SearchPillSpec {
-            style: SearchStyle::Text,
+        let pill = SearchPillSpec {
+            scale: doc::SCALE,
             input,
             query: &self.query,
             width,
@@ -485,9 +502,9 @@ impl MarkdownWindow {
             status: count_label,
             results: None,
             arrows: (count > 0).then_some([Message::PreviousMatch, Message::NextMatch]),
-            clear: (!empty).then_some(Message::DismissSearch),
-        }
-        .view()
+            clear: (!self.query.is_empty()).then_some(Message::DismissSearch),
+        };
+        iced::widget::opaque(pill.view())
     }
 
     fn stepper(&self, menu: bool) -> Element<'_, Message> {
@@ -645,8 +662,9 @@ impl MarkdownWindow {
         if !layout.assistant_inline || !layout.share_inline {
             if !layout.assistant_inline {
                 let assistant_msg = Message::OpenReadingAssistant;
+                // `SmartToy` draws the bar's Assistant symbol in a menu row.
                 items = items.push(commands.row(
-                    Icon::ChatBubble,
+                    Icon::SmartToy,
                     crate::fl!("assistant-title"),
                     "",
                     Some(assistant_msg),
@@ -665,10 +683,17 @@ impl MarkdownWindow {
             }
             items = items.push(more.divider());
         }
+        // The same first row as the PDF and photo menus; it lights up while
+        // editing has something to undo or redo.
+        items = items
+            .push(more.undo_redo(
+                self.undo_state(),
+                (crate::fl!("menu-undo"), Message::Replay { redo: false }),
+                (crate::fl!("menu-redo"), Message::Replay { redo: true }),
+            ))
+            .push(more.divider());
         let has_text = self.has_content();
         let inspector_key = crate::shortcuts::label(Action::Inspector).unwrap_or_default();
-        let export_key = crate::shortcuts::label(Action::Export).unwrap_or_default();
-        let print_key = crate::shortcuts::label(Action::Print).unwrap_or_default();
         let width = if self.full_width {
             crate::fl!("reading-width-full")
         } else {
@@ -710,19 +735,15 @@ impl MarkdownWindow {
                     "Copy the full text with its Markdown formatting.",
                 ))
                 .push(more.divider())
-                .push(commands.row(
-                    Icon::FileExport,
-                    crate::fl!("reading-export-image"),
-                    &export_key,
-                    has_text.then_some(Message::Export),
-                    "Save the formatted document as an image.",
-                ))
-                .push(commands.row(
-                    Icon::Print,
-                    crate::fl!("menu-print"),
-                    &print_key,
-                    has_text.then_some(Message::Print),
-                    "Choose a printer and review the print settings.",
+                .push(more.export_print(
+                    (
+                        crate::fl!("reading-export-image"),
+                        has_text.then_some(Message::Export),
+                    ),
+                    (
+                        crate::fl!("reading-print"),
+                        has_text.then_some(Message::Print),
+                    ),
                 )),
             Some(Message::Tips(true)),
             Message::OpenSettings,

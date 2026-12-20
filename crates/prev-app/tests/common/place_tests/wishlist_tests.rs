@@ -253,6 +253,8 @@ fn start_search_photo_arrows_and_markdown_popovers_route_keyboard() {
     .unwrap();
     let [photo, svg] = [photo, svg].map(|p| p.canonicalize().unwrap());
     let mut driver = Driver::new();
+    // Keep both pictures in one filmstrip. Tabs split mixed formats.
+    driver.send(Message::OpenInTabs(false));
     driver.send(Message::External(External::OpenPaths(vec![
         photo.clone(),
         svg.clone(),

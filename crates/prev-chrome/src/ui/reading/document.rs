@@ -1,10 +1,9 @@
 //! The reading chrome shared by Markdown, photographs and SVG.
 
-use iced::widget::{
-    Row, button, column, container, mouse_area, row, scrollable, space, stack, text,
-};
-use iced::{Center, Color, Element, Fill, Length, Theme};
+use iced::widget::{Row, button, column, container, mouse_area, row, space, stack, text};
+use iced::{Center, Color, Element, Fill, Theme};
 
+use super::reading_scroll::{self, Kind};
 use super::{self as bar, BarScale, Glyph};
 use crate::ui::{Icon, style};
 
@@ -100,11 +99,35 @@ impl<K: PartialEq, T> MoreTools<K, T> {
     }
 }
 
+/// The room the bar keeps before its first control: the window buttons'
+/// room in a window. Full screen has no window buttons, so the bar starts
+/// at the screen's edge with only its end room, as the PDF bar does.
+pub fn leading_room(fullscreen: bool) -> f32 {
+    if fullscreen { END } else { TRAFFIC_LIGHT_ROOM }
+}
+
+/// Where a full-screen bar's first symbol starts, in every format: that of
+/// the sidebar button here.
+pub fn full_screen_ink() -> f32 {
+    END + (LEADING - Glyph::Sidebar.width_at(SCALE)) / 2.
+}
+
+/// The clear part of [`leading_room`]: from the window buttons' ink, or in
+/// full screen from the screen's edge, to the bar's first control.
+pub fn leading_clear(fullscreen: bool) -> f32 {
+    if fullscreen {
+        END
+    } else {
+        TRAFFIC_LIGHT_ROOM - WINDOW_BUTTONS_INK
+    }
+}
+
 pub fn leading<'a, M: Clone + 'a>(
     control: Option<Element<'a, M>>,
     split: Option<Element<'a, M>>,
+    fullscreen: bool,
 ) -> Row<'a, M> {
-    row![space().width(TRAFFIC_LIGHT_ROOM)]
+    row![space().width(leading_room(fullscreen))]
         .extend(split)
         .extend(control)
         .push(space().width(8))
@@ -391,26 +414,11 @@ pub fn menu_padded<'a, M: Clone + 'a>(
     inset: f32,
 ) -> Element<'a, M> {
     let rows = super::popover::menu_rows(content.width(Fill).into());
-    let body = menu_scroll(container(rows).padding(inset), Fill, Length::Shrink);
+    let body = reading_scroll::decorate(
+        reading_scroll::scroll(container(rows).padding(inset), Kind::Menu).width(Fill),
+        Kind::Menu,
+    );
     container(body).width(width).style(bar::menu_surface).into()
-}
-
-fn menu_scroll<'a, M: 'a>(
-    content: impl Into<Element<'a, M>>,
-    width: Length,
-    height: Length,
-) -> Element<'a, M> {
-    use super::reading_scroll::Kind;
-    let scroll = scrollable(content)
-        .direction(scrollable::Direction::Vertical(Kind::Menu.native()))
-        .width(width)
-        .height(height)
-        .style(|theme, status| {
-            let mut st = style::scrollbar(theme, status);
-            super::reading_scroll::transparent(&mut st);
-            st
-        });
-    super::reading_scroll::decorate(scroll, Kind::Menu)
 }
 
 pub fn menu_label<'a, M: 'a>(label: String) -> Element<'a, M> {
@@ -798,6 +806,12 @@ pub fn with_context<'a, M: Clone + 'a>(
     context_overlay(anchor, point, menu, dismiss)
 }
 
+/// The room an information panel keeps on each side of its content.
+pub const SHEET_PAD: f32 = bar::PANEL_HEADER[3];
+
+/// The Inspector of every format: a title row with its close button over
+/// scrolling content, in the chrome colour, with a left edge that drags to
+/// resize it. It sits below the reading bar, beside the page.
 pub fn sheet<'a, M: Clone + 'a>(
     title: String,
     content: Element<'a, M>,
@@ -806,42 +820,43 @@ pub fn sheet<'a, M: Clone + 'a>(
     resize: impl Fn(crate::ui::resize::Drag) -> M + 'a,
 ) -> Element<'a, M> {
     let close = bar::hover(
-        button(crate::ui::icon(Icon::Close, 16))
-            .padding(5)
-            .on_press(close)
-            .style(|t, status| bar::menu_row_style(t, status, false)),
+        button(
+            container(bar::sf_symbol(
+                "xmark",
+                Icon::Close,
+                12.0,
+                14,
+                false,
+                bar::SymbolTint::Ink,
+            ))
+            .center(bar::PANEL_BUTTON),
+        )
+        .padding(0)
+        .on_press(close)
+        .style(|t, status| bar::menu_row_style(t, status, false)),
         crate::fl!("common-close"),
     );
-    let header = row![
-        text(title).size(15).font(bar::name_font()),
-        space().width(Fill),
-        close,
-    ]
-    .align_y(Center)
-    .padding([8, 12]);
-    let content = menu_scroll(container(content).padding([4, 12]), Length::Shrink, Fill);
+    let [top, right, bottom, left] = bar::PANEL_HEADER;
+    let header = row![bar::panel_title(title), space().width(Fill), close]
+        .align_y(Center)
+        .padding(iced::Padding {
+            top,
+            right,
+            bottom,
+            left,
+        });
+    let content = container(content).padding(iced::Padding::new(SHEET_PAD).top(4));
+    let content = reading_scroll::decorate(
+        reading_scroll::scroll(content, Kind::Sidebar).height(Fill),
+        Kind::Sidebar,
+    );
     crate::ui::resize::on_left_edge(
         container(column![header, content])
             .width(width)
             .height(Fill)
-            .style(|t| {
-                container::Style::default()
-                    .background(bar::menu_fill(t))
-                    .color(bar::ink(t))
-            }),
+            .style(style::chrome),
         resize,
     )
-}
-
-pub fn fact<'a, M: 'a>(label: String, value: String) -> Element<'a, M> {
-    row![
-        text(label).size(11).width(104).style(|t| text::Style {
-            color: Some(menu_hint(t))
-        }),
-        text(value).size(12).wrapping(text::Wrapping::WordOrGlyph),
-    ]
-    .spacing(8)
-    .into()
 }
 
 pub fn grouped_number(value: impl ToString) -> String {

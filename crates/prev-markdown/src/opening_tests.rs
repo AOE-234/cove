@@ -314,3 +314,26 @@ fn markdown_undo_caps_history_and_keeps_the_reopened_text() {
     save(&mut w);
     assert_eq!(loaded(&w.path).edit.current_text(), "BBBBBA");
 }
+
+/// Undo and Redo chosen from the `…` menu
+/// take the same step as ⌘Z and ⇧⌘Z, and do nothing with nothing to undo.
+#[test]
+fn undo_and_redo_from_the_more_menu_step_through_typing() {
+    let (_dir, mut w) = editable("Grade");
+    assert!(w.undo_state().undo.is_none());
+    let _ = w.update(Message::Replay { redo: false });
+    assert_eq!(w.edit.current_text(), "Grade");
+    type_char(&mut w, '!');
+    assert_ne!(w.edit.current_text(), "Grade");
+    let typed = w.edit.current_text();
+    let _ = w.update(Message::Replay { redo: false });
+    assert_eq!(w.edit.current_text(), "Grade");
+    assert!(w.undo_state().redo.is_some());
+    let _ = w.update(Message::Replay { redo: true });
+    assert_eq!(w.edit.current_text(), typed);
+    // The menu's row is dimmed again once reading: nothing is undone.
+    let _ = w.update(Message::ToggleEdit);
+    assert!(w.undo_state().undo.is_none());
+    let _ = w.update(Message::Replay { redo: false });
+    assert_eq!(w.edit.current_text(), typed);
+}

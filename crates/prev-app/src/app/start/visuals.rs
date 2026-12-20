@@ -192,7 +192,7 @@ pub fn page<'a>(
     pictures: Pictures<'a>,
     start: &'a Start,
     view: StartView,
-    title_bar: f32,
+    (title_bar, fullscreen): (f32, bool),
     modifiers: keyboard::Modifiers,
 ) -> Element<'a, Message> {
     responsive(move |size| {
@@ -205,6 +205,7 @@ pub fn page<'a>(
             !recent.is_empty(),
             view,
             size.width,
+            fullscreen,
         );
         let body = if recent.is_empty() {
             welcome(id, start.cleared_here, size.height + title_bar, size.width)
@@ -307,6 +308,7 @@ pub fn page<'a>(
                 // content keeps `BAR_ROOM` clear there, taken from the side
                 // margin: the cards stay where they were and the bar sits
                 // beside the right column instead of over it.
+                let rows = ui::bound::Bound::new(start.drag_generation, rows);
                 let scroll = component::scroll(container(rows).width(Fill).padding(Padding {
                     top: grid_top,
                     bottom: grid_bottom,
@@ -482,9 +484,8 @@ fn recent_target<'a>(
     grid: bool,
     current: bool,
 ) -> Element<'a, Message> {
-    let bound: Element<'_, Message> = ui::bound::Bound::new(target.clone(), tile).into();
     // Cards and list rows alike: the ring follows the pointer.
-    let tile: Element<'_, Message> = mouse_area(bound)
+    let tile: Element<'_, Message> = mouse_area(tile)
         .on_enter(Message::StartHover(id, file.path.clone(), true))
         .on_exit(Message::StartHover(id, file.path.clone(), false))
         .into();
@@ -492,7 +493,7 @@ fn recent_target<'a>(
         tile,
         canvas(RecentPress {
             id,
-            target,
+            target: target.clone(),
             modifiers,
             grid,
             current,
@@ -500,6 +501,7 @@ fn recent_target<'a>(
         .width(Fill)
         .height(Fill)
     ];
+    let tile = ui::bound::Bound::new(target, tile);
     // Every recent file shows where it lives on hover.
     if ui::component::tooltips_suppressed() {
         return tile.into();
@@ -526,8 +528,15 @@ struct RecentPress {
     current: bool,
 }
 
+#[derive(Default)]
+struct PressState {
+    modifiers: Option<keyboard::Modifiers>,
+    down: Option<iced::Point>,
+    dragged: bool,
+}
+
 impl canvas::Program<Message> for RecentPress {
-    type State = Option<keyboard::Modifiers>;
+    type State = PressState;
 
     fn update(
         &self,
@@ -538,7 +547,30 @@ impl canvas::Program<Message> for RecentPress {
     ) -> Option<canvas::Action<Message>> {
         use iced::mouse::{Button, Event as Mouse};
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(new)) = event {
-            *held = Some(*new);
+            held.modifiers = Some(*new);
+        }
+        match event {
+            Event::Mouse(Mouse::ButtonReleased(Button::Left)) => {
+                held.down = None;
+                return std::mem::take(&mut held.dragged).then(canvas::Action::capture);
+            }
+            Event::Window(window::Event::Unfocused) | Event::Mouse(Mouse::ButtonPressed(_)) => {
+                held.down = None;
+                held.dragged = false;
+            }
+            Event::Mouse(Mouse::CursorMoved { position })
+                if held.down.is_some_and(|at| at.distance(*position) >= 5.) =>
+            {
+                held.down = None;
+                if bar::left_mouse_button_down() {
+                    held.dragged = true;
+                    let data = prev::drag::file_data(&self.target.path);
+                    return Some(
+                        canvas::Action::publish(Message::StartDrag(self.id, data)).and_capture(),
+                    );
+                }
+            }
+            _ => {}
         }
         // The ring follows the pointer itself. Only a real move
         // reaches here as `CursorMoved`; a list scrolled or filtered under a
@@ -554,7 +586,7 @@ impl canvas::Program<Message> for RecentPress {
         if !cursor.is_over(bounds) {
             return None;
         }
-        let modifiers = held.unwrap_or(self.modifiers);
+        let modifiers = held.modifiers.unwrap_or(self.modifiers);
         if *button == Button::Right || (*button == Button::Left && modifiers.control()) {
             let at = cursor.position()?;
             return Some(
@@ -573,6 +605,9 @@ impl canvas::Program<Message> for RecentPress {
                 canvas::Action::publish(Message::StartPick(self.id, self.target.path.clone(), how))
                     .and_capture(),
             );
+        }
+        if *button == Button::Left {
+            held.down = cursor.position();
         }
         (self.grid && *button == Button::Left).then(|| {
             canvas::Action::publish(Message::StartPress(self.id, self.target.path.clone()))

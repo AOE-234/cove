@@ -56,15 +56,13 @@ pub fn web_search_url(query: &str) -> Option<String> {
 
 /// Opens `uri` in the default app via `open`.
 pub async fn open_uri(uri: String) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg(&uri)
-        .spawn()
-        .map(|_| ())
+    scramble_ui::desktop::open_uri(uri.clone())
+        .await
         .map_err(|error| {
             crate::fl!(
                 "app-link-open-failed",
                 uri = uri.as_str(),
-                error = error.to_string()
+                error = error.as_str()
             )
         })
 }
@@ -114,6 +112,13 @@ pub async fn printers() -> Result<Printers, String> {
 #[cfg(test)]
 mod web_search_tests {
     use super::web_search_url;
+
+    #[test]
+    fn document_links_reject_local_files_and_options() {
+        for uri in ["file:///tmp/example", "-a", "custom:example"] {
+            assert!(iced::futures::executor::block_on(super::open_uri(uri.into())).is_err());
+        }
+    }
 
     #[test]
     fn web_search_url_encodes_whitespace_punctuation_and_unicode() {

@@ -156,3 +156,48 @@ fn overviews_yield_first_and_never_cross_picture_revisions() {
     let _ = v.set_paper_mode(PaperMode::Night);
     assert!(v.overviews.pages.is_empty());
 }
+
+#[test]
+fn rotation_draws_the_visible_tiles_before_the_new_page_arrives() {
+    let (_dir, mut v) = navigation_pdf();
+    v.device_scale = 2.;
+    v.center_on(2., (0.5, 0.5));
+    let area = v.layout.page_area(0).unwrap();
+    for tile in layout::visible_tiles(&area, &v.view, v.device_scale) {
+        let key = v.tile_key(0, &tile);
+        let pixels = image::RgbaImage::from_fn(tile.width, tile.height, |x, _| {
+            let shade = if x as i32 + key.x < (area.width * v.device_scale / 2.) as i32 {
+                30
+            } else {
+                190
+            };
+            image::Rgba([shade, shade, shade, 255])
+        });
+        let bytes = pixels.len();
+        v.tiles.insert(
+            key,
+            (
+                Handle::from_rgba(tile.width, tile.height, pixels.into_raw()),
+                bytes,
+                0,
+            ),
+        );
+        v.tile_bytes += bytes;
+    }
+    let task = v.rotate_pages_at(1, Some(0));
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(reply) = action {
+            let _ = v.update(reply);
+        }
+    }
+    let mut renderer = block_on(iced::Renderer::new(
+        crate::ui::font::TEXT,
+        iced::Pixels(14.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let pixels = frame(&v, &mut renderer);
+    let sample = |y: usize| pixels[(y * 1800 + 900) * 4];
+    assert_eq!((sample(420), sample(980)), (30, 190));
+}

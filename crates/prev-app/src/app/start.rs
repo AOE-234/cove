@@ -205,6 +205,8 @@ pub struct Start {
     pub cleared_here: bool,
     pub hovered: Option<PathBuf>,
     pub pressed: Option<PathBuf>,
+    /// A native drag may take the release away from the pressed button.
+    pub drag_generation: u64,
     pub search: iced::widget::Id,
     /// Whether the filter field has keyboard focus.
     pub search_focused: bool,
@@ -229,6 +231,7 @@ impl Default for Start {
             cleared_here: false,
             hovered: None,
             pressed: None,
+            drag_generation: 0,
             search: iced::widget::Id::unique(),
             search_focused: false,
             search_engaged: false,
@@ -638,7 +641,7 @@ impl Prev {
             self.pictures(),
             start,
             self.settings.start_view,
-            self.windows[&id].title_bar,
+            (self.windows[&id].title_bar, self.windows[&id].fullscreen),
             self.modifiers,
         )
     }

@@ -149,7 +149,6 @@ pub enum Message {
     PillCopiedDone(u64),
     TogglePan,
     SetPanMode(bool),
-    PanBy(f32, f32),
     Back,
     Forward,
     HistoryMenu(Option<bool>),
@@ -158,6 +157,10 @@ pub enum Message {
     SetEditPane(edit::EditPane),
     EditAction(iced::widget::text_editor::Action),
     SaveEdit,
+    /// Undo or Redo chosen from the `…` menu: the same step as ⌘Z or ⇧⌘Z.
+    Replay {
+        redo: bool,
+    },
     SaveFinished(edit::SaveOutcome),
     SaveAsCopy,
     SaveAsCopyChosen(Result<Option<PathBuf>, String>),
@@ -849,6 +852,10 @@ impl MarkdownWindow {
             undo: self.edit.undo_stack.last().map(|_| Label::Step("typing")),
             redo: self.edit.redo_stack.last().map(|_| Label::Step("typing")),
         }
+    }
+
+    pub fn reset_quit_discard(&mut self) {
+        self.edit.discarded_for_close = false;
     }
 
     /// Called by `app.rs` on Close/Quit: returns `true` if the document can

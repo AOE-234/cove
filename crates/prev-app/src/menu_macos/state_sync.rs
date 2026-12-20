@@ -18,6 +18,9 @@ pub struct MenuState {
     /// picked on the Start screen.
     pub trash: bool,
     pub export: bool,
+    /// A Markdown file or an SVG is in front: its export saves a picture,
+    /// so File ▸ Export… reads Export Image…, as its ⋯ menu does.
+    pub export_image: bool,
     pub print: bool,
     pub edits: prev_chrome::undo::UndoState,
     pub find: bool,
@@ -44,6 +47,7 @@ pub struct MenuState {
     pub backdrop: Option<CanvasBackdrop>,
     pub markdown_width: Option<bool>,
     pub hand: bool,
+    pub active_tool: Option<shortcuts::ToolKey>,
     pub split_active: Option<SplitOrientation>,
     pub linked: bool,
     pub markdown_linkable: bool,
@@ -87,7 +91,26 @@ impl MenuState {
         }
     }
 
-    fn checked(self, id: &str) -> bool {
+    /// File ▸ Export's name for the document in front.
+    pub fn export_title(self) -> String {
+        if self.export_image {
+            crate::fl!("reading-export-image")
+        } else {
+            crate::fl!("menu-export")
+        }
+    }
+
+    /// View's name for the pages sidebar: the filmstrip while a picture
+    /// is in front, as its bar button says.
+    pub fn thumbnails_title(self) -> String {
+        if self.backdrop.is_some() {
+            crate::fl!("reading-filmstrip")
+        } else {
+            crate::fl!("menu-thumbnails")
+        }
+    }
+
+    pub(super) fn checked(self, id: &str) -> bool {
         match id {
             "split-view" => self.split_active.is_some(),
             "split-side" => self.split_active == Some(SplitOrientation::Vertical),
@@ -96,7 +119,7 @@ impl MenuState {
             "compare-tabs" => self.paired,
             "width-focused" => self.markdown_width == Some(false),
             "width-full" => self.markdown_width == Some(true),
-            "pointer-cursor" => self.markdown_width.is_some() && !self.hand,
+            "pointer-cursor" => self.zoom && !self.hand && self.active_tool.is_none(),
             "pointer-hand" => self.hand,
             "backdrop-warm" => self.backdrop == Some(CanvasBackdrop::Warm),
             "backdrop-light" => self.backdrop == Some(CanvasBackdrop::Light),
@@ -104,6 +127,10 @@ impl MenuState {
             "backdrop-check" => self.backdrop == Some(CanvasBackdrop::Check),
             _ => false,
         }
+    }
+
+    pub(super) fn tool_enabled(self, tool: shortcuts::ToolKey) -> bool {
+        self.enabled_for("markup") && (self.backdrop.is_none() || tool.photo())
     }
 
     pub fn enabled_for(self, id: &str) -> bool {
@@ -117,8 +144,8 @@ impl MenuState {
             );
         }
         match id {
-            "settings" | "quit" | "new-window" | "new-tab" | "open" | "combine-files"
-            | "start-screen" => true,
+            "settings" | "quit" | "new-window" | "new-tab" | "open" | "open-folder"
+            | "combine-files" | "start-screen" => true,
             "reopen-closed-tab" => self.reopen_closed,
             "close" => self.has_window,
             "close-whole-window" => self.has_window && self.multiple_tabs,
@@ -143,7 +170,7 @@ impl MenuState {
             "bookmarks" => self.bookmarks,
             "zoom-in" | "zoom-out" | "larger-text" | "smaller-text" | "actual-size"
             | "image-fit" | "zoom-to-fit" | "fit-width" => self.zoom && !self.reading.locks.zoom,
-            "inspector" | "image-details" => self.inspector,
+            "inspector" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
             "split-view" => self.split_view,
@@ -155,9 +182,8 @@ impl MenuState {
             "link-scrolling" => self.reading_split(),
             "split-side" | "split-stack" => self.split_view,
             "swap-sides" => self.reading_split(),
-            "width-focused" | "width-full" | "pointer-hand" | "pointer-cursor" => {
-                self.markdown_width.is_some()
-            }
+            "width-focused" | "width-full" => self.markdown_width.is_some(),
+            "pointer-hand" | "pointer-cursor" => self.zoom,
             "backdrop-warm" | "backdrop-dark" | "backdrop-light" | "backdrop-check" => {
                 self.backdrop.is_some()
             }
@@ -237,7 +263,11 @@ pub fn sync_menu_state(state: MenuState) {
     set_close_tab_label(state.multiple_tabs);
     TOOL_KEYS.with_borrow(|items| {
         for (tool, item) in items {
-            let enabled = state.enabled_for("markup") && (state.backdrop.is_none() || tool.photo());
+            let enabled = state.tool_enabled(*tool);
+            let checked = enabled && state.active_tool == Some(*tool);
+            if item.is_checked() != checked {
+                item.set_checked(checked);
+            }
             if item.is_enabled() != enabled {
                 item.set_enabled(enabled);
             }
@@ -321,6 +351,8 @@ pub fn sync_menu_state(state: MenuState) {
                 "undo" | "redo" => Some(state.edits.title(id == "redo")),
                 "bookmark" if state.bookmarked => Some(crate::fl!("menu-remove-bookmark")),
                 "bookmark" => Some(crate::fl!("menu-bookmark")),
+                "export" => Some(state.export_title()),
+                "thumbnails" => Some(state.thumbnails_title()),
                 _ => None,
             };
             if let Some(title) = title

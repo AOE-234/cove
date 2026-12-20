@@ -133,6 +133,30 @@ impl Prev {
             || self.markdown_mut(doc).is_some_and(|md| !md.request_close())
     }
 
+    fn quit_prompt(&mut self, doc: DocId) -> bool {
+        self.images_mut(doc)
+            .is_some_and(|images| !images.request_quit())
+            || self.markdown_mut(doc).is_some_and(|md| !md.request_close())
+    }
+
+    pub(super) fn cancel_close_prompt(&mut self, doc: DocId) {
+        match self.close_prompts.remove(&doc) {
+            Some(Scope::Window(id)) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.confirmed_photo_closes.clear();
+                }
+            }
+            Some(Scope::Quit) => self.cancel_quit(),
+            _ => {}
+        }
+    }
+
+    fn combining(&self) -> bool {
+        self.combine_dialog
+            .as_ref()
+            .is_some_and(combine_ui::CombineDialog::is_busy)
+    }
+
     fn wait_for_close(&mut self, doc: DocId, scope: Scope) -> Task<Message> {
         if let Some(pdf) = self.pdf_mut(doc) {
             pdf.cancel_customizing();
@@ -216,12 +240,13 @@ impl Prev {
                 tasks.push(window::close(id));
             }
         }
-        if self.quit_in_progress() && self.closing.is_empty() {
+        if self.quit_in_progress() && self.closing.is_empty() && !self.combining() {
             // A tab that finished early may have received more input.
             let mut still_saving = Vec::new();
             for doc in self.all_docs() {
-                if self.photo_close_prompt(doc) {
-                    self.cancel_quit();
+                if self.quit_prompt(doc) {
+                    self.close_prompts.insert(doc, Scope::Quit);
+                    self.pause_quit();
                     tasks.push(self.focus_doc(doc));
                     return Task::batch(tasks);
                 }
@@ -450,6 +475,30 @@ impl Prev {
     }
 
     pub(super) fn cancel_quit(&mut self) {
+        self.pause_quit();
+        for doc in self.all_docs() {
+            let prompting = self.close_prompts.get(&doc) == Some(&Scope::Quit);
+            if let Some(images) = self.images_mut(doc) {
+                images.reset_quit_discard();
+                if prompting {
+                    let _ = images.update(image_window::Message::Close(
+                        image_window::CloseChoice::Cancel,
+                    ));
+                }
+            }
+            if let Some(md) = self.markdown_mut(doc) {
+                md.reset_quit_discard();
+                if prompting {
+                    let _ = md.update(markdown::Message::LeaveDecision(
+                        markdown::LeaveChoice::Cancel,
+                    ));
+                }
+            }
+        }
+        self.close_prompts.retain(|_, scope| *scope != Scope::Quit);
+    }
+
+    fn pause_quit(&mut self) {
         #[cfg(feature = "public-updates")]
         {
             self.updates.restart = false;
@@ -511,13 +560,13 @@ impl Prev {
         // Preserve the prompts on every photo window with unexported edits.
         let mut first = None;
         for &doc in &docs {
-            if self.photo_close_prompt(doc) {
+            if self.quit_prompt(doc) {
                 self.close_prompts.insert(doc, Scope::Quit);
                 first.get_or_insert(doc);
             }
         }
         if let Some(first) = first {
-            self.cancel_quit();
+            self.pause_quit();
             return self.focus_doc(first);
         }
         self.quitting = !self.system_terminating;
@@ -546,7 +595,7 @@ impl Prev {
             && !self.session.checking()
             && !trashing
         {
-            if self.markup_write.is_none() && prev::drag::clean_up() {
+            if !self.combining() && self.markup_write.is_none() && prev::drag::clean_up() {
                 quit()
             } else {
                 // No windows remain. Use the same bounded retry as Quit.

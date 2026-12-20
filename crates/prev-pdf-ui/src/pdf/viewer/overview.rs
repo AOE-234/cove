@@ -90,7 +90,7 @@ impl PdfViewer {
         self.overviews.pending = true;
         let doc = self.handle.clone();
         let mode = self.paper_mode;
-        let pool = self.serial_pool();
+        let pool = background_pool();
         let ticket = self.overviews.ticket.clone();
         Some(self.picture(
             None,

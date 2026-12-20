@@ -102,22 +102,23 @@ impl Record {
     }
 }
 
+impl Frame {
+    fn valid(self) -> bool {
+        self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+            && self
+                .origin
+                .is_none_or(|[x, y]| x.is_finite() && y.is_finite())
+    }
+}
+
 impl Window {
     fn valid(&self) -> bool {
         self.active < self.tabs.len()
-            && self.frame.is_none_or(|frame| {
-                frame.width.is_finite()
-                    && frame.height.is_finite()
-                    && frame.width > 0.0
-                    && frame.height > 0.0
-                    && frame
-                        .origin
-                        .is_none_or(|[x, y]| x.is_finite() && y.is_finite())
-            })
-            && self.tabs.iter().all(|t| {
-                matches!(self.tabs[0].view, View::Pdf { .. }) == matches!(t.view, View::Pdf { .. })
-                    && t.valid()
-            })
+            && self.frame.is_none_or(Frame::valid)
+            && self.tabs.iter().all(Tab::valid)
     }
 }
 
@@ -165,6 +166,29 @@ impl Store {
             path,
             ..Self::default()
         }
+    }
+
+    /// Geometry alone can be remembered even when document history is off.
+    pub fn last_frame(&self) -> Option<Frame> {
+        let path = self.path.as_ref()?.with_file_name("window.toml");
+        paths::refuse_real_folder_in_tests(&path);
+        let data = paths::read_regular(&path, 1024).ok()?;
+        let frame: Frame = toml::from_str(std::str::from_utf8(&data).ok()?).ok()?;
+        frame.valid().then_some(frame)
+    }
+
+    pub fn remember_frame(&self, frame: Frame) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        if !frame.valid() {
+            return Err(invalid());
+        }
+        let path = path.with_file_name("window.toml");
+        paths::refuse_real_folder_in_tests(&path);
+        fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
+        let text = toml::to_string(&frame).map_err(|_| invalid())?;
+        crate::atomic::write(&path, text.as_bytes())
     }
 
     pub fn enabled(&self) -> bool {

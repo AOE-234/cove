@@ -8,9 +8,7 @@ impl PdfWindow {
     }
 
     pub(super) fn print_available(&self) -> bool {
-        !self.exported_unwritten
-            && !self.rename_in_progress()
-            && self.viewer().is_some_and(|v| v.page_count() > 0)
+        !self.rename_in_progress() && self.viewer().is_some_and(|v| v.page_count() > 0)
     }
 
     pub(super) fn lookup_window_point(

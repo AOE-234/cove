@@ -389,3 +389,64 @@ fn link_cursor_find_focus_shift_return_and_rich_exports() {
         assert_eq!(window.found.get(), 1, "{q}");
     }
 }
+
+#[test]
+fn export_returns_the_edited_equation_to_preview() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (_dir, _, mut window) = open_md("grade.md", "Notes");
+    *window.theme.borrow_mut() = Some(Theme::Light);
+    let _ = window.update(Message::ToggleEdit);
+    window.edit.content = Some(iced::widget::text_editor::Content::with_text("$$\nx^2\n$$"));
+    let task = window.update(Message::Export);
+    let mut stream = iced_runtime::task::into_stream(task).expect("preview render");
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            let _ = window.update(message);
+        }
+    }
+    assert!(matches!(
+        window.rich.values().next(),
+        Some(rich::RichOutput::Ready { .. })
+    ));
+}
+
+#[test]
+fn focus_loss_releases_the_markdown_hand_even_before_the_next_view() {
+    use iced::{Event, Point, Size, mouse, window};
+    use iced_runtime::user_interface::{Cache, State, UserInterface};
+    let (_dir, _, mut md) = open_md("focus.md", "An article");
+    md.set_modifiers(iced::keyboard::Modifiers::LOGO);
+    let mut renderer = picture_renderer().unwrap();
+    let mut ui = UserInterface::build(
+        md.document(&Theme::Light, 800.),
+        Size::new(800., 400.),
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut cursor = |events: &[Event]| {
+        let (
+            State::Updated {
+                mouse_interaction, ..
+            },
+            _,
+        ) = ui.update(
+            events,
+            mouse::Cursor::Available(Point::new(300., 200.)),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut vec![],
+        )
+        else {
+            panic!()
+        };
+        mouse_interaction
+    };
+    assert_eq!(cursor(&[]), mouse::Interaction::Grab);
+    assert!(!matches!(
+        cursor(&[
+            Event::Window(window::Event::Unfocused),
+            Event::Window(window::Event::Focused)
+        ]),
+        mouse::Interaction::Grab | mouse::Interaction::Grabbing
+    ));
+}

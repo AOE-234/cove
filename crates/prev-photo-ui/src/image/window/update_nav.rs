@@ -93,6 +93,8 @@ impl ImageWindow {
         if self.panel != Some(Panel::Inspector) || self.items[index].awaiting_restore {
             self.panel = None;
         }
+        // The search field and its highlights belong to the previous photo.
+        self.chrome.search = Default::default();
         self.current = index;
         if let Some(shown) = self.shown_mut(index) {
             shown.stepping = true;
@@ -366,6 +368,10 @@ impl ImageWindow {
             return self.schedule();
         };
         self.fit = Fit::Zoom(zoom.clamp(view::MIN_ZOOM, view::MAX_ZOOM));
+        self.center_photo(fraction)
+    }
+
+    pub(super) fn center_photo(&mut self, fraction: (f32, f32)) -> Task<Message> {
         let Some(placement) = self.placement() else {
             return self.schedule();
         };

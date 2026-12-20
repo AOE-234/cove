@@ -49,6 +49,34 @@ pub fn resolve_zoom(fit: Fit, image: (f32, f32), view: (f32, f32)) -> f32 {
     zoom.clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
+// Fit leaves 24 points on either side. Beyond that width, keep the
+// same amount of space in image coordinates as the photo grows.
+const FIT_INSET: f32 = 24.0;
+
+pub(super) fn zoom_view(fit: Fit, view: (f32, f32)) -> (f32, f32) {
+    if fit == Fit::Fit {
+        (
+            (view.0 - 2. * FIT_INSET).max(1.),
+            (view.1 - 2. * FIT_INSET).max(1.),
+        )
+    } else {
+        view
+    }
+}
+
+pub(super) fn place_in_pane(
+    image: (f32, f32),
+    zoom: f32,
+    mut view: (f32, f32),
+    fit: Fit,
+) -> Placement {
+    let available = view.0 - 2. * FIT_INSET;
+    if matches!(fit, Fit::Zoom(_)) && available >= 1. {
+        view.0 *= (image.0 * zoom / available).max(1.);
+    }
+    place(image, zoom, view)
+}
+
 pub fn place(image: (f32, f32), zoom: f32, view: (f32, f32)) -> Placement {
     let (width, height) = (image.0 * zoom, image.1 * zoom);
     let content = (width.max(view.0), height.max(view.1));

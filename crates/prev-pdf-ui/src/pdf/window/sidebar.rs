@@ -89,14 +89,12 @@ impl PdfWindow {
                 .style(style::on_surface_variant)
                 .into()
         } else {
-            // The file's name and folder stay on one line each, shortened
-            // in the middle, with the whole of either on hover.
-            let room = width - 2. * INSPECTOR_PAD - info::FACT_LABEL_WIDTH - info::FACT_GAP;
             iced::widget::column![
                 info::file_facts_one_line(
                     crate::i18n::lasting(crate::fl!("pdf-inspector-file")),
                     &self.path,
-                    room,
+                    width,
+                    Vec::new(),
                 ),
                 info::sections_view(vec![
                     (
@@ -112,7 +110,13 @@ impl PdfWindow {
             .spacing(6)
             .into()
         };
-        inspector_sheet(content, width)
+        ui::reading::document::sheet(
+            crate::fl!("pdf-inspector"),
+            content,
+            width,
+            Message::ToggleInspector,
+            Message::InspectorResized,
+        )
     }
 
     pub(super) fn sidebar_scroll<'a>(
@@ -128,11 +132,7 @@ impl PdfWindow {
         if !self.image_mode {
             let scroll = scroll
                 .direction(Direction::Vertical(reading_scroll::Kind::Sidebar.native()))
-                .style(|theme, status| {
-                    let mut style = style::scrollbar(theme, status);
-                    reading_scroll::transparent(&mut style);
-                    style
-                });
+                .style(reading_scroll::style);
             return reading_scroll::decorate(scroll, reading_scroll::Kind::Sidebar);
         }
         scroll.into()
@@ -356,60 +356,6 @@ impl PdfWindow {
         };
         column![tabs, list].into()
     }
-}
-
-/// The Inspector's padding on each side of its content.
-const INSPECTOR_PAD: f32 = 24.0;
-
-/// The PDF Inspector panel: a compact title row (15-point semibold title and
-/// a 24-point close button) over its scrolling facts, in the chrome colour,
-/// with a left edge that drags to resize it. It sits below the reading bar,
-/// beside the page, as the left sidebar does.
-fn inspector_sheet<'a>(content: Element<'a, Message>, width: f32) -> Element<'a, Message> {
-    let close = iced::widget::button(
-        container(ui::reading::sf_symbol(
-            "xmark",
-            Icon::Close,
-            12.0,
-            14,
-            false,
-            ui::reading::SymbolTint::Ink,
-        ))
-        .center(ui::reading::PANEL_BUTTON),
-    )
-    .width(ui::reading::PANEL_BUTTON)
-    .height(ui::reading::PANEL_BUTTON)
-    .padding(0)
-    .on_press(Message::ToggleInspector)
-    .style(|theme, status| ui::reading::menu_row_style(theme, status, false));
-    let close = ui::reading::hover(close, ui::labels::get().close);
-    let header = iced::widget::row![
-        ui::reading::panel_title(crate::i18n::lasting(crate::fl!("pdf-inspector"))),
-        space::horizontal(),
-        close,
-    ]
-    .align_y(Center)
-    .padding(iced::Padding {
-        top: 10.0,
-        right: 12.0,
-        bottom: 4.0,
-        left: INSPECTOR_PAD,
-    });
-    let sheet = container(
-        iced::widget::column![header].push(
-            component::scroll(container(content).padding(iced::Padding {
-                top: 4.0,
-                right: INSPECTOR_PAD,
-                bottom: INSPECTOR_PAD,
-                left: INSPECTOR_PAD,
-            }))
-            .height(Fill),
-        ),
-    )
-    .width(width)
-    .height(Fill)
-    .style(style::chrome);
-    ui::resize::on_left_edge(sheet, Message::InspectorResized)
 }
 
 pub(super) fn thumbnail_height(size: &prev_pdf::geometry::Size, width: f32) -> f32 {

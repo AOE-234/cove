@@ -738,29 +738,37 @@ pub(in crate::pdf::window) fn popover<'a>(
                 });
                 eraser = eraser.push(section(crate::fl!("markup-section-size"), well));
             }
-            if !window.image_mode {
+            let option = |label: String, hint: String, enabled, change: fn(bool) -> ToolSetting| {
                 let switch = Row::new()
                     .spacing(10)
                     .align_y(Center)
+                    .push(text(label).size(13.0).width(Fill))
                     .push(
-                        text(crate::fl!("markup-erase-highlights"))
-                            .size(13.0)
-                            .width(Fill),
-                    )
-                    .push(
-                        iced::widget::toggler(tools.erase_highlights)
+                        iced::widget::toggler(enabled)
                             .size(20)
                             .style(style::switch)
-                            .on_toggle(|on| setting(ToolSetting::EraseHighlights(on), false)),
+                            .on_toggle(move |on| setting(change(on), false)),
                     );
-                eraser = eraser.push(hairline_h(hairline)).push(
-                    Column::new().spacing(2).padding([0, 8]).push(switch).push(
-                        text(crate::fl!("markup-erase-highlights-hint"))
-                            .size(11.0)
-                            .style(hint_style),
-                    ),
-                );
+                Column::new()
+                    .spacing(2)
+                    .padding([0, 8])
+                    .push(switch)
+                    .push(text(hint).size(11.0).style(hint_style))
+            };
+            if !window.image_mode {
+                eraser = eraser.push(hairline_h(hairline)).push(option(
+                    crate::fl!("markup-erase-highlights"),
+                    crate::fl!("markup-erase-highlights-hint"),
+                    tools.erase_highlights,
+                    ToolSetting::EraseHighlights,
+                ));
             }
+            eraser = eraser.push(hairline_h(hairline)).push(option(
+                crate::fl!("markup-erase-text-boxes"),
+                crate::fl!("markup-erase-text-boxes-hint"),
+                tools.erase_text_boxes,
+                ToolSetting::EraseTextBoxes,
+            ));
             panel = panel.push(eraser);
         }
         Menu::RedactOptions => {

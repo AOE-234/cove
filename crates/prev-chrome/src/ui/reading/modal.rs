@@ -8,9 +8,7 @@ use super::{
 };
 use crate::shortcuts::Action;
 use crate::ui::{self, Icon};
-use iced::widget::{
-    Row, button, column, container, mouse_area, opaque, row, scrollable, space, stack, text,
-};
+use iced::widget::{Row, button, column, container, mouse_area, opaque, row, space, stack, text};
 use iced::{Center, Color, Element, Fill, Length, Padding, Theme};
 use std::cell::Cell;
 
@@ -310,14 +308,7 @@ pub(super) fn scroll<'a, M: Clone + 'a>(
     body: impl Into<Element<'a, M>>,
     kind: Kind,
 ) -> Element<'a, M> {
-    let mut scroll = scrollable(body)
-        .direction(scrollable::Direction::Vertical(kind.native()))
-        .height(Length::Shrink)
-        .style(|theme, status| {
-            let mut style = ui::style::scrollbar(theme, status);
-            reading_scroll::transparent(&mut style);
-            style
-        });
+    let mut scroll = reading_scroll::scroll(body, kind).height(Length::Shrink);
     if kind == Kind::Page {
         scroll = scroll.id("cove-tips-list");
     }

@@ -259,6 +259,57 @@ mod macos {
             ..Default::default()
         };
 
+        let markup = group(tools.items(), "Markup Tools");
+        children(
+            &markup,
+            &[
+                "Pen  P",
+                "Eraser  E",
+                "Highlight  H",
+                "Text  T",
+                "Shape  S",
+                "Note  N",
+                "Sign",
+                "Redact  R",
+            ],
+        );
+        for (state, can_draw, can_note) in [
+            (
+                MenuState {
+                    markup: true,
+                    active_tool: Some(ToolKey::Pen),
+                    ..pdf
+                },
+                true,
+                true,
+            ),
+            (
+                MenuState {
+                    markup: true,
+                    active_tool: Some(ToolKey::Pen),
+                    ..photo
+                },
+                true,
+                false,
+            ),
+            (photo, false, false),
+            (md, false, false),
+            (MenuState::default(), false, false),
+        ] {
+            sync_menu_state(state);
+            assert!(has_check(&markup, "Pen  P", can_draw, Some(can_draw)));
+            assert!(has_check(&markup, "Note  N", false, Some(can_note)));
+            assert!(has_check(
+                &tools,
+                "Cursor  V",
+                state.zoom && !can_draw,
+                Some(state.zoom)
+            ));
+            assert!(has_check(&tools, "Hand  M", false, Some(state.zoom)));
+        }
+        sync_menu_state(MenuState { hand: true, ..md });
+        assert!(has_check(&tools, "Hand  M", true, Some(true)));
+
         // 1. Bookmark title & enabled state flip cleanly while preserving its shortcut.
         let add = MenuState {
             bookmark: true,
@@ -329,7 +380,7 @@ mod macos {
             for (id, present) in [
                 ("zoom-in", state != md),
                 ("zoom-out", state != md),
-                ("inspector", state != photo),
+                ("inspector", true),
             ] {
                 assert_eq!(
                     view.items()
@@ -345,7 +396,7 @@ mod macos {
             if state == photo {
                 children(
                     &group(view.items(), "Image Display"),
-                    &["Zoom to Fit", "Actual Size", "Inspector"],
+                    &["Zoom to Fit", "Actual Size"],
                 );
                 children(
                     &group(view.items(), "Canvas Backdrop"),
@@ -370,7 +421,7 @@ mod macos {
                 );
                 let layout = group(view.items(), "Page Layout");
                 if state == md {
-                    children(&layout, &["Text Size", "Reading Width", "Pointer"]);
+                    children(&layout, &["Text Size", "Reading Width"]);
                     let ts = group(layout.items(), "Text Size");
                     children(&ts, &["Larger Text", "Smaller Text", "Actual Size"]);
                     for (title, ch) in [("Larger Text", "="), ("Smaller Text", "-")] {
@@ -526,8 +577,8 @@ mod macos {
                 equivalent(&group(updated.items(), "View"), &prev::fl!("laser-pointer"));
             assert_eq!(key.to_lowercase(), expected);
             assert!(key.is_empty() || mods.contains(Flags::Command));
-            let labels = group(group(updated.items(), "Tools").items(), "Tool Shortcuts");
-            let (key, mods) = equivalent(&labels, "Pen (Freehand)");
+            let labels = group(group(updated.items(), "Tools").items(), "Markup Tools");
+            let (key, mods) = equivalent(&labels, "Pen");
             assert!(key.eq_ignore_ascii_case("b") && mods.contains(Flags::Command | Flags::Shift));
             assert_eq!(
                 shortcuts::hint("Pen".into(), Action::Tool(ToolKey::Pen)),

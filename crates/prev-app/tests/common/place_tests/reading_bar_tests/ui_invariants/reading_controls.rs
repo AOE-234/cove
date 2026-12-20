@@ -238,7 +238,7 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
                 assert!(label_bounds(&mut app, "Night").is_some());
             }
         } else {
-            for choice in ["Actual Size", "Zoom to Fit", "Inspector", "Inspector"] {
+            for choice in ["Actual Size", "Zoom to Fit"] {
                 toolbar_click_label(&mut app, choice);
                 assert!(label_bounds(&mut app, "Image Display").is_some());
             }
@@ -342,7 +342,7 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     for (label, expected) in [
         ("Instant", EdgeSplitDelay::Instant),
         ("Off", EdgeSplitDelay::Off),
-        ("Brief hold", EdgeSplitDelay::BriefHold),
+        ("Brief Hold", EdgeSplitDelay::BriefHold),
     ] {
         toolbar_click_label(&mut app, label);
         finish(&mut app);
@@ -485,10 +485,7 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
         ("Paper", &["Original", "Night", "Hearth"]),
     ];
     let photo_panels: &[(&str, &[&str])] = &[
-        (
-            "Image Display",
-            &["Zoom to Fit", "Actual Size", "Inspector"],
-        ),
+        ("Image Display", &["Zoom to Fit", "Actual Size"]),
         (
             "Canvas Backdrop",
             &["Warm", "White", "Dark", "Checkerboard"],

@@ -20,10 +20,25 @@ impl PdfWindow {
         std::cell::Ref::map(self.bookmarks.borrow(), |b| b.rows.as_slice())
     }
 
-    pub(super) fn bookmark_store(&self, path: &Path) -> BookmarkStore {
-        let mut store = BookmarkStore::load_from(path);
-        store.replace(&self.path, &self.bookmarks());
-        store
+    pub(super) fn bookmark_store(&mut self, path: &Path) -> Option<BookmarkStore> {
+        if self.bookmarks.borrow().pending_order.is_some() {
+            let mut store = BookmarkStore::default();
+            store.replace(&self.path, &self.bookmarks());
+            return Some(store);
+        }
+        match BookmarkStore::read_for_update(path) {
+            Ok(mut store) => {
+                store.replace(&self.path, &self.bookmarks());
+                Some(store)
+            }
+            Err(error) => {
+                self.notice = Some(crate::fl!(
+                    "pdf-bookmarks-save-failed",
+                    error = error.to_string()
+                ));
+                None
+            }
+        }
     }
 
     pub(super) fn reorder_bookmarks(
@@ -99,10 +114,16 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pdf-bookmarks-no-home"));
             return Task::none();
         };
+        self.toggle_bookmark_in(&store_path, page)
+    }
+
+    fn toggle_bookmark_in(&mut self, store_path: &Path, page: usize) -> Task<Message> {
         if self.viewer().is_none_or(|v| page >= v.page_count()) {
             return Task::none();
         }
-        let mut store = self.bookmark_store(&store_path);
+        let Some(mut store) = self.bookmark_store(store_path) else {
+            return Task::none();
+        };
         self.bookmarks.borrow_mut().titles.remove(&page);
         if self
             .editing_bookmark
@@ -138,7 +159,7 @@ impl PdfWindow {
             title.clone().unwrap_or_default()
         };
         store.toggle(&self.path, page, saved_title);
-        if !self.save_bookmarks(&store_path, &store) {
+        if !self.save_bookmarks(store_path, &store) {
             return Task::none();
         }
         let Some(handle) = handle else {
@@ -199,18 +220,24 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pdf-bookmarks-no-home"));
             return;
         };
-        let mut store = self.bookmark_store(&store_path);
+        self.rename_bookmark_in(&store_path, page, title, automatic);
+    }
+
+    fn rename_bookmark_in(&mut self, store_path: &Path, page: usize, title: &str, automatic: bool) {
         if automatic
             && (title.is_empty()
-                || !store
-                    .get(&self.path)
+                || !self
+                    .bookmarks()
                     .iter()
                     .any(|bookmark| bookmark.page == page && bookmark.title.is_empty()))
         {
             return;
         }
+        let Some(mut store) = self.bookmark_store(store_path) else {
+            return;
+        };
         if store.rename(&self.path, page, title) {
-            self.save_bookmarks(&store_path, &store);
+            self.save_bookmarks(store_path, &store);
         }
     }
 
@@ -489,5 +516,27 @@ mod tests {
         assert_eq!(distinct_title("", "Page 25", 24), None);
         assert_eq!(distinct_title("Page 25", "Page xxv", 24), None);
         assert_eq!(distinct_title("  Survey ", "Page 25", 24), Some("Survey"));
+    }
+
+    #[test]
+    fn unreadable_bookmarks_file_is_not_overwritten_on_toggle_or_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("bookmarks.toml");
+
+        let (_pdf_dir, mut pdf) = super::super::tests::open_test_pdf();
+        let _ = pdf.toggle_bookmark_in(&store_path, 0);
+        assert_eq!(pdf.bookmarks().len(), 1);
+
+        let corrupt = "[[document]\nbroken = ";
+        std::fs::write(&store_path, corrupt).unwrap();
+
+        pdf.rename_bookmark_in(&store_path, 0, "Custom", false);
+        assert_eq!(std::fs::read_to_string(&store_path).unwrap(), corrupt);
+        assert!(pdf.notice().is_some());
+
+        pdf.notice = None;
+        let _ = pdf.toggle_bookmark_in(&store_path, 0);
+        assert_eq!(std::fs::read_to_string(&store_path).unwrap(), corrupt);
+        assert!(pdf.notice().is_some());
     }
 }

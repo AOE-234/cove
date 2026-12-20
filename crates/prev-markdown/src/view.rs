@@ -1,6 +1,20 @@
 //! Compose the reading window, split panes and inspector.
 use super::*;
 
+// In Split View the other pane owns the pinch whenever we are outside ours.
+fn pinch_zoom(paired: bool, over: bool, locked: bool) -> Option<bool> {
+    (!paired || over).then_some(over && locked)
+}
+
+#[test]
+fn markdown_leaves_the_other_panes_pinch_routing_alone() {
+    for locked in [false, true] {
+        assert_eq!(pinch_zoom(true, false, locked), None);
+        assert_eq!(pinch_zoom(true, true, locked), Some(locked));
+        assert_eq!(pinch_zoom(false, false, locked), Some(false));
+    }
+}
+
 impl MarkdownWindow {
     pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
         self.view_with(theme, None, None, 1040.)
@@ -95,6 +109,7 @@ impl MarkdownWindow {
             ),
         };
         let reading_body = ui::probe::probe(reading_body, &self.split_viewport_bounds);
+        let paired = companion.is_some();
         let reading_body: Element<'_, Message> = ui::bound::Bound::new((), reading_body)
             .observe(move |event, cursor, bounds| {
                 // AppKit emits a synthetic Command-wheel only where pinch is
@@ -102,10 +117,10 @@ impl MarkdownWindow {
                 if matches!(
                     event,
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
-                ) {
-                    winit::platform::pinch::set_zooms(
-                        self.reading.locks.zoom && cursor.is_over(bounds),
-                    );
+                ) && let Some(zooms) =
+                    pinch_zoom(paired, cursor.is_over(bounds), self.reading.locks.zoom)
+                {
+                    winit::platform::pinch::set_zooms(zooms);
                 }
                 None
             })
@@ -150,13 +165,19 @@ impl MarkdownWindow {
         let inspector = self.inspector.then(|| {
             chrome_style::sheet(
                 crate::fl!("markdown-inspector"),
-                self.inspector_view(),
+                self.inspector_view(inspector_width),
                 inspector_width,
                 Message::ToggleInspector,
                 Message::InspectorResized,
             )
         });
-        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
+        let page = bar::frame::compose_window(
+            top_bars,
+            None,
+            self.folder.frame(body, Message::Side),
+            inspector,
+            side,
+        );
         let page =
             bar::frame::with_notice(page, self.notice.as_deref(), Message::DismissNotice, false);
         let page = self.with_edit_sheets(page);
@@ -290,7 +311,15 @@ impl MarkdownWindow {
         let scroll_view = crate::ui::renew::Carried::new(
             self.reading
                 .configure(
-                    reading_scroll::page(container(page).center_x(Fill)),
+                    reading_scroll::scroll(
+                        links::pan_surface(
+                            container(page).center_x(Fill),
+                            self.chrome.pan_mode,
+                            self.is_command_panning(),
+                        ),
+                        reading_scroll::Kind::Page,
+                    )
+                    .grab_pan(),
                     Message::Reading,
                 )
                 .stretch(true)
@@ -310,13 +339,7 @@ impl MarkdownWindow {
             reading_scroll::decorate(scroll_view, reading_scroll::Kind::Page)
         };
         let scroll_view = laser::note_bars(scroll_view, laser::READING, &self.main_bars);
-        let article = container(links::pan_surface(
-            scroll_view,
-            self.chrome.pan_mode,
-            self.is_command_panning(),
-            Message::PanBy,
-        ))
-        .style(move |t| self.page_style(t));
+        let article = container(scroll_view).style(move |t| self.page_style(t));
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
         // never replaces the root widget type or resets Rich text drag state.
@@ -339,7 +362,15 @@ impl MarkdownWindow {
             .reading
             .reference()
             .configure(
-                reading_scroll::page(container(page).center_x(Fill)),
+                reading_scroll::scroll(
+                    links::pan_surface(
+                        container(page).center_x(Fill),
+                        self.chrome.pan_mode,
+                        self.is_command_panning(),
+                    ),
+                    reading_scroll::Kind::Page,
+                )
+                .grab_pan(),
                 Message::Reading,
             )
             .stretch(true)
@@ -361,33 +392,36 @@ impl MarkdownWindow {
             .into()
     }
 
-    fn inspector_view(&self) -> Element<'_, Message> {
+    fn inspector_view(&self, width: f32) -> Element<'_, Message> {
         let (words, lines) = self.counts;
-        info::sections_view(vec![
-            (crate::fl!("markdown-file"), info::file_facts(&self.path)),
-            (
-                crate::fl!("markdown-document"),
-                vec![
-                    (crate::fl!("markdown-words"), words.to_string()),
-                    (crate::fl!("markdown-lines"), lines.to_string()),
-                    (
-                        crate::fl!("reading-characters"),
-                        self.source.chars().count().to_string(),
-                    ),
-                    (
-                        crate::fl!("reading-headings"),
-                        self.items
-                            .iter()
-                            .filter(|item| matches!(item, markdown::Item::Heading(..)))
-                            .count()
-                            .to_string(),
-                    ),
-                    (
-                        crate::fl!("markdown-pictures"),
-                        self.images_requested.len().to_string(),
-                    ),
-                ],
-            ),
-        ])
+        let document = info::sections_view(vec![(
+            crate::fl!("markdown-document"),
+            vec![
+                (crate::fl!("markdown-words"), words.to_string()),
+                (crate::fl!("markdown-lines"), lines.to_string()),
+                (
+                    crate::fl!("reading-characters"),
+                    self.source.chars().count().to_string(),
+                ),
+                (
+                    crate::fl!("reading-headings"),
+                    self.items
+                        .iter()
+                        .filter(|item| matches!(item, markdown::Item::Heading(..)))
+                        .count()
+                        .to_string(),
+                ),
+                (
+                    crate::fl!("markdown-pictures"),
+                    self.images_requested.len().to_string(),
+                ),
+            ],
+        )]);
+        iced::widget::column![
+            info::file_facts_one_line(crate::fl!("markdown-file"), &self.path, width, Vec::new(),),
+            document,
+        ]
+        .spacing(6)
+        .into()
     }
 }

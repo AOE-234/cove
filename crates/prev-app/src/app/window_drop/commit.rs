@@ -144,21 +144,18 @@ impl Prev {
         match over {
             Over::Rails(_) => (Task::none(), None),
             Over::Edge(target, edge) => {
-                let kind = |id| self.windows.get(&id).map(|window| window.kind);
-                let same_kind = kind(drop.source) == kind(target);
                 let task = self.open_on_side(target, edge, paired::Choice::Tab(drop.doc));
                 let moved = self.locate(drop.doc).is_some_and(|(id, _)| id == target);
                 if !moved {
                     return (task, None);
                 }
                 // The window's other tabs come along, in order,
-                // behind the split, as a window joining a tab bar's do; a
-                // window of another kind keeps them, shown where let go.
+                // behind the split, just as when joining a tab bar.
                 let rest = drop
                     .docs
                     .iter()
                     .copied()
-                    .filter(|&d| same_kind && d != drop.doc)
+                    .filter(|&d| d != drop.doc)
                     .map(|d| self.move_tab(d, tab_move::Destination::Companion(target)))
                     .collect::<Vec<_>>();
                 (
@@ -288,9 +285,7 @@ impl Prev {
         choice: DropTarget,
         local: Point,
     ) -> (Task<Message>, Option<Dropped>) {
-        let Some(cards) = self.cards_for(drop) else {
-            return (Task::none(), None);
-        };
+        let cards = self.cards_for(drop);
         let doc = drop.doc;
         match choice {
             DropTarget::OpenInNewTab if cards.tabs > 0 => {

@@ -31,6 +31,7 @@ pub fn render_result_window<T: 'static>(messages: &[T]) -> Option<Id> {
     rest.iter().all(|m| filter(m) == Some(id)).then_some(id)
 }
 thread_local! {
+    static DOCUMENT_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many messages of the batch being handled said which
     /// windows they change, and those windows.
     static REDRAW_SCOPE: RefCell<(usize, std::collections::BTreeSet<Id>)> =
@@ -46,13 +47,21 @@ pub fn scope_redraw(windows: impl IntoIterator<Item = Id>) {
         scope.extend(windows);
     });
 }
+/// Document motion needs its next animation frame even when this batch
+/// affects one window. Only external drag ticks supply their own clock.
+pub fn scope_document(id: Id) {
+    DOCUMENT_FRAME.set(true);
+    scope_redraw([id]);
+}
 /// The windows to rebuild and redraw after a batch of `handled` messages:
 /// `Some` only when every one of them was scoped, `None` for all windows.
 /// Clears the record for the next batch.
 pub fn take_redraw_scope(handled: usize) -> Option<std::collections::BTreeSet<Id>> {
     let (count, scope) = REDRAW_SCOPE.with_borrow_mut(std::mem::take);
     let scope = (*PACING && handled > 0 && count == handled).then_some(scope);
-    if let Some(windows) = scope.as_ref().filter(|windows| !windows.is_empty()) {
+    if !DOCUMENT_FRAME.replace(false)
+        && let Some(windows) = scope.as_ref().filter(|windows| !windows.is_empty())
+    {
         DRIVEN.with_borrow_mut(|driven| {
             *driven = Some((Instant::now() + DRIVE_GRACE, windows.clone()));
         });
@@ -441,6 +450,9 @@ mod tests {
     fn only_a_batch_scoped_throughout_redraws_some_windows() {
         let (a, b) = (Id::unique(), Id::unique());
         let _ = take_redraw_scope(0);
+        scope_document(a);
+        assert_eq!(take_redraw_scope(1), Some([a].into_iter().collect()));
+        assert_eq!(driven_until(a), None);
         scope_redraw([a]);
         scope_redraw([b]);
         assert_eq!(take_redraw_scope(2), Some([a, b].into_iter().collect()));

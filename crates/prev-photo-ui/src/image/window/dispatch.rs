@@ -1,7 +1,27 @@
 use super::*;
 
+fn caption(description: &str, keywords: &str) -> (Option<String>, Vec<String>) {
+    let description = Some(description.trim().to_owned()).filter(|text| !text.is_empty());
+    let keywords = keywords
+        .split(',')
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    (description, keywords)
+}
+
 impl ImageWindow {
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.dispatch(message);
+        if self.chrome.search.field.is_some() {
+            Task::batch([task, self.refresh_search()])
+        } else {
+            task
+        }
+    }
+
+    fn dispatch(&mut self, message: Message) -> Task<Message> {
         // An image arrival can bring several frames and shared handles.
         // Inventory actual owners on these infrequent events, never on
         // pointer movement or a routine scrolling tick.
@@ -44,6 +64,17 @@ impl ImageWindow {
             return Task::none();
         }
         match message {
+            Message::FocusSearch => self.focus_search(),
+            Message::SearchFocus(focused) => {
+                self.chrome.search.focused = focused;
+                Task::none()
+            }
+            Message::SearchChanged(query) => self.search_changed(query),
+            Message::StepMatch { previous } => self.step_match(previous),
+            Message::DismissSearch => self.dismiss_search(),
+            Message::Recognized(index, load, generation, result) => {
+                self.recognized((index, load, generation), result)
+            }
             Message::OpenReadingAssistant
             | Message::ToggleFloatingBars
             | Message::OpenSettings
@@ -221,7 +252,7 @@ impl ImageWindow {
                 };
                 let slot = usize::from(split);
                 if shown.svg_tile_req[slot] == req {
-                    shown.svg_tile_pending[slot] = false;
+                    shown.svg_tile_pending[slot] = None;
                     // Leave the overview in place until the viewport changes.
                     let Some(allocation) = allocation else {
                         return Task::none();
@@ -485,8 +516,13 @@ impl ImageWindow {
             Message::PreviewAllocated(index, load, generation, allocation) => {
                 if let Some(shown) = self.loaded_shown_mut(index, load)
                     && let Some(allocation) = allocation
+                    && shown
+                        .editor
+                        .as_ref()
+                        .is_some_and(|e| e.generation == generation)
                     && shown.preview.as_ref().is_none_or(|(g, _)| generation > *g)
                 {
+                    shown.pending_turns = 0;
                     shown.preview = Some((generation, allocation));
                 }
                 Task::none()
@@ -572,8 +608,13 @@ impl ImageWindow {
                 Task::none()
             }
             Message::InspectorLoaded(index, details, writable_xmp, versions) => {
-                if index == self.current {
+                if index == self.current
+                    && !self.has_unsaved_metadata()
+                    && self.metadata_running == 0
+                {
                     self.inspector = Some(Inspector {
+                        saving: None,
+                        save_failed: false,
                         index,
                         keywords: details.keywords.join(", "),
                         description: details.description.clone().unwrap_or_default(),
@@ -588,6 +629,7 @@ impl ImageWindow {
                 if self.take_edit_access(self.current)
                     && let Some(inspector) = &mut self.inspector
                 {
+                    inspector.save_failed = false;
                     match msg {
                         Message::KeywordsChanged(v) => inspector.keywords = v,
                         Message::DescriptionChanged(v) => inspector.description = v,
@@ -596,6 +638,7 @@ impl ImageWindow {
                 }
                 Task::none()
             }
+            Message::SaveMetadata if self.metadata_running > 0 => Task::none(),
             Message::SaveMetadata => {
                 let Some(inspector) = self
                     .inspector
@@ -604,24 +647,41 @@ impl ImageWindow {
                 else {
                     return Task::none();
                 };
-                let keywords: Vec<String> = inspector
-                    .keywords
-                    .split(',')
-                    .map(|keyword| keyword.trim().to_owned())
-                    .filter(|keyword| !keyword.is_empty())
-                    .collect();
-                let description =
-                    Some(inspector.description.trim().to_owned()).filter(|text| !text.is_empty());
-                self.metadata_edit(move |bytes| {
+                let (description, keywords) = caption(&inspector.description, &inspector.keywords);
+                let submitted = (inspector.description.clone(), inspector.keywords.clone());
+                let task = self.metadata_edit(move |bytes| {
                     metadata::set_description_and_keywords(bytes, description.as_deref(), &keywords)
                         .map_err(|error| error.describe())
-                })
+                });
+                if let Some(i) = &mut self.inspector {
+                    i.save_failed = self.metadata_running == 0;
+                    i.saving = (!i.save_failed).then_some(submitted);
+                }
+                task
             }
+            Message::RemoveLocation if self.metadata_running > 0 => Task::none(),
             Message::RemoveLocation => self.metadata_edit(|bytes| {
                 metadata::remove_location(bytes).map_err(|error| error.describe())
             }),
             Message::MetadataSaved(load, result) => {
                 self.metadata_running = self.metadata_running.saturating_sub(1);
+                if let Some(i) = &mut self.inspector
+                    && self.items[i.index].load == load
+                    && let Some((description, keywords)) = i.saving.take()
+                {
+                    i.save_failed = result.is_err();
+                    if result.is_ok() {
+                        // Acknowledge only what was submitted, preserving later typing.
+                        (i.details.description, i.details.keywords) =
+                            caption(&description, &keywords);
+                        if i.description == description {
+                            i.description = i.details.description.clone().unwrap_or_default();
+                        }
+                        if i.keywords == keywords {
+                            i.keywords = i.details.keywords.join(", ");
+                        }
+                    }
+                }
                 match result {
                     Ok(()) => {
                         if let Some(index) = self.items.iter().position(|item| item.load == load) {

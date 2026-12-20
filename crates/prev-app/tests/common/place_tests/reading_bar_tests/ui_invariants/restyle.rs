@@ -163,7 +163,7 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
     let pages: [(SettingsTab, Rows); 3] = [
         (
             SettingsTab::General,
-            &[&["Tabs", "New windows"], &["Brief hold", "Instant", "Off"]],
+            &[&["Tabs", "New Windows"], &["Brief Hold", "Instant", "Off"]],
         ),
         (
             SettingsTab::Reading,
@@ -189,7 +189,7 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
             for labels in switches {
                 // Updates can put the Edge-Drag row below the Settings footer.
                 // Scroll it into view before testing every choice and its pixels.
-                if labels[0] == "Brief hold" {
+                if labels[0] == "Brief Hold" {
                     let y = label_bounds(&mut app, labels[0]).unwrap().center_y();
                     if y > 450. {
                         wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);

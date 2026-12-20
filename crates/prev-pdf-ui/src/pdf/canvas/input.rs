@@ -12,6 +12,9 @@ impl<Message> PageCanvas<'_, Message> {
         }
         match viewer.edit.tool {
             Tool::Select => {}
+            // The text tool holds a box made earlier as the cursor does.
+            Tool::TextBox
+                if viewer.dragged_handle().is_some() || viewer.text_box_at(x, y).is_some() => {}
             Tool::Highlight(_) => return Some(mouse::Interaction::Text),
             Tool::Eraser => {
                 if viewer.layout.hit(x, y).is_some() {
@@ -143,6 +146,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
         }
 
+        let hand = self.viewer.hand_active()
+            || state.command.unwrap_or(self.viewer.command())
+            || state.panning.unwrap_or(self.viewer.panning());
         // Where the pages are painted follows where they are.
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             let pane = Rectangle::new(bounds.position(), viewport.size());
@@ -154,7 +160,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             {
                 shell.request_redraw();
             }
-            state.pointed_box = Outline::pointed(self.viewer, cursor, bounds, viewport);
+            state.pointed_box = if hand {
+                None
+            } else {
+                Outline::pointed(self.viewer, cursor, bounds, viewport)
+            };
             let pointed = state.pointed_box.as_ref();
             if Outline::follow(&mut state.outlines, self.viewer, pointed, *now) {
                 shell.request_redraw();
@@ -166,17 +176,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         let to_document = |point: iced::Point| (point.x - bounds.x, point.y - bounds.y);
         // The viewer's copy is a message behind: a press and its release
         // that come together would otherwise leave a pan going.
-        if self.viewer.hand_drag.get() == HandDrag::Interrupted
+        if (matches!(
+            event,
+            Event::Window(window::Event::Unfocused) | Event::Mouse(mouse::Event::CursorLeft)
+        ) && state.panning.unwrap_or(self.viewer.panning()))
+            || self.viewer.hand_drag.get() == HandDrag::Interrupted
             || (self.viewer.hand_drag.get() == HandDrag::Held
                 && (!self.viewer.hand_active()
-                    || matches!(
-                        event,
-                        Event::Window(window::Event::Unfocused)
-                            | Event::Mouse(mouse::Event::CursorLeft)
-                    )))
+                    || matches!(event, Event::Mouse(mouse::Event::CursorLeft))))
         {
             self.viewer.hand_drag.set(HandDrag::Idle);
-            state.pan_from = None;
             state.panning = Some(false);
             shell.publish((self.on_message)(PdfMessage::Panning(false)));
         }
@@ -185,13 +194,30 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         match event {
             Event::Window(window::Event::Unfocused) => {
                 state.unfocused = true;
+                state.modifiers = keyboard::Modifiers::empty();
+                if state
+                    .command
+                    .replace(false)
+                    .unwrap_or(self.viewer.command())
+                {
+                    shell.publish((self.on_message)(PdfMessage::Command(false)));
+                }
+                if state.shift.replace(false).unwrap_or(self.viewer.shift()) {
+                    shell.publish((self.on_message)(PdfMessage::Shift(false)));
+                }
             }
             Event::Window(window::Event::Focused) => {
                 state.unfocused = false;
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 state.pointer = Some(*position);
-                if Outline::pointed(self.viewer, cursor, bounds, viewport) != state.pointed_box {
+                if panning {
+                    shell.capture_event();
+                    return;
+                }
+                if !hand
+                    && Outline::pointed(self.viewer, cursor, bounds, viewport) != state.pointed_box
+                {
                     shell.request_redraw();
                 }
                 let over = cursor.is_over(*viewport);
@@ -216,7 +242,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     state.eraser_was_over = false;
                     shell.request_redraw();
                 }
-                if matches!(self.viewer.edit.tool, Tool::Select | Tool::Note) {
+                if !hand && matches!(self.viewer.edit.tool, Tool::Select | Tool::Note) {
                     let hovered = cursor.position_over(*viewport).and_then(|pos| {
                         let (dx, dy) = to_document(pos);
                         let under = self.viewer.layout.hit(dx, dy).and_then(|(page, pt)| {
@@ -283,7 +309,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             state.pressed = false;
             state.last_click = None;
             if panning {
-                state.pan_from = None;
                 state.panning = Some(false);
                 self.viewer.hand_drag.set(HandDrag::Idle);
                 shell.publish((self.on_message)(PdfMessage::Panning(false)));
@@ -431,25 +456,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     } else {
                         HandDrag::Idle
                     });
-                    state.pan_from = pointer;
                     state.panning = Some(true);
                     shell.publish((self.on_message)(PdfMessage::Panning(true)));
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { position }) if panning => {
-                if let Some(from) = state.pan_from.replace(*position) {
-                    // The content moves under the pointer, so scroll against it.
-                    let (dx, dy) = (from.x - position.x, from.y - position.y);
-                    if dx != 0.0 || dy != 0.0 {
-                        shell.publish((self.on_message)(PdfMessage::Pan { dx, dy }));
-                    }
-                    shell.capture_event();
-                }
-            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if panning => {
                 self.viewer.hand_drag.set(HandDrag::Idle);
-                state.pan_from = None;
                 state.panning = Some(false);
                 shell.publish((self.on_message)(PdfMessage::Panning(false)));
                 shell.capture_event();
@@ -461,6 +474,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 let click = Click::new(position, mouse::Button::Left, state.last_click);
                 state.last_click = Some(click);
                 state.pressed = true;
+                state.last_drag = None;
                 state.highlight_press = matches!(self.viewer.edit.tool, Tool::Highlight(_))
                     && !self.viewer.is_dragging_selection();
                 let clicks = match click.kind() {
@@ -522,13 +536,17 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     shell.request_redraw();
                     shell.capture_event();
                 }
+                state.last_drag = Some((x, y));
                 shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
             }
             // A drag out of the window took the pointer, and with it the
             // release; the press is over. Finish any active erase cleanly so
             // the eraser can never remain stuck after leaving the window.
+            // A mark being made, moved or reshaped goes on: its pointer and
+            // its release still come here from outside the window.
             Event::Mouse(mouse::Event::CursorLeft)
-                if state.pressed || self.viewer.eraser_active() =>
+                if (state.pressed || self.viewer.eraser_active())
+                    && !self.viewer.shaping_mark() =>
             {
                 let was_eraser =
                     self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();
@@ -557,15 +575,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.pressed = false;
                 state.last_eraser_drag = None;
                 let ink_end = state.last_ink.take();
-                if let Some((x, y)) = cursor.land().position().map(to_document).or(ink_end) {
+                let at = cursor.land().position().map(to_document);
+                if let Some((x, y)) = at.or(ink_end).or(state.last_drag) {
                     shell.publish((self.on_message)(PdfMessage::Release { x, y }));
                 } else {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
             }
-            // A wheel or touchpad brushed during a pan would zoom about the
-            // pointer and throw the view; the drag keeps it.
-            Event::Mouse(mouse::Event::WheelScrolled { .. }) if panning => {
+            // A plain wheel or touchpad brushed during a pan would scroll and
+            // fight the drag, while Cmd+wheel still zooms.
+            Event::Mouse(mouse::Event::WheelScrolled { .. })
+                if panning && !state.modifiers.command() =>
+            {
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta })
@@ -638,7 +659,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         if state.panning.unwrap_or(self.viewer.panning()) {
             return mouse::Interaction::Grabbing;
         }
-        if (self.viewer.command() || self.viewer.hand_active()) && cursor.is_over(*viewport) {
+        if (state.command.unwrap_or(self.viewer.command()) || self.viewer.hand_active())
+            && cursor.is_over(*viewport)
+        {
             return mouse::Interaction::Grab;
         }
         let Some(position) = cursor.position_over(*viewport) else {
