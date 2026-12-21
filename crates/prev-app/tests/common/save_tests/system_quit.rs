@@ -540,12 +540,110 @@ fn explicit_preferences_win_over_queued_tool_writes() {
     assert_eq!(saved.markup_tools.unwrap().pen_width, 6.);
 }
 
-#[test]
-fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open() {
+fn draw_picture_pen(d: &mut Driver, id: window::Id) {
     use image_window::Message as Image;
     use prev::pdf::markup::Tool;
     use prev::pdf::viewer::PdfMessage;
     use prev_pdf::geometry::Point;
+    let doc = d.prev.doc(id);
+    let markup = |m| Image::Markup(0, m);
+    d.send_image(
+        doc,
+        markup(pdf_window::Message::Edit(EditMessage::SetTool(Tool::Draw))),
+    );
+    let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
+    let point = |x, y| viewer.layout.to_document(0, Point::new(x, y)).unwrap();
+    let (x, y) = point(100., 125.);
+    let (mx, my) = point(220., 330.);
+    let (ex, ey) = point(445., 100.);
+    for event in [
+        PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        },
+        PdfMessage::Drag { x: mx, y: my },
+        PdfMessage::Drag { x: ex, y: ey },
+        PdfMessage::Release { x: ex, y: ey },
+    ] {
+        d.send_image(doc, markup(pdf_window::Message::Viewer(event)));
+    }
+}
+
+#[test]
+fn combine_requires_saving_picture_edits_first() {
+    use crate::app::combine_ui::{CombineDialog, CombineMessage};
+    use prev::pdf::combine::probe_entry;
+
+    for edit in ["photo pen", "svg pen", "rotation"] {
+        let (dir, mut path) = png_in_folder(800, 600);
+        if edit == "svg pen" {
+            path.set_extension("svg");
+            std::fs::write(
+                &path,
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"/>"#,
+            )
+            .unwrap();
+        }
+        let mut d = Driver::new();
+        let (id, doc) = prev_test_kit::drop_window::own_window(&mut d, &path);
+        if edit == "rotation" {
+            d.edit_image(doc, image_window::Edit::RotateRight);
+        } else {
+            d.open_photo_markup(id, None, LIMIT);
+            draw_picture_pen(&mut d, id);
+            assert!(d.images(id).unwrap().has_unexported_markup());
+        }
+        // Keep the marked photo in the filmstrip behind a clean namesake.
+        let (_other_dir, other) = png_in_folder(320, 180);
+        if edit == "photo pen" {
+            let source = image_window::image_source_by_extension(&other).unwrap();
+            let add = d
+                .prev
+                .with_images(doc, |images| images.add_photo(1, other.clone(), source));
+            d.add(add);
+            d.send_image(doc, image_window::Message::Select(1));
+            assert_eq!(d.images(id).unwrap().current_path(), other);
+        }
+        let entry = probe_entry(path);
+        let expected = format!("Save edits to {} first", entry.name);
+        let out = dir.path().join("Combined.pdf");
+        d.prev.combine_dialog = Some(CombineDialog {
+            entries: vec![entry],
+            ..Default::default()
+        });
+        d.send(Message::Combine(CombineMessage::SaveTarget(
+            0,
+            Ok(Some(out.clone())),
+        )));
+        let dialog = d.prev.combine_dialog.as_ref().unwrap();
+        assert!(
+            dialog.error.as_ref().is_some_and(|e| e.contains(&expected)),
+            "{edit}: {dialog:?}"
+        );
+        assert!(!dialog.is_busy() && !out.exists());
+        if edit == "photo pen" {
+            d.send(Message::Combine(CombineMessage::Remove(0)));
+            d.send(Message::Combine(CombineMessage::FilesPicked(
+                0,
+                Ok(vec![other]),
+            )));
+            d.send(Message::Combine(CombineMessage::SaveTarget(
+                0,
+                Ok(Some(out.clone())),
+            )));
+            wait_for(&mut d, "clean namesake to combine", |d| {
+                d.prev.combine_dialog.is_none()
+            });
+            assert_eq!(MupdfEngine.open(&out).unwrap().page_count().unwrap(), 1);
+        }
+    }
+}
+
+#[test]
+fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open() {
+    use image_window::Message as Image;
     use sha2::{Digest, Sha256};
 
     for route in ["export", "close", "replace"] {
@@ -560,29 +658,7 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
         wait_for(&mut d, "photo markup", |d| {
             d.images(id).unwrap().markup_ready_shown()
         });
-        let markup = |m| Image::Markup(0, m);
-        d.send_image(
-            doc,
-            markup(pdf_window::Message::Edit(EditMessage::SetTool(Tool::Draw))),
-        );
-        let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
-        let point = |x, y| viewer.layout.to_document(0, Point::new(x, y)).unwrap();
-        let (x, y) = point(100., 125.);
-        let (mx, my) = point(220., 330.);
-        let (ex, ey) = point(445., 100.);
-        for event in [
-            PdfMessage::Press {
-                x,
-                y,
-                clicks: 1,
-                link: None,
-            },
-            PdfMessage::Drag { x: mx, y: my },
-            PdfMessage::Drag { x: ex, y: ey },
-            PdfMessage::Release { x: ex, y: ey },
-        ] {
-            d.send_image(doc, markup(pdf_window::Message::Viewer(event)));
-        }
+        draw_picture_pen(&mut d, id);
         if route == "close" {
             d.send(Message::CloseRequested(id));
             assert!(d.prev.close_prompts.contains_key(&doc));
@@ -1189,9 +1265,6 @@ mod review_321 {
 #[test]
 fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
     use image_window::Message as Image;
-    use prev::pdf::markup::Tool;
-    use prev::pdf::viewer::PdfMessage;
-    use prev_pdf::geometry::Point;
     for route in ["save", "close", "export", "custom"] {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("Class");
@@ -1208,29 +1281,7 @@ fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
         wait_for(&mut d, "SVG markup", |d| {
             d.images(id).unwrap().markup_ready_shown()
         });
-        let markup = |m| Image::Markup(0, m);
-        d.send_image(
-            doc,
-            markup(pdf_window::Message::Edit(EditMessage::SetTool(Tool::Draw))),
-        );
-        let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
-        let point = |x, y| viewer.layout.to_document(0, Point::new(x, y)).unwrap();
-        let (x, y) = point(100., 125.);
-        let (mx, my) = point(220., 330.);
-        let (ex, ey) = point(445., 100.);
-        for event in [
-            PdfMessage::Press {
-                x,
-                y,
-                clicks: 1,
-                link: None,
-            },
-            PdfMessage::Drag { x: mx, y: my },
-            PdfMessage::Drag { x: ex, y: ey },
-            PdfMessage::Release { x: ex, y: ey },
-        ] {
-            d.send_image(doc, markup(pdf_window::Message::Viewer(event)));
-        }
+        draw_picture_pen(&mut d, id);
         let mut out = folder.join("Grade (Marked Up) 2.png");
         if route == "save" {
             let task = d.prev.images_mut(doc).unwrap().prepare_share().unwrap();

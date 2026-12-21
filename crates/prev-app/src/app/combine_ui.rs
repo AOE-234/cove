@@ -184,6 +184,26 @@ impl Prev {
                 dialog.error = Some("Add at least one PDF or image before saving.".to_owned());
                 return Task::none();
             }
+            // Check pictures before committing any open PDF edits. Unlike PDFs,
+            // pictures enter the job only through their files on disk.
+            for tab in self.windows.values().flat_map(|win| &win.tabs) {
+                if let Content::Document(Document {
+                    images: Some(images),
+                    ..
+                }) = &tab.content
+                    && let Some(entry) = images.edited_picture_paths().find_map(|path| {
+                        combinable.iter().find(|entry| {
+                            path == entry.path || prev::saving::same_file(path, &entry.path)
+                        })
+                    })
+                {
+                    dialog.error = Some(format!(
+                        "Save edits to {} first. If you saved a copy, add that copy instead.",
+                        entry.name
+                    ));
+                    return Task::none();
+                }
+            }
             dialog.saving = true;
             dialog.pending_save = None;
             dialog.error = None;

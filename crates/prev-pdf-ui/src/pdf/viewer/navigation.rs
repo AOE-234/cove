@@ -723,6 +723,7 @@ impl PdfViewer {
                 ViewMode::TwoPages => Layout::TwoPages,
             },
             sidebar: None,
+            filmstrip: false,
             sidebar_only: false,
         })
     }

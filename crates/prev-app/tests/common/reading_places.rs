@@ -266,6 +266,7 @@ mod fresh_defaults {
             fit: None,
             layout: Layout::Continuous,
             sidebar: None,
+            filmstrip: false,
             sidebar_only: false,
         };
         places.remember(&remembered, place).unwrap();

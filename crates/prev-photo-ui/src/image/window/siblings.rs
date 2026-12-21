@@ -51,15 +51,30 @@ impl ImageWindow {
 
     fn item_busy(&self, index: usize) -> bool {
         self.item_is_marked(index)
-            || self.saves_running.iter().any(|&(i, ..)| i == index)
-            || self.pending_edits.iter().any(|(i, ..)| *i == index)
+            || self.pixel_edits_pending(index)
             || self.restoring.is_some_and(|(i, _)| i == index)
             || self.metadata_running > 0
             || (self.current == index && (self.cropping || self.has_unsaved_metadata()))
+    }
+
+    fn pixel_edits_pending(&self, index: usize) -> bool {
+        self.saves_running.iter().any(|&(i, ..)| i == index)
+            || self.pending_edits.iter().any(|(i, ..)| *i == index)
             || self
                 .item_shown(index)
                 .and_then(|s| s.editor.as_ref())
                 .is_some_and(|e| !e.is_saved())
+    }
+
+    /// Edits anywhere in the filmstrip that a disk read would miss.
+    /// Markup can be exported to a separate copy, leaving the original bare.
+    pub fn edited_picture_paths(&self) -> impl Iterator<Item = &Path> {
+        self.order.iter().filter_map(|&index| {
+            let item = &self.items[index];
+            (self.pixel_edits_pending(index)
+                || item.markup.as_ref().is_some_and(Markup::has_content))
+            .then_some(item.path.as_path())
+        })
     }
 
     pub(super) fn take_edit_access(&mut self, index: usize) -> bool {

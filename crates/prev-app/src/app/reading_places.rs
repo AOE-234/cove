@@ -85,7 +85,14 @@ impl Prev {
             .pdf_mut(doc)
             .and_then(PdfWindow::take_pending_sidebar_place);
         let queued = self.dirty_places.remove(&doc).map(|pending| pending.place);
-        if let Some(place) = pending_sidebar.or(queued)
+        let place = match (pending_sidebar, queued) {
+            (Some(side), Some(mut latest)) => {
+                latest.sidebar = side.sidebar;
+                Some(latest)
+            }
+            (side, latest) => side.or(latest),
+        };
+        if let Some(place) = place
             && let Err(error) = self.places.remember(path, place)
         {
             eprintln!("Could not save PDF reading place: {error}");

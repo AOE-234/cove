@@ -640,7 +640,7 @@ fn saved_to_sidebar(saved: Option<prev_store::places::SavedSidebar>) -> Option<S
         SavedSidebar::Contents => Some(Sidebar::Contents),
         SavedSidebar::Bookmarks => Some(Sidebar::Bookmarks),
         SavedSidebar::Notes => Some(Sidebar::Notes),
-        SavedSidebar::Outline | SavedSidebar::Filmstrip => None,
+        SavedSidebar::Outline => None,
     }
 }
 

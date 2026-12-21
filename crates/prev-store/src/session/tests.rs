@@ -26,6 +26,7 @@ fn sample(dir: &Path) -> Vec<Window> {
                     fit: None,
                     layout: Layout::Continuous,
                     sidebar: None,
+                    filmstrip: false,
                     sidebar_only: false,
                 }),
             },

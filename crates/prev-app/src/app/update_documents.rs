@@ -378,6 +378,7 @@ impl Prev {
                     fit: None,
                     layout: prev_store::places::Layout::Continuous,
                     sidebar: open.then_some(prev_store::places::SavedSidebar::Outline),
+                    filmstrip: false,
                     sidebar_only: true,
                 },
             )

@@ -399,9 +399,11 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         assert_eq!(reopened.offset(), offset, "{ext}");
         reopened.shortcut(Action::HideSidebar);
         reopened.prev.flush_place(id, &path);
-        assert_eq!(
-            Places::new(Some(disk.clone())).get(&path).unwrap().sidebar,
-            None
+        assert!(
+            !Places::new(Some(disk.clone()))
+                .get(&path)
+                .unwrap()
+                .filmstrip
         );
         reopened.shortcut(Action::Thumbnails);
         let _ = reopened.prev.clear_start_recents(None);
@@ -455,7 +457,7 @@ fn ui_invariant_filmstrip_step_saves_the_outgoing_picture_only() {
     assert_eq!(image.scroll_place(), None);
     let mut saved = Places::new(Some(disk));
     let place = saved.get(&first).unwrap();
-    assert_eq!((place.zoom, place.sidebar), (3., None));
+    assert_eq!((place.zoom, place.filmstrip), (3., false));
     assert!(saved.get(&next).is_none());
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use prev_store::places::{Place, SavedFit, SavedSidebar};
+use prev_store::places::{Place, SavedFit};
 
 impl ImageWindow {
     /// Paths explicitly opened or visited by the user, excluding unvisited
@@ -67,13 +67,14 @@ impl ImageWindow {
             zoom,
             fit: Some(fit),
             layout: Default::default(),
-            sidebar: self.sidebar.then_some(SavedSidebar::Filmstrip),
+            sidebar: None,
+            filmstrip: self.sidebar,
             sidebar_only: true,
         })
     }
 
     pub fn restore_filmstrip(&mut self, place: Place) {
-        self.sidebar = place.sidebar == Some(SavedSidebar::Filmstrip);
+        self.sidebar = place.filmstrip;
     }
 
     pub fn restore_reading_place(&mut self, place: Place) {

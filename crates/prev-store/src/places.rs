@@ -25,7 +25,6 @@ pub enum SavedSidebar {
     Bookmarks,
     Notes,
     Outline,
-    Filmstrip,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -55,6 +54,9 @@ pub struct Place {
     /// Remembered sidebar state for this exact file (`None` = closed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<SavedSidebar>,
+    /// Older readers ignore new keys but reject unknown sidebar variants.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub filmstrip: bool,
     /// File-specific state (Markdown and pictures) never seeds PDF folder zoom.
     /// Keep the existing on-disk name for older catalogs.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -100,10 +102,29 @@ impl Places {
 
     fn read_disk(path: &Path) -> Option<Entries> {
         let text = std::fs::read_to_string(path).ok()?;
-        let mut entries: Entries = toml::from_str(&text).ok()?;
-        entries.documents.retain(|entry| entry.place.valid());
-        entries.documents.truncate(LIMIT);
-        Some(entries)
+        let mut catalog: toml::Table = toml::from_str(&text).ok()?;
+        let Some(value) = catalog.remove("document") else {
+            return Some(Entries::default());
+        };
+        let toml::Value::Array(documents) = value else {
+            return None;
+        };
+        let documents = documents
+            .into_iter()
+            .filter_map(|mut value| {
+                // The first local filmstrip build used a sidebar variant.
+                if let Some(place) = value.get_mut("place").and_then(toml::Value::as_table_mut)
+                    && place.get("sidebar").and_then(toml::Value::as_str) == Some("filmstrip")
+                {
+                    place.remove("sidebar");
+                    place.insert("filmstrip".into(), true.into());
+                }
+                value.try_into::<Entry>().ok()
+            })
+            .filter(|entry| entry.place.valid())
+            .take(LIMIT)
+            .collect();
+        Some(Entries { documents })
     }
 
     fn entries(&mut self) -> &mut Entries {
@@ -153,6 +174,7 @@ impl Places {
                 layout: entry.place.layout,
                 // Brand-new files inherit folder zoom/layout only — never force the sidebar open.
                 sidebar: None,
+                filmstrip: false,
                 sidebar_only: false,
             })
     }
@@ -220,8 +242,91 @@ mod tests {
             fit: None,
             layout: Layout::TwoPages,
             sidebar: None,
+            filmstrip: false,
             sidebar_only: false,
         }
+    }
+
+    #[test]
+    fn filmstrip_keeps_the_catalog_readable_by_cove_0_14_26() {
+        #[derive(Deserialize, Debug, PartialEq)]
+        #[serde(rename_all = "kebab-case")]
+        enum OldSidebar {
+            Thumbnails,
+            Contents,
+            Bookmarks,
+            Notes,
+            Outline,
+        }
+        #[derive(Deserialize)]
+        struct OldPlace {
+            page: usize,
+            sidebar: Option<OldSidebar>,
+        }
+        #[derive(Deserialize)]
+        struct OldEntry {
+            path: PathBuf,
+            place: OldPlace,
+        }
+        #[derive(Deserialize)]
+        struct OldCatalog {
+            document: Vec<OldEntry>,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut places = Places::new(Some(path.clone()));
+        let pdf = Path::new("grade.pdf");
+        let picture = Path::new("diagram.svg");
+        let mut grade = place(9);
+        grade.sidebar = Some(SavedSidebar::Notes);
+        let mut photo = place(0);
+        photo.sidebar_only = true;
+        photo.filmstrip = true;
+        places.remember(pdf, grade).unwrap();
+        places.remember(picture, photo).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let old: OldCatalog = toml::from_str(&text).unwrap();
+        let [first, second] = &old.document[..] else {
+            panic!("lost a place")
+        };
+        assert_eq!(first.path, picture);
+        assert_eq!(first.place.sidebar, None);
+        assert_eq!(second.path, pdf);
+        assert_eq!(second.place.page, 9);
+        assert_eq!(second.place.sidebar, Some(OldSidebar::Notes));
+        assert!(text.contains("filmstrip = true"));
+        assert!(!text.contains("filmstrip = false"));
+        assert_eq!(Places::new(Some(path.clone())).get(picture), Some(photo));
+
+        let preview = text.replace("filmstrip = true", r#"sidebar = "filmstrip""#);
+        std::fs::write(&path, preview).unwrap();
+        assert_eq!(Places::new(Some(path)).get(picture), Some(photo));
+    }
+
+    #[test]
+    fn a_future_sidebar_does_not_erase_neighboring_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut places = Places::new(Some(path.clone()));
+        let mut middle = place(2);
+        middle.sidebar = Some(SavedSidebar::Bookmarks);
+        places.remember(Path::new("a.pdf"), place(1)).unwrap();
+        places.remember(Path::new("b.pdf"), middle).unwrap();
+        places.remember(Path::new("c.pdf"), place(3)).unwrap();
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("bookmarks", "future_panel");
+        std::fs::write(&path, text).unwrap();
+
+        let mut reopened = Places::new(Some(path.clone()));
+        assert_eq!(reopened.get(Path::new("a.pdf")), Some(place(1)));
+        assert_eq!(reopened.get(Path::new("c.pdf")), Some(place(3)));
+        reopened.remember(Path::new("d.pdf"), place(4)).unwrap();
+        let mut saved = Places::new(Some(path));
+        assert_eq!(saved.get(Path::new("a.pdf")), Some(place(1)));
+        assert_eq!(saved.get(Path::new("c.pdf")), Some(place(3)));
     }
 
     #[test]
@@ -341,6 +446,7 @@ mod tests {
             fit: None,
             layout: Layout::Continuous,
             sidebar: Some(SavedSidebar::Contents),
+            filmstrip: false,
             sidebar_only: false,
         };
         places.remember(&reading_a, saved_a).unwrap();
@@ -356,6 +462,7 @@ mod tests {
                 fit: None,
                 layout: Layout::Continuous,
                 sidebar: None,
+                filmstrip: false,
                 sidebar_only: false,
             })
         );
@@ -384,6 +491,7 @@ mod tests {
                     fit: None,
                     layout: Layout::TwoPages,
                     sidebar: None,
+                    filmstrip: false,
                     sidebar_only: false,
                 },
             )
@@ -401,6 +509,7 @@ mod tests {
                     fit: None,
                     layout: Layout::Continuous,
                     sidebar: Some(SavedSidebar::Outline),
+                    filmstrip: false,
                     sidebar_only: true,
                 },
             )
@@ -427,6 +536,7 @@ mod tests {
                     fit: None,
                     layout: Layout::Continuous,
                     sidebar: None,
+                    filmstrip: false,
                     sidebar_only: true,
                 },
             )
