@@ -1094,7 +1094,7 @@ pub fn sliver_transition(enter: bool, order: &str) -> App {
     app.original_window_canvas();
     if enter {
         app.shortcut(Action::ActualSize);
-        app.wheel_to(1489.0);
+        app.wheel_to(prev::pdf::layout::MARGIN + 1489.0);
     } else {
         app.frame(0., App::original_canvas(FULL_SCREEN, true), true);
         let v = app.viewer();

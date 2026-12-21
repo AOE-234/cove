@@ -1,9 +1,21 @@
 use super::*;
 
+/// Show Folder Sidebar, Show Checkmarks and Skip Checked Files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FolderSwitches {
+    pub sidebar: bool,
+    pub checkmarks: bool,
+    pub skip: bool,
+}
+
 /// Live Menu Bar availability derived from the active window and document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MenuState {
     pub has_window: bool,
+    pub folder_bar: Option<FolderMode>,
+    pub folder_edge: Option<FolderEdge>,
+    /// Folder Options' switches while a folder is open.
+    pub folder_switches: Option<FolderSwitches>,
     pub multiple_tabs: bool,
     pub reopen_closed: bool,
     /// Two Cove windows or more whose tabs could share one.
@@ -112,6 +124,16 @@ impl MenuState {
 
     pub(super) fn checked(self, id: &str) -> bool {
         match id {
+            "folder-always" => self.folder_bar == Some(FolderMode::Always),
+            "folder-auto" => self.folder_bar == Some(FolderMode::AutoHide),
+            "folder-off" => self.folder_bar == Some(FolderMode::Off),
+            "folder-bottom" => self.folder_edge == Some(FolderEdge::Bottom),
+            "folder-top" => self.folder_edge == Some(FolderEdge::Top),
+            "folder-left" => self.folder_edge == Some(FolderEdge::Left),
+            "folder-right" => self.folder_edge == Some(FolderEdge::Right),
+            "folder-sidebar" => self.folder_switches.is_some_and(|s| s.sidebar),
+            "folder-checkmarks" => self.folder_switches.is_some_and(|s| s.checkmarks),
+            "folder-skip" => self.folder_switches.is_some_and(|s| s.checkmarks && s.skip),
             "split-view" => self.split_active.is_some(),
             "split-side" => self.split_active == Some(SplitOrientation::Vertical),
             "split-stack" => self.split_active == Some(SplitOrientation::Horizontal),
@@ -163,6 +185,13 @@ impl MenuState {
             "find" => self.find,
             "show-all-results" => self.show_all_results,
             "find-next" | "find-previous" => self.find_steps,
+            "folder-always" | "folder-auto" | "folder-off" => self.folder_bar.is_some(),
+            "folder-bottom" | "folder-top" | "folder-left" | "folder-right" => {
+                self.folder_edge.is_some()
+            }
+            "folder-sidebar" | "folder-checkmarks" => self.folder_switches.is_some(),
+            // As in Folder Options, skipping waits for checkmarks.
+            "folder-skip" => self.folder_switches.is_some_and(|s| s.checkmarks),
             "hide-sidebar" => self.hide_sidebar,
             "thumbnails" => self.thumbnails,
             "contents" => self.contents,
@@ -195,7 +224,6 @@ impl MenuState {
             "flip-horizontal" | "flip-vertical" => self.flip,
             "equal-distance" | "match-page" => self.linked,
             "lock-horizontal" => self.zoom && self.horizontal,
-            "unlock-all" => self.zoom && self.reading.locks.any(),
             "scroll-slow" | "scroll-normal" | "scroll-fast" | "lock-zoom" | "lock-vertical" => {
                 self.zoom
             }

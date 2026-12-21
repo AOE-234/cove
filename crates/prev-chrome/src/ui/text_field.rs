@@ -2,7 +2,6 @@
 //! Return: Esc, a click elsewhere, or the window losing focus. Iced's text
 //! input keeps no such callback, so this wrapper compares its focus before
 //! and after each event.
-use std::{cell::Cell, rc::Rc};
 
 use iced::advanced::layout::Layout;
 use iced::advanced::widget::{Operation, Tree, tree};
@@ -100,7 +99,7 @@ pub struct FocusWatch<'a, Message> {
     field: Element<'a, Message>,
     focused: bool,
     on_change: Option<Box<dyn Fn(bool) -> Message + 'a>>,
-    search: Option<SearchState<Message>>,
+    search: Option<SearchKeys<Message>>,
     /// Sent when the person presses inside the field.
     on_press: Option<Message>,
 }
@@ -110,35 +109,24 @@ pub struct FocusWatch<'a, Message> {
 pub struct SearchKeys<Message> {
     pub next: Message,
     pub previous: Message,
-    pub dismiss: Option<Message>,
+    pub dismiss: Message,
     pub enabled: bool,
-}
-
-struct SearchState<Message> {
-    keys: SearchKeys<Message>,
-    nonempty: Rc<Cell<bool>>,
 }
 
 pub fn search<'a, Message: Clone + 'a>(
     field: TextInput<'a, Message>,
-    nonempty: bool,
     changed: impl Fn(String) -> Message + 'a,
     focus: Option<FocusBinding<Message>>,
     keys: SearchKeys<Message>,
 ) -> Element<'a, Message> {
-    let nonempty = Rc::new(Cell::new(nonempty));
-    let current = Rc::clone(&nonempty);
     let field = field
         .on_submit_maybe(keys.enabled.then(|| keys.next.clone()))
-        .on_input(move |query| {
-            current.set(!query.is_empty());
-            changed(query)
-        });
+        .on_input(changed);
     Element::new(FocusWatch {
         field: field.into(),
         focused: focus.is_some_and(|(focused, _)| focused),
         on_change: focus.map(|(_, message)| Box::new(message) as Box<dyn Fn(bool) -> Message + 'a>),
-        search: Some(SearchState { keys, nonempty }),
+        search: Some(keys),
         on_press: None,
     })
 }
@@ -237,45 +225,24 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message
         }
         let active = watch.window_active;
         let operated = watch.operated.take();
-        let mut backspace = None;
+
         if active
             && !shell.is_event_captured()
             && let Some(search) = &self.search
-            && search.keys.enabled
+            && search.enabled
             && let Some(state) = focused(field)
             && let Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) = event
         {
             match (key, *modifiers) {
                 (Key::Named(Named::Enter), Modifiers::SHIFT) => {
-                    shell.publish(search.keys.previous.clone());
+                    shell.publish(search.previous.clone());
                     shell.capture_event();
                     return;
                 }
-                (Key::Named(Named::Escape), modifiers)
-                    if modifiers.is_empty() && search.keys.dismiss.is_some() =>
-                {
-                    if search.nonempty.get() {
-                        // TextInput owns an editable value for the entire event
-                        // batch. Clear that value now so a following key starts
-                        // with an empty buffer even before the model is rebuilt.
-                        state.select_all();
-                        let key = Key::Named(Named::Backspace);
-                        backspace = Some(Event::Keyboard(KeyEvent::KeyPressed {
-                            key: key.clone(),
-                            modified_key: key,
-                            physical_key: iced::keyboard::key::Physical::Unidentified(
-                                iced::keyboard::key::NativeCode::Unidentified,
-                            ),
-                            location: iced::keyboard::Location::Standard,
-                            modifiers: Modifiers::empty(),
-                            text: None,
-                            repeat: false,
-                        }));
-                    } else if let Some(dismiss) = &search.keys.dismiss {
-                        state.unfocus();
-                        shell.publish(dismiss.clone());
-                        shell.capture_event();
-                    }
+                (Key::Named(Named::Escape), modifiers) if modifiers.is_empty() => {
+                    state.unfocus();
+                    shell.publish(search.dismiss.clone());
+                    shell.capture_event();
                 }
                 _ => {}
             }
@@ -287,7 +254,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message
         {
             shell.publish(message.clone());
         }
-        let event = backspace.as_ref().unwrap_or(event);
+
         self.field.as_widget_mut().update(
             field, event, layout, cursor, renderer, clipboard, shell, viewport,
         );

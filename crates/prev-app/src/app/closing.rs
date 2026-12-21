@@ -162,11 +162,7 @@ impl Prev {
             pdf.cancel_customizing();
             pdf.cancel_name_popover_if_not_renaming();
         }
-        if let Some(path) = self
-            .pdf_mut(doc)
-            .map(|pdf| pdf.path().to_path_buf())
-            .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_path_buf()))
-        {
+        if let Some(path) = self.place_path(doc) {
             self.flush_place(doc, &path);
         }
         let saving = self.start_saving(doc);

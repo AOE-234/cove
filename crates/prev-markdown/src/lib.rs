@@ -57,8 +57,7 @@ use prev_chrome::{bg, dialog, drag, fl, memory_budget, picture_export, portal, p
 const POLL_INTERVAL: Duration = Duration::from_millis(700);
 /// Widest the text runs at the normal size; it grows with the text.
 const MAX_WIDTH: f32 = 680.0;
-const SIZES: &[u8] = &[10, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40];
-const NORMAL_SIZE: u8 = 16;
+use prev_chrome::page_area::markdown::{NORMAL_SIZE, SIZES};
 
 fn step_size(size: u8, larger: bool) -> u8 {
     if larger {
@@ -177,13 +176,18 @@ pub enum Message {
     /// width, or back.
     ToggleFullWidth,
     SearchChanged(String),
+    ShowResults,
+    CloseResults,
+    FoldFind,
+    ResultsScrolled(scrollable::Viewport),
+    ChooseResult(u64, usize),
     NextMatch,
     PreviousMatch,
     SearchReturn {
         previous: bool,
     },
     /// How far to scroll to show the current match, if it is out of view.
-    Reveal(Option<f32>),
+    Reveal(u64, find::Target),
     ToggleInspector,
     InspectorResized(Drag),
     /// Handled by the app, as in the other windows.
@@ -314,6 +318,7 @@ pub struct MarkdownWindow {
     focused_at: Option<std::time::Instant>,
     /// Matches found when the document was last drawn.
     found: Cell<usize>,
+    results: find::Results,
     highlights: code::Highlights,
     inspector: bool,
     inspector_width: Width,
@@ -610,6 +615,7 @@ impl MarkdownWindow {
             current: None,
             focused_at: None,
             found: Cell::new(0),
+            results: Default::default(),
             highlights: code::Highlights::default(),
             inspector: false,
             inspector_width: component::SIDE_SHEET_RESIZE,
@@ -738,6 +744,7 @@ impl MarkdownWindow {
         self.overflow = false;
         self.chrome.name = None;
         self.chrome.search = false;
+        self.chrome.search_focused = false;
         self.chrome.outline_overlay = false;
         self.set_font(self.chrome.valid_size(self.font_size))
     }

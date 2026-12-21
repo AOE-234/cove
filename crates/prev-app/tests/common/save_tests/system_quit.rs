@@ -1185,3 +1185,128 @@ mod review_321 {
         );
     }
 }
+
+#[test]
+fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
+    use image_window::Message as Image;
+    use prev::pdf::markup::Tool;
+    use prev::pdf::viewer::PdfMessage;
+    use prev_pdf::geometry::Point;
+    for route in ["save", "close", "export", "custom"] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Class");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("Grade.svg");
+        let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="white"/><rect width="30" height="20" fill="blue"/></svg>"#;
+        std::fs::write(&path, bytes).unwrap();
+        let taken = folder.join("Grade (Marked Up).png");
+        std::fs::write(&taken, b"existing").unwrap();
+        let mut d = Driver::new();
+        let (id, _) = prev_test_kit::drop_window::own_window(&mut d, &path);
+        let doc = d.prev.doc(id);
+        d.send_image(doc, Image::ToggleMarkup);
+        wait_for(&mut d, "SVG markup", |d| {
+            d.images(id).unwrap().markup_ready_shown()
+        });
+        let markup = |m| Image::Markup(0, m);
+        d.send_image(
+            doc,
+            markup(pdf_window::Message::Edit(EditMessage::SetTool(Tool::Draw))),
+        );
+        let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
+        let point = |x, y| viewer.layout.to_document(0, Point::new(x, y)).unwrap();
+        let (x, y) = point(100., 125.);
+        let (mx, my) = point(220., 330.);
+        let (ex, ey) = point(445., 100.);
+        for event in [
+            PdfMessage::Press {
+                x,
+                y,
+                clicks: 1,
+                link: None,
+            },
+            PdfMessage::Drag { x: mx, y: my },
+            PdfMessage::Drag { x: ex, y: ey },
+            PdfMessage::Release { x: ex, y: ey },
+        ] {
+            d.send_image(doc, markup(pdf_window::Message::Viewer(event)));
+        }
+        let mut out = folder.join("Grade (Marked Up) 2.png");
+        if route == "save" {
+            let task = d.prev.images_mut(doc).unwrap().prepare_share().unwrap();
+            let mut stream = iced_runtime::task::into_stream(task).unwrap();
+            loop {
+                if let Run::Output(Image::SharePrepared(_, result)) =
+                    block_on(stream.next()).unwrap()
+                {
+                    let copy = result.unwrap();
+                    let png = ::image::open(&copy.path).unwrap().to_rgb8();
+                    assert_eq!(png.dimensions(), (1600, 1200));
+                    assert!(
+                        (195..=205).any(|x| (245..=255).any(|y| png.get_pixel(x, y).0 != [255; 3]))
+                    );
+                    break;
+                }
+            }
+            assert!(d.images(id).unwrap().has_unexported_markup());
+            // A missing destination must leave the edit recoverable.
+            let moved = dir.path().join("Away");
+            std::fs::rename(&folder, &moved).unwrap();
+            d.save_now(id);
+            wait_for(&mut d, "failed copy", |d| {
+                d.images(id).unwrap().save_state() != SaveState::Saving
+            });
+            std::fs::rename(&moved, &folder).unwrap();
+            d.send(Message::CloseRequested(id));
+            assert!(d.prev.close_prompts.contains_key(&doc));
+            d.send_image(doc, Image::Close(image_window::CloseChoice::Cancel));
+        }
+        match route {
+            "save" => d.send(Message::Perform(id, Action::Save)),
+            "close" => {
+                system_quit(&mut d);
+                expect_reply(&mut d, false);
+                d.send_image(doc, Image::Close(image_window::CloseChoice::Cancel));
+                d.send(Message::CloseRequested(id));
+                assert!(d.prev.close_prompts.contains_key(&doc));
+                d.send_image(doc, Image::Close(image_window::CloseChoice::Export));
+            }
+            _ => {
+                out = dir.path().join("export.png");
+                d.send_image(doc, Image::Export);
+                d.send_image(doc, Image::ExportTarget(Ok(Some((path.clone(), vec![])))));
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert!(d.images(id).unwrap().has_unexported_markup());
+                d.send_image(doc, Image::Export);
+                if route == "custom" {
+                    d.send_image(doc, Image::ExportSize("custom"));
+                    d.send_image(doc, Image::ExportToggleLock);
+                    d.send_image(doc, Image::ExportCustomWidth("1000".into()));
+                    d.send_image(doc, Image::ExportCustomHeight("600".into()));
+                }
+                d.send_image(doc, Image::ExportTarget(Ok(Some((out.clone(), vec![])))));
+            }
+        }
+        wait_for(&mut d, "marked copy", |d| {
+            out.exists() && d.images(id).is_none_or(|i| !i.has_unexported_markup())
+        });
+        if !d.closed.contains(&id) {
+            d.send(Message::CloseRequested(id));
+        }
+        wait_for(&mut d, "SVG close", |d| d.closed.contains(&id));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read(&taken).unwrap(), b"existing");
+        let png = ::image::open(&out).unwrap().to_rgb8();
+        let (size, left, y) = if route == "custom" {
+            ((1000, 600), 100, 125)
+        } else {
+            ((1600, 1200), 0, 250)
+        };
+        assert_eq!(png.dimensions(), size);
+        assert_eq!(png.get_pixel(left + 8, 8).0, [0, 0, 255]);
+        assert!(
+            (195..=205).any(|x| (y - 5..=y + 5).any(|y| png.get_pixel(x, y).0 != [255; 3])),
+            "ink missing on {route}"
+        );
+    }
+}

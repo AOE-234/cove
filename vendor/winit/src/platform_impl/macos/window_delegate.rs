@@ -155,6 +155,7 @@ declare_class!(
         #[method(windowWillClose:)]
         fn window_will_close(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillClose:");
+            self.view().stop_hover();
             self.view().stop_display_link();
             // `setDelegate:` retains the previous value and then autoreleases it
             autoreleasepool(|_| {
@@ -212,6 +213,7 @@ declare_class!(
         #[method(windowDidBecomeKey:)]
         fn window_did_become_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidBecomeKey:");
+            self.view().stop_hover();
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
             // Re-apply hidden cursor when returning to a window whose active
@@ -238,6 +240,9 @@ declare_class!(
             self.view().reset_modifiers();
 
             self.queue_event(WindowEvent::Focused(false));
+            if super::view::window_under_pointer(self.window()) {
+                self.view().watch_hover();
+            }
         }
 
         /// Invoked when before enter fullscreen

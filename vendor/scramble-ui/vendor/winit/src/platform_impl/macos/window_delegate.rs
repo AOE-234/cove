@@ -151,6 +151,7 @@ declare_class!(
         #[method(windowWillClose:)]
         fn window_will_close(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillClose:");
+            self.view().stop_hover();
             // `setDelegate:` retains the previous value and then autoreleases it
             autoreleasepool(|_| {
                 // Since El Capitan, we need to be careful that delegate methods can't
@@ -207,6 +208,7 @@ declare_class!(
         #[method(windowDidBecomeKey:)]
         fn window_did_become_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidBecomeKey:");
+            self.view().stop_hover();
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
             self.queue_event(WindowEvent::Focused(true));
@@ -225,6 +227,9 @@ declare_class!(
             self.view().reset_modifiers();
 
             self.queue_event(WindowEvent::Focused(false));
+            if super::view::window_under_pointer(self.window()) {
+                self.view().watch_hover();
+            }
         }
 
         /// Invoked when before enter fullscreen
@@ -1172,7 +1177,7 @@ impl WindowDelegate {
         // AppKit applies cursor rects only when the mouse moves, and not at
         // all while a button is held, so a cursor changed by a key or a
         // press would wait; set it now when the pointer is over the view.
-        if view.cursor_visible() {
+        if view.cursor_visible() && super::view::window_under_pointer(self.window()) {
             let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
             let point = view.convertPoint_fromView(mouse, None);
             let size = view.bounds().size;

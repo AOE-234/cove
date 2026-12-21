@@ -174,6 +174,7 @@ impl ImageWindow {
         let drawn = if let Some(svg) = self
             .item_shown(index)
             .and_then(|shown| shown.image.svg.clone())
+            .filter(|_| !self.item_is_marked(index))
         {
             Task::perform(
                 spawn(move || {
@@ -214,9 +215,14 @@ impl ImageWindow {
                 Message::FilmstripReveal(target),
             ));
         }
+        // An SVG copies as a PNG at twice its size, named as on its page.
         menu = menu.push(doc::menu_row(
             Icon::ContentCopy,
-            crate::fl!("reading-copy-image"),
+            if self.item_is_svg(target) {
+                crate::fl!("svg-copy-png")
+            } else {
+                crate::fl!("reading-copy-image")
+            },
             "",
             (!self.item_is_early_preview(target) && self.item_shown(target).is_some())
                 .then_some(Message::FilmstripCopyImage(target)),

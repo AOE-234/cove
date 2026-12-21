@@ -137,6 +137,8 @@ pub enum OpenFrom {
     Window(window::Id),
     Start(window::Id),
     NewTab(window::Id),
+    /// Reuse an open file, or stage a replacement tab in this window.
+    Folder(window::Id),
     NewWindow,
     /// A file explicitly dropped to open it as a tab, including the canvas
     /// Open in New Tab card. Ordinary Open commands still focus an owner.
@@ -260,6 +262,7 @@ impl Prev {
     ) -> Task<Message> {
         let source = match from {
             OpenFrom::Window(id)
+            | OpenFrom::Folder(id)
             | OpenFrom::NewTab(id)
             | OpenFrom::Strip(id)
             | OpenFrom::Start(id) => Some(id),
@@ -274,8 +277,7 @@ impl Prev {
             }),
         };
         let explicit = match from {
-            OpenFrom::Strip(id) => Some(id),
-            OpenFrom::NewTab(id) if paths.len() == 1 => Some(id),
+            OpenFrom::Strip(id) | OpenFrom::NewTab(id) => Some(id),
             _ => None,
         };
         if self.quit_in_progress() || paths.is_empty() {
@@ -286,7 +288,7 @@ impl Prev {
             Some(how) => how == settings::OpenSeveral::Tabs,
             None => match from {
                 OpenFrom::NewWindow => false,
-                OpenFrom::NewTab(_) | OpenFrom::Strip(_) => true,
+                OpenFrom::NewTab(_) | OpenFrom::Strip(_) | OpenFrom::Folder(_) => true,
                 _ => self.settings.open_in_tabs,
             },
         };

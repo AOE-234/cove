@@ -1,5 +1,6 @@
 //! Paint an expanding vertical thumb over the existing iced scroller. Its layout,
-//! offsets, wheel handling, horizontal bar and scroll notifications stay with iced.
+//! offsets, wheel handling, horizontal bar and scroll notifications stay with iced;
+//! [`style`] gives that horizontal bar the same warm colours.
 
 mod geometry;
 mod widget;
@@ -34,10 +35,24 @@ pub fn transparent(style: &mut scrollable::Style) {
     style.vertical_rail.scroller.border = Default::default();
 }
 
-/// The scroller's own style, leaving its vertical bar to [`decorate`].
+/// The scroller's own style, leaving its vertical bar to [`decorate`]. Its
+/// sideways bar (a zoomed page, a wide code block or table) is iced's own,
+/// painted like a page bar at rest: the coral thumb on the faint warm rail,
+/// unchanged when pointed at or dragged.
 pub fn style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     let mut style = crate::ui::style::scrollbar(theme, status);
     transparent(&mut style);
+    let under = rail(theme, Kind::Page, 0., false);
+    let thumb = crate::ui::blend(under, crate::ui::reading::accent(theme), rest_alpha(theme));
+    let round = iced::border::rounded(crate::ui::shape::FULL);
+    style.horizontal_rail = scrollable::Rail {
+        background: Some(under.into()),
+        border: round,
+        scroller: scrollable::Scroller {
+            background: thumb.into(),
+            border: round,
+        },
+    };
     style
 }
 

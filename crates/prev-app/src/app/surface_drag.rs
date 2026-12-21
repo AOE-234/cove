@@ -69,7 +69,7 @@ impl Window {
             }
             let to_panel = sidebar_held(control);
             let stamp = info.is_single_image && markup;
-            if info.file_count == 1
+            if info.file_count > 0
                 && !stamp
                 && !to_panel
                 && let Some(edge) = edges.and_then(|edges| edges.into_iter().find(|e| e.takes(at)))
@@ -323,7 +323,7 @@ impl Prev {
         }
         let split_left = {
             window.drag_rails =
-                may_split && !on_strip && window.file_hover.is_some() && drag_info.file_count == 1;
+                may_split && !on_strip && window.file_hover.is_some() && drag_info.file_count > 0;
             window
                 .drag_rails
                 .then(|| window.split_targets(drag_info.is_single_image))
@@ -356,7 +356,7 @@ impl Prev {
             window
                 .file_split
                 .is_some_and(|hold| hold.ready(edge, None, paired::edge_now()))
-                && drag_info.file_count == 1,
+                && drag_info.file_count > 0,
             edge.is_some() || window.file_split.is_some(),
         );
         let vacant_takes = vacant.is_some() && drag_info.file_count > 0;
@@ -510,14 +510,17 @@ impl Prev {
                             && !renaming
                         {
                             let uris = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data));
-                            if let [uri] = uris.as_slice()
-                                && let Some(path) = dialog::file_uri_to_path(uri)
+                            if let Some(paths) = uris
+                                .iter()
+                                .map(|uri| dialog::file_uri_to_path(uri))
+                                .collect::<Option<Vec<_>>>()
+                                && !paths.is_empty()
                             {
-                                let item = match carried {
-                                    Some(doc) if self.carries_path(doc, &path) => {
+                                let item = match (carried, paths.as_slice()) {
+                                    (Some(doc), [path]) if self.carries_path(doc, path) => {
                                         paired::Choice::Tab(doc)
                                     }
-                                    _ => paired::Choice::Files(Ok(vec![path])),
+                                    _ => paired::Choice::Files(Ok(paths)),
                                 };
                                 return self.open_on_side(id, indicated.edge, item);
                             }

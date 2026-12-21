@@ -450,3 +450,78 @@ fn focus_loss_releases_the_markdown_hand_even_before_the_next_view() {
         mouse::Interaction::Grab | mouse::Interaction::Grabbing
     ));
 }
+
+#[test]
+fn short_markdown_centers_links_in_each_pane_and_long_notes_start_at_the_top() {
+    use iced::{Event, Point, Size, mouse};
+    use iced_runtime::user_interface::{Cache, State, UserInterface};
+    let mut renderer = picture_renderer().unwrap();
+    for lines in [1, 60] {
+        let (_dir, _, mut md) = open_md("note.md", &"[Read this note](#target)\n\n".repeat(lines));
+        let _ = md.update(Message::ToggleSplitOrientation(
+            prev_store::settings::SplitOrientation::Vertical,
+        ));
+        for height in [400., 700.] {
+            let mut ui = UserInterface::build(
+                md.view_with(&Theme::Light, None, None, 800.),
+                Size::new(800., height),
+                Cache::default(),
+                &mut renderer,
+            );
+            for x in [60., 460.] {
+                let mut link_at = |y| {
+                    let position = Point::new(x, y);
+                    let (state, _) = ui.update(
+                        &[Event::Mouse(mouse::Event::CursorMoved { position })],
+                        mouse::Cursor::Available(position),
+                        &mut renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut vec![],
+                    );
+                    matches!(
+                        state,
+                        State::Updated {
+                            mouse_interaction: mouse::Interaction::Alias,
+                            ..
+                        }
+                    )
+                };
+                // The 54 pt reading bar is outside the two panes.
+                assert_eq!(
+                    link_at(54. + 28. + 12.),
+                    lines > 1,
+                    "{lines} lines, {x}, {height}"
+                );
+                if lines == 1 {
+                    assert!(link_at((height + 54.) / 2.), "{x}, {height}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn source_find_uses_unsaved_spelling_and_selects_the_chosen_result() {
+    use iced::widget::text_editor::{Action, Edit};
+    let (_dir, path, mut md) = open_md("search.md", "A cup of café.\n");
+    let _ = md.update(Message::ToggleEdit);
+    let _ = md.update(Message::SetEditPane(edit::EditPane::Source));
+    let _ = md.update(Message::EditAction(Action::Edit(Edit::Paste(Arc::new(
+        "One CAFÉ to go.\n".into(),
+    )))));
+    let _ = md.update(Message::ShowResults);
+    let _ = md.update(Message::SearchChanged("cafe".into()));
+    assert_eq!(md.match_count(), 2);
+    let _ = md.update(Message::ChooseResult(md.results.generation, 0));
+    assert_eq!(md.edit.editor_mut().selection().as_deref(), Some("CAFÉ"));
+    let snippet = md.results.lines.borrow()[0].snippet();
+    assert_eq!(
+        (
+            snippet.prefix.as_str(),
+            snippet.matched.as_str(),
+            snippet.suffix.as_str()
+        ),
+        ("One ", "CAFÉ", " to go.")
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "A cup of café.\n");
+}

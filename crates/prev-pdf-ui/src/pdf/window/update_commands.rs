@@ -231,6 +231,8 @@ impl PdfWindow {
                 {
                     return Task::none();
                 }
+                // A Folder Options pop-up never reopens with the menu.
+                self.folder.choosing = None;
                 if self.name_popover.is_some() {
                     self.name_popover = None;
                     return unfocus_widget(self.name_popover_id.clone());
@@ -247,12 +249,11 @@ impl PdfWindow {
                     return Task::none();
                 }
                 self.name_popover = None;
+                self.folder.choosing = None;
                 unfocus_widget(self.name_popover_id.clone())
             }
-            Message::NamePopoverAction(action) => {
-                if let Some(popover) = &mut self.name_popover {
-                    popover.edit(action);
-                }
+            Message::NamePopoverInput(value) => {
+                RenameController::input(&mut self.name_popover, value);
                 Task::none()
             }
             Message::RenameWaitOver(wait_id) => {
@@ -437,7 +438,7 @@ impl PdfWindow {
                 Task::none()
             }
             Message::ResultsScrolled(viewport) => {
-                self.results.scrolled(viewport);
+                self.results.list.scrolled(viewport);
                 Task::none()
             }
             Message::ShowSidebar(sidebar) => self.show_sidebar(sidebar),
@@ -496,11 +497,11 @@ impl PdfWindow {
                 self.tips_more = more;
                 Task::none()
             }
-            Message::DismissSearchInput => {
-                self.search_open.set(false);
-                self.search_focused = false;
-                self.close_results()
-            }
+            Message::DismissSearchInput => Task::batch([
+                self.search_dropdown(false),
+                self.viewer_update(PdfMessage::SearchChanged(String::new())),
+                self.close_results(),
+            ]),
             Message::SearchReturn { previous } => {
                 if !self.search_accepts_keys() {
                     return Task::none();

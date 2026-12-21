@@ -58,17 +58,17 @@ fn ink_width(img: &::image::RgbaImage, rect: Rectangle) -> u32 {
 fn rename_metrics(app: &mut App, theme: &Theme, format: &str) -> ([u8; 3], f32) {
     let reveal = label_bounds(app, &prev::fl!("reading-reveal-file")).expect(format);
     let img = image_of(app, theme);
-    let (x, accent) = (reveal.center_x(), rgb(ui::reading::accent(theme)));
-    let mut y = reveal.y - 0.5;
-    while y > reveal.y - 40. {
+    let (y, accent) = (reveal.center_y(), rgb(ui::reading::accent(theme)));
+    let mut x = reveal.x - 0.5;
+    while x > reveal.x - 40. {
         let p = px_rgb(&img, x, y);
         let toward: u32 = (0..3).map(|c| p[c].abs_diff(accent[c]) as u32).sum();
         if p[0] as i32 - p[2] as i32 > 30 && toward < 330 {
-            return (p, reveal.y - y);
+            return (p, reveal.x - x);
         }
-        y -= 0.5;
+        x -= 0.5;
     }
-    panic!("{format}: no accent field outline above Show in Finder");
+    panic!("{format}: no accent field outline beside Show in Finder");
 }
 
 #[test]
@@ -123,13 +123,7 @@ fn ui_invariant_theme_badge_selection_pill_and_blank_split_contrast() {
 #[test]
 fn ui_invariant_search_focus_ring_start_sizes_and_rename_metrics() {
     ui::motion::set_reduced(true);
-    assert_eq!(
-        (
-            ui::reading::NAME_POPOVER_GAP,
-            ui::reading::NAME_FIELD_BORDER_ALPHA
-        ),
-        (8.0, 0.55)
-    );
+    assert_eq!(ui::reading::NAME_FIELD_BORDER_ALPHA, 0.55);
     for dark in [false, true] {
         let theme = cove_theme(dark);
 

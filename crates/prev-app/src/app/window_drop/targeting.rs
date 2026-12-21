@@ -304,6 +304,9 @@ impl Prev {
             return None;
         }
         let window = &self.windows[&target];
+        if matches!(window.active_tab().content, Content::Start(_)) {
+            return start::inside_drop_ring(window.size, local).then_some(Over::Start(target));
+        }
         if let Some(ticket) = window.vacant_at(local) {
             return self
                 .tab(drop.doc)
@@ -369,10 +372,30 @@ impl Prev {
 
     /// Only a single, up-to-date source can also offer page insertion.
     pub(super) fn cards_for(&self, drop: &WindowDrop) -> WindowCards {
-        WindowCards {
-            add: drop.docs.len() == 1 && self.drop_offer(drop.doc).is_some(),
-            tabs: drop.docs.len(),
+        if drop.docs.len() == 1 {
+            if self.drop_offer(drop.doc).is_some() {
+                return WindowCards::BOTH;
+            }
+            if let Some(Content::Document(Document {
+                images: Some(images),
+                ..
+            })) = self.tab(drop.doc).map(|t| &t.content)
+            {
+                return WindowCards {
+                    blocked: Some(if images.share_status().stale {
+                        "File changed"
+                    } else if images.has_unexported_markup() {
+                        "Save a copy first"
+                    } else if images.is_marking_up() {
+                        "Use the saved copy"
+                    } else {
+                        "Save edits first"
+                    }),
+                    ..WindowCards::opens(1)
+                };
+            }
         }
+        WindowCards::opens(drop.docs.len())
     }
 
     /// Window `id`'s page below its tab row: how far down it starts, and
@@ -393,6 +416,7 @@ impl Prev {
     /// What letting go at `over` would choose.
     pub(super) fn spot_at(&self, over: Over) -> Option<Spot> {
         match over {
+            Over::Start(id) => Some(Spot::Start(id)),
             Over::Vacant(ticket) => Some(Spot::Vacant(ticket)),
             Over::Edge(id, edge) => Some(Spot::Edge(id, edge)),
             Over::Rails(_) => None,

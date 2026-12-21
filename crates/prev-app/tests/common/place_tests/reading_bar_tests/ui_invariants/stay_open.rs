@@ -1,5 +1,5 @@
 //! A real press and release for the repeatable choices, with no reopen
-//! between clicks. Run by check-ui.zsh through the ui_invariant_ filter.
+//! between clicks. Run by check-ui.zsh with the rest of ui_invariants.
 use super::*;
 use prev::ui::reading::controls::{Pane, Rate};
 use prev_store::settings::SplitOrientation::{Horizontal, Vertical};

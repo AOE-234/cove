@@ -12,6 +12,22 @@ use prev::pdf::window::{Comparison, PaneAction};
 use prev::ui::reading::controls::{LinkedScroll, Pane, Rate};
 use ui::resize::Drag;
 
+fn passive_view(message: &pdf_window::Message) -> bool {
+    matches!(
+        message,
+        pdf_window::Message::Reading(ReadingControl::Blocked | ReadingControl::Unlock)
+            | pdf_window::Message::Viewer(
+                PdfMessage::ViewChanged(_)
+                    | PdfMessage::UserViewChanged(_)
+                    | PdfMessage::CanvasView(_)
+                    | PdfMessage::Zoom(_)
+                    | PdfMessage::DeviceScale(_)
+                    | PdfMessage::ScrollBy { .. }
+                    | PdfMessage::Pan { .. }
+            )
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Pair {
     docs: [DocId; 2],
@@ -404,19 +420,7 @@ impl Prev {
             }
             // The passive canvas receives viewport changes, never a second
             // keyboard or annotation command stream.
-            if matches!(
-                &*msg,
-                pdf_window::Message::Reading(ReadingControl::Blocked | ReadingControl::Unlock)
-                    | pdf_window::Message::Viewer(
-                        PdfMessage::ViewChanged(_)
-                            | PdfMessage::UserViewChanged(_)
-                            | PdfMessage::CanvasView(_)
-                            | PdfMessage::Zoom(_)
-                            | PdfMessage::DeviceScale(_)
-                            | PdfMessage::ScrollBy { .. }
-                            | PdfMessage::Pan { .. }
-                    )
-            ) {
+            if passive_view(&msg) {
                 return self.update_inner(Message::Pdf(other, *msg));
             }
             return Task::none();

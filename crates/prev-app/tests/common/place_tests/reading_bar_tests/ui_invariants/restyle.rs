@@ -163,7 +163,10 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
     let pages: [(SettingsTab, Rows); 3] = [
         (
             SettingsTab::General,
-            &[&["Tabs", "New Windows"], &["Brief Hold", "Instant", "Off"]],
+            &[
+                &["In Tabs", "In Separate Windows"],
+                &["Brief Hold", "Instant", "Off"],
+            ],
         ),
         (
             SettingsTab::Reading,

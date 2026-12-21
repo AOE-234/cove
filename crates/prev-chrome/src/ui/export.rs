@@ -5,7 +5,7 @@
 
 use crate::{column, row};
 use iced::widget::{container, space, text_input};
-use iced::{Center, Element, Fill};
+use iced::{Center, Element, Fill, Shrink};
 
 use super::button::{Kind, Size as ButtonSize};
 use super::dropdown::{self, Entry};
@@ -44,6 +44,7 @@ pub fn menu<'a, Message: Clone + 'a>(
 
 /// Sizes to pick from: (choice id, scale), the one chosen, and a note
 /// under them, such as the size in pixels.
+#[derive(Clone)]
 pub struct Sizes<'a> {
     pub options: &'static [(&'static str, f32)],
     pub chosen: &'a str,
@@ -52,6 +53,7 @@ pub struct Sizes<'a> {
 
 /// Extra controls shown in the Export dialog for SVG drawings: custom W×H
 /// pixel dimensions, aspect-ratio lock, and background fill selection.
+#[derive(Clone)]
 pub struct SvgOptions<'a, Message> {
     pub custom_width: &'a str,
     pub custom_height: &'a str,
@@ -67,6 +69,7 @@ pub struct SvgOptions<'a, Message> {
 }
 
 /// What the dialog shows and the messages its choices send.
+#[derive(Clone)]
 pub struct Dialog<'a, Message> {
     pub format: &'a str,
     pub quality: &'a str,
@@ -80,11 +83,45 @@ pub struct Dialog<'a, Message> {
     pub on_choose: Message,
 }
 
-/// `page` with the export dialog over it.
+/// `page` with the export dialog over it. Like the PDF's, the
+/// card stays below the 54 pt bar and the window buttons, fits Cove's
+/// smallest window (420 × 320) and scrolls its choices when they do not
+/// fit, keeping the title and the full-height buttons in view.
 pub fn dialog<'a, Message: Clone + 'a>(
     page: Element<'a, Message>,
     dialog: Dialog<'a, Message>,
 ) -> Element<'a, Message> {
+    let overlay = iced::widget::responsive(move |bounds| card(dialog.clone(), bounds));
+    iced::widget::stack![page, iced::widget::opaque(overlay)].into()
+}
+
+fn card<'a, Message: Clone + 'a>(
+    dialog: Dialog<'a, Message>,
+    bounds: iced::Size,
+) -> Element<'a, Message> {
+    let compact = bounds.height < 480.0 || bounds.width < 520.0;
+    let top_inset: f32 = if compact { 54.0 + 8.0 } else { 54.0 + 16.0 };
+    let bottom_inset: f32 = if compact { 10.0 } else { 24.0 };
+    let side_inset: f32 = if compact { 12.0 } else { 24.0 };
+    let pad_v: f32 = if compact { 12.0 } else { 24.0 };
+    let pad_h: f32 = if compact { 14.0 } else { 24.0 };
+    let gap: f32 = if compact { 8.0 } else { 12.0 };
+    let (title_style, title_h) = if compact {
+        (Type::TitleMedium, 24.0)
+    } else {
+        (Type::HeadlineSmall, 34.0)
+    };
+    let action_size = if compact {
+        ButtonSize::ExtraSmall
+    } else {
+        ButtonSize::Small
+    };
+    let body_width = (bounds.width - 2.0 * side_inset - 2.0 * pad_h).clamp(240.0, 440.0);
+    let card_h = (bounds.height - top_inset - bottom_inset).max(160.0);
+    // The title, both gaps and the button row keep their room; the
+    // choices take the rest and scroll within it.
+    let options_h = (card_h - (pad_v * 2.0 + gap * 2.0 + title_h + action_size.height())).max(60.0);
+
     let choices =
         |options: &[(&'static str, String)], chosen: &str, message: fn(&'static str) -> Message| {
             options
@@ -93,12 +130,9 @@ pub fn dialog<'a, Message: Clone + 'a>(
                 .collect::<Vec<_>>()
         };
     let is_svg = dialog.svg.is_some();
-    let mut body = column![
-        super::styled(crate::fl!("export-title"), Type::HeadlineSmall),
-        component::section(crate::fl!("export-format")),
-    ]
-    .spacing(12)
-    .width(440);
+    let mut body = column![component::section(crate::fl!("export-format"))]
+        .spacing(if compact { 8 } else { 12 })
+        .width(Fill);
     let formats: Vec<(&'static str, String)> = picture_export::EXPORT_FORMATS
         .iter()
         .filter(|(id, ..)| !is_svg || matches!(*id, "png" | "jpeg" | "webp"))
@@ -216,25 +250,40 @@ pub fn dialog<'a, Message: Clone + 'a>(
     if let Some(warning) = dialog.warning {
         body = body.push(super::styled(warning, Type::BodyMedium));
     }
-    let choose_btn = super::button(Kind::Filled, crate::fl!("export-choose"));
+    let choose_btn = super::button(Kind::Filled, crate::fl!("export-choose")).size(action_size);
     let choose_btn = if can_choose {
         choose_btn.on_press(dialog.on_choose)
     } else {
         choose_btn
     };
-    body = body.push(
-        row![
-            space::horizontal(),
-            super::button(Kind::Text, crate::fl!("common-cancel")).on_press(dialog.on_cancel),
-            choose_btn,
-        ]
-        .spacing(8)
-        .align_y(Center),
-    );
-    let card = container(body).padding(24).style(style::dialog);
-    iced::widget::stack![
-        page,
-        iced::widget::opaque(container(card).center(Fill).style(style::scrim))
+    let actions = row![
+        space::horizontal(),
+        super::button(Kind::Text, crate::fl!("common-cancel"))
+            .size(action_size)
+            .on_press(dialog.on_cancel),
+        choose_btn,
     ]
-    .into()
+    .spacing(8)
+    .align_y(Center);
+    let options = container(component::scroll(body).width(Fill).height(Shrink))
+        .max_height(options_h)
+        .width(Fill);
+    let body = column![
+        super::styled(crate::fl!("export-title"), title_style),
+        options,
+        actions
+    ]
+    .spacing(gap)
+    .width(body_width);
+    let card = container(body).padding([pad_v, pad_h]).style(style::dialog);
+    container(card)
+        .center(Fill)
+        .padding(iced::Padding {
+            top: top_inset,
+            right: side_inset,
+            bottom: bottom_inset,
+            left: side_inset,
+        })
+        .style(style::scrim)
+        .into()
 }

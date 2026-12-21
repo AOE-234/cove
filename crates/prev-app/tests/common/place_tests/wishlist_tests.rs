@@ -52,28 +52,11 @@ fn pdf_search_escape_return_and_modal_ownership() {
     use pdf_window::Message as Pdf;
     use prev::pdf::viewer::editing::EditMessage;
 
-    // 1. Escape clears highlights & buffer before next key in same batch; two Escapes blur
+    // One Escape clears the highlights and drops focus before the next key.
     let mut app = search_fixture();
-    let mut queries = Vec::new();
-    for msg in app.pass(&[named(Named::Escape, Modifiers::empty()), typed("b")]) {
-        if let Message::Pdf(_, Pdf::Viewer(PdfMessage::SearchChanged(q))) = &msg {
-            queries.push(q.clone());
-        }
-        app.deliver(vec![msg]);
-        if queries == [""] {
-            let v = app.viewer();
-            assert!(v.search.matches.is_empty() && v.page_matches(0).count() == 0);
-        }
-    }
-    assert_eq!(
-        (queries, app.viewer().search.query.as_str()),
-        (vec!["".into(), "b".into()], "b")
-    );
-    assert!(app.pdf().search_focused());
-    app.settle(vec![named(Named::Escape, Modifiers::empty())]);
-    assert!(app.pdf().search_focused());
-    app.settle(vec![named(Named::Escape, Modifiers::empty())]);
-    assert!(!app.pdf().search_focused());
+    app.settle(vec![named(Named::Escape, Modifiers::empty()), typed("b")]);
+    assert!(app.viewer().search.query.is_empty() && !app.pdf().search_focused());
+    assert!(app.viewer().search.matches.is_empty() && app.viewer().page_matches(0).count() == 0);
 
     // 2. Modified Escape ignored; double Escape before redraw drops trailing key
     let mut app = search_fixture();

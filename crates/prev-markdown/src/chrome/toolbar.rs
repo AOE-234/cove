@@ -35,7 +35,7 @@ impl MarkdownWindow {
         let leading = has_headings.then(|| {
             doc::tool(
                 Glyph::Sidebar,
-                crate::fl!("reading-outline"),
+                crate::fl!("menu-contents"),
                 Some(Message::Outline),
                 if narrow {
                     self.chrome.outline_overlay
@@ -88,7 +88,7 @@ impl MarkdownWindow {
             Message::Name(false),
             Some(Message::EscapeDismiss(Box::new(Message::Name(false)))),
         );
-        let can_back = self.can_go_back();
+        let can_back = self.results.open || self.can_go_back();
         let can_forward = !self.forward.is_empty();
         let back_tip = crate::shortcuts::hint(crate::fl!("reading-back"), Action::Back);
         let forward_tip = crate::shortcuts::hint(crate::fl!("reading-forward"), Action::Forward);
@@ -175,11 +175,14 @@ impl MarkdownWindow {
             popover::anchored_popover_escape(
                 tool,
                 self.chrome.search.then(|| {
-                    container(self.search_pill(if self.query.is_empty() {
-                        SEARCH_OPEN
-                    } else {
-                        SEARCH_TYPED
-                    }))
+                    container(self.search_pill(
+                        if self.query.is_empty() {
+                            SEARCH_OPEN
+                        } else {
+                            SEARCH_TYPED
+                        },
+                        StatusAttach::InPanel,
+                    ))
                     .padding(5)
                     .style(|t| bar::search_drop_surface(t, doc::SCALE))
                     .into()
@@ -190,11 +193,11 @@ impl MarkdownWindow {
                     top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
                 },
                 true,
-                Message::DismissSearch,
+                Message::FoldFind,
                 Message::EscapeDismiss(Box::new(Message::DismissSearch)),
             )
         } else {
-            self.search_pill(layout.search_width)
+            self.search_pill(layout.search_width, StatusAttach::inline(tabs))
         };
         let more = self.shell.more_button(
             Message::More(!self.overflow),
@@ -306,7 +309,7 @@ impl MarkdownWindow {
             ));
         }
         controls = controls.push(doc::tool(
-            Glyph::Pen,
+            Glyph::Edit,
             crate::shortcuts::hint(crate::fl!("markdown-edit"), Action::EditMarkdown),
             Some(Message::ToggleEdit),
             self.edit.active,
@@ -321,7 +324,9 @@ impl MarkdownWindow {
                 doc::PITCH,
             ));
         }
-        doc::bar(controls, more, drag, self.geometry.y > 0. && !tabs)
+        // The text's paper is the whole window, so its line runs across it.
+        let edge = (self.geometry.y > 0. && !tabs).then_some(doc::FULL_EDGE);
+        doc::bar(controls, more, drag, edge)
     }
 
     /// The clear space from Back or Forward to the name, from the
@@ -358,7 +363,7 @@ impl MarkdownWindow {
         } else if layout.assistant_inline {
             doc::tool_margin(Glyph::Assistant)
         } else {
-            doc::tool_margin(Glyph::Pen)
+            doc::tool_margin(Glyph::Edit)
         };
         let free = width - layout.fixed + 6. - layout.search_width - group;
         let to_search = group - (dot + fit.ink.right) + search;
@@ -429,11 +434,11 @@ impl MarkdownWindow {
             && !self.export_open()
     }
 
-    fn search_pill(&self, width: f32) -> Element<'_, Message> {
+    fn search_pill(&self, width: f32, attach: StatusAttach) -> Element<'_, Message> {
         let empty = self.query.trim().is_empty();
         let open = self.chrome.search;
         let focused = open && self.chrome.search_focused;
-        let count = self.found.get();
+        let count = self.match_count();
         let input: Element<'_, Message> = if open {
             let input = text_input(&crate::fl!("markdown-search"), &self.query)
                 .size(bar::SEARCH_TEXT)
@@ -443,13 +448,12 @@ impl MarkdownWindow {
                 .style(bar::search_input_style);
             ui::text_field::search(
                 input,
-                !self.query.is_empty(),
                 Message::SearchChanged,
                 Some((self.chrome.search_focused, Message::SearchFocusChanged)),
                 ui::text_field::SearchKeys {
                     next: Message::SearchReturn { previous: false },
                     previous: Message::SearchReturn { previous: true },
-                    dismiss: None,
+                    dismiss: Message::DismissSearch,
                     enabled: self.search_accepts_return(),
                 },
             )
@@ -498,9 +502,9 @@ impl MarkdownWindow {
             width,
             focused,
             inert: false,
-            attach: StatusAttach::Below,
+            attach,
             status: count_label,
-            results: None,
+            results: (count > 0).then_some(Message::ShowResults),
             arrows: (count > 0).then_some([Message::PreviousMatch, Message::NextMatch]),
             clear: (!self.query.is_empty()).then_some(Message::DismissSearch),
         };
@@ -706,7 +710,6 @@ impl MarkdownWindow {
                 (Group::Paper, &controls::paper_name(self.paper)),
             ],
             self.active_split().is_some(),
-            true,
             Message::Reading,
             |p| self.more_panel(p),
         );
@@ -789,40 +792,6 @@ impl MarkdownWindow {
                         "Use the full window width for the text."
                     ),
                 ];
-                let pointer_option = |pan, symbol, icon, name: String, help| {
-                    let selected = self.chrome.pan_mode == pan;
-                    let tint = if selected {
-                        bar::SymbolTint::Active
-                    } else {
-                        bar::SymbolTint::Ink
-                    };
-                    let label = row![
-                        bar::sf_symbol(symbol, icon, 12., 14, false, tint),
-                        text(name).size(bar::MENU_OPTION_SIZE)
-                    ]
-                    .spacing(5)
-                    .align_y(Center);
-                    controls::explain(
-                        doc::segment(label, selected, Message::SetPanMode(pan)),
-                        help,
-                    )
-                };
-                let pointer = row![
-                    pointer_option(
-                        false,
-                        "cursorarrow",
-                        Icon::ArrowSelector,
-                        crate::fl!("reading-pointer-cursor"),
-                        "Drag over words to select text."
-                    ),
-                    pointer_option(
-                        true,
-                        "hand.raised",
-                        Icon::Resize,
-                        crate::fl!("reading-pointer-hand"),
-                        "Drag the page to move through the document."
-                    ),
-                ];
                 let pill = |options, second| {
                     container(bar::pill::track(options, 2, Some(usize::from(second))))
                         .padding(2)
@@ -838,8 +807,14 @@ impl MarkdownWindow {
                     doc::menu_label(crate::fl!("reading-width-label")),
                     pill(width, self.full_width),
                     space().height(6),
-                    doc::menu_label(crate::fl!("reading-pointer")),
-                    pill(pointer, self.chrome.pan_mode),
+                    controls::pointer_section(
+                        self.chrome.pan_mode,
+                        Message::SetPanMode,
+                        [
+                            "Drag over words to select text.",
+                            "Drag the page to move through the document.",
+                        ],
+                    ),
                     space().height(6),
                     self.reading.speed_section(Message::Reading),
                 ]

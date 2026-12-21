@@ -2,10 +2,13 @@
 //! paragraph, heading and code line is drawn from, and scrolling to the
 //! current match.
 
+use crate::bar::results::{List, Snippet};
+use iced::widget::text_editor::{Cursor, Position};
 use std::any::Any;
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::sync::Arc;
 
 use iced::advanced::layout::Layout;
 use iced::advanced::text::Highlight;
@@ -15,6 +18,92 @@ use iced::widget::Id;
 use iced::widget::markdown::Uri;
 use iced::widget::text::Span;
 use iced::{Color, Element, Rectangle, Theme, Vector, border};
+
+#[derive(Default)]
+pub struct Results {
+    pub open: bool,
+    pub reference: bool,
+    pub generation: u64,
+    pub list: List,
+    pub lines: RefCell<Vec<Match>>,
+}
+
+pub struct Match {
+    text: Arc<str>,
+    range: Range<usize>,
+    line: usize,
+}
+
+impl Match {
+    pub fn cursor(&self) -> Cursor {
+        let pos = |column| Position {
+            line: self.line,
+            column,
+        };
+        Cursor {
+            position: pos(self.range.end),
+            selection: Some(pos(self.range.start)),
+        }
+    }
+
+    pub fn snippet(&self) -> Snippet {
+        let prefix = &self.text[..self.range.start];
+        let suffix = &self.text[self.range.end..];
+        let start = prefix.char_indices().rev().nth(54).map_or(0, |(i, _)| i);
+        let end = suffix
+            .char_indices()
+            .nth(80)
+            .map_or(suffix.len(), |(i, _)| i);
+        Snippet {
+            prefix: prefix[start..].replace(['\n', '\r'], " "),
+            matched: self.text[self.range.clone()].to_owned(),
+            suffix: suffix[..end].replace(['\n', '\r'], " "),
+        }
+    }
+}
+
+fn record(lines: &mut Vec<Match>, line: usize, text: &str, ranges: &[Range<usize>]) {
+    if ranges.is_empty() {
+        return;
+    }
+    let text: Arc<str> = text.into();
+    lines.extend(ranges.iter().cloned().map(|range| Match {
+        text: text.clone(),
+        line,
+        range,
+    }));
+}
+
+impl Results {
+    pub fn index_source(
+        &mut self,
+        content: &mut iced::widget::text_editor::Content,
+        query: &str,
+        from_view: bool,
+    ) -> Option<usize> {
+        let lines = self.lines.get_mut();
+        for n in 0..content.line_count() {
+            if let Some(line) = content.line(n) {
+                record(lines, n, &line.text, &find_all(&line.text, query));
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        if from_view {
+            // The caret may be pages away after scrolling. Hit-test at the
+            // top of the editor before moving the selection to the result.
+            content.perform(iced::widget::text_editor::Action::Click(
+                iced::Point::ORIGIN,
+            ));
+        }
+        let at = content.cursor().position;
+        lines
+            .iter()
+            .position(|hit| (hit.line, hit.range.end) >= (at.line, at.column))
+            .or_else(|| lines.len().checked_sub(1))
+    }
+}
 
 pub type Spans = Vec<Span<'static, Uri>>;
 
@@ -60,6 +149,8 @@ pub struct Finder<'a> {
     current: Option<usize>,
     count: &'a Cell<usize>,
     look: Look,
+    pane: Option<Id>,
+    lines: Option<&'a RefCell<Vec<Match>>>,
 }
 
 impl<'a> Finder<'a> {
@@ -70,7 +161,18 @@ impl<'a> Finder<'a> {
             current,
             count,
             look,
+            pane: None,
+            lines: None,
         }
+    }
+
+    pub fn in_pane(mut self, pane: Id, lines: Option<&'a RefCell<Vec<Match>>>) -> Self {
+        if let Some(lines) = lines {
+            lines.borrow_mut().clear();
+        }
+        self.pane = Some(pane);
+        self.lines = lines;
+        self
     }
 
     /// Whether `span` is (part of) the current match: only it has a ring.
@@ -80,7 +182,6 @@ impl<'a> Finder<'a> {
     }
 
     /// How many matches were drawn.
-    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.count.get()
     }
@@ -93,6 +194,9 @@ impl<'a> Finder<'a> {
             return (false, false);
         }
         let found = find_all(source, self.query);
+        if let Some(lines) = self.lines {
+            record(&mut lines.borrow_mut(), 0, source, &found);
+        }
         if found.is_empty() {
             return (false, false);
         }
@@ -112,6 +216,9 @@ impl<'a> Finder<'a> {
         }
         let text: String = spans.iter().map(|span| span.text.as_ref()).collect();
         let found = find_all(&text, self.query);
+        if let Some(lines) = self.lines {
+            record(&mut lines.borrow_mut(), 0, &text, &found);
+        }
         if found.is_empty() {
             return (spans.to_vec(), false);
         }
@@ -174,19 +281,33 @@ pub fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
     crate::ui::reading::search::find_in(haystack, needle)
 }
 
-/// Marks the element with the current match, so `Reveal` can find it.
+/// Report actual laid-out bounds, including individual list items and code lines.
 pub struct Current<'a, Message> {
     content: Element<'a, Message>,
+    hits: Range<usize>,
+    pane: Option<Id>,
 }
 
-/// Tells the current match from other widgets reporting to operations.
-struct CurrentMatch;
-
-pub fn current<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    Element::new(Current {
-        content: content.into(),
-    })
+impl Finder<'_> {
+    pub fn track<'a, M: 'a>(
+        &self,
+        first: usize,
+        content: impl Into<Element<'a, M>>,
+    ) -> Element<'a, M> {
+        let hits = first..self.count();
+        let content = content.into();
+        if hits.is_empty() || self.current.is_some_and(|i| !hits.contains(&i)) {
+            return content;
+        }
+        Element::new(Current {
+            content,
+            hits,
+            pane: self.pane.clone(),
+        })
+    }
 }
+
+struct CurrentMatch(Range<usize>);
 
 impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Current<'a, Message> {
     prev_chrome::delegate_widget!(
@@ -201,7 +322,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Current<'a, Mes
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.custom(None, layout.bounds(), &mut CurrentMatch);
+        operation.custom(
+            self.pane.as_ref(),
+            layout.bounds(),
+            &mut CurrentMatch(self.hits.clone()),
+        );
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -213,21 +338,25 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Current<'a, Mes
 pub struct Reveal {
     id: Id,
     scroll: Option<(Rectangle, Rectangle, Vector)>,
-    target: Option<Rectangle>,
+    current: Option<usize>,
+    target: Option<(usize, Rectangle)>,
 }
 
 impl Reveal {
-    pub fn new(id: Id) -> Self {
+    pub fn new(id: Id, current: Option<usize>) -> Self {
         Self {
             id,
             scroll: None,
             target: None,
+            current,
         }
     }
 }
 
-impl Operation<Option<f32>> for Reveal {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Option<f32>>)) {
+pub type Target = Option<(usize, Option<f32>)>;
+
+impl Operation<Target> for Reveal {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Target>)) {
         operate(self);
     }
 
@@ -244,14 +373,35 @@ impl Operation<Option<f32>> for Reveal {
         }
     }
 
-    fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
-        if state.is::<CurrentMatch>() && self.target.is_none() {
-            self.target = Some(bounds);
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+        if id != Some(&self.id) {
+            return;
+        }
+        let (Some((_, content, offset)), Some(CurrentMatch(hits))) =
+            (self.scroll, state.downcast_ref::<CurrentMatch>())
+        else {
+            return;
+        };
+        let top = content.y + offset.y;
+        // Keep replacing earlier matches until the first visible or later one.
+        if self
+            .target
+            .is_none_or(|(_, rect)| rect.y + rect.height <= top)
+        {
+            let index = self.current.unwrap_or_else(|| {
+                if bounds.y + bounds.height <= top {
+                    hits.end - 1
+                } else {
+                    hits.start
+                }
+            });
+            self.target = Some((index, bounds));
         }
     }
 
-    fn finish(&self) -> Outcome<Option<f32>> {
-        let (Some((bounds, content, translation)), Some(target)) = (self.scroll, self.target)
+    fn finish(&self) -> Outcome<Target> {
+        let (Some((bounds, content, translation)), Some((index, target))) =
+            (self.scroll, self.target)
         else {
             return Outcome::Some(None);
         };
@@ -259,9 +409,9 @@ impl Operation<Option<f32>> for Reveal {
         let top = target.y - content.y;
         let shown = translation.y..translation.y + bounds.height;
         if top >= shown.start && top + target.height <= shown.end {
-            return Outcome::Some(None);
+            return Outcome::Some(Some((index, None)));
         }
-        Outcome::Some(Some((top - bounds.height / 3.0).max(0.0)))
+        Outcome::Some(Some((index, Some((top - bounds.height / 3.0).max(0.0)))))
     }
 }
 

@@ -16,16 +16,8 @@ pub(super) struct State {
     pub(super) highlight_press: bool,
     /// Last known window point for Look Up and Force Click.
     pub(super) pointer: Option<iced::Point>,
-    /// Whether a pan is under way, as this canvas last saw; `None` once its
-    /// state is made anew, when the viewer's copy says.
-    pub(super) panning: Option<bool>,
-    /// Whether Command and Shift are held, as this canvas last saw and told
-    /// the viewer; `None` once its state is made anew, when the viewer's
-    /// copy, a message behind, says.
-    pub(super) command: Option<bool>,
-    pub(super) shift: Option<bool>,
+    pub(super) input: Input,
     pub(super) last_click: Option<Click>,
-    pub(super) modifiers: Modifiers,
     pub(super) reported_view: Option<Area>,
     /// Whether the pointer was over the canvas viewport while `Tool::Eraser`
     /// was active, so leaving the viewport triggers one redraw to clear the ring.
@@ -39,10 +31,6 @@ pub(super) struct State {
     /// own coordinates, so a move that leaves the pin but not that area
     /// keeps `hovered_note`.
     pub(super) note_keep: std::cell::RefCell<Option<((usize, String), NoteKeep)>>,
-    /// Timestamp of the last plain (non-Command) or momentum-blocked wheel
-    /// scroll event, acting as a widget-level cooldown guard against accidental
-    /// Command+scroll zoom right after scrolling.
-    pub(super) last_plain_wheel: Option<std::time::Instant>,
     /// True after `window::Event::Unfocused` until `Focused` returns; prevents
     /// background/occluded windows from popping up Look Up or link previews.
     pub(super) unfocused: bool,

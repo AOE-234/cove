@@ -73,6 +73,14 @@ impl ImageWindow {
         !self.is_early_preview() && self.editable()
     }
 
+    pub fn can_mark_up(&self) -> bool {
+        self.can_edit_current()
+            || (self.is_svg()
+                && self.decoded()
+                && self.chrome.rename_target.is_none()
+                && self.restoring.is_none())
+    }
+
     /// Where a zoomed photo is scrolled to, for its tab to be shown at the
     /// same place in another window; a fitted photo has none.
     pub fn scroll_place(&self) -> Option<(f32, f32)> {
@@ -274,7 +282,7 @@ impl ImageWindow {
     }
 
     pub fn can_save_current(&self) -> bool {
-        (self.edited() && self.can_edit_current()) || self.has_unsaved_pixel_edits()
+        (self.edited() && self.can_mark_up()) || self.has_unsaved_pixel_edits()
     }
 
     pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
@@ -300,6 +308,14 @@ impl ImageWindow {
 
     pub fn is_current_ready(&self) -> bool {
         self.shown().is_some() || self.is_early_preview()
+    }
+
+    /// Still decoding the photo, with nothing of it to show yet.
+    pub fn opening(&self) -> bool {
+        self.items
+            .get(self.current)
+            .is_some_and(|item| matches!(item.state, ItemState::Waiting | ItemState::Loading))
+            && !self.is_early_preview()
     }
 
     /// Only turns and flips can wait for full pixels. Their target and
@@ -347,7 +363,7 @@ impl ImageWindow {
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
         if let Action::Tool(tool) = action {
-            if !tool.photo() || self.is_svg() {
+            if !tool.photo() {
                 return None;
             }
             let index = self.current;
@@ -361,7 +377,10 @@ impl ImageWindow {
             // A tool change must never replace a pending paste or drop.
             if markup::preparing(&self.items[index]) {
                 let pending = &mut self.items[index].on_open;
-                if matches!(pending, None | Some(dnd::OnOpen::Tool(_))) {
+                if matches!(
+                    pending,
+                    None | Some(dnd::OnOpen::Tool(_) | dnd::OnOpen::Carry(_))
+                ) {
                     *pending = Some(dnd::OnOpen::Tool(action));
                 }
                 return Some(Task::none());
@@ -384,7 +403,10 @@ impl ImageWindow {
                     previous: action == Action::FindPrevious,
                 }));
             }
-            Action::Escape if self.chrome.search.field.is_some() && !self.modal_blocks_key() => {
+            Action::Escape
+                if (self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty())
+                    && !self.modal_blocks_key() =>
+            {
                 return Some(self.dismiss_search());
             }
             _ => {}
@@ -392,7 +414,10 @@ impl ImageWindow {
         if action == Action::ShowMarkup {
             return Some(self.update(Message::ToggleMarkup));
         }
-        // The image prints with its markup, not the markup's page.
+        // File commands act on the image with its marks, never the temporary PDF.
+        if action == Action::Save {
+            return Some(self.update(Message::Save));
+        }
         if action == Action::Print {
             return Some(self.print());
         }
@@ -414,13 +439,18 @@ impl ImageWindow {
         let task = match action {
             Action::Pointer(hand) if !self.marked() && !self.cropping => {
                 self.laser.deactivate();
+                if matches!(
+                    self.items[self.current].on_open,
+                    Some(dnd::OnOpen::Carry(_))
+                ) {
+                    self.items[self.current].on_open = None;
+                }
                 self.chrome.hand = hand;
                 self.selecting = false;
                 self.selection = None;
                 Task::none()
             }
             Action::Copy => self.update(Message::CopyImage),
-            Action::Save => self.update(Message::Save),
             Action::Rename => self.update(Message::Named(true)),
             Action::RevealInFinder => self.update(Message::RevealFile),
             Action::Tips => self.update(Message::Tips(true)),
@@ -432,7 +462,8 @@ impl ImageWindow {
             Action::ZoomIn => self.update(Message::ZoomIn),
             Action::ZoomOut => self.update(Message::ZoomOut),
             Action::ActualSize => self.update(Message::ActualSize),
-            Action::ZoomToFit | Action::FitWidth => self.update(Message::FitToWindow),
+            Action::ZoomToFit => self.update(Message::FitToWindow),
+            Action::FitWidth => self.update(Message::FitWidth),
             Action::HideSidebar => {
                 self.sidebar = false;
                 Task::none()
@@ -549,8 +580,13 @@ impl ImageWindow {
             Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
             Key::Named(Named::ArrowRight | Named::PageDown) => Some(self.step_photo(1)),
             Key::Named(Named::ArrowLeft | Named::PageUp) => Some(self.step_photo(-1)),
-            Key::Named(key @ (Named::ArrowDown | Named::ArrowUp)) => {
-                let down = matches!(key, Named::ArrowDown);
+            Key::Named(key @ (Named::ArrowDown | Named::ArrowUp | Named::Space)) => {
+                let page = matches!(key, Named::Space);
+                let down = if page {
+                    !modifiers.shift()
+                } else {
+                    matches!(key, Named::ArrowDown)
+                };
                 if self
                     .placement()
                     .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
@@ -560,13 +596,16 @@ impl ImageWindow {
                             self.reading_control(crate::ui::reading::controls::Control::Blocked),
                         );
                     }
+                    let step = if page { self.view.3 * 0.9 } else { 64. };
                     Some(operation::scroll_by(
                         self.canvas_id.clone(),
                         scrollable::AbsoluteOffset {
                             x: 0.0,
-                            y: if down { 64.0 } else { -64.0 },
+                            y: if down { step } else { -step },
                         },
                     ))
+                } else if page {
+                    Some(Task::none())
                 } else {
                     Some(self.step_photo(if down { 1 } else { -1 }))
                 }

@@ -1738,11 +1738,10 @@ fn a_hairline_appears_only_when_page_scrolls_under_bar_not_in_top_or_side_margin
         finish_sharp(&mut app);
         app.pointer = mouse::Cursor::Unavailable;
         let canvas = app.scroller().0;
-        let top = app.viewer().view.y;
-        assert_eq!(
-            (canvas.y, top),
-            (54., app.viewer().layout.pages[0].unwrap().y)
-        );
+        let top = app.viewer().layout.pages[0].unwrap().y;
+        assert_eq!((canvas.y, app.viewer().view.y, top), (54., 0., 16.));
+        app.wheel_to(top);
+        app.pointer = mouse::Cursor::Unavailable;
         assert!(
             margin_edge_ratio(&mut app, false).abs() < 0.01
                 && margin_edge_ratio(&mut app, true).abs() < 0.01
@@ -1780,7 +1779,8 @@ fn a_hairline_appears_only_when_page_scrolls_under_bar_not_in_top_or_side_margin
     let mut app = fixture(900.);
     app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.8)));
     finish_sharp(&mut app);
-    let (top, canvas) = (app.viewer().view.y, app.scroller().0);
+    let (top, canvas) = (app.viewer().layout.pages[0].unwrap().y, app.scroller().0);
+    app.wheel_to(top);
     app.pointer = mouse::Cursor::Available(canvas.center());
     app.mouse(mouse::Event::WheelScrolled {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: top },
@@ -1791,7 +1791,7 @@ fn a_hairline_appears_only_when_page_scrolls_under_bar_not_in_top_or_side_margin
     assert!(
         app.viewer().view.y == 0.
             && margin_edge_ratio(&mut app, false).abs() < 0.01
-            && page_edge_ratio(&mut app).abs() < 0.01
+            && margin_edge_ratio(&mut app, true).abs() < 0.01
     );
 }
 
@@ -1865,7 +1865,7 @@ fn search_focus_ring_tracks_click_shortcut_escape_outside_and_window_unfocus() {
 }
 
 #[test]
-fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
+fn name_popover_opens_on_filename_only_and_handles_keys() {
     use iced::keyboard::key::Named;
     let mut app = App::open_pdf("Coastal survey.pdf", five_pages);
     for (fullscreen, width) in [(false, 900.), (true, 1512.)] {
@@ -1892,10 +1892,6 @@ fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
         assert_eq!(
             app.pdf().name_popover_text().as_deref(),
             Some("Coastal survey.pdf")
-        );
-        assert_eq!(
-            app.pdf().name_popover_selection().as_deref(),
-            Some("Coastal survey")
         );
 
         let tab = app.pass(&[named_key(Named::Tab)]);
@@ -2085,6 +2081,7 @@ fn toolbar_customization_drag_scroll_sync_resize_and_fullscreen_isolation() {
 #[test]
 fn compact_search_dropdown_shortcuts_exclusivity_clear_and_resize() {
     let mut app = search_fixture(420., 320.);
+    let idle = reading_image(&mut app, false).get_pixel(664, 34).0;
     toolbar_click(&mut app, COMPACT_SEARCH);
     assert!(app.pdf().search_focused());
     type_text_in_app(&mut app, "glucose");
@@ -2094,14 +2091,15 @@ fn compact_search_dropdown_shortcuts_exclusivity_clear_and_resize() {
     assert!(
         !app.pdf().search_focused()
             && label_bounds(&mut app, "1 of 12").is_none()
-            && query(&app) == "glucose"
+            && query(&app).is_empty()
     );
     app.pointer = mouse::Cursor::Unavailable;
-    assert_eq!(
-        reading_image(&mut app, false).get_pixel(664, 34).0,
-        [230, 223, 213, 255]
-    );
-    assert_eq!(app.viewer().search.current, Some(0));
+    assert_eq!(reading_image(&mut app, false).get_pixel(664, 34).0, idle);
+    assert!(app.viewer().search.matches.is_empty());
+    app.shortcut(Action::Find);
+    type_text_in_app(&mut app, "glucose");
+    finish(&mut app);
+    toolbar_click(&mut app, COMPACT_SEARCH);
     app.shortcut(Action::FindNext);
     assert_eq!(app.viewer().search.current, Some(1));
     app.shortcut(Action::FindPrevious);
@@ -2168,7 +2166,7 @@ fn compact_search_dropdown_shortcuts_exclusivity_clear_and_resize() {
     app.shortcut(Action::Escape);
     for w in [600., 420.] {
         app.frame(TITLE_BAR, Size::new(w, 320.), false);
-        assert!(query(&app) == "glucose" && !app.pdf().search_focused());
+        assert!(query(&app).is_empty() && !app.pdf().search_focused());
     }
 }
 

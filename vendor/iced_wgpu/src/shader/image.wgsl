@@ -50,8 +50,8 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     );
 
     // Rotate tile corners around center
-    let cos_r = cos(-input.rotation); // Clockwise
-    let sin_r = sin(-input.rotation);
+    let cos_r = cos(input.rotation); // Clockwise
+    let sin_r = sin(input.rotation);
     var rotated = array<vec2<f32>, 4>();
 
     for (var i = 0u; i < 4u; i++) {
@@ -78,12 +78,11 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     out.position = vec4(vec2(globals.scale_factor), 1.0, 1.0) * vec4<f32>(v_pos, 0.0, 1.0);
     out.clip_bounds = globals.scale_factor * input.clip_bounds;
 
-    // Calculate rotated UV
-    let uv = input.atlas_pos + (v_pos - tile.xy) / tile.zw * input.atlas_scale;
-    let uv_center = input.atlas_pos + input.atlas_scale / 2.0;
-
-    let d = uv - uv_center;
-    out.uv = vec2<f32>(d.x * cos_r - d.y * sin_r, d.x * sin_r + d.y * cos_r) + uv_center;
+    // Undo the rotation around the whole image before mapping into this
+    // tile's atlas rectangle. Atlas UVs need not have square units.
+    let d = v_pos - center;
+    let source = center + vec2<f32>(d.x * cos_r + d.y * sin_r, d.y * cos_r - d.x * sin_r);
+    out.uv = input.atlas_pos + (source - tile.xy) / tile.zw * input.atlas_scale;
 
     // Snap position to the pixel grid
     if bool(input.snap) {

@@ -32,15 +32,49 @@ impl Prev {
         task
     }
 
+    // A filmstrip changes pictures without changing the tab. Finish a
+    // queued write against the outgoing item before tracking its neighbor.
+    pub(super) fn photo_place_change(
+        &mut self,
+        doc: DocId,
+        index: usize,
+        before: Option<Place>,
+        task: Task<Message>,
+    ) -> Task<Message> {
+        if !self.places.enabled() {
+            return task;
+        }
+        let Some(images) = self.images_mut(doc) else {
+            return task;
+        };
+        if images.current_index() != index {
+            if let Some(path) = images.item_path(index).map(Path::to_owned) {
+                self.flush_place(doc, &path);
+            }
+        } else if let (Some(old), Some(new)) = (before, images.reading_place())
+            && old != new
+        {
+            return Task::batch([task, self.schedule_place(doc, new)]);
+        }
+        task
+    }
+
+    pub(super) fn place_path(&mut self, doc: DocId) -> Option<PathBuf> {
+        self.pdf_mut(doc)
+            .map(|pdf| pdf.path().to_owned())
+            .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_owned()))
+            .or_else(|| {
+                self.images_mut(doc)
+                    .map(|images| images.current_path().to_owned())
+            })
+    }
+
     pub(super) fn place_due(&mut self, doc: DocId, ticket: u64) {
         if self
             .dirty_places
             .get(&doc)
             .is_some_and(|pending| pending.ticket == ticket)
-            && let Some(path) = self
-                .pdf_mut(doc)
-                .map(|pdf| pdf.path().to_path_buf())
-                .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_path_buf()))
+            && let Some(path) = self.place_path(doc)
         {
             self.flush_place(doc, &path);
         }

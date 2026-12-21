@@ -2,19 +2,90 @@
 use super::*;
 
 impl MarkdownWindow {
+    pub fn results_open(&self) -> bool {
+        self.results.open
+    }
+
+    pub(super) fn find_scroll_id(&self) -> Id {
+        if self.split_active && self.results.reference && !self.edit.active {
+            self.split_scroll_id.clone()
+        } else {
+            self.scroll_id.clone()
+        }
+    }
+
+    pub(super) fn search_source(&self) -> bool {
+        self.edit.active && self.edit.pane != edit::EditPane::Preview
+    }
+
+    pub(super) fn match_count(&self) -> usize {
+        if self.search_source() {
+            self.results.lines.borrow().len()
+        } else {
+            self.found.get()
+        }
+    }
+
+    pub(super) fn refresh_find(&mut self, select: bool) -> Task<Message> {
+        self.results.generation += 1;
+        // Only collapse a selection made by Find. Leave a manual selection alone.
+        if self.query.trim().is_empty()
+            && self.search_source()
+            && let Some(hit) = self
+                .current
+                .and_then(|i| self.results.lines.get_mut().get(i))
+            && self.edit.editor_mut().cursor() == hit.cursor()
+        {
+            use iced::widget::text_editor::{Action, Motion};
+            self.edit.editor_mut().perform(Action::Move(Motion::Right));
+        }
+        self.results.lines.get_mut().clear();
+        self.current = None;
+        if self.query.trim().is_empty() {
+            return Task::none();
+        }
+        if self.search_source() {
+            self.current =
+                self.results
+                    .index_source(self.edit.editor_mut(), self.query.trim(), select);
+            if !select {
+                return Task::none();
+            }
+        }
+        self.reveal()
+    }
+
+    pub(super) fn follow_results(&mut self, opening: bool) -> Task<Message> {
+        let Some(i) = self.current.filter(|_| self.results.open) else {
+            return Task::none();
+        };
+        self.results.list.follow(
+            opening,
+            (self.results.generation, 0, i, i as f32 * bar::results::ROW),
+            0.,
+            self.geometry.viewport,
+        )
+    }
+
+    pub(super) fn choose_result(&mut self, index: usize) -> Task<Message> {
+        if index >= self.match_count() {
+            return Task::none();
+        }
+        if self.current != Some(index) {
+            self.focused_at = Some(std::time::Instant::now());
+        }
+        self.current = Some(index);
+        self.reveal()
+    }
+
     /// Moves to the next or previous match, going round at the ends.
     pub(super) fn step_match(&mut self, step: isize) -> Task<Message> {
-        let found = self.found.get();
+        let found = self.match_count();
         if found == 0 {
             return Task::none();
         }
         let current = self.current.unwrap_or(0) as isize;
-        let next = Some((current + step).rem_euclid(found as isize) as usize);
-        if next != self.current {
-            self.focused_at = Some(std::time::Instant::now());
-        }
-        self.current = next;
-        self.reveal()
+        self.choose_result((current + step).rem_euclid(found as isize) as usize)
     }
 
     /// Whether the current match is still drawing its focus in.
@@ -28,12 +99,19 @@ impl MarkdownWindow {
 
     /// Scrolls the current match into view, once the document is laid out
     /// with it marked.
-    pub(super) fn reveal(&self) -> Task<Message> {
-        if self.current.is_none() {
-            return Task::none();
+    fn reveal(&mut self) -> Task<Message> {
+        if self.search_source() {
+            if let Some(hit) = self
+                .current
+                .and_then(|i| self.results.lines.get_mut().get(i))
+            {
+                self.edit.editor_mut().move_to(hit.cursor());
+            }
+            return self.follow_results(false);
         }
-        iced::advanced::widget::operate(find::Reveal::new(self.scroll_id.clone()))
-            .map(Message::Reveal)
+        let generation = self.results.generation;
+        iced::advanced::widget::operate(find::Reveal::new(self.find_scroll_id(), self.current))
+            .map(move |target| Message::Reveal(generation, target))
     }
 
     /// How far down the page is scrolled, for its tab to be shown at the
@@ -85,9 +163,7 @@ impl MarkdownWindow {
     }
 
     pub fn is_command_panning(&self) -> bool {
-        // Leave Control-Command (Look Up) and Option-Command shortcuts alone.
-        let keys = self.chrome.modifiers;
-        keys.command() && !keys.control() && !keys.alt()
+        prev_chrome::page_area::pan_command(self.chrome.modifiers)
     }
 
     pub fn has_selection(&self) -> bool {
@@ -100,6 +176,11 @@ impl MarkdownWindow {
 
     pub fn has_headings(&self) -> bool {
         self.headings().next().is_some()
+    }
+
+    /// Still reading the file, with nothing of it to show yet.
+    pub fn opening(&self) -> bool {
+        self.edit.disk_identity.is_none() && self.error.is_none()
     }
 
     pub fn has_content(&self) -> bool {
@@ -118,10 +199,12 @@ impl MarkdownWindow {
             Action::ActualSize | Action::ZoomToFit => self.update(Message::ActualSize),
             Action::FitWidth => self.update(Message::ToggleFullWidth),
             // The search so far chosen, so typing replaces it.
+            Action::ShowAllResults => self.update(Message::ShowResults),
             Action::Find => self.update(Message::FocusSearch),
             Action::Copy if self.chrome.selection.is_some() => self.update(Message::CopySelected),
             Action::FindNext => self.update(Message::NextMatch),
             Action::FindPrevious => self.update(Message::PreviousMatch),
+            Action::HideSidebar if self.results.open => self.update(Message::CloseResults),
             Action::HideSidebar => self.hide_outline(),
             Action::Contents if self.has_headings() => self.update(Message::Outline),
             Action::Back => self.update(Message::Back),
@@ -133,6 +216,9 @@ impl MarkdownWindow {
             Action::Undo | Action::Redo if self.undo_state().available(action == Action::Redo) => {
                 self.file_edits.acquire();
                 self.edit.replay(action == Action::Redo);
+                if self.search_source() {
+                    let _ = self.refresh_find(false);
+                }
                 self.release_if_clean();
                 if self.edit.pane == edit::EditPane::Split {
                     self.sync_preview_from_buffer()
@@ -174,6 +260,8 @@ impl MarkdownWindow {
             return Some(self.update(Message::Tips(false)));
         } else if self.export_open() {
             return Some(self.update(Message::ExportCancel));
+        } else if self.results.open || self.chrome.search_focused {
+            return Some(self.update(Message::DismissSearch));
         } else if self.selection_pill_visible() {
             self.chrome.pill_dismissed = true;
         } else if self.chrome.selection.is_some() {

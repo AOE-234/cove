@@ -20,6 +20,11 @@ pub struct TabChanges {
 }
 
 impl PdfWindow {
+    /// Still reading the file, with nothing of it to show yet.
+    pub fn opening(&self) -> bool {
+        matches!(self.state, State::Opening(_))
+    }
+
     pub fn awaiting_first_view(&self) -> bool {
         matches!(self.state, State::Opening(_) | State::Locked { .. })
             || self.live_reload_pending.is_some()

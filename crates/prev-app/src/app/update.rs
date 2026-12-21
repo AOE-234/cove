@@ -55,29 +55,22 @@ impl Prev {
         };
         let saved = match &message {
             Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => {
-                self.pdf_mut(*doc).map(|pdf| (*doc, pdf.path().to_owned()))
+                self.pdf_mut(*doc).map(|pdf| pdf.path().to_owned())
             }
             Message::Image(doc, image_window::Message::Saved(index, _, Ok(()))) => self
                 .images_mut(*doc)
-                .and_then(|images| images.item_path(*index).map(|p| (*doc, p.to_owned()))),
+                .and_then(|images| images.item_path(*index).map(|p| p.to_owned())),
             Message::Markdown(
                 doc,
                 markdown::Message::SaveFinished(markdown::edit::SaveOutcome::Saved { .. }),
-            ) => self.markdown_mut(*doc).map(|m| (*doc, m.path().to_owned())),
+            ) => self.markdown_mut(*doc).map(|m| m.path().to_owned()),
             _ => None,
         };
-        if let Some((doc, path)) = saved {
+        if let Some(path) = saved {
             if self.previews_on() {
                 self.invalidate_saved_picture(&path);
             }
-            self.folder_saved(doc, path);
-        }
-        if let Message::Pdf(doc, pdf_window::Message::ToggleNamePopover)
-        | Message::Markdown(doc, markdown::Message::Name(true))
-        | Message::Image(doc, image_window::Message::Named(true)) = &message
-            && let Some(f) = self.document_mut(*doc).and_then(Document::folder_mut)
-        {
-            f.options = false;
+            self.folder_saved(path);
         }
         let mut message = message;
         let view = self.check_session_load(&mut message);

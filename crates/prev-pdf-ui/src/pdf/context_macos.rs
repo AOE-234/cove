@@ -97,7 +97,8 @@ impl Command {
             Self::RerecognizeText => "Re-recognize Text on This Page".to_owned(),
             Self::UseNativeText => "Use the PDF’s Own Text".to_owned(),
             Self::ActualSize => crate::fl!("menu-actual-size"),
-            Self::ZoomFit => crate::fl!("menu-zoom-to-fit"),
+            // The PDF bar, ⋯ and Mac menu call it Fit Page.
+            Self::ZoomFit => crate::fl!("reading-fit-page"),
             Self::Share => crate::fl!("pdf-context-share"),
             Self::Print => crate::fl!("menu-print"),
             Self::OpenLink => crate::fl!("pdf-open-link"),

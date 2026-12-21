@@ -618,3 +618,12 @@ pub fn render_top_rgba(app: &mut App, theme: Theme, height: f32) -> (u32, u32, V
         probe.render_rgba(&theme, height)
     })
 }
+
+/// Shared by the offscreen reader checks and the main-thread AppKit menu walk.
+pub const FOLDER_MODES: [&str; 3] = ["Always", "Auto-Hide", "Off"];
+pub const FOLDER_POSITIONS: [&str; 4] = ["Bottom", "Top", "Left", "Right"];
+pub const FOLDER_SWITCHES: [&str; 3] = [
+    "Show Folder Sidebar",
+    "Show Checkmarks",
+    "Skip Checked Files",
+];

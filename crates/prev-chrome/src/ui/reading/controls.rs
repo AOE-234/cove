@@ -968,6 +968,51 @@ pub fn split_layout_help(
     }
 }
 
+/// Cursor and Hand side by side under "Pointer", in every reader's ⋯ beside
+/// its zoom choices, with what each does in that reader.
+pub fn pointer_section<'a, M: Clone + 'a>(
+    hand: bool,
+    choose: impl Fn(bool) -> M,
+    [cursor_help, hand_help]: [&'static str; 2],
+) -> Column<'a, M> {
+    let option = |pan: bool, symbol, icon, name: String, help| {
+        let tint = if hand == pan {
+            bar::SymbolTint::Active
+        } else {
+            bar::SymbolTint::Ink
+        };
+        let label = row![
+            bar::sf_symbol(symbol, icon, 12., 14, false, tint),
+            text(name).size(bar::MENU_OPTION_SIZE)
+        ]
+        .spacing(5)
+        .align_y(Center);
+        explain(document::segment(label, hand == pan, choose(pan)), help)
+    };
+    let options = row![
+        option(
+            false,
+            "cursorarrow",
+            Icon::ArrowSelector,
+            crate::fl!("reading-pointer-cursor"),
+            cursor_help
+        ),
+        option(
+            true,
+            "hand.raised",
+            Icon::Resize,
+            crate::fl!("reading-pointer-hand"),
+            hand_help
+        ),
+    ];
+    column![
+        document::menu_label(crate::fl!("reading-pointer")),
+        container(bar::pill::track(options, 2, Some(usize::from(hand))))
+            .padding(2)
+            .style(document::field),
+    ]
+}
+
 /// Each choice says the share of the width the page fills.
 pub fn margin_help(value: prev_store::settings::WidthMargins) -> &'static str {
     use prev_store::settings::WidthMargins;

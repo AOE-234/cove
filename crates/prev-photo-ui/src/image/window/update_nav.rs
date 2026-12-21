@@ -83,7 +83,18 @@ impl ImageWindow {
             .insert(index, crate::memory_budget::touch());
         self.prefetch_limited = false;
         self.keep_return_picture();
+        let tool = self.step_tool();
         let commit = self.settle_tab();
+        // Empty markup pages pin the full photo in memory. Retain all edits
+        // (including undo history), typing and exports when stepping away.
+        if self.markup().is_some_and(|m| {
+            m.window.viewer().is_some()
+                && m.window.edits() == 0
+                && !m.has_content()
+                && m.exporting == 0
+        }) {
+            self.items[self.current].markup = None;
+        }
         self.chrome.revert = None;
         self.pending_export = None;
         if let Some(choice) = &mut self.export_choice {
@@ -116,24 +127,13 @@ impl ImageWindow {
                 self.items[index].size = None;
             }
         }
-        // Preserve user zoom across folder browsing instead of resetting to Fit.
+        self.fit = Fit::Fit;
         self.pending_scroll_to = None;
         self.zoom_anchor = None;
-        let clamp_view = if self.fit != Fit::Fit {
-            let (x, y) = self.placement().map_or((0.0, 0.0), |placement| {
-                (
-                    self.view
-                        .0
-                        .clamp(0.0, (placement.content.0 - self.view.2).max(0.0)),
-                    self.view
-                        .1
-                        .clamp(0.0, (placement.content.1 - self.view.3).max(0.0)),
-                )
-            });
-            self.scroll_canvas_to(x, y)
-        } else {
-            Task::none()
-        };
+        let reset_view = self.scroll_canvas_to(0., 0.);
+        if let Some(pane) = &mut self.split_pane {
+            *pane = SplitImagePane::new(pane.view.2, pane.view.3);
+        }
         let frames = self.restart_animation();
         // Sidebar entries share one height, so scrolling proportionally keeps
         // the current one fully in view.
@@ -148,7 +148,8 @@ impl ImageWindow {
         );
         Task::batch([
             commit,
-            clamp_view,
+            self.carry_tool(tool),
+            reset_view,
             self.load_next(),
             self.schedule(),
             follow,
@@ -292,31 +293,16 @@ impl ImageWindow {
         };
         let pointer_zoom = anchor.is_some();
         let anchor_pt = anchor.unwrap_or((self.view.2 / 2.0, self.view.3 / 2.0));
-        let fraction = if pointer_zoom {
-            match self.zoom_anchor {
-                Some((prev_anchor, locked))
-                    if (prev_anchor.0 - anchor_pt.0).hypot(prev_anchor.1 - anchor_pt.1) <= 2.5 =>
-                {
-                    locked
-                }
-                _ => {
-                    let sampled = view::image_fraction_unclamped(
-                        &before,
-                        self.view.0 + anchor_pt.0,
-                        self.view.1 + anchor_pt.1,
-                    );
-                    self.zoom_anchor = Some((anchor_pt, sampled));
-                    sampled
-                }
-            }
-        } else {
-            self.zoom_anchor = None;
-            view::image_fraction_unclamped(
-                &before,
-                self.view.0 + anchor_pt.0,
-                self.view.1 + anchor_pt.1,
-            )
-        };
+        let locked = self.zoom_anchor.filter(|(prev, _)| {
+            pointer_zoom && (prev.0 - anchor_pt.0).hypot(prev.1 - anchor_pt.1) <= 2.5
+        });
+        let fraction = view::zoom_fraction(
+            &before,
+            self.view,
+            anchor_pt,
+            locked.map(|(_, point)| point),
+        );
+        self.zoom_anchor = anchor.map(|at| (at, fraction));
         let from_origin = self
             .pending_scroll_to
             .map_or((self.view.0, self.view.1), |(from, _)| from);

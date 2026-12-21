@@ -309,6 +309,13 @@ impl Prev {
                 let (mut images, loading) = self.prepare_images(files);
                 images.begin_session_restore();
                 let select = images.update(image_window::Message::Select(tab.current));
+                // The session owns the zoom and position. Only the filmstrip
+                // comes from the reading place of the selected picture.
+                if self.places.enabled()
+                    && let Some(place) = self.places.get(path)
+                {
+                    images.restore_filmstrip(place);
+                }
                 let discover = if listed_only {
                     Task::none()
                 } else {

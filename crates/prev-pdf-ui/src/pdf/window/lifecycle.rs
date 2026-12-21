@@ -25,6 +25,7 @@ impl PdfWindow {
             results: results::Results::default(),
             canvas_id: Id::unique(),
             restore_place: None,
+            pending_tool: None,
             fresh_paper: PaperMode::Original,
             fresh_layout: ViewMode::Continuous,
             sidebar_place: SidebarPlace::Clean,
@@ -488,6 +489,9 @@ impl PdfWindow {
             outline,
             bench,
             image,
+            self.pending_tool
+                .take()
+                .map_or_else(Task::none, |tool| self.carry_tool(tool)),
         ])
     }
 

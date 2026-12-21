@@ -105,6 +105,7 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "Backdrop Light",
                         "Backdrop Dark",
                         "Backdrop Check",
+                        "ToggleMarkup",
                         "Share",
                         "ToggleOverflow",
                     ],

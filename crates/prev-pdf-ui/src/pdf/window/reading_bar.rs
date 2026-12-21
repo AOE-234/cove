@@ -134,6 +134,15 @@ impl BarRoom {
     }
 }
 
+/// Whether a PDF bar `width` wide naming `name` would show its wide
+/// arrangement, which adds Rotate Left beside Rotate Right: where a photo's
+/// bar adds its second arrow too.
+pub fn wide_bar_fits(width: f32, fullscreen: bool, name: &str) -> bool {
+    let scale = BarScale::Windowed;
+    let natural = name_width(name, name_size(scale)).ceil();
+    fullscreen || BarRoom::new(width, fullscreen, scale, natural, 0.).can_expand()
+}
+
 pub(super) type MoreTools = doc::MoreTools<MoreBar, Item>;
 
 #[derive(PartialEq)]
@@ -209,6 +218,8 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Share => (crate::fl!("menu-share"), None),
         Glyph::Laser => (crate::fl!("laser-pointer"), Some(Action::LaserPointer)),
         Glyph::More => (ui::labels::get().more.to_string(), None),
+        // Markdown's alone; a PDF bar never shows it.
+        Glyph::Edit => (crate::fl!("markdown-edit"), Some(Action::EditMarkdown)),
     };
     named(name, action)
 }

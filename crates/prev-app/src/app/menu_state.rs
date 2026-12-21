@@ -17,7 +17,7 @@ impl Prev {
     }
 
     pub(super) fn window_menu_state(&self) -> prev::menu_macos::MenuState {
-        use prev::menu_macos::MenuState;
+        use prev::menu_macos::{FolderSwitches, MenuState};
         let Some((&id, window)) = self
             .focused
             .and_then(|id| self.windows.get_key_value(&id))
@@ -44,10 +44,20 @@ impl Prev {
                 ..Default::default()
             },
             Content::Document(document) => {
+                let folder_bar = document.folder().map(|f| f.prefs.mode);
+                let folder_edge = document.folder().map(|f| f.prefs.edge);
+                let folder_switches = document.folder().map(|f| FolderSwitches {
+                    sidebar: f.prefs.sidebar,
+                    checkmarks: f.prefs.checkmarks,
+                    skip: f.prefs.skip,
+                });
                 if let Some(pdf) = &document.pdf {
                     let ready = pdf.has_document();
                     MenuState {
                         has_window: true,
+                        folder_bar,
+                        folder_edge,
+                        folder_switches,
                         multiple_tabs,
                         merge_windows: false,
                         reopen_closed: false,
@@ -122,6 +132,9 @@ impl Prev {
                     let has_content = md.has_content();
                     MenuState {
                         has_window: true,
+                        folder_bar,
+                        folder_edge,
+                        folder_switches,
                         multiple_tabs,
                         // Save writes typing that isn't saved yet, and
                         // nothing otherwise.
@@ -134,7 +147,8 @@ impl Prev {
                         print: has_content,
                         find: true,
                         find_steps: true,
-                        hide_sidebar: has_headings,
+                        show_all_results: true,
+                        hide_sidebar: has_headings || md.results_open(),
                         contents: has_headings,
                         zoom: true,
                         reading: md.reading,
@@ -159,6 +173,9 @@ impl Prev {
                     let multi = images.has_multiple();
                     MenuState {
                         has_window: true,
+                        folder_bar,
+                        folder_edge,
+                        folder_switches,
                         multiple_tabs,
                         find: ready,
                         find_steps: ready,
@@ -180,13 +197,13 @@ impl Prev {
                         active_tool: images
                             .agent_markup()
                             .and_then(|(_, viewer, _)| viewer?.active_markup_tool()),
-                        markup: !svg && images.can_edit_current(),
+                        markup: images.can_mark_up(),
                         rotate: turn,
                         flip: turn,
                         crop: !svg && edit,
                         adjust_color: !svg && edit,
                         backdrop: Some(images.backdrop()),
-                        split_view: ready && !images.is_marking_up(),
+                        split_view: ready,
                         split_active: images.active_split(),
                         linked: images.reading.linked.enabled,
                         laser_pointer: ready,
@@ -196,6 +213,9 @@ impl Prev {
                 } else {
                     MenuState {
                         has_window: true,
+                        folder_bar,
+                        folder_edge,
+                        folder_switches,
                         multiple_tabs,
                         ..Default::default()
                     }

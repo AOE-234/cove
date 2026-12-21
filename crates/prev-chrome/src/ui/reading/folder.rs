@@ -1,7 +1,8 @@
 //! Shared folder controls for the three readers. The app owns opening and saving.
+mod floating;
 use super::reading_scroll::{self, Kind};
 use super::{self as bar, SymbolTint};
-use crate::ui::{Icon, Outside, bound::Bound};
+use crate::ui::{Icon, Outside, bound::Bound, key_button};
 use iced::widget::{
     button, column, container, image, opaque, pin, row, scrollable, space, stack, text,
 };
@@ -18,22 +19,88 @@ pub enum Action {
     Drag(PathBuf),
     Tick(PathBuf),
     Options,
-    Bar,
+    Expand,
+    Bar(Mode),
+    Edge(Edge),
+    Choose(Option<Choice>),
+    Context(bool),
     Sidebar,
-    Track,
+    Checkmarks,
     Skip,
     Panel,
+    ClosePanel,
     List(bool),
     Scroll(f32),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Mode {
+    Always,
+    #[default]
+    AutoHide,
+    Off,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::Always, Self::AutoHide, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Always => "Always",
+            Self::AutoHide => "Auto-Hide",
+            Self::Off => "Off",
+        }
+    }
+}
+
+/// The Folder Options setting whose pop-up menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Bar,
+    Position,
+}
+
+/// The window edge the Folder Bar docks on; its drawer opens away from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Edge {
+    #[default]
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl Edge {
+    pub const ALL: [Self; 4] = [Self::Bottom, Self::Top, Self::Left, Self::Right];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bottom => "Bottom",
+            Self::Top => "Top",
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
+    }
+
+    pub fn side(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Preferences {
-    pub hide_bar: bool,
+    pub mode: Mode,
+    pub edge: Edge,
+    pub expanded: bool,
+    pub options: bool,
+    pub list: bool,
     pub sidebar: bool,
-    pub track: bool,
+    #[serde(alias = "track")]
+    pub checkmarks: bool,
     pub skip: bool,
-    pub graded: BTreeSet<PathBuf>,
+    #[serde(alias = "graded")]
+    pub checked: BTreeSet<PathBuf>,
 }
 
 #[derive(Default)]
@@ -43,21 +110,51 @@ pub struct Folder {
     pub files: Arc<[PathBuf]>,
     pub current: usize,
     pub prefs: Arc<Preferences>,
-    pub options: bool,
     pub panel: bool,
-    pub list: bool,
+    pub context: bool,
+    pub choosing: Option<Choice>,
+    pub peek: Option<iced::time::Instant>,
+    /// Whether the bar was showing when last drawn. A step to another file
+    /// rebuilds the reader around it; the bar carries on as it was.
+    pub shown: std::cell::Cell<bool>,
     pub offset: f32,
     pub previews: BTreeMap<PathBuf, Option<image::Handle>>,
     pub loading: Option<PathBuf>,
 }
 
+/// Preview cards sit side by side in a top or bottom drawer, stacked in a side one.
 const PITCH: f32 = 112.;
+const STACK_PITCH: f32 = 130.;
+/// A side drawer's width and the room its header rows take from its height.
+const SIDE_DRAWER: f32 = 240.;
+const SIDE_CHROME: f32 = 92.;
+/// The bar's inset from its window edge, and how thick it is: the pill's
+/// height on the top or bottom, the slim capsule's width on a side.
+const INSET: f32 = 10.;
+pub const BAR: f32 = 30.;
+/// The bar, its inset and an 8 pt gap: where the page and the drawer stop.
+const REACH: f32 = INSET + BAR + 8.;
+/// The file list in the file name menu never shrinks for Folder Options.
+const LIST: f32 = 156.;
+const POPUP: f32 = 118.;
 type Item<'a> = Element<'a, Action>;
 
 impl Folder {
+    pub fn peek(&mut self) {
+        self.peek = (self.prefs.mode == Mode::AutoHide).then(iced::time::Instant::now);
+    }
+
+    pub fn clearance(&self) -> f32 {
+        if self.files.len() > 1 && self.prefs.mode != Mode::Off && self.prefs.edge == Edge::Bottom {
+            REACH
+        } else {
+            0.
+        }
+    }
+
     pub fn neighbor(&self, forward: bool) -> Option<&PathBuf> {
         let available = |path: &&PathBuf| {
-            !self.prefs.track || !self.prefs.skip || !self.prefs.graded.contains(*path)
+            !self.prefs.checkmarks || !self.prefs.skip || !self.prefs.checked.contains(*path)
         };
         if forward {
             self.files.iter().skip(self.current + 1).find(available)
@@ -66,42 +163,56 @@ impl Folder {
         }
     }
 
-    pub fn center(&mut self, width: f32) {
-        self.offset = (self.current as f32 + 0.5) * PITCH - width / 2.;
-        self.scroll(0., width);
+    fn pitch(&self) -> f32 {
+        if self.prefs.edge.side() {
+            STACK_PITCH
+        } else {
+            PITCH
+        }
     }
 
-    pub fn scroll(&mut self, delta: f32, width: f32) {
-        self.offset =
-            (self.offset + delta).clamp(0., (self.files.len() as f32 * PITCH - width).max(0.));
+    /// `span` is the preview strip's length: its width, or its height in a side drawer.
+    pub fn center(&mut self, span: f32) {
+        self.offset = (self.current as f32 + 0.5) * self.pitch() - span / 2.;
+        self.scroll(0., span);
     }
 
-    pub fn visible(&self, width: f32) -> std::ops::Range<usize> {
-        let first = (self.offset / PITCH) as usize;
+    pub fn scroll(&mut self, delta: f32, span: f32) {
+        self.offset = (self.offset + delta)
+            .clamp(0., (self.files.len() as f32 * self.pitch() - span).max(0.));
+    }
+
+    pub fn visible(&self, span: f32) -> std::ops::Range<usize> {
+        let pitch = self.pitch();
+        let first = (self.offset / pitch) as usize;
         first
             ..self
                 .files
                 .len()
-                .min(first + (width / PITCH).ceil() as usize + 1)
+                .min(first + (span / pitch).ceil() as usize + 1)
     }
 
-    fn header(&self) -> Item<'_> {
+    fn header(&self, disclosure: bool) -> Item<'_> {
         let name = self.files[self.current]
             .parent()
             .and_then(|p| p.file_name())
             .unwrap_or_default();
-        let count = if self.prefs.track {
-            let graded = self
+        let count = if self.prefs.checkmarks {
+            let checked = self
                 .files
                 .iter()
-                .filter(|p| self.prefs.graded.contains(*p))
+                .filter(|p| self.prefs.checked.contains(*p))
                 .count();
-            format!("{graded} of {} graded", self.files.len())
+            format!("{checked} of {} checked", self.files.len())
+        } else if disclosure {
+            format!("{} of {}", self.current + 1, self.files.len())
         } else {
             format!("{} files", self.files.len())
         };
         row![
-            label(name.to_string_lossy().into_owned(), 12.5).width(Fill),
+            container(label(name.to_string_lossy().into_owned(), 12.5))
+                .width(Fill)
+                .clip(true),
             text(count).size(12).style(hint)
         ]
         .align_y(Center)
@@ -113,7 +224,7 @@ impl Folder {
     fn file(&self, i: usize, preview: bool, side: bool) -> Item<'_> {
         let path = &self.files[i];
         let selected = i == self.current;
-        let graded = self.prefs.track && self.prefs.graded.contains(path);
+        let checked = self.prefs.checkmarks && self.prefs.checked.contains(path);
         let ext = path
             .extension()
             .unwrap_or_default()
@@ -130,7 +241,7 @@ impl Folder {
         let room = if preview {
             99.
         } else {
-            (if side { 150. } else { 212. }) - if self.prefs.track { 26. } else { 0. }
+            (if side { 150. } else { 212. }) - if self.prefs.checkmarks { 26. } else { 0. }
         };
         let (name, shortened) =
             bar::file_label(&name, None, if preview { 11.5 } else { 12.5 }, room);
@@ -145,7 +256,7 @@ impl Folder {
                     .center_y(78)
                     .style(bar::paper)
             ];
-            if graded {
+            if checked {
                 face = face.push(container(check(true)).align_right(Fill).padding(4));
             }
             column![
@@ -198,18 +309,8 @@ impl Folder {
         } else {
             target
         };
-        let target: Item<'_> = if !preview && self.prefs.track {
-            row![
-                target,
-                button(check(graded))
-                    .width(26)
-                    .height(26)
-                    .padding(5)
-                    .on_press(Action::Tick(path.clone()))
-                    .style(|t, s| bar::sidebar_row_style(t, s, false))
-            ]
-            .align_y(Center)
-            .into()
+        let target: Item<'_> = if !preview && self.prefs.checkmarks {
+            row![target, self.tick(i, 26.)].align_y(Center).into()
         } else {
             target
         };
@@ -221,7 +322,8 @@ impl Folder {
             (0..self.files.len()).map(|i| self.file(i, false, side)),
         )
         .width(Fill);
-        let rows = container(rows).padding(iced::Padding::default().right(11));
+        let rows =
+            container(rows).padding(iced::Padding::default().right(if side { 11 } else { 0 }));
         let scroll = reading_scroll::scroll(rows, Kind::Sidebar)
             .initial_offset(scrollable::AbsoluteOffset {
                 x: 0.,
@@ -232,103 +334,150 @@ impl Folder {
         reading_scroll::decorate(scroll, Kind::Sidebar)
     }
 
+    /// The file name menu: the one-line rename, then the folder's files and,
+    /// tucked under Folder Options, every folder setting.
     pub fn menu<'a, M: Clone + 'a>(
         &'a self,
         rename: Element<'a, M>,
         send: fn(Outside) -> M,
     ) -> Element<'a, M> {
-        if self.files.len() < 2 {
-            return rename;
+        let mut card = column![rename].height(iced::Shrink);
+        if self.files.len() > 1 {
+            card = card.push(self.options().map(move |a| send(Outside::new(a))));
         }
+        container(card)
+            .height(iced::Shrink)
+            .style(bar::menu_surface)
+            .into()
+    }
+
+    fn options(&self) -> Item<'_> {
         let p = &self.prefs;
+        let files = row![symbol("folder", SymbolTint::Active), self.header(true)]
+            .spacing(7)
+            .align_y(Center);
+        // Every row's box shares the rename field's 9 pt inset, so their
+        // text shares its left edge; the rule sits as far below the field
+        // as the field sits below the top.
         let mut body = column![
             bar::rule(),
-            self.header(),
-            container(self.rows(false)).height((self.files.len().min(6) * 26) as f32)
+            disclosure(files.into(), p.expanded, Action::Expand)
         ]
-        .spacing(5)
-        .padding([6, 8]);
-        if p.track {
-            body = body.push(
-                button(
-                    row![check(p.skip), text("Skip graded files").size(12.5)]
-                        .spacing(8)
-                        .align_y(Center),
-                )
-                .padding([4, 8])
-                .width(Fill)
-                .on_press(Action::Skip)
-                .style(|t, s| bar::sidebar_row_style(t, s, false)),
-            );
+        .spacing(2)
+        .padding(iced::Padding::from(bar::NAME_POPOVER_PADDING).top(0))
+        .height(iced::Shrink);
+        if !p.expanded {
+            return body.into();
         }
-        let arrow = if self.options {
-            "chevron.down"
-        } else {
-            "chevron.right"
-        };
-        body = body.push(bar::rule()).push(
-            button(
-                row![
-                    symbol(arrow, SymbolTint::Hint),
-                    text("Folder options").size(12.5)
-                ]
-                .spacing(4)
-                .align_y(Center),
-            )
-            .padding([4, 6])
-            .width(Fill)
-            .on_press(Action::Options)
-            .style(|t, s| bar::sidebar_row_style(t, s, false)),
-        );
-        if self.options {
-            for (title, on, action) in [
-                ("Show Bottom Bar", !p.hide_bar, Action::Bar),
-                ("Show Folder Sidebar", p.sidebar, Action::Sidebar),
-                ("Track Graded", p.track, Action::Track),
-            ] {
-                let knob = container(space()).width(13).height(13).style(|_| {
-                    container::Style::default()
-                        .background(Color::WHITE)
-                        .border(iced::border::rounded(7))
-                });
-                let switch = container(knob)
-                    .width(28)
-                    .padding(2)
-                    .align_x(if on {
-                        iced::alignment::Horizontal::Right
-                    } else {
-                        iced::alignment::Horizontal::Left
-                    })
-                    .style(move |t| {
-                        container::Style::default()
-                            .background(if on {
-                                bar::active_ink(t)
-                            } else {
-                                bar::hairline(t)
-                            })
-                            .border(iced::border::rounded(9))
-                    });
-                body = body.push(
-                    button(row![text(title).size(12.5).width(Fill), switch].align_y(Center))
-                        .padding([3, 8])
-                        .width(Fill)
-                        .on_press(action)
-                        .style(|t, s| bar::sidebar_row_style(t, s, false)),
-                );
+        // A short window takes room from the list rather than cutting off the settings.
+        let height = (self.files.len() as f32 * 26.).min(LIST);
+        body = body
+            .push(container(self.rows(false)).height(Fill).max_height(height))
+            .push(bar::rule())
+            .push(disclosure(
+                text("Folder Options").size(12.5).width(Fill).into(),
+                p.options,
+                Action::Options,
+            ));
+        if p.options {
+            let setting = |title: &'static str, control: Item<'static>| {
+                row![text(title).size(12.5).style(ink).width(Fill), control]
+                    .align_y(Center)
+                    .height(28)
+                    .padding(iced::Padding::new(0.).left(8.))
+            };
+            body = body
+                .push(setting(
+                    "Folder Bar",
+                    self.popup(
+                        Choice::Bar,
+                        p.mode.label(),
+                        Mode::ALL.map(|m| (m.label(), m == p.mode, Action::Bar(m))),
+                    ),
+                ))
+                .push(setting(
+                    "Position",
+                    self.popup(
+                        Choice::Position,
+                        p.edge.label(),
+                        Edge::ALL.map(|e| (e.label(), e == p.edge, Action::Edge(e))),
+                    ),
+                ))
+                .push(switch(
+                    "Show Folder Sidebar",
+                    p.sidebar,
+                    Action::Sidebar,
+                    false,
+                ))
+                .push(switch(
+                    "Show Checkmarks",
+                    p.checkmarks,
+                    Action::Checkmarks,
+                    false,
+                ));
+            if p.checkmarks {
+                body = body.push(switch("Skip Checked Files", p.skip, Action::Skip, true));
             }
         }
-        let options: Item<'_> = body.into();
-        container(scrollable(column![
-            rename,
-            options.map(move |a| send(Outside::new(a)))
-        ]))
-        .max_height(460)
-        .style(bar::menu_surface)
-        .into()
+        body.into()
+    }
+
+    /// A pop-up button showing `value`; its menu opens beneath it.
+    fn popup<const N: usize>(
+        &self,
+        which: Choice,
+        value: &'static str,
+        choices: [(&'static str, bool, Action); N],
+    ) -> Item<'static> {
+        let open = self.choosing == Some(which);
+        let face = row![
+            text(value).size(12).width(Fill),
+            bar::sf_symbol(
+                "chevron.up.chevron.down",
+                Icon::FolderOpen,
+                9.,
+                12,
+                true,
+                SymbolTint::Hint
+            )
+        ]
+        .align_y(Center);
+        let face = button(container(face).center_y(Fill))
+            .width(POPUP)
+            .height(22)
+            .padding(iced::Padding::from([0, 6]).left(9))
+            .on_press(Action::Choose((!open).then_some(which)))
+            .style(move |t, s| button::Style {
+                background: Some(
+                    if open || matches!(s, button::Status::Hovered | button::Status::Pressed) {
+                        bar::tool_sel_fill(t)
+                    } else {
+                        bar::field(t)
+                    }
+                    .into(),
+                ),
+                text_color: bar::title(t),
+                border: iced::border::rounded(6),
+                ..Default::default()
+            });
+        let menu = open.then(|| {
+            let rows = choices.map(|(title, on, action)| choice(on, title, action));
+            container(iced::widget::Column::with_children(rows))
+                .padding(4)
+                .style(bar::menu_surface)
+                .into()
+        });
+        bar::popover::anchored_popover(
+            face,
+            menu,
+            bar::popover::Placement::BelowEnd { width: POPUP + 8. },
+            true,
+            Action::Choose(None),
+        )
     }
 
     fn sidebar(&self) -> Item<'_> {
-        let list = column![self.header(), self.rows(true)]
+        let list = column![self.header(false), self.rows(true)]
             .spacing(10)
             .padding([12, 8])
             .width(Fill)
@@ -336,70 +485,216 @@ impl Folder {
         bar::frame::sidebar(list, 196.)
     }
 
-    fn bar(&self) -> Item<'_> {
+    fn tick(&self, i: usize, side: f32) -> Item<'_> {
+        let path = &self.files[i];
+        let done = self.prefs.checked.contains(path);
+        let tick = button(container(check(done)).center(Fill))
+            .width(side)
+            .height(side)
+            .padding(0)
+            .on_press(Action::Tick(path.clone()))
+            .style(|t, s| bar::sidebar_row_style(t, s, false));
+        crate::ui::component::tip_above(
+            key_button::button(tick, Action::Tick(path.clone())),
+            if done {
+                "Uncheck file"
+            } else {
+                "Check off file"
+            },
+        )
+    }
+
+    /// The slim capsule's controls are 24 pt wide, more for a total past 999.
+    fn side_width(&self) -> f32 {
+        BAR - 6. + self.files.len().ilog10().saturating_sub(2) as f32 * 7.
+    }
+
+    /// The preview strip's length in a window of `window` size.
+    pub fn span(&self, window: iced::Size) -> f32 {
+        let actual = self.bounds.get();
+        if self.prefs.edge.side() {
+            let height = if actual.height > 0. {
+                actual.height
+            } else {
+                window.height
+            };
+            (height - SIDE_CHROME).max(1.)
+        } else {
+            let width = if actual.width > 0. {
+                actual.width
+            } else if self.prefs.sidebar {
+                window.width - 196.
+            } else {
+                window.width
+            };
+            (width - 36.).max(1.)
+        }
+    }
+
+    fn bar(&self, canvas: iced::Size) -> Item<'_> {
+        let edge = self.prefs.edge;
+        let side = edge.side();
+        let compact = !side && canvas.width < 335.;
         let arrow = |forward| {
             let target = self.neighbor(forward);
-            button(
-                container(symbol(
-                    if forward {
-                        "chevron.right"
-                    } else {
-                        "chevron.left"
-                    },
-                    if target.is_some() {
-                        SymbolTint::Ink
-                    } else {
-                        SymbolTint::Disabled
-                    },
-                ))
-                .center_x(30)
-                .center_y(28),
-            )
-            .padding(0)
-            .on_press_maybe(target.cloned().map(Action::Go))
-            .style(|t, s| bar::sidebar_row_style(t, s, false))
-        };
-        let mut count = row![
-            symbol("folder", SymbolTint::Active),
-            text(format!("File {} of {}", self.current + 1, self.files.len())).size(12.5)
-        ]
-        .spacing(7)
-        .align_y(Center);
-        if self.prefs.track && self.prefs.graded.contains(&self.files[self.current]) {
-            count = count.push(check(true));
-        }
-        let count = count.push(symbol(
-            if self.panel {
-                "chevron.down"
+            let face = container(symbol(
+                match (side, forward) {
+                    (false, false) => "chevron.left",
+                    (false, true) => "chevron.right",
+                    (true, false) => "chevron.up",
+                    (true, true) => "chevron.down",
+                },
+                if target.is_some() {
+                    SymbolTint::Ink
+                } else {
+                    SymbolTint::Disabled
+                },
+            ));
+            let face = if side {
+                face.center_x(Fill).center_y(24)
             } else {
-                "chevron.up"
-            },
-            SymbolTint::Ink,
-        ));
-        let toggle = button(container(count).center_y(28))
-            .padding([0, 9])
+                face.center_x(if compact { 22 } else { 26 }).center_y(24)
+            };
+            let arrow = button(face)
+                .padding(0)
+                .on_press_maybe(target.cloned().map(Action::Go))
+                .style(|t, s| bar::sidebar_row_style(t, s, false));
+            match target {
+                Some(path) => key_button::button(arrow, Action::Go(path.clone())),
+                None => arrow.into(),
+            }
+        };
+        let (face, padding): (Item<'_>, _) = if side {
+            // The slim capsule stacks the count small: 43 over 57.
+            let count = column![
+                label((self.current + 1).to_string(), 11.5),
+                container(space().width(10).height(1))
+                    .style(|t| container::Style::default().background(bar::hairline(t))),
+                text(self.files.len().to_string()).size(10).style(hint)
+            ]
+            .spacing(3)
+            .align_x(Center);
+            (container(count).center_x(Fill).into(), [6, 0])
+        } else {
+            // The chevron points where the drawer opens, and back once it is open.
+            let toward = symbol(
+                match (edge, self.panel) {
+                    (Edge::Bottom, false) | (Edge::Top, true) => "chevron.up",
+                    _ => "chevron.down",
+                },
+                SymbolTint::Ink,
+            );
+            // Reserve two full-width digits for each additional place in the total.
+            let digits = self.files.len().ilog10() as f32;
+            let count = row![]
+                .extend((canvas.width >= 240.).then(|| symbol("folder", SymbolTint::Active)))
+                .push(
+                    label(
+                        format!("File {} of {}", self.current + 1, self.files.len()),
+                        12.5,
+                    )
+                    .width(68. + digits * 15.)
+                    .center(),
+                )
+                .push(toward)
+                .spacing(if compact { 3 } else { 5 })
+                .align_y(Center);
+            (
+                container(count).center_y(24).into(),
+                [0, if compact { 4 } else { 7 }],
+            )
+        };
+        let toggle = button(face)
+            .padding(padding)
             .on_press(Action::Panel)
             .style(|t, s| bar::choice_style(t, s, self.panel));
-        column![
-            bar::rule(),
+        let toggle = key_button::button(toggle, Action::Panel);
+        let tick = self.prefs.checkmarks.then(|| self.tick(self.current, 24.));
+        let controls: Item<'_> = if side {
+            column![arrow(false), toggle]
+                .extend(tick)
+                .push(arrow(true))
+                .align_x(Center)
+                .spacing(1)
+                .width(self.side_width())
+                .into()
+        } else {
+            row![arrow(false), toggle]
+                .extend(tick)
+                .push(arrow(true))
+                .align_y(Center)
+                .spacing(if compact { 0 } else { 1 })
+                .into()
+        };
+        let pill = container(controls).padding(3).style(|t| container::Style {
+            border: iced::border::rounded(BAR / 2.)
+                .width(1)
+                .color(bar::hairline(t)),
+            background: bar::paper(t).background,
+            ..bar::menu_surface(t)
+        });
+        let context = self.context.then(|| {
+            let modes = Mode::ALL.map(|m| choice(m == self.prefs.mode, m.label(), Action::Bar(m)));
+            let edges = Edge::ALL.map(|e| choice(e == edge, e.label(), Action::Edge(e)));
+            // Folder Options' switches, by the same names.
+            let p = &self.prefs;
+            let switches = [
+                choice(p.sidebar, "Show Folder Sidebar", Action::Sidebar),
+                choice(p.checkmarks, "Show Checkmarks", Action::Checkmarks),
+            ]
+            .into_iter()
+            .chain(
+                p.checkmarks
+                    .then(|| choice(p.skip, "Skip Checked Files", Action::Skip)),
+            );
+            let rule = || container(bar::rule()).padding([4, 8]);
             container(
-                row![arrow(false), toggle, arrow(true)]
-                    .spacing(2)
-                    .align_y(Center)
+                iced::widget::Column::with_children(modes)
+                    .push(rule())
+                    .extend(edges)
+                    .push(rule())
+                    .extend(switches),
             )
-            .center_x(Fill)
-            .center_y(39)
-            .style(bar::paper)
-        ]
+            .padding(5)
+            .style(bar::menu_surface)
+            .into()
+        });
+        let anchor = container(bar::popover::anchored_popover(
+            floating::pill(self, canvas, pill.into()),
+            context,
+            bar::popover::Placement::AnchoredCenter { width: 180. },
+            true,
+            Action::Context(false),
+        ));
+        match edge {
+            Edge::Bottom => anchor
+                .center_x(Fill)
+                .align_bottom(Fill)
+                .padding(iced::padding::bottom(INSET)),
+            Edge::Top => anchor
+                .center_x(Fill)
+                .align_top(Fill)
+                .padding(iced::padding::top(INSET)),
+            Edge::Left => anchor
+                .center_y(Fill)
+                .align_left(Fill)
+                .padding(iced::padding::left(INSET)),
+            Edge::Right => anchor
+                .center_y(Fill)
+                .align_right(Fill)
+                .padding(iced::padding::right(INSET)),
+        }
         .into()
     }
 
     fn panel(&self) -> Item<'_> {
+        let edge = self.prefs.edge;
+        let side = edge.side();
         let segment = |title: &'static str, list| {
             button(text(title).size(12))
                 .padding([3, 10])
                 .on_press(Action::List(list))
-                .style(move |t, s| bar::segment_style(t, s, self.list == list))
+                .style(move |t, s| bar::segment_style(t, s, self.prefs.list == list))
         };
         let picker = container(row![segment("Previews", false), segment("List", true)])
             .padding(2)
@@ -408,36 +703,64 @@ impl Folder {
                     .background(bar::field(t))
                     .border(iced::border::rounded(8))
             });
-        let body = if self.list {
+        let body = if self.prefs.list {
             self.rows(false)
         } else {
             iced::widget::responsive(move |size| {
                 let mut cards = stack![space().width(Fill).height(Fill)];
-                let left =
-                    ((size.width - self.files.len() as f32 * PITCH) / 2.).max(0.) - self.offset;
-                for i in self.visible(size.width) {
-                    cards = cards.push(
-                        pin(self.file(i, true, false))
-                            .x(left + i as f32 * PITCH)
-                            .y(12),
-                    );
+                let pitch = self.pitch();
+                let length = if side { size.height } else { size.width };
+                let start = ((length - self.files.len() as f32 * pitch) / 2.).max(0.) - self.offset;
+                for i in self.visible(length) {
+                    let along = start + i as f32 * pitch;
+                    let card = pin(self.file(i, true, false));
+                    cards = cards.push(if side {
+                        card.x((size.width - 108.) / 2.).y(along + 4.)
+                    } else {
+                        card.x(along).y(12)
+                    });
                 }
                 container(cards).width(Fill).height(Fill).clip(true).into()
             })
             .into()
         };
+        let header: Item<'_> = if side {
+            column![self.header(false), picker].spacing(6).into()
+        } else {
+            row![self.header(false), picker]
+                .spacing(12)
+                .align_y(Center)
+                .into()
+        };
         let panel = container(
             column![
-                row![self.header(), picker].spacing(12).align_y(Center),
-                container(body).height(150)
+                header,
+                container(body).height(if side {
+                    iced::Length::Fill
+                } else {
+                    iced::Length::Fixed(150.)
+                })
             ]
             .spacing(6),
         )
         .padding(8)
-        .width(Fill)
+        .width(if side {
+            iced::Length::Fixed(SIDE_DRAWER)
+        } else {
+            Fill
+        })
         .style(bar::menu_surface);
-        let panel = Bound::new(self.list, panel).observe(move |event, cursor, bounds| {
-            if !self.list
+        // A click anywhere else in the window closes it; the pill takes its
+        // own clicks first.
+        let panel = Bound::new(self.prefs.list, panel).observe(move |event, cursor, bounds| {
+            if let Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left | mouse::Button::Right,
+            )) = event
+                && cursor.position().is_some_and(|p| !bounds.contains(p))
+            {
+                return Some((Action::ClosePanel, false));
+            }
+            if !self.prefs.list
                 && cursor.is_over(bounds)
                 && let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             {
@@ -452,11 +775,28 @@ impl Folder {
             }
             None
         });
-        container(opaque(panel))
-            .padding([6, 10])
-            .align_bottom(Fill)
-            .width(Fill)
-            .into()
+        // Leave the bar, its inset and an 8 pt gap between the drawer and its edge.
+        let beside = self.side_width() + 6. + INSET + 8.;
+        let drawer = container(opaque(panel));
+        match edge {
+            Edge::Bottom => drawer
+                .padding(iced::Padding::from([6, 10]).bottom(REACH))
+                .align_bottom(Fill)
+                .width(Fill),
+            Edge::Top => drawer
+                .padding(iced::Padding::from([6, 10]).top(REACH))
+                .align_top(Fill)
+                .width(Fill),
+            Edge::Left => drawer
+                .padding(iced::Padding::from([10, 6]).left(beside))
+                .align_left(Fill)
+                .height(Fill),
+            Edge::Right => drawer
+                .padding(iced::Padding::from([10, 6]).right(beside))
+                .align_right(Fill)
+                .height(Fill),
+        }
+        .into()
     }
 
     /// Keep the reading surface in the same widget slot when the controls change.
@@ -468,15 +808,17 @@ impl Folder {
         let shown = self.files.len() > 1;
         let map = move |a| send(Outside::new(a));
         let side = (shown && self.prefs.sidebar).then(|| self.sidebar().map(map));
-        let mut content = stack![body].width(Fill).height(Fill);
-        let bar = shown && !self.prefs.hide_bar;
-        if bar && self.panel {
-            content = content.push(self.panel().map(map));
+        let mut main = stack![body].width(Fill).height(Fill);
+        if shown && self.prefs.mode != Mode::Off {
+            main = main.push(if self.panel {
+                self.panel().map(map)
+            } else {
+                space().into()
+            });
+            main = main.push(iced::widget::responsive(move |size| {
+                self.bar(size).map(map)
+            }));
         }
-        let main = column![content]
-            .extend(bar.then(|| self.bar().map(map)))
-            .width(Fill)
-            .height(Fill);
         row![
             bar::frame::left_panel(side),
             crate::ui::probe::probe(main, &self.bounds)
@@ -489,6 +831,56 @@ impl Folder {
 
 fn symbol(name: &'static str, tint: SymbolTint) -> Item<'static> {
     bar::sf_symbol(name, Icon::FolderOpen, 12., 16, true, tint)
+}
+/// A row that opens or closes the rows beneath it.
+fn disclosure(content: Item<'_>, open: bool, action: Action) -> Item<'_> {
+    let chevron = symbol(
+        if open {
+            "chevron.down"
+        } else {
+            "chevron.right"
+        },
+        SymbolTint::Hint,
+    );
+    button(row![content, chevron].spacing(7).align_y(Center))
+        .width(Fill)
+        .padding([6, 8])
+        .on_press(action)
+        .style(|t, s| bar::sidebar_row_style(t, s, false))
+        .into()
+}
+/// A menu row with the shared checkmark when `on`.
+fn choice(on: bool, title: &'static str, action: Action) -> Item<'static> {
+    let mark: Item<'static> = if on {
+        crate::ui::icon(Icon::Check, 14.).into()
+    } else {
+        space().into()
+    };
+    button(row![container(mark).width(22), text(title).size(13)].align_y(Center))
+        .width(Fill)
+        .padding([5, 8])
+        .on_press(action)
+        .style(|t, s| bar::sidebar_row_style(t, s, false))
+        .into()
+}
+/// A setting row ending in Settings' switch, on the same right edge as the
+/// pop-ups. The whole row toggles it.
+fn switch(title: &'static str, on: bool, action: Action, indent: bool) -> Item<'static> {
+    let toggle = iced::widget::toggler(on)
+        .size(18)
+        .style(crate::ui::style::switch)
+        .on_toggle({
+            let action = action.clone();
+            move |_| action.clone()
+        });
+    let line = row![text(title).size(12.5).width(Fill), toggle].align_y(Center);
+    button(container(line).center_y(Fill))
+        .padding(iced::Padding::new(0.).left(if indent { 22. } else { 8. }))
+        .height(28)
+        .width(Fill)
+        .on_press(action)
+        .style(|t, s| bar::sidebar_row_style(t, s, false))
+        .into()
 }
 fn coral(t: &Theme) -> Color {
     bar::tone(t, 0xee6a4d, 0xff9278)
@@ -507,6 +899,12 @@ fn check(done: bool) -> Item<'static> {
         move |t| if done { coral(t) } else { bar::muted(t) },
         || 1.,
     )
+}
+/// The ink of the menu's button rows, for its rows that are not buttons.
+fn ink(t: &Theme) -> text::Style {
+    text::Style {
+        color: Some(crate::ui::Scheme::of(t).on_surface),
+    }
 }
 fn hint(t: &Theme) -> text::Style {
     text::Style {

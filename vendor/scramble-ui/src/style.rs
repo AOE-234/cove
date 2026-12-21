@@ -359,48 +359,25 @@ pub fn checkbox(theme: &Theme, status: checkbox_widget::Status) -> checkbox_widg
     }
 }
 
+/// Cove's warm scroll bar: a coral thumb on a faint warm rail, the same at
+/// rest, pointed at and dragged, so it never darkens to grey. The rail is the chrome with 12% of its ink; the thumb is the accent
+/// over it at 66% in light schemes and 72% in dark, as the reading bars are.
 pub fn scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     let scheme = Scheme::of(theme);
-    let rail = |hovered: bool, dragged: bool| scrollable::Rail {
-        background: None,
-        border: Border::default(),
+    let under = blend(scheme.chrome, scheme.on_surface_variant, 0.12);
+    let thumb = blend(under, scheme.primary, if scheme.dark { 0.72 } else { 0.66 });
+    let rail = scrollable::Rail {
+        background: Some(Background::Color(under)),
+        border: border::rounded(shape::FULL),
         scroller: scrollable::Scroller {
-            background: Background::Color(faded(
-                scheme.on_surface_variant,
-                if dragged {
-                    0.7
-                } else if hovered {
-                    0.55
-                } else {
-                    0.35
-                },
-            )),
+            background: Background::Color(thumb),
             border: border::rounded(shape::FULL),
         },
     };
-    let (vertical, horizontal) = match status {
-        scrollable::Status::Active { .. } => (rail(false, false), rail(false, false)),
-        scrollable::Status::Hovered {
-            is_vertical_scrollbar_hovered,
-            is_horizontal_scrollbar_hovered,
-            ..
-        } => (
-            rail(is_vertical_scrollbar_hovered, false),
-            rail(is_horizontal_scrollbar_hovered, false),
-        ),
-        scrollable::Status::Dragged {
-            is_vertical_scrollbar_dragged,
-            is_horizontal_scrollbar_dragged,
-            ..
-        } => (
-            rail(false, is_vertical_scrollbar_dragged),
-            rail(false, is_horizontal_scrollbar_dragged),
-        ),
-    };
     scrollable::Style {
         container: container::Style::default(),
-        vertical_rail: vertical,
-        horizontal_rail: horizontal,
+        vertical_rail: rail,
+        horizontal_rail: rail,
         gap: None,
         auto_scroll: scrollable::default(theme, status).auto_scroll,
     }

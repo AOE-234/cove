@@ -244,6 +244,7 @@ impl Prev {
                 {
                     f.files = files;
                     f.current = index;
+                    f.peek();
                 }
                 Task::none()
             }

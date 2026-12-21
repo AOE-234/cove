@@ -489,7 +489,7 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
     }
     settings_tab(&mut app, SettingsTab::Assistant);
     for label in [
-        "Separate AI app",
+        "External AI app",
         "Built-in side panel",
         "No app chosen",
         "Choose…",
@@ -508,7 +508,7 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
     assert!(label_bounds(&mut app, "Add a Model").is_some());
     assert!(label_bounds(&mut app, "No app chosen").is_none());
     assert!(label_bounds(&mut app, "Choose…").is_none());
-    toolbar_click_label(&mut app, "Separate AI app");
+    toolbar_click_label(&mut app, "External AI app");
     assert_eq!(app.prev.settings.assistant_mode, AssistantMode::ExternalApp);
     assert!(label_bounds(&mut app, "Add a Model").is_none());
 }

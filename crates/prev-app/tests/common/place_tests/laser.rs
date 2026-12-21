@@ -178,7 +178,7 @@ fn ui_invariant_markdown_laser_keeps_text_and_links_untouched() {
     let image = picture(&mut app, false);
     let mut lines = Vec::new();
     let mut previous = false;
-    for y in 152..440 {
+    for y in 152..image.height() {
         let first = (80..1250).find(|&x| {
             let [r, g, b, _] = image.get_pixel(x, y).0;
             r.min(g).min(b) < 148

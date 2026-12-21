@@ -1,6 +1,20 @@
 use super::{column, *};
 
 impl PdfWindow {
+    pub fn sync_folder_margin(&mut self) {
+        let margin = if self.in_slideshow() || self.image_mode {
+            0.
+        } else {
+            self.folder.clearance()
+        };
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.set_folder_margin(margin);
+        }
+        if let Some(split) = self.split_viewer.as_mut() {
+            split.set_folder_margin(margin);
+        }
+    }
+
     /// One device pixel along the bar's lower edge, spanning only the
     /// visible page width(s) scrolled beneath the bar so the side paper
     /// margins flow seamlessly into the bar. Hidden while a page's top edge

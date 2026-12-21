@@ -304,7 +304,36 @@ pub(super) fn ralt_pressed(event: &NSEvent) -> bool {
 }
 
 pub(super) fn event_mods(event: &NSEvent) -> Modifiers {
-    let flags = unsafe { event.modifierFlags() };
+    modifiers_from_flags(unsafe { event.modifierFlags() })
+}
+
+// Inactive tracking events can carry stale flags. Only the key window
+// receives flagsChanged. Preserve event-time flags for clicks and drags.
+pub(super) fn input_mods(
+    kind: NSEventType,
+    flags: NSEventModifierFlags,
+    inactive_flags: impl FnOnce() -> Option<NSEventModifierFlags>,
+) -> Modifiers {
+    let flags = match kind {
+        NSEventType::MouseMoved | NSEventType::MouseEntered => inactive_flags().unwrap_or(flags),
+        _ => flags,
+    };
+    modifiers_from_flags(flags)
+}
+
+#[test]
+fn inactive_hover_follows_live_command_in_both_directions() {
+    let cmd = NSEventModifierFlags::NSEventModifierFlagCommand;
+    let none = NSEventModifierFlags(0);
+    for kind in [NSEventType::MouseMoved, NSEventType::MouseEntered] {
+        assert!(input_mods(kind, none, || Some(cmd)).state().super_key());
+        assert!(!input_mods(kind, cmd, || Some(none)).state().super_key());
+        assert!(input_mods(kind, cmd, || None).state().super_key());
+    }
+    assert!(input_mods(NSEventType::LeftMouseDragged, cmd, || Some(none)).state().super_key());
+}
+
+pub(super) fn modifiers_from_flags(flags: NSEventModifierFlags) -> Modifiers {
     let mut state = ModifiersState::empty();
     let mut pressed_mods = ModifiersKeys::empty();
 

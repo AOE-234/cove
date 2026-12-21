@@ -25,6 +25,7 @@ pub enum SavedSidebar {
     Bookmarks,
     Notes,
     Outline,
+    Filmstrip,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -54,8 +55,8 @@ pub struct Place {
     /// Remembered sidebar state for this exact file (`None` = closed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<SavedSidebar>,
-    /// True for formats (such as Markdown) that persist only per-file sidebar
-    /// state in `places.toml` and must never override sibling PDF folder zoom.
+    /// File-specific state (Markdown and pictures) never seeds PDF folder zoom.
+    /// Keep the existing on-disk name for older catalogs.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sidebar_only: bool,
 }

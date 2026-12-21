@@ -13,6 +13,7 @@ pub mod filetype;
 pub mod i18n;
 pub mod info;
 pub mod memory_budget;
+pub mod page_area;
 pub mod paste;
 pub mod picture_export;
 pub mod portal;

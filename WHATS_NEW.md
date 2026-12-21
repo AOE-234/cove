@@ -1,6 +1,27 @@
-## Cove 0.14.26
+## Cove 0.14.27
 
-- **Grade a folder in one tab.** Choose File ▸ Open Folder or open a file, then step with ⌥← and ⌥→. Click the count at the bottom for previews or a list. Click the filename for Folder options, where you can show a sidebar or turn on Track Graded and skip finished files.
+- **Draw on SVGs without touching the original.** Open an SVG, pick Pen or another markup tool, and Cove saves a marked-up PNG copy beside your file while leaving the SVG untouched. Stepping from a PDF with Pen in hand keeps Pen on SVGs too.
+- **See all search matches in Markdown.** Press ⌘⇧F or click the match count to open the Search Results sidebar with surrounding context, click any result to jump there, and click Back to return to your sidebar. Find now starts from where you are reading across PDFs, Markdown, photos and SVGs, keeps your search words across tab switches, and closes in one Escape everywhere.
+- **Step between files smoothly.** Next and Previous on the Folder Bar keep your current file on screen until the next one is ready instead of flashing an opening screen, and the bottom Folder Bar leaves room below photos and SVGs. Stepping past a Markdown file brings Pen back on the next PDF or SVG.
+- **A cleaner File Name menu.** The rename box, Show in Finder button, folder header, file rows and Folder Options now line up cleanly on both edges in light and dark themes.
+- **Photos and SVGs match PDFs.** Fit Width works from the keyboard, zooming past fit stays centered, scrolling past the ends stretches softly, Space scrolls a page, and reopening a photo or SVG returns to your zoom, position and filmstrip state.
+- **Warm scrollbars and matching menus everywhere.** Sideways scrollbars in zoomed files and Markdown code blocks stay warm coral, Split View scrollbars drag with Laser on, Export Options fits Cove’s smallest window, and panels, menus, tooltips, drag targets and top bars work the same way across every format.
+- **Rename in one line.** Click the filename to type a new name, with Show in Finder beside it. Rename appears in the field once the name changes. PDFs, photos, SVGs and Markdown files all work the same way.
+- **Find folder settings under Folder Options.** Folder Bar, Position and the switches stay tucked away until you open it, and opening it never shrinks the file list.
+- **Use a slimmer Folder Bar.** On the left or right it is a slim capsule with the file number over the total. On the top or bottom it takes less room. In Auto-Hide, a thin line with a coral mark shows your place in the folder; rest the pointer there to open the bar.
+- **Choose the Folder Bar’s edge from the menu bar.** Use View ▸ Folder Bar ▸ Position.
+- **Keep margins balanced as you zoom and rotate.** Top and bottom margins grow with zoom alongside the side margins across PDFs, photos, SVGs and Markdown. Rotating a photo keeps its clean border and sharp preview, and oversized phone-photo PDFs open fitted to the window.
+- **Click scrolled folder items and pan from inactive windows.** Clicking any file in a scrolled filename list opens it right away, and holding ⌘ over an inactive Cove window lets you pan immediately.
+
+- **Move the Folder Bar.** Drag it to the top, bottom, left or right edge, or click the filename and choose a Position under Folder Options. Its drawer opens away from that edge.
+- **Keep your tool as you go.** Next and Previous keep Hand, Pen and other tools when the next file supports them.
+- **Read short files at a glance.** Short PDFs, photos, SVGs and Markdown notes now sit in the center of the reading area.
+- **See the edges of your work.** PDFs and photos have space above and below them, even when you zoom in and scroll to the edge.
+- **Keep the cursor you chose.** To drag a zoomed photo or SVG around the window, choose Hand or hold ⌘.
+- **Move between files.** Next and Previous fit each photo to the window. Pick an open file from the filename menu to return to its tab or window.
+- **Browse a folder without covering the page.** Pause near the bottom center for the Folder Bar. Click the count for Previews or List, or step with ⌥← and ⌥→. Right-click the bar or choose View ▸ Folder Bar to select Always, Auto-Hide or Off.
+- **Check off files yourself.** Click the filename, then the folder under the name. Open Folder Options and turn on Show Checkmarks. Skip Checked Files changes where the arrows go. Every file stays in the list.
+- **Open a folder in one tab.** Choose File ▸ Open Folder or open any file in the folder. Click the filename to find the folder sidebar.
 - **Pan with the Hand or ⌘-drag.** Release while moving to glide, or pause before letting go to stop in place.
 - **Zoom in and back out.** PDFs sharpen as you zoom, photos reuse earlier sizes, and drawings keep their detail as you pan.
 - **Save HEIC photos in place.** Rotate or adjust a photo and save it in its original format.

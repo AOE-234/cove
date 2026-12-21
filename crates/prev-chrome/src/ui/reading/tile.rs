@@ -397,8 +397,10 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TitleDrag<'_, M> {
                         state.dragged = false;
                     }
                 }
-                Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                    // Like the press, use the cursor translated by the scroller.
                     if let Some(start) = state.pressed
+                        && let Some(position) = cursor.land().position()
                         && !state.dragged
                         && (position.x - start.x).abs() + (position.y - start.y).abs()
                             >= TITLE_DRAG_THRESHOLD
@@ -483,40 +485,39 @@ mod title_drag_tests {
         };
         let bounds = Size::new(200.0, 40.0);
 
-        // Short click (< 6 pt) opens rename popover, never starts drag.
-        let mut ui = UserInterface::build(make(), bounds, Cache::default(), &mut renderer);
-        let mut msgs = Vec::new();
-        let _ = ui.update(
-            &[
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                Event::Mouse(mouse::Event::CursorMoved {
-                    position: iced::Point::new(22.0, 15.0),
-                }),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-            ],
-            mouse::Cursor::Available(iced::Point::new(20.0, 15.0)),
-            &mut renderer,
-            &mut clipboard::Null,
-            &mut msgs,
-        );
-        assert_eq!(msgs, vec![Msg::Rename]);
-
-        // Drag >= 6 pt starts native file drag and suppresses rename click on release.
-        let mut ui = UserInterface::build(make(), bounds, Cache::default(), &mut renderer);
-        let mut msgs = Vec::new();
-        let _ = ui.update(
-            &[
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                Event::Mouse(mouse::Event::CursorMoved {
-                    position: iced::Point::new(35.0, 15.0),
-                }),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-            ],
-            mouse::Cursor::Available(iced::Point::new(20.0, 15.0)),
-            &mut renderer,
-            &mut clipboard::Null,
-            &mut msgs,
-        );
-        assert_eq!(msgs, vec![Msg::Drag]);
+        for offset in [0., 1040.] {
+            for (dx, expected) in [
+                (0., Msg::Rename),
+                (2., Msg::Rename),
+                (15., Msg::Drag),
+                (220., Msg::Drag),
+            ] {
+                use iced::widget::{column, scrollable, space};
+                let list = scrollable(column![space().height(offset), make(), space().height(50)])
+                    .initial_offset(scrollable::AbsoluteOffset { x: 0., y: offset });
+                let mut ui = UserInterface::build(list, bounds, Cache::default(), &mut renderer);
+                let mut msgs = Vec::new();
+                // AppKit sends one last move before mouseUp, even on a still click.
+                for (x, event) in [
+                    (20., mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    (
+                        20. + dx,
+                        mouse::Event::CursorMoved {
+                            position: iced::Point::new(20. + dx, 15.),
+                        },
+                    ),
+                    (20. + dx, mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ] {
+                    let _ = ui.update(
+                        &[Event::Mouse(event)],
+                        mouse::Cursor::Available(iced::Point::new(x, 15.)),
+                        &mut renderer,
+                        &mut clipboard::Null,
+                        &mut msgs,
+                    );
+                }
+                assert_eq!(msgs, vec![expected], "offset {offset}, motion {dx}");
+            }
+        }
     }
 }

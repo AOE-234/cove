@@ -10,6 +10,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
+#[cfg(test)]
 use iced::keyboard::{self, Modifiers};
 use iced::mouse::{self, Cursor};
 use iced::widget::image::Handle;
@@ -20,7 +21,7 @@ use super::view::Placement;
 use crate::pdf::markup;
 use crate::pdf::{canvas::handle_interaction, overlay};
 
-const LINE_SCROLL_ZOOM: f32 = 1.1;
+use prev_chrome::page_area::{Gesture, Input, Mode};
 /// How far from a crop corner's centre a press takes it, on screen. The
 /// corner draws 9 pt square, so this reaches 5 pt past its edge, as
 /// `markup::HANDLE_PIXELS` does past a selection's 7 pt handles.
@@ -246,25 +247,13 @@ fn uncovered(view: Rectangle, sharp: Rectangle) -> [Rectangle; 4] {
 
 #[derive(Default)]
 struct State {
-    /// A drag that pans is under way.
-    panning: bool,
+    input: Input,
     /// Image pixel where a selection drag started.
     select_from: Option<(f32, f32)>,
     /// A handle of the selection being dragged: the selection as the drag
     /// began, the handle, and the image pixel where it began.
     resize: Option<(Rect, markup::Handle, (f32, f32))>,
-    modifiers: Modifiers,
     reported: Option<(f32, f32, f32, f32)>,
-    /// Timestamp of the last plain (non-Command) or blocked wheel scroll event,
-    /// used as a widget-level cooldown guard against accidental Command+scroll
-    /// zoom during trackpad or smooth-scroll mouse momentum coasting.
-    last_plain_wheel: Option<Instant>,
-}
-
-impl State {
-    fn pan_command(&self) -> bool {
-        self.modifiers.command() && !self.modifiers.control() && !self.modifiers.alt()
-    }
 }
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message> {
@@ -340,16 +329,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             event,
             Event::Window(window::Event::Unfocused) | Event::Mouse(mouse::Event::CursorLeft)
         ) {
-            state.panning = false;
             state.select_from = None;
             state.resize = None;
-            state.modifiers = Modifiers::empty();
+            state.input.modifiers = iced::keyboard::Modifiers::empty();
+        }
+        let mode = Mode::Scale {
+            locked: self.zoom_locked,
+        };
+        let gesture = state
+            .input
+            .handle(event, cursor, *viewport, self.hand, mode);
+        if let Gesture::Zoom { factor, anchor } = gesture {
+            shell.publish((self.on_event)(CanvasEvent::ZoomBy { factor, anchor }));
+        }
+        if !matches!(gesture, Gesture::Pass) {
+            shell.capture_event();
+            return;
         }
         match event {
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.panning => {
-                shell.capture_event();
-                return;
-            }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 // A pinch zooms only over the page, not lists and sliders.
                 winit::platform::pinch::set_zooms(cursor.is_over(*viewport));
@@ -361,26 +358,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             _ => {}
         }
         match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-                state.modifiers = *modifiers
-            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(position) = cursor.position_over(*viewport) {
-                    let selecting = self.selecting && !state.pan_command();
-                    if selecting
+                    if self.selecting
                         && let Some(handle) = self.handle_at(bounds, position)
                         && let Some(rect) = self.selection_rect()
                     {
                         state.resize = Some((rect, handle, self.to_image(bounds, position)));
-                    } else if selecting {
+                    } else if self.selecting {
                         state.select_from = Some(self.to_image(bounds, position));
                         shell.publish((self.on_event)(CanvasEvent::Selection(None)));
-                    } else {
-                        let (width, height) = self.placement.content;
-                        state.panning = self.hand
-                            || state.pan_command()
-                            || width > viewport.width + 0.5
-                            || height > viewport.height + 0.5;
                     }
                     shell.capture_event();
                 }
@@ -398,7 +385,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                     let (x, y) = self.to_image(bounds, cursor.position().unwrap_or(*position));
                     let (width, height) = self.image_size();
                     let (dx, dy) = (x.clamp(0.0, width) - from.0, y.clamp(0.0, height) - from.1);
-                    let keep_ratio = state.modifiers.shift();
+                    let keep_ratio = state.input.modifiers.shift();
                     let rect = markup::resized(original, side_x, side_y, dx, dy, keep_ratio);
                     shell.publish((self.on_event)(CanvasEvent::Selection(Some((
                         rect.x0, rect.y0, rect.x1, rect.y1,
@@ -413,35 +400,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                state.panning = false;
                 state.select_from = None;
                 state.resize = None;
-            }
-            // A plain wheel or touchpad brushed during a pan would scroll and
-            // fight the drag, while Cmd+wheel still zooms.
-            Event::Mouse(mouse::Event::WheelScrolled { .. })
-                if state.panning && !state.modifiers.command() =>
-            {
-                shell.capture_event();
-            }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                if state.modifiers.command()
-                    && (self.zoom_locked
-                        || crate::pdf::canvas::wheel_zoom_ready(&mut state.last_plain_wheel, delta))
-                {
-                    let Some(position) = cursor.position_over(*viewport) else {
-                        return;
-                    };
-                    let lines = crate::pdf::canvas::wheel_steps(delta);
-                    if lines != 0.0 {
-                        let anchor = (position.x - viewport.x, position.y - viewport.y);
-                        let factor = LINE_SCROLL_ZOOM.powf(lines);
-                        shell.publish((self.on_event)(CanvasEvent::ZoomBy { factor, anchor }));
-                    }
-                    shell.capture_event();
-                } else if !state.modifiers.command() {
-                    state.last_plain_wheel = Some(Instant::now());
-                }
             }
             _ => {}
         }
@@ -460,19 +420,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             return handle_interaction(handle);
         }
         if self.selecting
-            && !state.panning
-            && !state.pan_command()
+            && !state.input.panning
+            && !state.input.command()
             && let Some(position) = cursor.position_over(*viewport)
         {
             return self
                 .handle_at(layout.bounds(), position)
                 .map_or(mouse::Interaction::Crosshair, handle_interaction);
         }
-        match (self.hand || state.pan_command(), state.panning) {
-            (_, true) => mouse::Interaction::Grabbing,
-            (true, false) if cursor.is_over(*viewport) => mouse::Interaction::Grab,
-            _ => mouse::Interaction::None,
-        }
+        state
+            .input
+            .cursor(self.hand, cursor.is_over(*viewport))
+            .unwrap_or(mouse::Interaction::None)
     }
 
     fn draw(
@@ -946,5 +905,62 @@ mod tests {
             select.handle_at(bounds, iced::Point::new(107.0, 99.0)),
             Some(markup::Handle::Edge { x: 0, y: -1 })
         );
+    }
+
+    #[test]
+    fn rectangular_gpu_preview_maps_all_four_corners_through_each_turn() {
+        use iced::advanced::{Renderer as _, image::Renderer as _, renderer::Headless};
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.),
+            Some("wgpu"),
+        ))
+        .expect("Metal renderer");
+        let pixels = image::RgbaImage::from_fn(400, 200, |x, y| {
+            image::Rgba([
+                if x < 200 { 0 } else { 255 },
+                if y < 100 { 0 } else { 255 },
+                0,
+                255,
+            ])
+        });
+        let handle = Handle::from_rgba(400, 200, pixels.into_raw());
+        let clip = Rectangle::with_size(Size::new(480., 480.));
+        // A reduced preview need not have exactly the displayed aspect ratio.
+        for width in [400., 320.] {
+            let tile = Rectangle {
+                x: 240. - width / 2.,
+                y: 140.,
+                width,
+                height: 200.,
+            };
+            for turns in 1..=3 {
+                renderer.reset(clip);
+                renderer.draw_image(
+                    Image::new(handle.clone())
+                        .rotation(iced::Radians(turns as f32 * std::f32::consts::FRAC_PI_2)),
+                    tile,
+                    clip,
+                );
+                let frame = renderer.screenshot(Size::new(480, 480), 1., Color::WHITE);
+                for x in [-1, 1] {
+                    for y in [-1, 1] {
+                        let dx = x * (width as i32 / 2 - 5);
+                        let dy = y * 95;
+                        let (u, v) = match turns {
+                            1 => (-dy, dx),
+                            2 => (-dx, -dy),
+                            _ => (dy, -dx),
+                        };
+                        let i = ((240 + v) * 480 + 240 + u) as usize * 4;
+                        assert_eq!(
+                            &frame[i..i + 3],
+                            &[if x < 0 { 0 } else { 255 }, if y < 0 { 0 } else { 255 }, 0],
+                            "width {width}, turns {turns}, corner {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

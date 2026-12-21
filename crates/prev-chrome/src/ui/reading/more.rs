@@ -77,20 +77,14 @@ impl<'a, O> More<'a, O> {
         mut items: Column<'a, M>,
         groups: [(Panel, &str); 2],
         split_active: bool,
-        split_enabled: bool,
         send: fn(Control) -> M,
         panel: impl Fn(Panel) -> Element<'a, M>,
     ) -> Column<'a, M> {
-        let group =
-            |id, value, enabled| self.shell.reading.flyout(id, value, enabled, send, &panel);
+        let group = |id, value| self.shell.reading.flyout(id, value, true, send, &panel);
         for (id, value) in groups {
-            items = items.push(group(id, value, true));
+            items = items.push(group(id, value));
         }
-        items.push(group(
-            Panel::Split,
-            if split_active { "On" } else { "" },
-            split_enabled,
-        ))
+        items.push(group(Panel::Split, if split_active { "On" } else { "" }))
     }
 
     pub fn undo_redo<M: Clone + 'a>(

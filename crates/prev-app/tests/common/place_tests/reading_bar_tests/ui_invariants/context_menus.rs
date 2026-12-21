@@ -20,7 +20,7 @@ const IN_MORE: [&str; 8] = [
     "Zoom In",
     "Zoom Out",
     "Actual Size",
-    "Zoom to Fit",
+    "Fit Page",
     "Back",
     "Forward",
     "Share",
@@ -928,6 +928,7 @@ fn ui_invariant_every_right_click_menu_fits_keeps_commands_and_shows_no_ellipsis
             "Ask Assistant",
             "Copy as PNG @2x",
             "Copy SVG Source",
+            "Markup",
             "Export PNG @2x",
             &export,
             MORE,
@@ -1435,7 +1436,12 @@ fn ui_invariant_right_click_hover_submenus_in_all_readers() {
             click_again(&mut app, "Actual Size", cmd);
             assert_eq!(zoom(&mut app), if format == "Markdown" { 16. } else { 1. });
             if format != "Markdown" {
-                click_again(&mut app, "Zoom to Fit", cmd);
+                let fit = if format == "PDF" {
+                    "Fit Page"
+                } else {
+                    "Zoom to Fit"
+                };
+                click_again(&mut app, fit, cmd);
             }
         }
     }

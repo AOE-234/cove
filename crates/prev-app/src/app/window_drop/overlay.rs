@@ -21,7 +21,7 @@ impl Prev {
                     self.clear_cards(target)
                 }
             }
-            Over::Rails(_) | Over::Vacant(_) => {
+            Over::Start(_) | Over::Rails(_) | Over::Vacant(_) => {
                 if let Some(window) = self.windows.get(&target) {
                     window.strip.set_incoming(None);
                 }

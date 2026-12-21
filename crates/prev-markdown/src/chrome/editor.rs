@@ -244,7 +244,7 @@ impl MarkdownWindow {
             .padding(iced::Padding {
                 top: 24.0,
                 right: 32.0,
-                bottom: 32.0,
+                bottom: self.folder.clearance().max(32.),
                 left: 32.0,
             })
             .on_action(Message::EditAction)
@@ -531,7 +531,7 @@ pub fn tips_sheet() -> bar::modal::TipSheet {
             tip!(glyph(Glyph::Search), "tips-find", "tips-find-line").keys(&[Action::Find]),
             tip!(glyph(Glyph::Sidebar), "tips-outline", "tips-outline-line"),
             tip!(
-                glyph(Glyph::Pen),
+                glyph(Glyph::Edit),
                 "tips-edit-markdown",
                 "tips-edit-markdown-line"
             )

@@ -74,6 +74,47 @@ pub(super) fn wrap(index: usize) -> impl Fn(pdf_window::Message) -> Message + Cl
 }
 
 impl ImageWindow {
+    pub fn step_tool(&self) -> pdf_window::StepTool {
+        if let Some(OnOpen::Carry(tool)) = self.items[self.current].on_open {
+            return tool;
+        }
+        self.markup().map_or_else(
+            || pdf_window::StepTool::pointer(self.hand_active()),
+            |m| m.window.step_tool(),
+        )
+    }
+
+    pub fn carry_tool(&mut self, mut choice: pdf_window::StepTool) -> Task<Message> {
+        use crate::pdf::markup::Tool;
+        self.chrome.hand = choice.hand;
+        // A PDF-only tool falls back to Cursor, chosen in the open bar.
+        if matches!(choice.tool, Tool::Highlight(_) | Tool::Note | Tool::Redact) {
+            choice.tool = Tool::Select;
+        }
+        let index = self.current;
+        if matches!(self.items[index].on_open, Some(OnOpen::Carry(_))) {
+            self.items[index].on_open = None;
+        }
+        if let Some(task) = self.with_markup(|pdf, _| pdf.carry_tool(choice)) {
+            return task;
+        }
+        if !choice.markup || self.items[index].on_open.is_some() {
+            return Task::none();
+        }
+        if !self.decoded() || self.items[index].markup_starting {
+            self.items[index].on_open = Some(OnOpen::Carry(choice));
+            return Task::none();
+        }
+        if !self.can_mark_up() {
+            return Task::none();
+        }
+        let task = self.toggle_markup();
+        if self.items[index].markup_starting {
+            self.items[index].on_open = Some(OnOpen::Carry(choice));
+        }
+        task
+    }
+
     pub(super) fn markup(&self) -> Option<&Markup> {
         self.items.get(self.current)?.markup.as_ref()
     }
@@ -176,7 +217,7 @@ impl ImageWindow {
         let Some(shown) = self.shown() else {
             return Task::none();
         };
-        if !shown.is_editable() || !matches!(self.items[index].source, Source::Raster(_)) {
+        if !self.can_mark_up() {
             self.notice = Some(crate::fl!("image-cannot-mark-up"));
             return Task::none();
         }
@@ -188,27 +229,43 @@ impl ImageWindow {
             self.notice = Some(crate::fl!("image-mark-up-wait"));
             return Task::none();
         }
-        let Some(frame) = shown.current_frame() else {
+        // Keep page points tied to the drawing, independent of preview and export resolution.
+        let (scale, make) = if let Some(svg) = shown.image.svg.clone() {
+            let scale = editor::markup_scale(shown.image.width, shown.image.height);
+            let (w, h) = svg.size();
+            let preview = LatestFrame::svg(svg, 2f32.min(4096. / w.max(h)), None, None);
+            (
+                scale,
+                spawn(move || {
+                    let frame = preview.draw()?;
+                    editor::markup_document_at_size(
+                        &frame,
+                        prev_pdf::geometry::Size::new(w / scale, h / scale),
+                    )
+                }),
+            )
+        } else if let Some(frame) = shown.current_frame() {
+            (
+                editor::markup_scale(frame.width, frame.height),
+                spawn(move || editor::markup_document(&frame)),
+            )
+        } else {
             return Task::none();
         };
-        let scale = editor::markup_scale(frame.width, frame.height);
         self.items[index].markup_starting = true;
         self.items[index].markup_slow = false;
         self.selecting = false;
         self.selection = None;
         Task::batch([
-            Task::perform(
-                spawn(move || editor::markup_document(&frame)),
-                move |result| {
-                    Message::MarkupMade(
-                        index,
-                        scale,
-                        result
-                            .unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped")))
-                            .map(|file| Arc::new(std::sync::Mutex::new(Some(file)))),
-                    )
-                },
-            ),
+            Task::perform(make, move |result| {
+                Message::MarkupMade(
+                    index,
+                    scale,
+                    result
+                        .unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped")))
+                        .map(|file| Arc::new(std::sync::Mutex::new(Some(file)))),
+                )
+            }),
             // Display only: after SLOW, say the photo is being prepared if
             // it still is. The making of the page is not changed.
             Task::perform(crate::bg::delay(SLOW), move |_| Message::MarkupSlow(index)),
@@ -252,6 +309,14 @@ impl ImageWindow {
             return Task::none();
         };
         item.markup_starting = false;
+        if matches!(item.on_open, Some(OnOpen::Carry(_)))
+            && (index != self.current || result.is_err())
+        {
+            item.on_open = None;
+            if index != self.current {
+                return Task::none();
+            }
+        }
         let file = match result {
             Ok(file) => {
                 let Some(path) = file.lock().unwrap_or_else(|err| err.into_inner()).take() else {
@@ -322,6 +387,7 @@ impl ImageWindow {
             {
                 let then = match on_open {
                     OnOpen::Tool(action) => markup.window.shortcut(action),
+                    OnOpen::Carry(tool) => Some(markup.window.carry_tool(tool)),
                     OnOpen::Paste => markup.window.shortcut(Action::Paste),
                     OnOpen::Drop(x, y, dropped) => Some(
                         markup
@@ -435,7 +501,7 @@ impl ImageWindow {
     /// Exports the current image with its markup drawn in.
     pub(super) fn export_marked(
         &mut self,
-        pending: PendingExport,
+        pending: Option<PendingExport>,
         frame: LatestFrame,
         generation: Option<u64>,
     ) -> Option<Task<Message>> {
@@ -455,13 +521,37 @@ impl ImageWindow {
         let marked = self.marked_frame(index, frame, crate::fl!("export-stopped"));
         let original = self.items[index].path.clone();
         let revision = self.shown().and_then(|shown| shown.image.revision.clone());
-        let PendingExport { path, format, .. } = pending;
         let export = Task::perform(
             async move {
                 let burned = marked.await?;
                 spawn(move || {
-                    editor::export_revision(&original, &burned, &path, format, revision.as_ref())
-                        .map(|()| path)
+                    let Some(pending) = pending else {
+                        return super::export::save_marked_png(&original, &burned);
+                    };
+                    let PendingExport {
+                        path,
+                        format,
+                        svg_background,
+                        ..
+                    } = pending;
+                    if let Some(bg) = svg_background {
+                        editor::export_with_matte(
+                            &original,
+                            &burned,
+                            &path,
+                            format,
+                            bg.rgb().unwrap_or([255; 3]),
+                        )?;
+                    } else {
+                        editor::export_revision(
+                            &original,
+                            &burned,
+                            &path,
+                            format,
+                            revision.as_ref(),
+                        )?;
+                    }
+                    Ok(path)
                 })
                 .await
                 .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
@@ -496,13 +586,28 @@ impl ImageWindow {
                 None => None,
             };
             spawn(move || {
-                let frame = frame.draw();
-                let Some((display, scale)) = layer else {
+                let svg_size = match &frame {
+                    LatestFrame::Svg { svg, .. } => Some(svg.size()),
+                    _ => None,
+                };
+                let frame = frame.draw()?;
+                let Some((display, mut scale)) = layer else {
                     return Ok(Arc::unwrap_or_clone(frame));
                 };
+                // Match render_exact's centred, aspect-preserving transform, including custom sizes.
+                let (x, y) = if let Some((w, h)) = svg_size {
+                    let fit = (frame.width as f32 / w).min(frame.height as f32 / h);
+                    scale *= fit;
+                    (
+                        ((w * fit - frame.width as f32) * 0.5).round() as i32,
+                        ((h * fit - frame.height as f32) * 0.5).round() as i32,
+                    )
+                } else {
+                    (0, 0)
+                };
                 let area = PixelRect {
-                    x: 0,
-                    y: 0,
+                    x,
+                    y,
                     width: frame.width,
                     height: frame.height,
                 };
@@ -621,7 +726,16 @@ impl ImageWindow {
                 else {
                     return Task::none();
                 };
-                Task::batch([self.select(index), self.export()])
+                let select = self.select(index);
+                if self.current != index {
+                    return select;
+                }
+                let export = if self.is_svg() {
+                    self.save_svg_copy()
+                } else {
+                    self.export()
+                };
+                Task::batch([select, export])
             }
         }
     }
@@ -640,10 +754,21 @@ impl ImageWindow {
         } else {
             crate::fl!("image-close-body", count = marked.count())
         };
+        let svg = self
+            .items
+            .iter()
+            .find(|item| item.markup.as_ref().is_some_and(Markup::unexported))
+            .is_some_and(|item| item.source == Source::Svg);
+        let (title, body) = if svg {
+            ("Save a marked-up copy?".to_owned(),
+             "Save a PNG beside the SVG. The original drawing stays unchanged. Closing without saving discards all unsaved markup.".to_owned())
+        } else {
+            (crate::fl!("image-close-title"), body)
+        };
         component::dialog(
             page,
             Some(Icon::Warning),
-            crate::fl!("image-close-title"),
+            title,
             body,
             vec![
                 ui::button(Kind::Text, crate::fl!("common-cancel"))
@@ -652,9 +777,16 @@ impl ImageWindow {
                 ui::button(Kind::Text, crate::fl!("image-close-anyway"))
                     .on_press(Message::Close(CloseChoice::Discard))
                     .into(),
-                ui::button(Kind::Filled, crate::fl!("export-choose"))
-                    .on_press(Message::Close(CloseChoice::Export))
-                    .into(),
+                ui::button(
+                    Kind::Filled,
+                    if svg {
+                        "Save Copy".to_owned()
+                    } else {
+                        crate::fl!("export-choose")
+                    },
+                )
+                .on_press(Message::Close(CloseChoice::Export))
+                .into(),
             ],
         )
     }

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::widget::image::Handle;
+use prev_chrome::page_area::ZOOM_STEP;
 use prev_pdf::engine::{Bitmap, Link, LinkTarget, PageDisplay};
 use prev_pdf::geometry::{PixelRect, Point, Quad, Rect, Size};
 use prev_pdf::text::{Hit, Selection, TextLayout};
@@ -70,7 +71,6 @@ pub struct Peek {
 /// Render pool priority of a page's text, for selection: after the
 /// visible pages' sharp tiles, which start at 16.
 const TEXT_PRIORITY: u32 = 1024;
-const ZOOM_STEP: f32 = 1.25;
 /// How far, in logical pixels, pages may pass the view's edge and still
 /// count as fitting, or the view stop short of where a zoom asked it to
 /// be and still count as there: float error, not a real difference.
@@ -681,6 +681,7 @@ pub struct PdfViewer {
     pub fit: Fit,
     pub locks: crate::ui::reading::controls::ViewLocks,
     pub layout: Layout,
+    folder_margin: f32,
     pub(super) placement: layout::Placement,
     pub view: Area,
     page_cause: PageChangeCause,

@@ -63,9 +63,13 @@ impl ImageWindow {
         Task::batch([operation::focus(id.clone()), operation::select_all(id)])
     }
 
-    pub(super) fn dismiss_search(&mut self) -> Task<Message> {
+    pub(super) fn fold_search(&mut self) {
         self.chrome.search.field = None;
         self.chrome.search.focused = false;
+    }
+
+    pub(super) fn dismiss_search(&mut self) -> Task<Message> {
+        self.fold_search();
         self.search_changed(String::new())
     }
 
@@ -167,18 +171,25 @@ impl ImageWindow {
     }
 
     fn match_query(&mut self) -> Task<Message> {
+        let top = self.placement().map_or(0., |placement| {
+            view::image_fraction(&placement, self.view.0, self.view.1).1
+        });
         let search = &mut self.chrome.search;
-        search.current = 0;
         search.hits = search
             .text
             .as_ref()
             .map(|layout| layout.search(&search.query))
             .unwrap_or_default();
+        search.current = search
+            .hits
+            .iter()
+            .position(|hit| hit.bounds().y1 > top)
+            .unwrap_or_else(|| search.hits.len().saturating_sub(1));
         self.reveal_match()
     }
 
     pub(super) fn step_match(&mut self, previous: bool) -> Task<Message> {
-        if self.chrome.search.field.is_none() {
+        if self.chrome.search.field.is_none() && self.chrome.search.query.is_empty() {
             return self.focus_search();
         }
         if self.markup().is_some() {

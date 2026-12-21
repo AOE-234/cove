@@ -56,7 +56,7 @@ impl PdfWindow {
             Glyph::Laser => {
                 return Some(Message::Laser(super::super::laser::Event::Button));
             }
-            Glyph::Search | Glyph::SearchTool | Glyph::ClearSearch => return None,
+            Glyph::Search | Glyph::SearchTool | Glyph::ClearSearch | Glyph::Edit => return None,
         })
     }
 
@@ -611,7 +611,7 @@ impl PdfWindow {
                     search_width,
                     true,
                     arranged.is_some(),
-                    StatusAttach::Below,
+                    StatusAttach::inline(self.tab_row.get()),
                 ))
             } else if compact {
                 // The Search icon sits where Search does, with the
@@ -731,12 +731,11 @@ impl PdfWindow {
             let dismissible = !self.rename_in_progress();
             let panel = self.name_popover.as_ref().map(|popover| {
                 self.folder.menu(
-                    popover.wrapped_panel(
+                    popover.panel(
                         &self.path,
                         self.name_popover_id.clone(),
-                        Message::NamePopoverAction,
+                        Message::NamePopoverInput,
                         Message::RenameSubmitted,
-                        Message::CloseNamePopover,
                         Message::RevealInFinder,
                     ),
                     Message::Side,
@@ -913,33 +912,26 @@ impl PdfWindow {
             .height(Length::Shrink)
             .into()
         });
-        if self.sidebar == Some(Sidebar::Search) || self.tab_row.get() {
-            let top = height
-                + 4.
-                + if self.tab_row.get() {
-                    bar::TAB_ROW_HEIGHT
-                } else {
-                    0.
-                };
-            let placement = bar::popover::Placement::Search { top };
-            let close = Message::SearchDropdown(false);
+        let top = height
+            + 4.
+            + if self.tab_row.get() {
+                bar::TAB_ROW_HEIGHT
+            } else {
+                0.
+            };
+        // A row press folds Find but still reaches the row. Escape clears Find.
+        bar::popover::anchored_popover_escape(
+            anchor,
+            panel,
+            bar::popover::Placement::Search { top },
+            true,
             if self.sidebar == Some(Sidebar::Search) {
-                // A press on a result folds the floating field and still
-                // reaches the row. Escape closes the temporary panel too.
-                return bar::popover::anchored_popover_escape(
-                    anchor,
-                    panel,
-                    placement,
-                    true,
-                    Message::FoldFindField,
-                    close,
-                );
-            }
-            // Under the tab row, so the shown tab's name and
-            // close button stay in sight while a search is open.
-            return bar::popover::anchored_popover(anchor, panel, placement, true, close);
-        }
-        ui::popover::popover(anchor, panel, Message::SearchDropdown(false))
+                Message::FoldFindField
+            } else {
+                Message::SearchDropdown(false)
+            },
+            Message::DismissSearchInput,
+        )
     }
 
     fn reading_search<'a>(
@@ -967,7 +959,6 @@ impl PdfWindow {
         } else {
             page_field::search(
                 input,
-                !search.query.is_empty(),
                 |q| Message::Viewer(PdfMessage::SearchChanged(q)),
                 Some((self.search_focused, Message::SearchFocusChanged)),
                 self.search_keys(),

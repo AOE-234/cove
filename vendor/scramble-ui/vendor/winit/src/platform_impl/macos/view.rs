@@ -118,6 +118,7 @@ pub struct ViewState {
     modifiers: Cell<Modifiers>,
     phys_modifiers: RefCell<HashMap<Key, ModLocationMask>>,
     tracking_area: RefCell<Option<Retained<NSTrackingArea>>>,
+    hover_timer: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
     ime_state: Cell<ImeState>,
     input_source: RefCell<String>,
 
@@ -512,6 +513,20 @@ declare_class!(
             }
         }
 
+        #[method(coveHoverFlags:)]
+        fn hover_flags(&self, _: &objc2_foundation::NSTimer) {
+            let Some(window) = self.ivars()._ns_window.load() else {
+                return self.stop_hover();
+            };
+            if window.isKeyWindow() || !window.isVisible() || !window_under_pointer(&window) {
+                return self.stop_hover();
+            }
+            let flags = super::event::modifiers_from_flags(unsafe { NSEvent::modifierFlags_class() });
+            if self.ivars().modifiers.replace(flags) != flags {
+                self.queue_event(WindowEvent::ModifiersChanged(flags));
+            }
+        }
+
         #[method(flagsChanged:)]
         fn flags_changed(&self, event: &NSEvent) {
             trace_scope!("flagsChanged:");
@@ -600,10 +615,11 @@ declare_class!(
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
             // The activation click may arrive before windowDidBecomeKey.
-            // Preserve native Command-drag without raising a background window.
+            // Activate on Command-clicks too so Command-drag grab-hand panning
+            // works immediately in an unfocused Cove window.
             let window = self.window();
             if unsafe { window.attachedSheet() }.is_none() {
-                if !window.isKeyWindow() && !event_mods(event).state().super_key() {
+                if !window.isKeyWindow() {
                     let mtm = MainThreadMarker::from(self);
                     #[allow(deprecated)]
                     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
@@ -691,6 +707,7 @@ declare_class!(
         #[method(mouseExited:)]
         fn mouse_exited(&self, _event: &NSEvent) {
             trace_scope!("mouseExited:");
+            self.stop_hover();
             if !self.window().isKeyWindow() {
                 self.reset_modifiers();
             }
@@ -884,6 +901,7 @@ impl WinitView {
             modifiers: Default::default(),
             phys_modifiers: Default::default(),
             tracking_area: Default::default(),
+            hover_timer: Default::default(),
             ime_state: Default::default(),
             input_source: Default::default(),
             ime_allowed: Default::default(),
@@ -1011,7 +1029,11 @@ impl WinitView {
     fn update_modifiers(&self, ns_event: &NSEvent, is_flags_changed_event: bool) {
         use ElementState::{Pressed, Released};
 
-        let current_modifiers = event_mods(ns_event);
+        let current_modifiers = super::event::input_mods(
+            unsafe { ns_event.r#type() },
+            unsafe { ns_event.modifierFlags() },
+            || (!self.window().isKeyWindow()).then(|| unsafe { NSEvent::modifierFlags_class() }),
+        );
         let prev_modifiers = self.ivars().modifiers.get();
         self.ivars().modifiers.set(current_modifiers);
 
@@ -1147,6 +1169,27 @@ impl WinitView {
         });
     }
 
+    // Only the key window receives flagsChanged. ActiveAlways does not
+    // deliver cursorUpdate. Sample modifier state only over a non-key view,
+    // without monitoring keyboard events in other apps.
+    pub(super) fn watch_hover(&self) {
+        if self.ivars().hover_timer.borrow().is_some() {
+            return;
+        }
+        let timer = unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                1.0 / 30.0, self, sel!(coveHoverFlags:), None, true,
+            )
+        };
+        self.ivars().hover_timer.replace(Some(timer));
+    }
+
+    pub(super) fn stop_hover(&self) {
+        if let Some(timer) = self.ivars().hover_timer.take() {
+            unsafe { timer.invalidate() };
+        }
+    }
+
     fn mouse_motion(&self, event: &NSEvent) {
         let window_point = unsafe { event.locationInWindow() };
         let view_point = self.convertPoint_fromView(window_point, None);
@@ -1170,6 +1213,7 @@ impl WinitView {
 
         // AppKit does not apply cursor rectangles to an inactive view.
         if !self.window().isKeyWindow() && window_under_pointer(&self.window()) {
+            self.watch_hover();
             let cursor = if self.cursor_visible() { self.cursor_icon() } else { invisible_cursor() };
             unsafe { cursor.set() };
         }

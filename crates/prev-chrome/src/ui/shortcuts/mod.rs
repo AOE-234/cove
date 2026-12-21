@@ -49,6 +49,12 @@ pub enum Action {
     SwapSides,
     Pointer(bool),
     ReadingWidth(bool),
+    FolderBar(super::reading::folder::Mode),
+    FolderEdge(super::reading::folder::Edge),
+    /// Folder Options' switches, also in View ▸ Folder Bar.
+    FolderSidebar,
+    FolderCheckmarks,
+    FolderSkip,
     CanvasBackdrop(CanvasBackdrop),
     ResizeImage,
     FlipHorizontal,

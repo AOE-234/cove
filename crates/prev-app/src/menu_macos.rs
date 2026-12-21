@@ -28,6 +28,7 @@ use crate::ui::reading::controls::{
     Control, LOCKS, Layout, MODES, Panel, Reading, SPEED_HEADING, SPEEDS,
 };
 use crate::ui::reading::controls::{Pane, Rate, SIDE_BY_SIDE, SWAP_SIDES, TOP_AND_BOTTOM};
+use crate::ui::reading::folder::{Edge as FolderEdge, Mode as FolderMode};
 use prev_store::settings::{SplitOrientation, WidthMargins};
 
 thread_local! {
@@ -297,6 +298,16 @@ const ACTIONS: &[(&str, Action)] = &[
         Action::SplitOrientation(SplitOrientation::Horizontal),
     ),
     ("swap-sides", Action::SwapSides),
+    ("folder-always", Action::FolderBar(FolderMode::Always)),
+    ("folder-auto", Action::FolderBar(FolderMode::AutoHide)),
+    ("folder-off", Action::FolderBar(FolderMode::Off)),
+    ("folder-bottom", Action::FolderEdge(FolderEdge::Bottom)),
+    ("folder-top", Action::FolderEdge(FolderEdge::Top)),
+    ("folder-left", Action::FolderEdge(FolderEdge::Left)),
+    ("folder-right", Action::FolderEdge(FolderEdge::Right)),
+    ("folder-sidebar", Action::FolderSidebar),
+    ("folder-checkmarks", Action::FolderCheckmarks),
+    ("folder-skip", Action::FolderSkip),
     ("width-focused", Action::ReadingWidth(false)),
     ("width-full", Action::ReadingWidth(true)),
     ("pointer-cursor", Action::Pointer(false)),
@@ -335,7 +346,6 @@ const ACTIONS: &[(&str, Action)] = &[
     ("lock-zoom", Action::Reading(Control::Zoom)),
     ("lock-horizontal", Action::Reading(Control::Horizontal)),
     ("lock-vertical", Action::Reading(Control::Vertical)),
-    ("unlock-all", Action::Reading(Control::Unlock)),
     ("one-page", Action::Layout(Layout::OnePage)),
     ("two-pages", Action::Layout(Layout::TwoPages)),
     (
@@ -516,7 +526,9 @@ mod state_sync;
 
 pub use build::{PAGE_TOOLS, build, install};
 use state_sync::set_close_whole_window_visible;
-pub use state_sync::{MenuState, set_close_tab_label, set_document_edited, sync_menu_state};
+pub use state_sync::{
+    FolderSwitches, MenuState, set_close_tab_label, set_document_edited, sync_menu_state,
+};
 
 #[cfg(test)]
 #[path = "menu_macos/tests.rs"]

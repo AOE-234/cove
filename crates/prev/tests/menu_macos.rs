@@ -337,15 +337,21 @@ mod macos {
         }
 
         // 2. Switching across PDF, Markdown, and Photo rebuilds format-specific submenus cleanly.
+        use prev_test_kit::reading::{FOLDER_MODES, FOLDER_POSITIONS, FOLDER_SWITCHES};
         for state in [pdf, md, photo, pdf, photo, md] {
             sync_menu_state(state);
+            let folder = group(view.items(), "Folder Bar");
+            children(
+                &folder,
+                &[&FOLDER_MODES[..], &["Position"], &FOLDER_SWITCHES].concat(),
+            );
+            children(&group(folder.items(), "Position"), &FOLDER_POSITIONS);
             children(
                 &group(view.items(), "Reading Locks"),
                 &[
                     "Lock Zoom",
                     "Lock Horizontal Scroll",
                     "Lock Vertical Scroll",
-                    "Unlock All",
                 ],
             );
             children(

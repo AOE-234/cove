@@ -230,3 +230,60 @@ fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
         );
     }
 }
+
+/// The Export options of photos, SVGs and Markdown, one sheet,
+/// fit Cove's smallest window as the PDF's do: the title clear
+/// of the 54 pt bar and the window buttons, Cancel and Export… full height
+/// inside the window, and the choices scrolling rather than pushing them out.
+#[test]
+fn ui_invariant_380_picture_and_markdown_export_options_fit_the_smallest_window() {
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+    let (width, height) = (pdf_window::MIN_WINDOW.width, pdf_window::MIN_WINDOW.height);
+    for (name, mut app) in [
+        ("Photo", photo_app(900.)),
+        ("SVG", svg_app(900.)),
+        ("Markdown", markdown_app(900.)),
+    ] {
+        app.frame(TITLE_BAR, Size::new(width, height), false);
+        app.shortcut(Action::Export);
+        app.settle(vec![]);
+        for dark in [false, true] {
+            drop(render_app_rgba(&mut app, cove_theme(dark)));
+        }
+        let geo = inspect_geometry(&mut app);
+        let title = geo
+            .texts
+            .iter()
+            .find(|(t, _)| t == "Export")
+            .unwrap_or_else(|| panic!("{name}: no Export options"))
+            .1;
+        assert!(
+            title.y >= 62.,
+            "{name}: title at y={:.1} under the bar",
+            title.y
+        );
+        let mut heights = Vec::new();
+        for label in ["Cancel", "Export…"] {
+            let (_, text, ancestors) = geo
+                .text_ancestors
+                .iter()
+                .find(|(t, _, _)| t == label)
+                .unwrap_or_else(|| panic!("{name}: no {label}"));
+            let button = *ancestors.last().unwrap();
+            assert!(button.height >= 32., "{name}: {label} {button:?} squeezed");
+            assert!(
+                text.y >= button.y - 0.5 && text.y + text.height <= button.y + button.height + 0.5,
+                "{name}: {label} spills from {button:?}"
+            );
+            assert!(
+                button.x >= 0.
+                    && button.x + button.width <= width + 0.5
+                    && button.y + button.height <= height + 0.5,
+                "{name}: {label} {button:?} outside {width}×{height}"
+            );
+            heights.push(button.height);
+        }
+        assert!((heights[0] - heights[1]).abs() <= 1., "{name}: {heights:?}");
+    }
+}

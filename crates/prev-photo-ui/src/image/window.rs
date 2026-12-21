@@ -270,16 +270,45 @@ impl Shown {
 
 /// An image for export or print: drawn already, or drawn when needed.
 enum LatestFrame {
+    Svg {
+        svg: Svg,
+        size: (u32, u32),
+        background: Option<[u8; 3]>,
+    },
     Drawn(Arc<Frame>),
     Draw(Box<dyn FnOnce() -> Frame + Send>),
 }
 
 impl LatestFrame {
-    /// The image, drawn now if need be; off the interface's thread.
-    fn draw(self) -> Arc<Frame> {
+    fn svg(svg: Svg, scale: f32, exact: Option<(u32, u32)>, background: Option<[u8; 3]>) -> Self {
+        let size = exact.unwrap_or_else(|| {
+            let scale = svg.effective_scale(scale);
+            let (w, h) = svg.size();
+            (
+                (w * scale).ceil().max(1.) as u32,
+                (h * scale).ceil().max(1.) as u32,
+            )
+        });
+        Self::Svg {
+            svg,
+            size,
+            background,
+        }
+    }
+
+    /// Draw off the interface thread, using the requested output dimensions.
+    fn draw(self) -> Result<Arc<Frame>, String> {
         match self {
-            LatestFrame::Drawn(frame) => frame,
-            LatestFrame::Draw(job) => Arc::new(job()),
+            LatestFrame::Svg {
+                svg,
+                size: (w, h),
+                background,
+            } => svg
+                .render_exact(w, h, background)
+                .map(Arc::new)
+                .map_err(|e| e.describe()),
+            LatestFrame::Drawn(frame) => Ok(frame),
+            LatestFrame::Draw(job) => Ok(Arc::new(job())),
         }
     }
 }
@@ -411,15 +440,8 @@ struct SplitImagePane {
 }
 
 impl SplitImagePane {
-    fn placement(&self, size: (f32, f32)) -> Placement {
-        let viewport = (self.view.2, self.view.3);
-        let fit = view::zoom_view(self.fit, viewport);
-        view::place_in_pane(
-            size,
-            view::resolve_zoom(self.fit, size, fit),
-            viewport,
-            self.fit,
-        )
+    fn placement(&self, size: (f32, f32), svg: bool) -> Placement {
+        view::placement(size, (self.view.2, self.view.3), self.fit, svg, 0.)
     }
 
     fn new(width: f32, height: f32) -> Self {

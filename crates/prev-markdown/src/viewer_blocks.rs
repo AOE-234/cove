@@ -41,6 +41,15 @@ impl MarkdownWindow {
                         crate::ui::motion::reduced(),
                     ),
                 ),
+            )
+            .in_pane(
+                if interactive {
+                    self.scroll_id.clone()
+                } else {
+                    self.split_scroll_id.clone()
+                },
+                (interactive && self.results.open && !self.search_source())
+                    .then_some(&self.results.lines),
             ),
             highlights: &self.highlights,
             dark: scheme.dark,
@@ -189,7 +198,8 @@ impl<'a> Viewer<'a> {
         let font = settings.style.code_block_font;
         let lines = self.highlights.lines(language, code, self.dark);
         let lines = column(lines.iter().map(|line| {
-            let (mut spans, current) = self.finder.mark(line);
+            let first = self.finder.count();
+            let (mut spans, _) = self.finder.mark(line);
             for span in &mut spans {
                 if self.finder.current_highlight(span) {
                     span.color = Some(self.match_ink);
@@ -203,11 +213,7 @@ impl<'a> Viewer<'a> {
                     color: Some(code_text(theme)),
                 })
                 .on_link_click(Message::LinkClicked);
-            if current {
-                find::current(text)
-            } else {
-                text.into()
-            }
+            self.finder.track(first, text)
         }));
         // Code keeps its own line breaks, so long lines are never wrapped:
         // they scroll sideways inside the block, under a thin bar that sits in
@@ -220,7 +226,7 @@ impl<'a> Viewer<'a> {
                         .scroller_width(5)
                         .margin(3),
                 ))
-                .style(ui::style::scrollbar),
+                .style(ui::reading::reading_scroll::style),
         )
         .width(Fill)
         .style(|theme| {
@@ -274,12 +280,11 @@ impl<'a> Viewer<'a> {
         // Later paragraphs must keep their identity as the diagram loads.
         let block = self.next_text_block();
         let showing_source = self.interactive && self.rich_show_source.contains(&index);
-        let mut is_current = false;
+        let first = self.finder.count();
         let card: Element<'a, Message> = if showing_source {
             self.render_code_surface(settings, Some("mermaid"), code)
         } else {
             let (has_match, current) = self.finder.count_block(code);
-            is_current = current;
             let key = rich::RichKey::mermaid(code, self.dark);
             match self.lookup_rich(&key) {
                 Some(rich::RichOutput::Ready {
@@ -311,6 +316,7 @@ impl<'a> Viewer<'a> {
                             .direction(scrollable::Direction::Horizontal(
                                 scrollable::Scrollbar::default().width(6).scroller_width(6),
                             ))
+                            .style(ui::reading::reading_scroll::style)
                             .width(Fill)
                             .into()
                     } else {
@@ -363,10 +369,10 @@ impl<'a> Viewer<'a> {
             }
         };
 
-        let card = if is_current {
-            find::current(card)
-        } else {
+        let card = if showing_source {
             card
+        } else {
+            self.finder.track(first, card)
         };
         if !self.interactive {
             return card;
@@ -411,6 +417,7 @@ impl<'a> Viewer<'a> {
 
     fn render_display_math(&self, source: &'a str) -> Element<'a, Message> {
         use iced::widget::{mouse_area, row};
+        let first = self.finder.count();
         let (has_match, current) = self.finder.count_block(source);
         let key = rich::RichKey::math(source, self.dark, self.font_size);
         let content: Element<'a, Message> = match self.lookup_rich(&key) {
@@ -443,6 +450,7 @@ impl<'a> Viewer<'a> {
                     .direction(scrollable::Direction::Horizontal(
                         scrollable::Scrollbar::default().width(6).scroller_width(6),
                     ))
+                    .style(ui::reading::reading_scroll::style)
                     .width(Fill)
                     .into()
                 };
@@ -495,11 +503,7 @@ impl<'a> Viewer<'a> {
             .style(|theme| container::Style::default().color(bar::field_hint(theme)))
             .into(),
         };
-        let content = if current {
-            find::current(content)
-        } else {
-            content
-        };
+        let content = self.finder.track(first, content);
         if !self.interactive {
             return content;
         }
@@ -520,7 +524,8 @@ impl<'a> Viewer<'a> {
         size: iced::Pixels,
         weight: Option<iced::font::Weight>,
     ) -> Element<'b, Message> {
-        let (mut spans, current) = self.finder.mark(spans);
+        let first = self.finder.count();
+        let (mut spans, _) = self.finder.mark(spans);
         let block = self.next_text_block();
         let mut has_links = false;
         for span in &mut spans {
@@ -595,7 +600,7 @@ impl<'a> Viewer<'a> {
         } else {
             text
         };
-        if current { find::current(text) } else { text }
+        self.finder.track(first, text)
     }
 }
 
@@ -836,7 +841,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
                 .spacing(0),
         ))
         .style(|theme, status| {
-            let mut style = ui::style::scrollbar(theme, status);
+            let mut style = ui::reading::reading_scroll::style(theme, status);
             let active = matches!(
                 status,
                 scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }

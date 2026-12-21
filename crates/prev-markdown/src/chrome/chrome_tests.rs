@@ -180,7 +180,7 @@ fn full_screen_drops_the_window_buttons_room_from_the_bar() {
             let (windowed, full) = (at(false), at(true));
             assert_eq!(
                 windowed.fixed - full.fixed,
-                doc::TRAFFIC_LIGHT_ROOM - doc::END,
+                doc::leading_room(false) - doc::END,
                 "{width} stepper={stepper}"
             );
             // The name and Search share the room between them.

@@ -508,6 +508,8 @@ features = [
     "NSPathUtilities",
     "NSProcessInfo",
     "NSRunLoop",
+    "NSDate",
+    "NSTimer",
     "NSString",
     "NSThread",
     "NSURL",

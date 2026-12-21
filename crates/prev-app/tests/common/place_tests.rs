@@ -3,7 +3,7 @@ use iced::advanced::clipboard;
 use iced::advanced::renderer::Headless;
 use iced::{Rectangle, Vector, mouse};
 use iced_runtime::user_interface::UserInterface;
-use prev::pdf::layout::ViewMode;
+use prev::pdf::layout::{MARGIN, ViewMode};
 use prev::pdf::viewer::{PdfMessage, Zoom};
 use prev_pdf::geometry::{Point, Rect, Size as PageSize};
 use prev_test_kit::load_test_fonts;
@@ -739,7 +739,7 @@ fn reading_place_commands_after_resize_and_boundaries() {
     }
     let mut app = sliver_transition(true, "together");
     app.wheel(-4.0);
-    assert_eq!(app.offset().y, 1493.0);
+    assert_eq!(app.offset().y, MARGIN + 1493.0);
     delete_page(&mut app);
     assert_eq!(saved(&mut app), [2, 3]);
 }
@@ -917,7 +917,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
     let mut app = open_numbered(&[(612, 792); 4]);
     app.shortcut(Action::ActualSize);
     app.original_window_canvas();
-    app.wheel_to(774.0);
+    app.wheel_to(MARGIN + 774.0);
     assert_eq!(copied(&mut app), [2]);
     zoom(
         &mut app,
@@ -928,7 +928,12 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
     );
     let (bounds, _, at) = app.scroller();
     let overlap = at.y + bounds.height - app.viewer().layout.page_area(1).unwrap().y;
-    assert!((10.0..11.0).contains(&overlap) && copied(&mut app) == [1]);
+    let top_gap = |width: f32| MARGIN * width / (892. * 0.95);
+    // The offset rounds to a whole point. The scaled paper edge does not.
+    let top = top_gap(816. * 2.11);
+    let expected = (top + 776. * 2.11 - 2.).round() + bounds.height - (top + 1056. * 2.11 + 12.);
+    assert!((overlap - expected).abs() < 0.01, "{overlap} vs {expected}");
+    assert_eq!(copied(&mut app), [1]);
 
     // Undo renumbers the chosen page
     let mut app = open_numbered(&[(600, 600); 5]);
@@ -945,7 +950,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
     // Zoom with no rounding report
     let mut app = open_numbered(&[(600, 1500), (600, 240), (600, 800)]);
     app.shortcut(Action::ActualSize);
-    app.wheel_to(1664.0);
+    app.wheel_to(MARGIN + 1664.0);
     assert_eq!(copied(&mut app), [1]);
     let bounds = app.scroller().0;
     app.pointer = mouse::Cursor::Available(iced::Point::new(bounds.x + 450.0, bounds.y + 600.0));
@@ -963,7 +968,10 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
     // the whole column grows from the 892 px pane (900 less the 8 px rail)
     // to the zoomed paper width divided by the default 95% fill.
     let anchored_x = |paper_width: f32| (450.0 * (paper_width / 0.95) / 892.0 - 450.0).round();
-    assert_eq!(app.offset(), Vector::new(anchored_x(1600.0), 3916.0));
+    assert_eq!(
+        app.offset(),
+        Vector::new(anchored_x(1600.0), (top_gap(1600.) + 3916.).round())
+    );
     assert_eq!(copied(&mut app), [2]);
 
     // Clamped Page Down keeps choice for zoom
@@ -973,7 +981,7 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
     app.enter_page_number(2);
     let before = app.offset();
     app.tell_pdf(PdfMessage::ScrollBy { dx: 0.0, dy: 616.0 });
-    assert_eq!(before.y, 987.0);
+    assert_eq!(before.y, MARGIN + 987.0);
     assert_eq!(app.offset(), before);
     zoom(
         &mut app,
@@ -982,7 +990,10 @@ fn reading_place_delete_undo_and_exact_zoom_anchors() {
             anchor: (450.0, 600.0),
         },
     );
-    assert_eq!(app.offset(), Vector::new(anchored_x(1200.0), 1768.0));
+    assert_eq!(
+        app.offset(),
+        Vector::new(anchored_x(1200.0), (top_gap(1200.) + 1768.).round())
+    );
     assert_eq!(copied(&mut app), [2]);
 }
 
@@ -995,9 +1006,11 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
     let mut app = open_numbered(&MIXED_HEIGHTS);
     app.shortcut(Action::ActualSize);
     choose_thumbnail(&mut app, 1);
-    assert_eq!(app.offset().y, 813.0);
+    // Opening the sidebar narrows the pane past fit. Start at page two.
+    let page_two = app.viewer().layout.page_area(1).unwrap().y.round();
+    assert_eq!(app.offset().y, page_two);
     app.wheel(-4.0);
-    assert_eq!(app.offset().y, 817.0);
+    assert_eq!(app.offset().y, page_two + 4.);
     assert_eq!(app.viewer().current, 1);
     assert_eq!(
         app.viewer()
@@ -1011,7 +1024,7 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
     for _ in 0..4 {
         press_key(&mut app, ArrowDown);
     }
-    assert_eq!(app.offset().y, 1009.0);
+    assert_eq!(app.offset().y, page_two + 196.);
     assert_eq!(app.shown().0, [2]);
     assert!(app.viewer().selected_pages.is_empty() && copied(&mut app) == [3]);
     app.wheel(-1.0);
@@ -1022,7 +1035,7 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
     for _ in 0..4 {
         press_key(&mut app, ArrowDown);
     }
-    assert_eq!(app.offset().y, 1005.0);
+    assert_eq!(app.offset().y, MARGIN + 1005.0);
     assert_eq!(app.shown().0, [2]);
     delete_page(&mut app);
     assert_eq!(saved(&mut app), [1, 2, 4, 5]);
@@ -1032,7 +1045,7 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
     for _ in 0..11 {
         press_key(&mut app, ArrowUp);
     }
-    assert_eq!(app.offset().y, 289.0);
+    assert_eq!(app.offset().y, MARGIN + 289.0);
     assert_eq!(copied(&mut app), [1]);
 
     let wide = [(800, 601), (800, 85), (800, 420), (800, 800), (800, 650)];
@@ -1170,7 +1183,7 @@ fn round_three_search_insert_assistant_and_destinations() {
         point: Point::new(100.0, 600.0),
         fit: None,
     });
-    assert_eq!(app.offset().y, 1305.0);
+    assert_eq!(app.offset().y, MARGIN + 1305.0);
     assert_eq!(app.shown(), (vec![2], true));
     assert_eq!(copied(&mut app), [3]);
 
@@ -1181,7 +1194,7 @@ fn round_three_search_insert_assistant_and_destinations() {
     app.enter_page_number(1);
     app.resize_canvas(900.0, 380.0);
     app.shortcut(Action::Back);
-    assert_eq!(app.offset().y, 984.0);
+    assert_eq!(app.offset().y, MARGIN + 984.0);
     assert_eq!(app.shown(), (vec![0, 1], true));
     assert_eq!(copied(&mut app), [2]);
 }
@@ -1196,8 +1209,10 @@ fn round_three_slivers_deselection_deletes_and_ends() {
     };
     let mut app = actual_size_at_two(&packet);
     go_to(&mut app, 1, Some(Point::new(0.0, -12.0)));
-    zoom(&mut app, Zoom::To(1.77));
-    assert!((0.0..1.0).contains(&remaining(&mut app)) && copied(&mut app) == [3]);
+    zoom(&mut app, Zoom::To(1.771));
+    let sliver = remaining(&mut app);
+    assert!((0.0..1.0).contains(&sliver), "{sliver}");
+    assert_eq!(copied(&mut app), [3]);
 
     let mut app = actual_size_at_two(&packet);
     go_to(&mut app, 1, Some(Point::new(0.0, -12.0)));
@@ -1225,7 +1240,7 @@ fn round_three_slivers_deselection_deletes_and_ends() {
     let mut app = open_numbered(&[(600, 1496), (600, 200), (600, 800)]);
     app.original_window_canvas();
     app.shortcut(Action::ActualSize);
-    app.wheel_to(1317.0);
+    app.wheel_to(MARGIN + 1317.0);
     app.shortcut(Action::ZoomOut);
     let v = app.viewer();
     let sliver = v.view.bottom() - v.layout.page_area(1).unwrap().y;
@@ -1295,7 +1310,7 @@ fn round_three_slivers_deselection_deletes_and_ends() {
     let mut app = open_numbered(&[(612, 792); 2]);
     app.original_window_canvas();
     app.shortcut(Action::ActualSize);
-    app.wheel_to(754.0);
+    app.wheel_to(MARGIN + 754.0);
     assert_eq!(copied(&mut app), [1]);
     app.wheel(-1.0);
     assert_eq!(copied(&mut app), [2]);
@@ -1624,8 +1639,8 @@ mod display_pacing {
         let open = || {
             let mut app = open_numbered(&[(600, 800); 8]);
             app.shortcut(Action::ActualSize);
-            app.wheel_to(1100.0);
-            assert_eq!((app.offset().y, app.viewer().current), (1100.0, 1));
+            app.wheel_to(MARGIN + 1100.0);
+            assert_eq!((app.offset().y, app.viewer().current), (MARGIN + 1100.0, 1));
             app
         };
         let wheel = gesture_sample(255., 281., -44., None);
@@ -1638,7 +1653,8 @@ mod display_pacing {
                 1212.,
                 1.05,
             ),
-            ("two pinches", vec![pinch.clone(), other], 1224., 1.092),
+            // The second pinch passes fit width and grows the top gap.
+            ("two pinches", vec![pinch.clone(), other], 1225., 1.092),
             ("pinch then wheel", vec![pinch, wheel], 1210., 1.05),
         ] {
             let (mut batched, mut separate) = (open(), open());
@@ -1648,7 +1664,7 @@ mod display_pacing {
             }
             let sep = separate.offset();
             assert_eq!(batched.offset(), sep, "{label}");
-            assert_eq!(sep.y, expected_y, "{label}");
+            assert_eq!(sep.y, MARGIN + expected_y, "{label}");
             for app in [&batched, &separate] {
                 let v = app.viewer();
                 assert!((v.view.x - sep.x).abs() < 1.0 && (v.view.y - sep.y).abs() < 1.0);

@@ -37,7 +37,7 @@ const STANDARD_POINT: f64 = 14.0;
 const STANDARD_MARGIN_ALPHA: u8 = 20;
 const WINDOWED_MARGIN_ALPHA: u8 = 8;
 const SOLID_INK_ALPHA: u8 = 41;
-const READING_SYMBOL_COUNT: usize = 22;
+const READING_SYMBOL_COUNT: usize = 23;
 
 #[derive(Clone, Copy)]
 enum SymbolWeight {
@@ -70,6 +70,9 @@ static GLYPH_CACHE: [OnceLock<Option<Vec<u8>>>; READING_SYMBOL_COUNT * 2] =
 static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 9] = [const { OnceLock::new() }; 9];
 
 /// Look up or rasterize a reading-bar SF Symbol mask for `(glyph, scale)`.
+/// Markdown's Edit: typing at a text cursor, unlike Markup's pencil.
+pub const EDIT_SYMBOL: &str = "character.cursor.ibeam";
+
 pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]> {
     let (slot, name, pixels, center_rows) = match glyph {
         Glyph::Back => (0, "chevron.left", 36.25, 69),
@@ -94,6 +97,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::ClearSearch => (19, "xmark.circle.fill", 28.0, 69),
         Glyph::Split => (21, "rectangle.split.2x1", 43., 67),
         Glyph::AddNote => (20, "note.text.badge.plus", 38.25, 67),
+        Glyph::Edit => (22, EDIT_SYMBOL, 38.25, 67),
         Glyph::Laser
         | Glyph::Sidebar
         | Glyph::Rotate
@@ -702,6 +706,7 @@ mod tests {
             Glyph::ZoomOut,
             Glyph::ZoomIn,
             Glyph::AddNote,
+            Glyph::Edit,
         ] {
             for (scale, height) in [
                 (BarScale::Standard, STANDARD_HEIGHT),

@@ -75,6 +75,7 @@ mod results;
 mod sharpen;
 pub use markup_ui::favorites::FavoriteEvent;
 pub use reading_bar::arranging::ToolbarSettings;
+pub use reading_bar::wide_bar_fits;
 mod siblings;
 mod sidebar_cards;
 mod sidebar_clear;
@@ -355,7 +356,7 @@ pub enum Message {
     EscapeNoteEdit,
     ToggleNamePopover,
     CloseNamePopover,
-    NamePopoverAction(iced::widget::text_editor::Action),
+    NamePopoverInput(String),
     RenameSubmitted,
     RenameWaitOver(u64),
     Renamed(Result<prev_pdf::worker::RenameMove, prev_pdf::engine::Error>),
@@ -639,7 +640,7 @@ fn saved_to_sidebar(saved: Option<prev_store::places::SavedSidebar>) -> Option<S
         SavedSidebar::Contents => Some(Sidebar::Contents),
         SavedSidebar::Bookmarks => Some(Sidebar::Bookmarks),
         SavedSidebar::Notes => Some(Sidebar::Notes),
-        SavedSidebar::Outline => None,
+        SavedSidebar::Outline | SavedSidebar::Filmstrip => None,
     }
 }
 
@@ -654,7 +655,26 @@ enum SidebarPlace {
     Dirty,
 }
 
+/// A folder step carries a tool, never a selection, draft or clipboard action.
+#[derive(Clone, Copy, Debug)]
+pub struct StepTool {
+    pub hand: bool,
+    pub markup: bool,
+    pub tool: super::markup::Tool,
+}
+
+impl StepTool {
+    pub fn pointer(hand: bool) -> Self {
+        Self {
+            hand,
+            markup: false,
+            tool: super::markup::Tool::Select,
+        }
+    }
+}
+
 pub struct PdfWindow {
+    pending_tool: Option<StepTool>,
     shell: crate::ui::reading::shell::ReaderShell<Option<Bar>>,
     restore_place: Option<prev_store::places::Place>,
     /// Settings → Reading's Default Paper and PDF Page Layout, for a file
@@ -775,7 +795,7 @@ pub struct PdfWindow {
     /// Set by the app after each change; read by `…` ▸ Split View.
     pub pairing: Pairing,
     name_popover_id: Id,
-    name_popover: Option<RenameController<iced::widget::text_editor::Content>>,
+    name_popover: Option<RenameController>,
     expanded_bar_shown: std::cell::Cell<bool>,
     more_tools: reading_bar::MoreTools,
     rename_waits: u64,

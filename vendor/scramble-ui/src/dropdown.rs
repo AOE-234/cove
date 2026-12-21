@@ -267,12 +267,20 @@ pub fn surface<'a, Message: Clone + 'a>(
     entries: Vec<Entry<Message>>,
     width: f32,
 ) -> Element<'a, Message> {
+    super::popover::surface(rows(entries, width))
+}
+
+/// The same entries without a surface, for an app that sets them on the
+/// surface its other menus share.
+pub fn rows<'a, Message: Clone + 'a>(
+    entries: Vec<Entry<Message>>,
+    width: f32,
+) -> Element<'a, Message> {
     let natural = natural_width(&entries).max(width).ceil();
     let _reading = dir::reading();
     let rows = entries.into_iter().map(entry_view);
     let rows = iced::widget::Column::with_children(rows).width(natural);
-    Element::from(super::popover::surface(component::scroll(rows)))
-        .map(|pick: Pick<Message>| pick.message)
+    Element::from(component::scroll(rows)).map(|pick: Pick<Message>| pick.message)
 }
 
 /// What a row of the menu sends: the app's message, and whether it closes

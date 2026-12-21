@@ -108,6 +108,8 @@ impl Prev {
             previews: Default::default(),
             grading: folder::preferences(),
             folder_steps: Default::default(),
+            folder_holds: Default::default(),
+            folder_tools: Default::default(),
             next_frame: None,
             documents_seen: Vec::new(),
             tile_shares_seen: prev::pdf::tile_budget::changes(),

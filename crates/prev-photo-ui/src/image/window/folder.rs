@@ -342,6 +342,33 @@ mod tests {
     }
 
     #[test]
+    fn filmstrip_steps_keep_the_tool_without_marking_clean_photos_as_edited() {
+        use crate::shortcuts::{Action, ToolKey};
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("1.png");
+        let b = dir.path().join("2.png");
+        for path in [&a, &b] {
+            write_png(path, 100, 60, [90, 100, 120, 255]);
+        }
+        let mut window = open_folder(&a);
+        for action in [Action::Pointer(true), Action::Tool(ToolKey::Pen)] {
+            let task = window.shortcut(action).unwrap();
+            drain_window(&mut window, task);
+            for (direction, path) in [(1, &b), (-1, &a)] {
+                let step = window.step_photo(direction);
+                drain_window(&mut window, step);
+                assert_eq!(window.current_path(), path);
+                assert_eq!(window.hand_active(), action == Action::Pointer(true));
+                if let Action::Tool(tool) = action {
+                    let (_, viewer, _) = window.agent_markup().unwrap();
+                    assert_eq!(viewer.unwrap().active_markup_tool(), Some(tool));
+                }
+                assert!(!window.has_unexported_markup());
+            }
+        }
+    }
+
+    #[test]
     fn a_command_bound_to_a_prefetched_thumbnail_never_rotates_its_replacement() {
         use super::super::{Edit, Message};
         let dir = tempfile::tempdir().unwrap();

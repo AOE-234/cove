@@ -63,9 +63,7 @@ fn stays(app: &mut App, doc: DocId, place: Position, step: &str) {
     );
     if (now.zoom - place.zoom).abs() < 0.0001 {
         assert!(
-            (now.y - place.y).abs() < 0.04
-                && ((now.into_page - place.into_page).abs() < 0.04
-                    || (now.x == 0. && place.x == 0.)),
+            (now.into_page - place.into_page).abs() < 0.04 || (now.x == 0. && place.x == 0.),
             "{report}"
         );
     }

@@ -152,9 +152,7 @@ impl Prev {
                     };
                     return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
                 }
-                self.images_mut(id)
-                    .and_then(|images| images.key(&key, modifiers))
-                    .map(|task| task.map(move |message| Message::Image(id, message)))
+                self.image_input(id, |images| images.key(&key, modifiers))
                     .unwrap_or_else(Task::none)
             }
         }
@@ -250,6 +248,21 @@ impl Prev {
                 _ => Task::none(),
             };
         }
+        if let Action::FolderBar(mode) = action {
+            return self.folder_action(id, ui::reading::folder::Action::Bar(mode));
+        }
+        if let Action::FolderEdge(edge) = action {
+            return self.folder_action(id, ui::reading::folder::Action::Edge(edge));
+        }
+        let switch = match action {
+            Action::FolderSidebar => Some(ui::reading::folder::Action::Sidebar),
+            Action::FolderCheckmarks => Some(ui::reading::folder::Action::Checkmarks),
+            Action::FolderSkip => Some(ui::reading::folder::Action::Skip),
+            _ => None,
+        };
+        if let Some(switch) = switch {
+            return self.folder_action(id, switch);
+        }
         if action == Action::ReopenClosedTab {
             return self.reopen_closed();
         }
@@ -335,13 +348,20 @@ impl Prev {
                 image_window::Message::Close(image_window::CloseChoice::Cancel),
             );
         }
-        match self
-            .images_mut(id)
-            .and_then(|images| images.shortcut(action))
-        {
-            Some(task) => task.map(move |message| Message::Image(id, message)),
-            None => self.perform(id, action),
-        }
+        self.image_input(id, |images| images.shortcut(action))
+            .unwrap_or_else(|| self.perform(id, action))
+    }
+
+    fn image_input(
+        &mut self,
+        id: DocId,
+        run: impl FnOnce(&mut ImageWindow) -> Option<Task<image_window::Message>>,
+    ) -> Option<Task<Message>> {
+        let images = self.images_mut(id)?;
+        let index = images.current_index();
+        let place = images.reading_place();
+        let task = run(images)?.map(move |message| Message::Image(id, message));
+        Some(self.photo_place_change(id, index, place, task))
     }
 
     pub fn perform(&mut self, id: DocId, action: Action) -> Task<Message> {

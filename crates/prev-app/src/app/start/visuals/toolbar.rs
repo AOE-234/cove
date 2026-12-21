@@ -156,12 +156,13 @@ pub(super) fn toolbar<'a>(
     width: f32,
     fullscreen: bool,
 ) -> Element<'a, Message> {
+    // The mark's picture has two clear points at its edge; its ink starts
+    // where every reader's first symbol does.
     let left_pad = if fullscreen {
-        // The mark's picture has two clear points at its edge.
-        bar::document::full_screen_ink() - 2.0
+        bar::document::full_screen_ink()
     } else {
-        90.0
-    };
+        bar::document::WINDOWED_INK
+    } - 2.0;
     let brand = row![
         brand_image(20.0),
         label("Cove", 15.0, Weight::Semibold).style(tint(|p| p.title)),
@@ -244,7 +245,8 @@ pub(super) fn toolbar<'a>(
             } else {
                 0.0
             };
-        let shift = (mark_end + controls) / 2.0 - width / 2.0;
+        // Whole points keep the field's edges on the Retina pixel grid.
+        let shift = ((mark_end + controls) / 2.0 - width / 2.0).round();
         let centered_search = container(ui::drag_region::no_drag(iced::widget::opaque(search(
             id,
             start,

@@ -19,11 +19,13 @@ use iced::advanced::mouse::click::{self, Click};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
-use iced::keyboard::{self, Modifiers};
-use iced::mouse::{self, Cursor, ScrollDelta};
+use iced::keyboard;
+use iced::mouse::{self, Cursor};
 use iced::{
     Background, Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Theme, window,
 };
+#[cfg(test)]
+use iced::{keyboard::Modifiers, mouse::ScrollDelta};
 
 use super::layout::{Area, visible_tiles};
 use super::live_text;
@@ -37,7 +39,7 @@ use prev_pdf::annotation::{FieldKind, Kind, TextMarkup};
 mod glide;
 mod ink;
 
-const LINE_SCROLL_ZOOM: f32 = 1.1;
+use prev_chrome::page_area::{Gesture, Input, Mode};
 
 pub struct PageCanvas<'a, Message> {
     viewer: &'a PdfViewer,
@@ -102,71 +104,7 @@ fn visible_area(bounds: Rectangle, viewport: &Rectangle) -> Area {
     }
 }
 
-/// Pixels of scrolling that make one zoom step. macOS reports most mice,
-/// not only touchpads, as moving by pixels, a few at a time, so a notch
-/// there is only a handful of them; they are points there, on any display
-/// (see the winit patch).
-const PIXELS_PER_ZOOM_STEP: f32 = 3.0;
-
-/// How many zoom steps a wheel event makes. A mouse wheel moves by whole
-/// lines, and a slow notch reported as a fraction of one still counts for
-/// a step; touchpads, and on macOS most mice, move by pixels.
-pub fn wheel_steps(delta: &ScrollDelta) -> f32 {
-    match *delta {
-        ScrollDelta::Lines { y, .. } if y != 0.0 => y.signum() * y.abs().max(1.0),
-        ScrollDelta::Lines { .. } => 0.0,
-        ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_ZOOM_STEP,
-    }
-}
-
-/// Cool-down after a plain (non-Command) scroll wheel event during which
-/// continuing wheel ticks (trackpad inertia or smooth-scroll mouse coasting)
-/// will not hijack into Command-scroll zoom. Genuine trackpad pinches bypass
-/// this cooldown via `winit::platform::pinch::pinch_active()`.
-const PLAIN_WHEEL_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(380);
-
-/// Whether the current wheel event is allowed to trigger Command-scroll zoom.
-/// On macOS this returns `false` during trackpad scroll momentum and for
-/// trackpad scroll gestures that began without Command held.
-pub(crate) fn wheel_allows_command_zoom() -> bool {
-    winit::platform::pinch::wheel_zoom_allowed()
-}
-
-/// Whether a native macOS trackpad pinch gesture is currently being dispatched.
-pub(crate) fn pinch_active() -> bool {
-    winit::platform::pinch::pinch_active()
-}
-
-/// Combines the platform `ScrollZoomGate` with a widget-level plain-scroll
-/// cooldown so pressing `⌘` immediately after trackpad or smooth-scroll mouse
-/// motion never hijacks scrolling into zoom, while genuine trackpad pinches
-/// always zoom immediately.
-pub fn wheel_zoom_ready(
-    last_plain_wheel: &mut Option<std::time::Instant>,
-    delta: &mouse::ScrollDelta,
-) -> bool {
-    if pinch_active() {
-        *last_plain_wheel = None;
-        return true;
-    }
-    if !wheel_allows_command_zoom() {
-        return false;
-    }
-    // Native trackpad pinches and discrete mouse-wheel clicks arrive as
-    // `ScrollDelta::Lines`, whereas trackpad scrolling and momentum coasting
-    // arrive as `ScrollDelta::Pixels`. Only guard pixel-stream scrolling with
-    // the plain-scroll cooldown so pinching immediately after scrolling works.
-    if matches!(delta, mouse::ScrollDelta::Lines { .. }) {
-        *last_plain_wheel = None;
-        return true;
-    }
-    let now = std::time::Instant::now();
-    if last_plain_wheel.is_some_and(|t| now.saturating_duration_since(t) < PLAIN_WHEEL_COOLDOWN) {
-        *last_plain_wheel = Some(now);
-        return false;
-    }
-    true
-}
+pub use prev_chrome::page_area::{wheel_steps, wheel_zoom_ready};
 
 pub use crate::ui::reading::left_mouse_button_down;
 

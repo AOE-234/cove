@@ -1,4 +1,5 @@
 use super::*;
+use prev_store::places::{Place, SavedFit, SavedSidebar};
 
 impl ImageWindow {
     /// Paths explicitly opened or visited by the user, excluding unvisited
@@ -42,6 +43,50 @@ impl ImageWindow {
                 item.known_revision.as_ref()?.snapshot()?,
             ))
         })
+    }
+
+    pub fn current_index(&self) -> usize {
+        self.current
+    }
+
+    pub fn reading_place(&self) -> Option<Place> {
+        let item = self.items.get(self.current)?;
+        if item.awaiting_restore || item.size.is_none() || self.marked() {
+            return None;
+        }
+        let (fit, zoom) = match self.fit {
+            Fit::Fit => (SavedFit::Page, 1.),
+            Fit::Width => (SavedFit::Width, 1.),
+            Fit::Zoom(zoom) => (SavedFit::Fixed, zoom),
+        };
+        let (x, y) = self.scroll_place().unwrap_or_default();
+        Some(Place {
+            page: 0,
+            x,
+            y,
+            zoom,
+            fit: Some(fit),
+            layout: Default::default(),
+            sidebar: self.sidebar.then_some(SavedSidebar::Filmstrip),
+            sidebar_only: true,
+        })
+    }
+
+    pub fn restore_filmstrip(&mut self, place: Place) {
+        self.sidebar = place.sidebar == Some(SavedSidebar::Filmstrip);
+    }
+
+    pub fn restore_reading_place(&mut self, place: Place) {
+        self.restore_filmstrip(place);
+        self.fit = match place.fit {
+            Some(SavedFit::Width) => Fit::Width,
+            Some(SavedFit::Fixed) => Fit::Zoom(place.zoom.clamp(view::MIN_ZOOM, view::MAX_ZOOM)),
+            _ => Fit::Fit,
+        };
+        // The scroller takes its initial offset only once, when the first
+        // decoded frame supplies real content bounds.
+        self.view.0 = place.x;
+        self.view.1 = place.y;
     }
 
     pub fn restore_session_view(&mut self, zoom: f32, x: f32, y: f32) -> Task<Message> {
@@ -214,20 +259,14 @@ impl ImageWindow {
             .or_else(|| self.last_shown.as_ref().map(|(_, size)| *size))?;
         let image = (width as f32, height as f32);
         let viewport = (self.view.2, self.view.3);
-        let zoom_view = view::zoom_view(self.fit, viewport);
-        let zoom = if matches!(item.source, Source::Svg) && self.fit == Fit::Fit {
-            let window_fit = (zoom_view.0 / image.0.max(1.0)).min(zoom_view.1 / image.1.max(1.0));
-            let long_side = image.0.max(image.1);
-            let target = if long_side <= 128.0 {
-                let integer_fit = window_fit.floor().max(1.0);
-                (256.0 / long_side).floor().min(integer_fit).max(1.0)
-            } else {
-                window_fit
-            };
-            target.clamp(view::MIN_ZOOM, view::MAX_ZOOM)
-        } else {
-            view::resolve_zoom(self.fit, image, zoom_view)
-        };
-        Some(view::place_in_pane(image, zoom, viewport, self.fit))
+        // Like PDF and Markdown, the photo keeps clear of a Folder Bar at the bottom.
+        let bottom = self.folder.clearance();
+        Some(view::placement(
+            image,
+            viewport,
+            self.fit,
+            self.is_svg(),
+            bottom,
+        ))
     }
 }

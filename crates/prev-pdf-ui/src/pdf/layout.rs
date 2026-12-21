@@ -4,10 +4,10 @@
 use prev_pdf::geometry::{PixelRect, Point, Size};
 
 pub const PAGE_GAP: f32 = 12.0;
-pub const MARGIN: f32 = 16.0;
+pub use prev_chrome::page_area::pdf::{MARGIN, MAX_ZOOM, MIN_ZOOM};
+use prev_chrome::page_area::{center, margin_scale};
 /// The gap photos and slides ([`Placement::Centered`]) keep on each side.
 pub const SIDE_MARGIN: f32 = 4.0;
-pub const TOP_MARGIN: f32 = 0.0;
 /// The page scroll bar's resting rail sits 4.5 pt in from the right edge and
 /// is 3.5 pt wide. Reading pages centre between the sidebar (or the window's
 /// left edge) and that rail, so the clear space either side of the page is
@@ -73,13 +73,6 @@ impl Placement {
         }
     }
 
-    pub(super) fn top_margin(self) -> f32 {
-        match self {
-            Self::Centered => MARGIN,
-            _ => TOP_MARGIN,
-        }
-    }
-
     /// The width pages are centred in, fitted to, and fill before they
     /// scroll sideways: the view less the side margins and the scroll
     /// bar's rail.
@@ -92,9 +85,6 @@ impl Placement {
 const FIT_SLACK: f32 = 0.5;
 /// Tile edge in device pixels.
 pub const TILE: u32 = 512;
-
-pub const MIN_ZOOM: f32 = 0.1;
-pub const MAX_ZOOM: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
@@ -326,7 +316,7 @@ pub(super) fn zoom_for(
             } else {
                 let spare = match placement {
                     Placement::Centered => 2.0 * MARGIN,
-                    _ => TOP_MARGIN + MARGIN + FIT_SLACK,
+                    _ => 2.0 * MARGIN + FIT_SLACK,
                 };
                 let height_zoom =
                     (viewport.height - spare).max(1.0) / points_to_pixels(1.0) / tallest.max(1.0);
@@ -414,18 +404,38 @@ pub(super) fn fits_down_until(
     mode: ViewMode,
     sizes: &[Size],
     current: usize,
-    viewport_height: f32,
+    viewport: Size,
 ) -> Option<f32> {
-    let (mut points, mut rows) = (0.0, 0usize);
-    for row in row_ranges(mode, sizes.len(), current) {
-        points += sizes[row]
+    let mut rows = row_ranges(mode, sizes.len(), current).peekable();
+    let first = rows.peek()?.clone();
+    let mut height = 0.;
+    let mut room = viewport.height + PAGE_GAP;
+    let mut last = first.clone();
+    for row in rows {
+        room -= PAGE_GAP;
+        height += sizes[row.clone()]
             .iter()
             .map(|size| size.height)
-            .fold(0.0, f32::max);
-        rows += 1;
+            .fold(0., f32::max);
+        last = row;
     }
-    let fixed = placement.top_margin() + MARGIN + PAGE_GAP * rows.saturating_sub(1) as f32;
-    (points > 0.0).then(|| (viewport_height - fixed).max(0.0) / points_to_pixels(1.0) / points)
+    // Each margin is the larger of a fixed gap and one proportional
+    // to row width. The tightest of the four combinations sets the fit.
+    let ratio = MARGIN / placement.reading_width(viewport.width);
+    let margins = |row: std::ops::Range<usize>| {
+        let gap = PAGE_GAP * (row.len() - 1) as f32;
+        let width = sizes[row].iter().map(|size| size.width).sum::<f32>();
+        [(MARGIN, 0.), (gap * ratio, width * ratio)]
+    };
+    let mut scale = f32::INFINITY;
+    let bottom = margins(last);
+    for (top_gap, top_scale) in margins(first) {
+        for (bottom_gap, bottom_scale) in bottom {
+            scale = scale
+                .min((room - top_gap - bottom_gap).max(0.) / (height + top_scale + bottom_scale));
+        }
+    }
+    (height > 0.).then_some(scale / points_to_pixels(1.))
 }
 
 pub fn layout(mode: ViewMode, sizes: &[Size], current: usize, zoom: f32, viewport: Size) -> Layout {
@@ -448,13 +458,19 @@ pub(super) fn layout_for(
     let mut pages = vec![None; sizes.len()];
     let rows = row_ranges(mode, sizes.len(), current);
     let mut layout_rows = Vec::with_capacity(rows.size_hint().0);
-    let mut y = placement.top_margin();
+    let reading_width = placement.reading_width(viewport.width);
+    let mut y = MARGIN;
     for row in rows {
-        let height = row.clone().map(|i| scaled(i).1).fold(0.0, f32::max);
-        let mut width = 0.0;
+        let (width, height) = row
+            .clone()
+            .map(scaled)
+            .fold((0., 0_f32), |(w, h), (x, y)| (w + x, h.max(y)));
+        let width = width + PAGE_GAP * (row.len() - 1) as f32;
+        if layout_rows.is_empty() {
+            y = vertical_margin(width, reading_width);
+        }
         for index in row.clone() {
             let (page_width, page_height) = scaled(index);
-            width += page_width;
             pages[index] = Some(Area {
                 x: 0.0,
                 y: y + (height - page_height) / 2.0,
@@ -463,18 +479,28 @@ pub(super) fn layout_for(
             });
         }
         layout_rows.push(Row {
-            width: width + PAGE_GAP * (row.len() - 1) as f32,
+            width,
             pages: row,
             top: y,
             bottom: y + height,
         });
         y += height + PAGE_GAP;
     }
-    let content_height = (y - PAGE_GAP + MARGIN).max(viewport.height);
-    // Photos and slides stay centred. Reading pages start under the bar.
-    if mode == ViewMode::SinglePage && placement == Placement::Centered {
-        for area in pages.iter_mut().flatten() {
-            area.y = area.y.max((viewport.height - area.height) / 2.0);
+    // Scale each outer gap with its own row. A wide foldout in the
+    // middle must not move the whole book as it scrolls into view.
+    let bottom = layout_rows
+        .last()
+        .map_or(MARGIN, |row| vertical_margin(row.width, reading_width));
+    let height = y - PAGE_GAP + bottom;
+    let content_height = height.max(viewport.height);
+    let offset = center(viewport.height, height);
+    if offset > 0. {
+        for row in &mut layout_rows {
+            row.top += offset;
+            row.bottom += offset;
+            for page in pages[row.pages.clone()].iter_mut().flatten() {
+                page.y += offset;
+            }
         }
     }
     let mut layout = Layout {
@@ -482,7 +508,7 @@ pub(super) fn layout_for(
         pages,
         content: Size::new(0.0, content_height),
         rows: layout_rows,
-        reading_width: placement.reading_width(viewport.width),
+        reading_width,
         bar_reserve: placement.bar_reserve(),
         side_margin: placement.side_margin(viewport.width),
         column: f32::NAN,
@@ -505,7 +531,26 @@ pub(super) fn layout_for(
     layout
 }
 
+fn vertical_margin(width: f32, reading_width: f32) -> f32 {
+    MARGIN * margin_scale(width / reading_width)
+}
+
 impl Layout {
+    pub(super) fn top_margin(&self) -> f32 {
+        self.rows
+            .first()
+            .map_or(MARGIN, |row| vertical_margin(row.width, self.reading_width))
+    }
+
+    // Linked scrolling and the scroller must agree on the end of the paper.
+    pub(super) fn set_bottom_margin(&mut self, viewport_height: f32, margin: f32) {
+        if let Some(row) = self.rows.last() {
+            self.content.height = (row.bottom
+                + margin.max(vertical_margin(row.width, self.reading_width)))
+            .max(viewport_height);
+        }
+    }
+
     pub fn page_area(&self, index: usize) -> Option<Area> {
         self.pages.get(index).copied().flatten()
     }
@@ -563,7 +608,7 @@ impl Layout {
         if column == self.column {
             return 0.0;
         }
-        let margin = self.side_margin * (column / self.reading_width).max(1.0);
+        let margin = self.side_margin * margin_scale(column / self.reading_width);
         let width = column + 2.0 * margin + self.bar_reserve;
         let moved = if self.column.is_nan() {
             0.0

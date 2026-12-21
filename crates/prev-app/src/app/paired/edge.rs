@@ -186,13 +186,9 @@ impl Window {
                 x,
                 y,
                 ..
-            } if info.file_count == 1 => (*x, *y),
-            DragEvent::Moved { x, y, .. } if self.drag_accepted && info.file_count == 1 => (*x, *y),
-            DragEvent::Dropped { x, y, mime, .. }
-                if mime == prev::dnd::URI_LIST_MIME && info.file_count <= 1 =>
-            {
-                (*x, *y)
-            }
+            } if info.file_count > 0 => (*x, *y),
+            DragEvent::Moved { x, y, .. } if self.drag_accepted && info.file_count > 0 => (*x, *y),
+            DragEvent::Dropped { x, y, mime, .. } if mime == prev::dnd::URI_LIST_MIME => (*x, *y),
             _ => return None,
         };
         self.split_edge(Point::new(x as f32, y as f32), info.is_single_image)

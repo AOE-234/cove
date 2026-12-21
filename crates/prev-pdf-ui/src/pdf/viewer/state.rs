@@ -136,6 +136,7 @@ impl PdfViewer {
             fit,
             locks: Default::default(),
             layout,
+            folder_margin: 0.,
             placement: layout::Placement::Reading,
             view,
             page_cause: PageChangeCause::Neither,
@@ -354,7 +355,13 @@ impl PdfViewer {
 
     /// Lay a freshly opened file out in `mode` before anything is drawn.
     pub(in crate::pdf) fn start_in(&mut self, mode: ViewMode) {
-        if self.mode != mode {
+        // Phone scans sometimes use pixel dimensions as PDF points.
+        // On a first open, show the whole oversized sheet.
+        let oversized = matches!(self.info.page_sizes.as_slice(), [page] if page.width.max(page.height) >= 4000.);
+        if oversized {
+            self.fit = Fit::Page;
+        }
+        if self.mode != mode || oversized {
             self.mode = mode;
             self.relayout(0);
         }
@@ -526,6 +533,13 @@ impl PdfViewer {
                 .is_some_and(|page| page.bottom() - view.y >= 1.0)
     }
 
+    pub(in crate::pdf) fn set_folder_margin(&mut self, margin: f32) {
+        if self.folder_margin != margin {
+            self.folder_margin = margin;
+            self.layout.set_bottom_margin(self.view.height, margin);
+        }
+    }
+
     pub(super) fn relayout(&mut self, page: usize) {
         let viewport = size_of(&self.view);
         let fitted = match self.mode {
@@ -549,6 +563,10 @@ impl PdfViewer {
             zoom,
             viewport,
         );
+        if self.folder_margin > 0. {
+            self.layout
+                .set_bottom_margin(viewport.height, self.folder_margin);
+        }
         // The pages the view reaches now. A scroll that follows centres
         // them again for where it goes: see `scroll_to`.
         let shown = self.layout.shown(&self.view);

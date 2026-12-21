@@ -60,17 +60,27 @@ pub struct CanvasDropHover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowCards {
     pub add: bool,
+    pub blocked: Option<&'static str>,
     pub tabs: usize,
 }
 
 impl WindowCards {
     /// One PDF: both cards.
-    pub const BOTH: Self = Self { add: true, tabs: 1 };
+    pub const BOTH: Self = Self {
+        blocked: None,
+        add: true,
+        tabs: 1,
+    };
     /// Dragged pages only offer insertion.
-    pub const ADD_ONLY: Self = Self { add: true, tabs: 0 };
+    pub const ADD_ONLY: Self = Self {
+        blocked: None,
+        add: true,
+        tabs: 0,
+    };
 
     pub(super) fn files(count: usize) -> Self {
         Self {
+            blocked: None,
             add: true,
             tabs: count,
         }
@@ -78,7 +88,11 @@ impl WindowCards {
 
     /// Open all the tabs without offering insertion.
     pub fn opens(tabs: usize) -> Self {
-        Self { add: false, tabs }
+        Self {
+            blocked: None,
+            add: false,
+            tabs,
+        }
     }
 }
 

@@ -13,6 +13,7 @@ use prev_test_kit::rgba::{RgbaAssert, max_contrast_in_rect, pixel_diff, wcag_con
 mod click_wobble;
 mod contents;
 mod context_menus;
+mod continuity;
 mod damaged_files;
 mod documents;
 /// Laser scroll bars, flight, and option-C icon pin.
@@ -38,6 +39,8 @@ mod settings_defaults;
 mod several_open;
 mod shortcut_settings;
 mod sideways;
+/// Sideways scroll bars are warm, and Split View bars drag with the Laser.
+mod sideways_bars;
 mod split_drops;
 mod split_grow;
 mod standing;
@@ -543,7 +546,7 @@ fn with_assistant(width: f32) -> App {
 
 fn markdown_para_band(img: &::image::RgbaImage, bg: [u8; 4]) -> (f32, f32) {
     let (mut bands, mut in_band) = (Vec::new(), None);
-    for y in 112..460u32 {
+    for y in 112..img.height() {
         let has_ink = (180..1500u32).any(|x| pixel_diff(img.get_pixel(x, y).0, bg) >= 25);
         match (in_band, has_ink) {
             (None, true) => in_band = Some(y),
@@ -864,10 +867,24 @@ fn ui_invariant_start_screen_has_single_unified_bar_centered_search_and_bottom_o
                 .collect();
             match (xs.first(), xs.last()) {
                 (Some(&min_x), Some(&max_x)) if max_x > min_x => {
-                    let center_x = (min_x + max_x) as f32 / 4.0;
-                    if (center_x - 480.0).abs() > 25.0 {
+                    // As much room before the field, from the
+                    // Cove name's end, as after it, to the next control.
+                    let bg = img.get_pixel(1530, 20).0;
+                    // Past the field's own soft edge.
+                    let after = (max_x + 3..1920)
+                        .find(|&px| pixel_diff(img.get_pixel(px, 54).0, bg) >= 10)
+                        .map_or(960.0, |px| px as f32 / 2.0);
+                    let cove = tree
+                        .texts
+                        .iter()
+                        .find(|(t, _)| t == "Cove")
+                        .expect("Cove name")
+                        .1;
+                    let before = min_x as f32 / 2.0 - (cove.x + cove.width);
+                    let after = after - (max_x + 1) as f32 / 2.0;
+                    if (before - after).abs() > 2.0 {
                         failures.push(format!(
-                            "{label_name}: search field off-center ({center_x:.1})"
+                            "{label_name}: search field off-center ({before:.1} pt before, {after:.1} after)"
                         ));
                     }
                 }
@@ -1423,8 +1440,9 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         before_p.image.x + before_p.image.width * 0.72,
         before_p.image.y + before_p.image.height * 0.30,
     );
-    let target_frac =
-        prev::image::view::image_fraction_unclamped(&before_p, anchor_img.0, anchor_img.1);
+    // Each axis starts following the pointer at its own fit boundary.
+    // This photo fills the height first, with a 24 pt inset on both axes.
+    let target_frac = ((anchor_img.0 - 24.) / 952., (anchor_img.1 - 24.) / 598.);
     for _ in 0..12 {
         let _ = img.update(I::Canvas(prev::image::canvas::CanvasEvent::ZoomBy {
             factor: 1.15,
@@ -1948,7 +1966,7 @@ impl<'a> AuditCtx<'a> {
     }
 }
 
-/// Curated, zero-flake 96-view full-window 2× Retina standing visual audit
+/// Curated 98-view full-window 2× Retina standing visual audit
 /// covering every Cove surface, mode, sidebar, popover, and Settings tab.
 /// Driven by `tools/ui-visual-audit.zsh`.
 #[test]
@@ -2510,6 +2528,7 @@ fn audit_photo_and_svg(out: &Path) {
     ctx.dark(&mut svg_split, "svg-split-horizontal");
     let mut svg_more = svg_app(1040.);
     svg_more.send_image(I::ToggleOverflow);
+    assert!(label_bounds(&mut svg_more, "Markup").is_some());
     ctx.light(&mut svg_more, "svg-more");
 }
 
@@ -2585,6 +2604,43 @@ fn audit_menus_and_drops(out: &Path) {
         assert!(label_bounds(&mut drop, title).is_some(), "missing {title}");
     }
     ctx.both(&mut drop, "drop-cards");
+    let _ = drop.prev.pdf_mut(doc).unwrap().window_drag_over(
+        Some((700., 360.)),
+        pdf_window::WindowCards {
+            blocked: Some("Save edits first"),
+            ..pdf_window::WindowCards::opens(1)
+        },
+        false,
+        0.,
+    );
+    drop.settle(vec![]);
+    assert!(label_bounds(&mut drop, "Save edits first").is_some());
+    ctx.light(&mut drop, "drop-edited-photo-on-pdf");
+
+    let mut notes = markdown_app(1040.);
+    split_drops::enter(&mut notes, iced::Point::new(520., 320.));
+    assert!(label_bounds(&mut notes, "Open in New Tab").is_some());
+    assert!(label_bounds(&mut notes, "Add to This PDF").is_none());
+    ctx.dark(&mut notes, "drop-on-markdown");
+    split_drops::send(
+        &mut notes,
+        prev::dnd::DragEvent::Left {
+            surface: split_drops::SURFACE,
+        },
+    );
+
+    // Export options at Cove's smallest window, 420 × 320.
+    for (stem, mut app) in [
+        ("export-420-photo", photo_app(900.)),
+        ("export-420-svg", svg_app(900.)),
+        ("export-420-markdown", markdown_app(900.)),
+    ] {
+        app.frame(TITLE_BAR, Size::new(420., 320.), false);
+        app.shortcut(Action::Export);
+        app.settle(vec![]);
+        app.pointer = mouse::Cursor::Unavailable;
+        ctx.both(&mut app, stem);
+    }
 }
 
 #[test]

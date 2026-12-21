@@ -13,12 +13,13 @@ pub(super) fn batch(app: &mut App, last: iced::Point, events: Vec<mouse::Event>)
     app.settle(vec![]);
 }
 
+/// Laser red (#EA3323), not the coral Folder Bar handle (#EE6A4D).
 fn laser_red(app: &mut App) -> usize {
     let (_, _, rgba) = render_app_rgba(app, cove_theme(false));
     rgba.as_chunks::<4>()
         .0
         .iter()
-        .filter(|p| p[0] > 220 && p[1] < 120 && p[2] < 120)
+        .filter(|p| p[0] > 220 && p[1] < 100 && p[2] < 100)
         .count()
 }
 
@@ -66,7 +67,7 @@ pub(super) fn large_picture(name: &str) -> App {
     app
 }
 
-fn drag_from_bar(
+pub(super) fn drag_from_bar(
     app: &mut App,
     name: &str,
     x: f32,

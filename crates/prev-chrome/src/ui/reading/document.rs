@@ -31,11 +31,18 @@ pub fn drag_surface<'a, M: Clone + 'a>(drag: Option<M>) -> Element<'a, M> {
         .into()
 }
 
+/// The line under a scrolled bar across the whole window, for a reader whose
+/// page is the whole window.
+pub const FULL_EDGE: (f32, f32) = (0., f32::INFINITY);
+
+/// The bar, with `edge`, once something has scrolled under it, the line
+/// along its bottom from one window x to another: under the page alone,
+/// so the margins beside it flow into the bar, as the PDF's does.
 pub fn bar<'a, M: Clone + 'a>(
     controls: Row<'a, M>,
     more: Element<'a, M>,
     drag: Option<M>,
-    scrolled: bool,
+    edge: Option<(f32, f32)>,
 ) -> Element<'a, M> {
     let surface = drag_surface(drag);
     let controls = container(with_more(controls, more).push(space().width(END)))
@@ -43,10 +50,17 @@ pub fn bar<'a, M: Clone + 'a>(
         .height(Fill)
         .align_y(Center);
     let mut bar = stack![surface, controls].width(Fill).height(HEIGHT);
-    if scrolled {
+    if let Some((left, right)) = edge {
+        let width = if right.is_finite() {
+            iced::Length::Fixed((right - left).max(0.))
+        } else {
+            Fill
+        };
         let hairline = container(space().width(Fill).height(1.))
+            .width(width)
             .style(|theme| container::Style::default().background(bar::scrolled_edge(theme, 1.)));
-        bar = bar.push(container(hairline).width(Fill).align_bottom(HEIGHT));
+        let line = row![space().width(left.max(0.)), hairline];
+        bar = bar.push(container(line).width(Fill).align_bottom(HEIGHT));
     }
     container(bar).style(bar::paper).into()
 }
@@ -99,11 +113,21 @@ impl<K: PartialEq, T> MoreTools<K, T> {
     }
 }
 
-/// The room the bar keeps before its first control: the window buttons'
-/// room in a window. Full screen has no window buttons, so the bar starts
+/// Where a windowed bar's first symbol starts, in every reader and on
+/// Start: that of the PDF bar's sidebar button, 23.5 pt right of the window
+/// buttons' ink.
+pub const WINDOWED_INK: f32 = WINDOW_BUTTONS_INK + 23.5;
+
+/// The room the bar keeps before its first control: in a window, enough
+/// that a sidebar button's symbol starts at [`WINDOWED_INK`], clear of the
+/// window buttons. Full screen has no window buttons, so the bar starts
 /// at the screen's edge with only its end room, as the PDF bar does.
 pub fn leading_room(fullscreen: bool) -> f32 {
-    if fullscreen { END } else { TRAFFIC_LIGHT_ROOM }
+    if fullscreen {
+        END
+    } else {
+        WINDOWED_INK - (LEADING - Glyph::Sidebar.width_at(SCALE)) / 2.
+    }
 }
 
 /// Where a full-screen bar's first symbol starts, in every format: that of
@@ -118,7 +142,7 @@ pub fn leading_clear(fullscreen: bool) -> f32 {
     if fullscreen {
         END
     } else {
-        TRAFFIC_LIGHT_ROOM - WINDOW_BUTTONS_INK
+        leading_room(false) - WINDOW_BUTTONS_INK
     }
 }
 
@@ -525,25 +549,12 @@ pub fn menu_groups<'a, M: 'a>(groups: Vec<Vec<Element<'a, M>>>) -> iced::widget:
     column(super::context_menu::grouped(groups, divider))
 }
 
-/// The Rename card's title size; the action row's controls are
-/// [`NAME_ACTION_HEIGHT`] tall.
-pub const NAME_TITLE_SIZE: f32 = 13.0;
+/// The Rename card's controls beside the field are [`NAME_ACTION_HEIGHT`] tall.
 pub const NAME_ACTION_HEIGHT: f32 = 28.0;
 /// The name field's padding: 6 above and below a 13 pt line (16.9 pt) makes
-/// it at least 28 points tall.
-pub const NAME_FIELD_PADDING: [f32; 2] = [6.0, 7.0];
-
-/// "Rename File", in 13 pt semibold at the top of the Rename card.
-pub fn name_title<'a, M: 'a>() -> Element<'a, M> {
-    text(crate::fl!("rename-title"))
-        .size(NAME_TITLE_SIZE)
-        .font(bar::name_font())
-        .wrapping(text::Wrapping::None)
-        .style(|t| text::Style {
-            color: Some(bar::title(t)),
-        })
-        .into()
-}
+/// it at least 28 points tall; 8 at the sides puts its text on the same edge
+/// as the rows of the file name menu beneath it.
+pub const NAME_FIELD_PADDING: [f32; 2] = [6.0, 8.0];
 
 /// Whether the Rename button can be pressed for `draft`: not while the name
 /// is empty or still the file's current name.
@@ -565,22 +576,18 @@ pub fn focus_name_stem<T: Send + 'static>(id: iced::widget::Id, name: &str) -> i
         .chain(iced::widget::operation::select_range(id, 0, end))
 }
 
-/// What the left of the Rename card's action row shows.
+/// What sits beside the Rename field.
 pub enum NameLeft<M> {
-    /// "Show in Finder" as a quiet text action; hovering it names the folder.
+    /// "Show in Finder" as a button the field's height and shape; hovering
+    /// it names the folder.
     Reveal(M),
     /// A status while the file is being saved or renamed.
     Status(String),
 }
 
-/// The Rename card's last row: "Show in Finder" (or a status) on the left
-/// and the default Rename button on the right, both 28 points tall.
-pub fn name_actions<'a, M: Clone + 'a>(
-    path: &std::path::Path,
-    left: NameLeft<M>,
-    rename: Option<M>,
-) -> Element<'a, M> {
-    let left: Element<'a, M> = match left {
+/// Beside the Rename field: "Show in Finder" (or a status), 28 points tall.
+pub fn name_side<'a, M: Clone + 'a>(path: &std::path::Path, left: NameLeft<M>) -> Element<'a, M> {
+    match left {
         NameLeft::Reveal(message) => {
             let reveal = button(
                 container(text(crate::fl!("reading-reveal-file")).size(12))
@@ -588,9 +595,21 @@ pub fn name_actions<'a, M: Clone + 'a>(
                     .align_y(Center),
             )
             .height(NAME_ACTION_HEIGHT)
-            .padding([0, 7])
+            .padding([0, 10])
             .on_press(message)
-            .style(|t, status| bar::menu_row_style(t, status, false));
+            .style(|t, status| button::Style {
+                background: Some(
+                    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        bar::tool_sel_fill(t)
+                    } else {
+                        bar::field(t)
+                    }
+                    .into(),
+                ),
+                text_color: bar::title(t),
+                border: iced::border::rounded(7),
+                ..Default::default()
+            });
             let (short, full) = crate::rename::folder_labels(path);
             let place = if full.is_empty() { short } else { full };
             if place.is_empty() {
@@ -611,12 +630,16 @@ pub fn name_actions<'a, M: Clone + 'a>(
         .padding([0, 7])
         .align_y(Center)
         .into(),
-    };
-    let enabled = rename.is_some();
-    let rename = button(
+    }
+}
+
+/// Rename, inside the name field once the name has changed (Return works too).
+pub fn name_confirm<'a, M: Clone + 'a>(rename: M) -> Element<'a, M> {
+    button(
         container(
             text(crate::fl!("reading-rename-confirm"))
-                .size(13)
+                .size(11.5)
+                .wrapping(text::Wrapping::None)
                 .font(iced::Font {
                     weight: iced::font::Weight::Medium,
                     ..crate::ui::font::TEXT
@@ -625,28 +648,16 @@ pub fn name_actions<'a, M: Clone + 'a>(
         .height(Fill)
         .align_y(Center),
     )
-    .height(NAME_ACTION_HEIGHT)
-    .padding([0, 14])
-    .on_press_maybe(rename)
-    .style(move |t, status| {
-        // Until the name changes the button is a quiet neutral, not a
-        // faded accent that could pass for an active one in dark mode.
-        let (background, text_color) = if enabled {
-            (bar::cta_fill(t, status), bar::cta_ink(t))
-        } else {
-            (bar::hover_fill(t), bar::disabled_ink(t))
-        };
-        button::Style {
-            background: Some(background.into()),
-            text_color,
-            border: iced::border::rounded(7),
-            ..Default::default()
-        }
-    });
-    row![left, space().width(Fill), rename]
-        .align_y(Center)
-        .spacing(8)
-        .into()
+    .height(20)
+    .padding([0, 7])
+    .on_press(rename)
+    .style(|t, status| button::Style {
+        background: Some(bar::cta_fill(t, status).into()),
+        text_color: bar::cta_ink(t),
+        border: iced::border::rounded(5),
+        ..Default::default()
+    })
+    .into()
 }
 
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {

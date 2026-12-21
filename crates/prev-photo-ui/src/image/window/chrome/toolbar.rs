@@ -1,4 +1,5 @@
 use super::{column, *};
+use crate::ui::reading::search_pill::{SearchPillSpec, StatusAttach};
 
 impl ImageWindow {
     pub(super) fn filename(&self) -> &str {
@@ -6,7 +7,12 @@ impl ImageWindow {
     }
 
     pub(super) fn tool(&self, tool: Tool, hidden: bool) -> Element<'_, Message> {
-        let fit = self.fit == Fit::Fit;
+        let fit = self
+            .markup()
+            .and_then(|m| m.window.viewer())
+            .map_or(self.fit == Fit::Fit, |v| {
+                v.fit == crate::pdf::layout::Fit::Page
+            });
         let pitch_tool = |icon, tip, active, msg| {
             container(bar::document_tool(icon, tip, active, msg))
                 .width(doc::PITCH)
@@ -68,7 +74,7 @@ impl ImageWindow {
             Tool::Markup => (
                 Glyph::Pen,
                 shortcuts::hint(crate::fl!("reading-markup"), Action::ShowMarkup),
-                self.can_edit_current().then_some(Message::ToggleMarkup),
+                self.can_mark_up().then_some(Message::ToggleMarkup),
                 // Not active while the photo is still being prepared.
                 self.markup_ready_shown(),
             ),
@@ -122,8 +128,7 @@ impl ImageWindow {
         }
     }
 
-    fn search_pill(&self, width: f32) -> Element<'_, Message> {
-        use bar::search_pill::{SearchPillSpec, StatusAttach};
+    fn search_pill(&self, width: f32, attach: StatusAttach) -> Element<'_, Message> {
         let search = &self.chrome.search;
         let label = crate::fl!("markdown-search");
         let previous = Message::StepMatch { previous: true };
@@ -137,41 +142,35 @@ impl ImageWindow {
                 .style(bar::search_input_style);
             let input = ui::text_field::search(
                 field,
-                !search.query.is_empty(),
                 Message::SearchChanged,
                 Some((search.focused, Message::SearchFocus)),
                 ui::text_field::SearchKeys {
                     next: next.clone(),
                     previous: previous.clone(),
-                    dismiss: None,
+                    dismiss: Message::DismissSearch,
                     enabled: !self.overflow && !self.export_dialog_open(),
                 },
             );
-            ui::bound::Bound::new(id.clone(), input)
-                .observe(move |event, _, _| {
-                    (search.focused
-                        && !self.overflow
-                        && !self.export_dialog_open()
-                        && matches!(
-                            event,
-                            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                                ..
-                            })
-                        ))
-                    .then_some((Message::DismissSearch, true))
-                })
-                .into()
+            ui::bound::Bound::new(id.clone(), input).into()
         } else {
-            button(text(label).size(bar::SEARCH_TEXT))
-                .width(Fill)
-                .padding(0)
-                .on_press(Message::FocusSearch)
-                .style(|theme, _| button::Style {
-                    text_color: bar::field_hint(theme),
-                    ..Default::default()
-                })
-                .into()
+            let typed = !search.query.is_empty();
+            button(
+                text(if typed { search.query.clone() } else { label })
+                    .size(bar::SEARCH_TEXT)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Fill)
+            .padding(0)
+            .on_press(Message::FocusSearch)
+            .style(move |theme, _| button::Style {
+                text_color: if typed {
+                    bar::ink(theme)
+                } else {
+                    bar::field_hint(theme)
+                },
+                ..Default::default()
+            })
+            .into()
         };
         let pill = SearchPillSpec {
             scale: doc::SCALE,
@@ -180,7 +179,7 @@ impl ImageWindow {
             width,
             focused: search.focused,
             inert: false,
-            attach: StatusAttach::Below,
+            attach,
             status: self.search_status(),
             results: None,
             arrows: Some([previous, next]),
@@ -189,9 +188,9 @@ impl ImageWindow {
         iced::widget::opaque(pill.view())
     }
 
-    fn search_control(&self, width: f32) -> Element<'_, Message> {
+    fn search_control(&self, width: f32, tabs: bool) -> Element<'_, Message> {
         if width > doc::PITCH {
-            return self.search_pill(width);
+            return self.search_pill(width, StatusAttach::inline(tabs));
         }
         let open = self.chrome.search.field.is_some();
         let icon = doc::tool(
@@ -208,35 +207,45 @@ impl ImageWindow {
         bar::popover::anchored_popover_escape(
             icon,
             open.then(|| {
-                container(self.search_pill(340.))
+                container(self.search_pill(320., StatusAttach::InPanel))
                     .padding(5)
                     .style(|t| bar::search_drop_surface(t, doc::SCALE))
                     .into()
             }),
             bar::popover::Placement::Search {
-                top: 58. + bar::TAB_ROW_HEIGHT,
+                top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
             },
             true,
-            Message::DismissSearch,
+            Message::FoldSearch,
             Message::DismissSearch,
         )
     }
 
-    pub(in super::super) fn toolbar(&self, scrolled: bool) -> Element<'_, Message> {
+    pub(in super::super) fn toolbar(
+        &self,
+        edge: Option<(f32, f32)>,
+        tabs: bool,
+    ) -> Element<'_, Message> {
         let bar = container(iced::widget::responsive(move |size| {
-            self.toolbar_at(size.width, scrolled)
+            self.toolbar_at(size.width, edge, tabs)
         }))
         .width(Fill)
         .height(doc::HEIGHT);
         ui::bound::Bound::new((self.current, self.items[self.current].load), bar).into()
     }
 
-    pub(in super::super) fn toolbar_at(&self, width: f32, scrolled: bool) -> Element<'_, Message> {
+    pub(in super::super) fn toolbar_at(
+        &self,
+        width: f32,
+        edge: Option<(f32, f32)>,
+        tabs: bool,
+    ) -> Element<'_, Message> {
         let svg = self.is_svg();
         let multiple = self.order.len() > 1;
         let frames = self.shown().map_or(0, |shown| shown.image.frames.len());
         let split = self.active_split().is_some();
         let available = if split { width - doc::PITCH } else { width };
+        let wide = crate::pdf::window::wide_bar_fits(available, self.fullscreen, self.filename());
         let (tools, hidden, room, free) = layout(
             available,
             multiple,
@@ -244,6 +253,7 @@ impl ImageWindow {
             frames > 1,
             self.laser.active,
             self.fullscreen,
+            wide,
         );
         // Layout already reserves the magnifier. Expand it before spending
         // spare room on zoom, keeping a readable filename beside it.
@@ -252,11 +262,15 @@ impl ImageWindow {
         {
             doc::PITCH
         } else {
-            space_for_search.min(if self.chrome.search.field.is_some() {
-                340.
-            } else {
-                (available * 0.22).min(320.)
-            })
+            space_for_search.min(
+                if self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty() {
+                    320.
+                } else {
+                    // Keep space to drag the window alongside the SVG backdrop swatches.
+                    (available * if svg { 0.20 } else { 0.22 })
+                        .clamp(bar::search_pill::SEARCH_BASIS, 320.)
+                },
+            )
         };
         let extra = search_width - doc::PITCH;
         let (room, free) = (room - extra, free - extra);
@@ -387,10 +401,10 @@ impl ImageWindow {
         let controls = controls
             .push(name)
             .push(space().width(to_search))
-            .push(self.search_control(search_width))
+            .push(self.search_control(search_width, tabs))
             .push(space().width(Fill))
             .extend(tools.iter().map(|tool| self.tool(*tool, false)));
-        doc::bar(controls, more, drag, scrolled)
+        doc::bar(controls, more, drag, edge)
     }
 
     /// The room from the window buttons' ink (or the filmstrip button's
@@ -544,7 +558,7 @@ impl ImageWindow {
         }
         let copy_key = shortcuts::label(Action::Copy).unwrap_or_default();
         let save_key = shortcuts::label(Action::Save).unwrap_or_default();
-        if !svg {
+        if !svg || self.marked() {
             menu = menu
                 .push(more.undo_redo(
                     self.undo_state(),
@@ -564,7 +578,6 @@ impl ImageWindow {
                 (Group::Backdrop, &self.backdrop().label()),
             ],
             self.active_split().is_some(),
-            !self.marked(),
             Message::Reading,
             |p| self.more_panel(p),
         );
@@ -626,6 +639,24 @@ impl ImageWindow {
                 },
             ));
         menu = if svg {
+            if !hidden.contains(&Tool::Markup) {
+                menu = menu.push(commands.row(
+                    Icon::Edit,
+                    crate::fl!("reading-markup"),
+                    &shortcuts::label(Action::ShowMarkup).unwrap_or_default(),
+                    self.can_mark_up().then_some(Message::ToggleMarkup),
+                    "Draw on a copy and keep the original SVG unchanged.",
+                ));
+            }
+            if self.marked() {
+                menu = menu.push(commands.row(
+                    Icon::Output,
+                    "Save Copy".to_owned(),
+                    &save_key,
+                    self.can_save_current().then_some(Message::Save),
+                    "Save a marked-up PNG beside the original SVG.",
+                ));
+            }
             menu.push(commands.row(
                 Icon::ContentCopy,
                 crate::fl!("svg-copy-source"),
@@ -703,6 +734,15 @@ impl ImageWindow {
                         Fit::Zoom(1.),
                         Message::ActualSize,
                         "Return the image to its original size."
+                    ),
+                    doc::divider(),
+                    controls::pointer_section(
+                        self.hand_active(),
+                        Message::Pointer,
+                        [
+                            "Click and select as usual.",
+                            "Drag the image to move around it.",
+                        ],
                     ),
                     doc::divider(),
                     self.reading.speed_section(Message::Reading),

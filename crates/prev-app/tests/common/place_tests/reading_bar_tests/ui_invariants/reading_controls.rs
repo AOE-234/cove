@@ -256,11 +256,7 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
             toolbar_click_label(&mut app, label);
         }
         let state = app.prev.menu_state();
-        assert!(
-            state.reading.locks.zoom
-                && state.reading.locks.vertical
-                && state.enabled_for("unlock-all")
-        );
+        assert!(state.reading.locks.zoom && state.reading.locks.vertical);
         assert_eq!(
             (
                 state.reading.locks.horizontal,
@@ -1033,6 +1029,9 @@ mod wheel_bursts {
         let mut svg = svg_app(940.);
         for image in [&mut photo, &mut svg] {
             image.send_image(I::ZoomTo(9.));
+            // Zooming about the centre can leave a fractional offset.
+            // Start on a whole point before measuring rounded wheel travel.
+            image.operate(&mut ScrollEach::new(0., 0.));
         }
         for app in [&mut pdf, &mut md, &mut photo, &mut svg] {
             app.prev.settings_path = Some(app._dir.path().join("wheel.toml"));

@@ -287,7 +287,7 @@ fn ui_invariant_223_search_shortcut_narrow_and_compact_popovers() {
     app.shortcut(Action::ShowAllResults);
     app.deliver(vec![Message::Pdf(doc, P::DismissSearchInput)]);
     assert_eq!(app.pdf().sidebar(), Some(Sidebar::Bookmarks));
-    assert!(!markdown_app(1000.).prev.menu_state().show_all_results);
+    assert!(markdown_app(1000.).prev.menu_state().show_all_results);
 
     // Narrow windows open Search results from the count and keep entries clickable.
     for width in [420., 640., 900.] {

@@ -74,12 +74,8 @@ impl Tab {
                 && d.images.is_none()
                 && d.pdf.is_none()
                 && Kind::of(&self.content) == Kind::Viewer)
-            || d.markdown
-                .as_ref()
-                .is_some_and(|m| !m.is_editing() && !m.split_view_active())
-            || d.images
-                .as_ref()
-                .is_some_and(|p| !p.is_marking_up() && !p.split_view_active())
+            || d.markdown.as_ref().is_some_and(|m| !m.split_view_active())
+            || d.images.as_ref().is_some_and(|p| !p.split_view_active())
     }
 
     pub(super) fn can_choose(&self) -> bool {
@@ -506,6 +502,9 @@ impl Prev {
         } else if let Some(image) = &d.images {
             use prev::image::canvas::CanvasEvent;
             image.comparison_canvas().map(move |m| match m {
+                image_window::Message::Markup(_, ref message) if passive_view(message) => {
+                    Message::Image(other, m)
+                }
                 image_window::Message::Canvas(
                     CanvasEvent::ViewChanged { .. }
                     | CanvasEvent::Tick(_)
@@ -561,7 +560,7 @@ impl Prev {
     }
 
     fn vacancy(&self, id: window::Id, c: Choosing) -> Element<'_, Message> {
-        use iced::widget::{button, column, scrollable};
+        use iced::widget::{button, column};
         let win = &self.windows[&id];
         let send = move |choice| Message::Choose(c.ticket, choice);
         let incoming = self.window_drop.as_ref().filter(
@@ -626,9 +625,11 @@ impl Prev {
                     );
                     list = list.push(ui::bound::Bound::new(
                         tab.id,
-                        bar::hover(
-                            file_button(name, detail, send(Choice::Tab(tab.id))),
-                            shown_path(d.shown_path()),
+                        file_button(
+                            name,
+                            detail,
+                            Some(shown_path(d.shown_path())),
+                            send(Choice::Tab(tab.id)),
                         ),
                     ));
                     count += 1;
@@ -642,25 +643,47 @@ impl Prev {
             if recents.is_empty() {
                 list = list.push(container(text("No recent files").size(12)).padding([3, 8]));
             }
+            // Hovering a recent file shows its name and folder,
+            // read like Finder, as in the ⋯ Open File lists.
             for (name, path) in recents {
+                let (location, missing) = bar::open_menu::recent_detail(&path);
+                let file = path
+                    .file_name()
+                    .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
+                let row = file_button(
+                    name,
+                    None,
+                    None,
+                    send(Choice::Files(Ok(vec![path.clone()]))),
+                );
                 list = list.push(ui::bound::Bound::new(
-                    path.clone(),
-                    bar::hover(
-                        pane_button(name, send(Choice::Files(Ok(vec![path.clone()])))),
-                        shown_path(&path),
-                    ),
+                    path,
+                    bar::recent_reveal(row, file, location, missing, bar::FilePlacement::Menu),
                 ));
             }
             let card = column![
-                scrollable(list).width(Fill),
+                bar::reading_scroll::decorate(
+                    bar::reading_scroll::scroll(list, bar::reading_scroll::Kind::Menu).width(Fill),
+                    bar::reading_scroll::Kind::Menu,
+                ),
                 small_button("Cancel", send(Choice::ToggleMenu))
             ]
             .spacing(6);
-            container(card)
+            let card = container(card)
                 .padding(8)
                 .max_width(286)
                 .max_height(368)
-                .style(bar::menu_surface)
+                .style(bar::menu_surface);
+            // Like every panel, a click outside it closes it (Escape does too).
+            let close = send(Choice::ToggleMenu);
+            ui::bound::Bound::new((), card)
+                .observe(move |event, cursor, bounds| {
+                    (matches!(
+                        event,
+                        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+                    ) && cursor.position().is_some_and(|p| !bounds.contains(p)))
+                    .then(|| (close.clone(), false))
+                })
                 .into()
         } else {
             let plus = button(
@@ -737,18 +760,30 @@ fn small_button(label: &'static str, message: Message) -> Element<'static, Messa
 }
 
 fn pane_button(title: String, message: Message) -> Element<'static, Message> {
-    file_button(title, None, message)
+    file_button(title, None, None, message)
 }
 
 fn file_button(
     title: String,
     detail: Option<String>,
+    path: Option<String>,
     message: Message,
 ) -> Element<'static, Message> {
     use iced::widget::{button, responsive};
     let name = responsive(move |size| {
-        let (shown, _) = bar::file_label(&title, detail.as_deref(), 13., size.width);
-        text(shown).size(13).wrapping(text::Wrapping::None).into()
+        let (shown, shortened) = bar::file_label(&title, detail.as_deref(), 13., size.width);
+        let label = text(shown)
+            .size(13)
+            .wrapping(text::Wrapping::None)
+            .width(Fill);
+        match &path {
+            Some(path) if shortened => {
+                let folder = Path::new(path).parent().map(shown_path).unwrap_or_default();
+                bar::hover_with_hint(label, title.clone(), folder)
+            }
+            Some(path) => bar::hover(label, path.clone()),
+            None => label.into(),
+        }
     });
     button(container(name).height(18).width(Fill).clip(true))
         .padding([5, 8])

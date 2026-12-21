@@ -1,5 +1,6 @@
 //! Compose the reading window, split panes and inspector.
 use super::*;
+use prev_chrome::page_area::{margin_scale, markdown as margins};
 
 // In Split View the other pane owns the pinch whenever we are outside ours.
 fn pinch_zoom(paired: bool, over: bool, locked: bool) -> Option<bool> {
@@ -12,6 +13,29 @@ fn markdown_leaves_the_other_panes_pinch_routing_alone() {
         assert_eq!(pinch_zoom(true, false, locked), None);
         assert_eq!(pinch_zoom(true, true, locked), Some(locked));
         assert_eq!(pinch_zoom(false, false, locked), Some(false));
+    }
+}
+
+/// Give the scroller a full pane as its minimum height so short pages
+/// center inside it and the scroll and pointer coordinates stay pane-relative.
+struct Pane<'a>(Element<'a, Message>);
+
+impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Pane<'_> {
+    prev_chrome::delegate_widget!(self.0, Message =>
+        children, diff, size, size_hint, operate, update, mouse_interaction, draw, overlay
+    );
+
+    fn layout(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        self.0.as_widget_mut().layout(
+            &mut tree.children[0],
+            renderer,
+            &limits.min_height(limits.max().height),
+        )
     }
 }
 
@@ -144,9 +168,16 @@ impl MarkdownWindow {
                 Message::Laser,
             )
         };
-        let reading_body = bar::frame::with_companion(reading_body, companion, Message::Side);
+        let canvas = if self.edit.active {
+            let width = companion
+                .as_ref()
+                .map_or(body_width, |c| c.primary_width(body_width));
+            self.edit_body(theme, width)
+        } else {
+            reading_body
+        };
+        let reading_body = bar::frame::with_companion(canvas, companion, Message::Side);
         let around = u8::from(self.inspector) << 1 | u8::from(side.is_some()) << 2;
-        let body = self.with_outline(reading_body, body_width, around);
         let mut top_bars = vec![self.toolbar(width, strip.is_some())];
         if let Some(strip) = strip {
             top_bars.push(strip);
@@ -158,9 +189,18 @@ impl MarkdownWindow {
             top_bars.push(self.external_change_banner());
         }
         let body: Element<'_, Message> = if self.edit.active {
-            self.edit_body(theme, body_width)
+            let editor = self.folder.frame(reading_body, Message::Side);
+            if self.results.open {
+                self.with_outline(editor, body_width, around)
+            } else {
+                editor
+            }
         } else {
-            body
+            self.with_outline(
+                self.folder.frame(reading_body, Message::Side),
+                body_width,
+                around,
+            )
         };
         let inspector = self.inspector.then(|| {
             chrome_style::sheet(
@@ -171,13 +211,7 @@ impl MarkdownWindow {
                 Message::InspectorResized,
             )
         });
-        let page = bar::frame::compose_window(
-            top_bars,
-            None,
-            self.folder.frame(body, Message::Side),
-            inspector,
-            side,
-        );
+        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
         let page =
             bar::frame::with_notice(page, self.notice.as_deref(), Message::DismissNotice, false);
         let page = self.with_edit_sheets(page);
@@ -218,6 +252,9 @@ impl MarkdownWindow {
         let Some((before, old_extent)) = self.split_positions[source].replace((y, extent)) else {
             return Task::none();
         };
+        if before != y && (extent == old_extent || viewport.direct_gesture().is_some()) {
+            self.results.reference = source == 1;
+        }
         let other = 1 - source;
         let Some((offset, travel)) = self.split_positions[other] else {
             return Task::none();
@@ -258,6 +295,9 @@ impl MarkdownWindow {
     }
 
     pub fn comparison_canvas(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
+        if self.edit.active {
+            return self.edit_body(theme, width);
+        }
         if let Some(error) = &self.error {
             return container(text(error.as_str())).center(Fill).into();
         }
@@ -285,11 +325,12 @@ impl MarkdownWindow {
         side: f32,
         centered: bool,
     ) -> Element<'a, Message> {
+        let scale = margin_scale(self.zoom());
         let mut page =
             container(container(document).max_width(width).width(Fill)).padding(Padding {
-                top: 28.,
+                top: margins::TOP * scale,
                 right: side,
-                bottom: 32.,
+                bottom: self.folder.clearance().max(margins::BOTTOM * scale),
                 left: side,
             });
         if centered {
@@ -299,8 +340,12 @@ impl MarkdownWindow {
     }
 
     pub(super) fn document(&self, theme: &Theme, viewport_width: f32) -> Element<'_, Message> {
-        let side = if viewport_width < 600. { 24. } else { 40. };
-        let page_width = self.reading_page_width(viewport_width);
+        let side = margins::side(viewport_width, false) * margin_scale(self.zoom());
+        let page_width = if self.split_active && !self.edit.active {
+            viewport_width
+        } else {
+            self.reading_page_width(viewport_width)
+        };
         let width = self.markdown_page_width(page_width, side);
         self.begin_view();
         let document = self.rendered(theme, &self.query, &self.found, width);
@@ -313,7 +358,7 @@ impl MarkdownWindow {
                 .configure(
                     reading_scroll::scroll(
                         links::pan_surface(
-                            container(page).center_x(Fill),
+                            container(page).center(Fill),
                             self.chrome.pan_mode,
                             self.is_command_panning(),
                         ),
@@ -338,7 +383,11 @@ impl MarkdownWindow {
         } else {
             reading_scroll::decorate(scroll_view, reading_scroll::Kind::Page)
         };
-        let scroll_view = laser::note_bars(scroll_view, laser::READING, &self.main_bars);
+        let scroll_view = laser::note_bars(
+            Element::new(Pane(scroll_view)),
+            laser::READING,
+            &self.main_bars,
+        );
         let article = container(scroll_view).style(move |t| self.page_style(t));
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
@@ -354,9 +403,9 @@ impl MarkdownWindow {
     }
 
     fn split_document(&self, theme: &Theme, pane_width: f32) -> Element<'_, Message> {
-        let side = if pane_width < 520. { 20. } else { 32. };
+        let side = margins::side(pane_width, true) * margin_scale(self.zoom());
         let width = self.markdown_page_width(pane_width, side);
-        let document = self.rendered(theme, "", &self.picture_found, width);
+        let document = self.rendered(theme, &self.query, &self.picture_found, width);
         let page = self.markdown_page(document, width, side, false);
         let split_scroll: Element<'_, Message> = self
             .reading
@@ -364,7 +413,7 @@ impl MarkdownWindow {
             .configure(
                 reading_scroll::scroll(
                     links::pan_surface(
-                        container(page).center_x(Fill),
+                        container(page).center(Fill),
                         self.chrome.pan_mode,
                         self.is_command_panning(),
                     ),
@@ -384,7 +433,11 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
-        let split_scroll = laser::note_bars(split_scroll, laser::READING, &self.split_bars);
+        let split_scroll = laser::note_bars(
+            Element::new(Pane(split_scroll)),
+            laser::READING,
+            &self.split_bars,
+        );
         container(split_scroll)
             .width(Fill)
             .height(Fill)

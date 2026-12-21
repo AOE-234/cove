@@ -612,6 +612,11 @@ impl Prev {
                 }
                 let window = self.windows.get_mut(&target).unwrap();
                 window.active_tab_mut().set_pdf_active(false);
+                // Replace the Start placeholder with the live tab, including pending edits.
+                if matches!(window.active_tab().content, Content::Start(_)) {
+                    window.kind = Kind::of(&tab.content);
+                    window.tabs.remove(window.active);
+                }
                 let one = window.tabs.len() == 1;
                 let at = at.unwrap_or(window.tabs.len()).min(window.tabs.len());
                 tab.set_fullscreen(window.fullscreen);

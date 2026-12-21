@@ -347,7 +347,7 @@ fn ui_invariant_titles_history_links_storage_and_inspector_wrap_full_names() {
     );
     link_md.frame(TITLE_BAR, Size::new(900., 700.), false);
     finish(&mut link_md);
-    let point = (90..220)
+    let point = (90..link_md.size.height as usize)
         .step_by(3)
         .find_map(|y| {
             let p = iced::Point::new(160., y as f32);

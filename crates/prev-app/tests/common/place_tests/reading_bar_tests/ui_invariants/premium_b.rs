@@ -37,18 +37,28 @@ fn click_messages(app: &mut App, at: iced::Point) -> Vec<Message> {
     ])
 }
 
-fn rename_card(app: &mut App, format: &str) -> iced::Point {
-    let title = label_bounds(app, "Rename File").expect(format);
-    let button = label_bounds(app, "Rename").expect(format);
+/// Every format's Rename card is one line with no heading: the name field,
+/// then Show in Finder. Rename appears inside the field once the name changes.
+fn rename_card(app: &mut App, format: &str) -> Option<iced::Point> {
+    assert!(label_bounds(app, "Rename File").is_none(), "{format}");
     let reveal = label_bounds(app, "Show in Finder").expect(format);
+    let field = text_inputs(app)
+        .into_iter()
+        .find(|f| (f.center_y() - reveal.center_y()).abs() <= 1.5)
+        .unwrap_or_else(|| panic!("{format}: no name field level with {reveal:?}"));
     assert!(
-        button.y > title.y + 28.
-            && (reveal.center_y() - button.center_y()).abs() <= 1.
-            && reveal.x < button.x
-            && (title.height - 13. * 1.3).abs() <= 1.5,
-        "{format}: {title:?} {reveal:?} {button:?}"
+        field.height < 32. && field.x + field.width < reveal.x,
+        "{format}: {field:?}"
     );
-    button.center()
+    label_bounds(app, "Rename").map(|button| {
+        assert!(
+            (button.center_y() - reveal.center_y()).abs() <= 1.
+                && button.x > field.x + field.width
+                && button.x + button.width < reveal.x,
+            "{format}: {field:?} {button:?} {reveal:?}"
+        );
+        button.center()
+    })
 }
 
 fn background_menu(app: &mut App) -> Vec<String> {
@@ -131,15 +141,19 @@ fn ui_invariant_pdf_find_status_and_rename_cards() {
             )
         })
     };
-    let mut photo = photo_app(1040.);
-    photo.send_image(I::Named(true));
-    finish(&mut photo);
-    let at = rename_card(&mut photo, "Photo");
-    assert!(!renames(&click_messages(&mut photo, at)));
-    photo.send_image(I::ImageNamed("   ".into()));
-    assert!(!renames(&click_messages(&mut photo, at)));
-    photo.send_image(I::ImageNamed("bench notes.png".into()));
-    assert!(renames(&click_messages(&mut photo, at)));
+    for (mut photo, format, renamed) in [
+        (photo_app(1040.), "Photo", "bench notes.png"),
+        (svg_app(1040.), "SVG", "bench notes.svg"),
+    ] {
+        photo.send_image(I::Named(true));
+        finish(&mut photo);
+        assert_eq!(rename_card(&mut photo, format), None);
+        photo.send_image(I::ImageNamed("   ".into()));
+        assert_eq!(rename_card(&mut photo, format), None);
+        photo.send_image(I::ImageNamed(renamed.into()));
+        let at = rename_card(&mut photo, format).expect(format);
+        assert!(renames(&click_messages(&mut photo, at)));
+    }
 
     let mut photo_sel = photo_app(1040.);
     photo_sel.send_image(I::Named(true));
@@ -154,19 +168,22 @@ fn ui_invariant_pdf_find_status_and_rename_cards() {
     let mut md = markdown_app(1040.);
     md.send_markdown(M::Name(true));
     finish(&mut md);
-    let at = rename_card(&mut md, "Markdown");
-    assert!(!renames(&click_messages(&mut md, at)));
+    assert_eq!(rename_card(&mut md, "Markdown"), None);
     md.send_markdown(M::RenameInput("Week 2.md".into()));
+    let at = rename_card(&mut md, "Markdown").unwrap();
     assert!(renames(&click_messages(&mut md, at)));
 
     let mut pdf = fixture(1040.);
     pdf.send_pdf(P::ToggleNamePopover);
     finish(&mut pdf);
-    let at = rename_card(&mut pdf, "PDF");
-    assert!(!renames(&click_messages(&mut pdf, at)));
-    pdf.send_pdf(P::NamePopoverAction(
-        iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('Q')),
-    ));
+    assert_eq!(rename_card(&mut pdf, "PDF"), None);
+    // A pasted line break never makes a PDF's name two lines.
+    pdf.send_pdf(P::NamePopoverInput("Q\nCoastal survey.pdf".into()));
+    assert_eq!(
+        pdf.pdf().name_popover_text().as_deref(),
+        Some("QCoastal survey.pdf")
+    );
+    let at = rename_card(&mut pdf, "PDF").unwrap();
     assert!(renames(&click_messages(&mut pdf, at)));
 }
 

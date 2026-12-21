@@ -70,7 +70,7 @@ impl Prev {
             ]),
             ui::styled(prev::fl!("settings-default-paper-hint"), Type::BodySmall)
                 .style(style::on_surface_variant),
-            component::section("PDF Page Margins"),
+            component::section(prev::fl!("settings-width-margins")),
             choice_row([
                 margin(prev::fl!("settings-width-edge"), WidthMargins::Edge),
                 margin(prev::fl!("settings-width-small"), WidthMargins::Small),

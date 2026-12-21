@@ -31,7 +31,12 @@ impl Prev {
         target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
         let path = files[0].0.clone();
-        let (images, loading) = self.prepare_images(files);
+        let (mut images, loading) = self.prepare_images(files);
+        if self.places.enabled()
+            && let Some(place) = self.places.get(&path)
+        {
+            images.restore_reading_place(place);
+        }
         let (id, opened) = self.insert_document(
             Content::Document(Document {
                 path,
@@ -77,6 +82,8 @@ impl Prev {
         match document.images.as_deref_mut() {
             Some(images) => {
                 let before = images.markup_tools();
+                let index = images.current_index();
+                let place = images.reading_place();
                 let task = run(images).map(move |message| Message::Image(id, message));
                 let tools = images.markup_tools();
                 if !images.paths().any(|path| path == document.path.as_path()) {
@@ -84,6 +91,7 @@ impl Prev {
                 }
                 let started = images.take_drag_started();
                 let closing = images.take_closing();
+                let task = self.photo_place_change(id, index, place, task);
                 let task = if tools != before {
                     Task::batch([task, self.save_and_broadcast_markup_tools(tools)])
                 } else {

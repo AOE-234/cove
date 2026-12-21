@@ -32,6 +32,9 @@ pub enum Glyph {
     ZoomIn,
     RotateLeft,
     Laser,
+    /// Edit on Markdown: a text cursor, so the pencil means Markup alone
+    ///.
+    Edit,
 }
 impl Glyph {
     pub(super) fn mask(self, scale: BarScale) -> Option<&'static [u8]> {
@@ -90,6 +93,7 @@ impl Glyph {
             Self::ZoomIn => (Icon::ZoomIn, false),
             Self::RotateLeft => (Icon::RotateLeft, false),
             Self::Laser => (Icon::Circle, false),
+            Self::Edit => (Icon::TextFields, false),
         }
     }
 
@@ -357,7 +361,7 @@ impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for SymbolBox<'_> {
         _: &iced::advanced::renderer::Style,
         layout: iced::advanced::Layout<'_>,
         _: mouse::Cursor,
-        _: &Rectangle,
+        viewport: &Rectangle,
     ) {
         use iced::advanced::image::Renderer as _;
         let color = (self.tint)(theme);
@@ -385,13 +389,23 @@ impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for SymbolBox<'_> {
             ),
             iced::Size::new(side, side),
         );
-        renderer.draw_image(
-            iced::advanced::image::Image::new(handle)
-                .filter_method(iced::widget::image::FilterMethod::Linear)
-                .opacity((self.opacity)()),
-            rect,
-            rect,
-        );
+        // A symbol scrolled past a clipped list (the Previews drawer) stays
+        // inside it: the image's own clip is not honoured by every renderer.
+        let (Some(clip), Some(layer)) =
+            (rect.intersection(viewport), bounds.intersection(viewport))
+        else {
+            return;
+        };
+        use iced::advanced::Renderer as _;
+        renderer.with_layer(layer, |renderer| {
+            renderer.draw_image(
+                iced::advanced::image::Image::new(handle)
+                    .filter_method(iced::widget::image::FilterMethod::Linear)
+                    .opacity((self.opacity)()),
+                rect,
+                clip,
+            );
+        });
     }
 }
 

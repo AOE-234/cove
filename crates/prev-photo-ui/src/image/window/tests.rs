@@ -108,19 +108,34 @@ fn trash_refuses_a_replacement_after_the_photo_was_checked() {
 }
 
 #[test]
-fn photo_folder_navigation_preserves_zoom_and_trash_respects_safety_guards() {
+fn next_and_previous_fit_the_destination_after_zooming_and_scrolling() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = write_png(&dir, "a.png", 300, 600, [255; 4]);
+    let b = write_png(&dir, "b.png", 600, 300, [100; 4]);
+    let mut win = open_loaded(vec![(a.clone(), PNG), (b.clone(), PNG)]);
+    for (step, path) in [(1, b), (-1, a)] {
+        let _ = win.restore_session_view(4., 200., 300.);
+        let _ = win.update(Message::Canvas(CanvasEvent::ViewChanged {
+            x: 200.,
+            y: 300.,
+            width: 348.,
+            height: 348.,
+        }));
+        let _ = win.step_photo(step);
+        assert_eq!(win.current_path(), path);
+        assert_eq!(win.zoom(), 0.5);
+        assert_eq!(win.view_rect(), (0., 0., 348., 348.));
+    }
+}
+
+#[test]
+fn photo_trash_respects_safety_guards() {
     let dir = tempfile::tempdir().unwrap();
     let p1 = write_png(&dir, "cove-unit-a.png", 4, 4, [255, 0, 0, 255]);
     let p2 = write_png(&dir, "cove-unit-b.png", 4, 4, [0, 255, 0, 255]);
     let (mut win, _) = ImageWindow::open(vec![(p1, PNG), (p2.clone(), PNG)]);
-    win.fit = Fit::Zoom(1.75);
     let _ = win.select(1);
-    assert_eq!(win.current, 1);
-    assert_eq!(
-        win.fit,
-        Fit::Zoom(1.75),
-        "folder browsing must preserve explicit user zoom"
-    );
+    assert_eq!(win.current_path(), p2);
 
     // 1. Unloaded photo MUST refuse Trash (never act on previous last_shown frame).
     let _ = win.update(Message::TrashCurrent);
@@ -542,15 +557,22 @@ fn photo_side_margins_scale_past_fit_in_both_panes() {
     let mut split = SplitImagePane::new(848., 600.);
     for (fit, gap) in [
         (Fit::Fit, 24.),
-        (Fit::Width, 0.),
+        (Fit::Width, 24.),
         (Fit::Zoom(0.5), 224.),
         (Fit::Zoom(2.), 48.),
         (Fit::Zoom(4.), 96.),
     ] {
         win.fit = fit;
         split.fit = fit;
-        for p in [win.placement().unwrap(), split.placement((800., 400.))] {
+        for p in [
+            win.placement().unwrap(),
+            split.placement((800., 400.), false),
+        ] {
             assert!((p.image.x - gap).abs() < 0.001);
+            if p.image.height > 600. {
+                assert_eq!(p.image.y, gap);
+                assert_eq!(p.content.1 - p.image.height, 2. * gap);
+            }
             assert!((p.content.0 - p.image.width - 2. * gap).abs() < 0.001);
         }
     }
@@ -571,4 +593,29 @@ fn command_delete_never_requests_trash_while_opening_markup() {
     let _ = win.update(Message::ToggleMarkup);
     assert!(win.is_marking_up());
     assert!(!delete(&mut win));
+}
+
+#[test]
+fn short_photos_and_svg_center_at_fit_and_smaller_zoom_in_both_panes() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = write_png(&dir, "photo.png", 120, 80, [255; 4]);
+    let svg = dir.path().join("art.svg");
+    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="20" height="10"/></svg>"#).unwrap();
+    for entry in [(photo, PNG), (svg, Source::Svg)] {
+        let mut win = open_loaded(vec![entry]);
+        win.view = (0., 0., 800., 600.);
+        let mut split = SplitImagePane::new(400., 300.);
+        for fit in [Fit::Fit, Fit::Zoom(0.5)] {
+            win.fit = fit;
+            split.fit = fit;
+            let main = win.placement().unwrap().image;
+            let other = split.placement((120., 80.), win.is_svg()).image;
+            assert_eq!(main.y + main.height / 2., 300.);
+            assert_eq!(other.y + other.height / 2., 150.);
+            assert_eq!(
+                other.width, main.width,
+                "small icon uses the same integer fit in both panes"
+            );
+        }
+    }
 }

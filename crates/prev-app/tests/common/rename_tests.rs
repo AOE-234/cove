@@ -535,12 +535,8 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         let doc = driver.prev.doc(id);
         driver.send_pdf(doc, pdf_window::Message::ToggleNamePopover);
         assert!(driver.pdf(id).unwrap().is_typing());
-        let stem = target.file_stem().unwrap().to_string_lossy().into_owned();
-        let paste = iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(stem));
-        driver.send_pdf(
-            doc,
-            pdf_window::Message::NamePopoverAction(iced::widget::text_editor::Action::Edit(paste)),
-        );
+        let typed = target.file_name().unwrap().to_string_lossy().into_owned();
+        driver.send_pdf(doc, pdf_window::Message::NamePopoverInput(typed));
         driver.send_pdf(doc, pdf_window::Message::RenameSubmitted);
         driver.run_for(Duration::from_millis(350));
 

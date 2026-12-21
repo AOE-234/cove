@@ -178,7 +178,6 @@ impl PdfWindow {
                     (Panel::Paper, &controls::paper_name(viewer.paper_mode())),
                 ],
                 self.active_split().is_some(),
-                true,
                 Message::Reading,
                 |p| self.reading_panel(viewer, p),
             );
@@ -281,8 +280,11 @@ impl PdfWindow {
         let anchor: Element<'_, Message> = if open {
             iced::widget::mouse_area(row).into()
         } else {
+            // As the other flyouts do: a row the pointer rests on after
+            // aiming past it opens, not only one it enters.
             iced::widget::mouse_area(row)
                 .on_enter(Message::Menu(Some(Menu::Pages)))
+                .on_move(|_| Message::Menu(Some(Menu::Pages)))
                 .into()
         };
         let content = open.then(|| {
@@ -290,7 +292,7 @@ impl PdfWindow {
             let rows = self.page_entries(viewer).into_iter().filter_map(|entry| {
                 let ui::dropdown::Entry::Item {
                     icon,
-                    label,
+                    label: name,
                     message,
                     ..
                 } = entry
@@ -350,8 +352,31 @@ impl PdfWindow {
                     }
                     _ => "",
                 };
-                let row = menu_row(leading, label, space(), false)
-                    .on_press_maybe(enabled.then_some(message));
+                // The same key hints as the menu bar's Page Tools and the
+                // photo's Image Tools.
+                let shortcut = match &message {
+                    Message::PageAction(action) => match action {
+                        PageAction::RotateLeft => Some(Action::RotateLeft),
+                        PageAction::RotateRight => Some(Action::RotateRight),
+                        PageAction::InsertBlank => Some(Action::InsertBlankPage),
+                        PageAction::InsertFile => Some(Action::InsertPagesFromFile),
+                        PageAction::Crop => Some(Action::Crop),
+                        PageAction::Export => Some(Action::Export),
+                        _ => None,
+                    },
+                    Message::ReadingShortcut(action) => Some(*action),
+                    _ => None,
+                };
+                let key = shortcut
+                    .and_then(crate::shortcuts::label)
+                    .unwrap_or_default();
+                let hint = label(key)
+                    .size(bar::MENU_SHORTCUT_SIZE)
+                    .style(move |t| text::Style {
+                        color: Some(bar::document::row_hint(t, enabled)),
+                    });
+                let row =
+                    menu_row(leading, name, hint, false).on_press_maybe(enabled.then_some(message));
                 let command = if help.is_empty() {
                     row.into()
                 } else {
@@ -363,10 +388,16 @@ impl PdfWindow {
                     command
                 })
             });
-            container(
-                scrollable(iced::widget::Column::with_children(rows).width(Fill))
-                    .height(Length::Shrink),
-            )
+            // The menus' own slim coral bar.
+            use crate::ui::reading::reading_scroll;
+            container(reading_scroll::decorate(
+                reading_scroll::scroll(
+                    iced::widget::Column::with_children(rows).width(Fill),
+                    reading_scroll::Kind::Menu,
+                )
+                .height(Length::Shrink),
+                reading_scroll::Kind::Menu,
+            ))
             .width(Fill)
             .padding(6)
             .style(bar::menu_surface)
@@ -468,6 +499,15 @@ impl PdfWindow {
                         Action::ActualSize,
                         viewer.fit == Fit::Zoom(1.),
                         "Return this PDF to 100% zoom.",
+                    ),
+                    doc::divider(),
+                    controls::pointer_section(
+                        viewer.hand_active(),
+                        |hand| Message::ReadingShortcut(Action::Pointer(hand)),
+                        [
+                            "Select text and use the page as usual.",
+                            "Drag the page to move through the document.",
+                        ],
                     ),
                     doc::divider(),
                     doc::menu_label(crate::fl!("settings-width-margins")),

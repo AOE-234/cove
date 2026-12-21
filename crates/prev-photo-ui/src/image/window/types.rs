@@ -125,6 +125,7 @@ pub enum Message {
         previous: bool,
     },
     DismissSearch,
+    FoldSearch,
     Recognized(
         usize,
         u64,
@@ -224,6 +225,8 @@ pub enum Message {
     AutosaveDue(usize, u64),
     Saved(usize, u64, Result<(), String>),
     TogglePanel(Panel),
+    /// Cursor (`false`) or Hand (`true`), from ⋯ ▸ Image Display.
+    Pointer(bool),
     ToggleSelecting,
     StartCrop,
     TogglePlayback,

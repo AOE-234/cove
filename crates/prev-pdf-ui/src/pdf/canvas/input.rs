@@ -82,7 +82,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
     }
 
     fn state(&self) -> widget::tree::State {
-        widget::tree::State::new(State::default())
+        widget::tree::State::new(State {
+            input: Input::new(
+                self.viewer.command(),
+                self.viewer.shift(),
+                self.viewer.panning(),
+            ),
+            ..State::default()
+        })
     }
 
     fn size(&self) -> Size<Length> {
@@ -146,9 +153,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
         }
 
-        let hand = self.viewer.hand_active()
-            || state.command.unwrap_or(self.viewer.command())
-            || state.panning.unwrap_or(self.viewer.panning());
+        let hand = self.viewer.hand_active() || state.input.command() || state.input.panning;
         // Where the pages are painted follows where they are.
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             let pane = Rectangle::new(bounds.position(), viewport.size());
@@ -179,42 +184,27 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         if (matches!(
             event,
             Event::Window(window::Event::Unfocused) | Event::Mouse(mouse::Event::CursorLeft)
-        ) && state.panning.unwrap_or(self.viewer.panning()))
+        ) && state.input.panning)
             || self.viewer.hand_drag.get() == HandDrag::Interrupted
             || (self.viewer.hand_drag.get() == HandDrag::Held
                 && (!self.viewer.hand_active()
                     || matches!(event, Event::Mouse(mouse::Event::CursorLeft))))
         {
             self.viewer.hand_drag.set(HandDrag::Idle);
-            state.panning = Some(false);
+            state.input.panning = false;
             shell.publish((self.on_message)(PdfMessage::Panning(false)));
         }
-        let panning = state.panning.unwrap_or(self.viewer.panning());
         let pointer = state.pointer;
         match event {
             Event::Window(window::Event::Unfocused) => {
                 state.unfocused = true;
-                state.modifiers = keyboard::Modifiers::empty();
-                if state
-                    .command
-                    .replace(false)
-                    .unwrap_or(self.viewer.command())
-                {
-                    shell.publish((self.on_message)(PdfMessage::Command(false)));
-                }
-                if state.shift.replace(false).unwrap_or(self.viewer.shift()) {
-                    shell.publish((self.on_message)(PdfMessage::Shift(false)));
-                }
             }
             Event::Window(window::Event::Focused) => {
                 state.unfocused = false;
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 state.pointer = Some(*position);
-                if panning {
-                    shell.capture_event();
-                    return;
-                }
+
                 if !hand
                     && Outline::pointed(self.viewer, cursor, bounds, viewport) != state.pointed_box
                 {
@@ -308,8 +298,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         {
             state.pressed = false;
             state.last_click = None;
-            if panning {
-                state.panning = Some(false);
+            if state.input.panning {
+                state.input.panning = false;
                 self.viewer.hand_drag.set(HandDrag::Idle);
                 shell.publish((self.on_message)(PdfMessage::Panning(false)));
             }
@@ -329,7 +319,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         }
         if let Some(open) = self.on_context
             && let Event::Mouse(mouse::Event::ButtonPressed(button)) = event
-            && super::super::context_macos::secondary(*button, state.modifiers)
+            && super::super::context_macos::secondary(*button, state.input.modifiers)
             && let Some(at) = cursor.position_over(*viewport)
         {
             let (x, y) = to_document(at);
@@ -421,52 +411,47 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 _ => {}
             }
         }
-        match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-                // Compared with what this canvas last told the viewer, as
-                // the viewer's copy is a message behind: a key pressed and
-                // let go in one batch, as a pinch does with Command, would
-                // otherwise send the press and not the release.
-                if modifiers.shift() != state.shift.unwrap_or(self.viewer.shift()) {
-                    shell.publish((self.on_message)(PdfMessage::Shift(modifiers.shift())));
-                }
-                // With bare Command (not Control+Command for Look Up or Option+Command),
-                // a drag pans and the pointer shows the grab hand over the page.
-                let pan_command = modifiers.command() && !modifiers.control() && !modifiers.alt();
-                if pan_command != state.command.unwrap_or(self.viewer.command()) {
-                    shell.publish((self.on_message)(PdfMessage::Command(pan_command)));
-                }
-                state.shift = Some(modifiers.shift());
-                state.command = Some(pan_command);
-                state.modifiers = *modifiers
-            }
-            // With the command key (Ctrl, ⌘ on macOS), dragging moves the
-            // view around whatever tool is chosen. On macOS, middle click
-            // over the PDF canvas triggers Look Up above instead of auto-scroll.
-            // The canvas's own record comes first: the viewer's copy is a
-            // message behind, so a click straight after the key went down
-            // would select text instead, and one straight after it came up
-            // would pan.
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if self.viewer.hand_active() || state.command.unwrap_or(self.viewer.command()) =>
-            {
-                if cursor.position_over(*viewport).is_some() {
-                    self.viewer.hand_drag.set(if self.viewer.hand_active() {
+        let command = state.input.command();
+        let shift = state.input.modifiers.shift();
+        let mode = Mode::Scale {
+            locked: self.viewer.locks.zoom,
+        };
+        let gesture = state
+            .input
+            .handle(event, cursor, *viewport, self.viewer.hand_active(), mode);
+        let current = state.input.command();
+        let shifted = state.input.modifiers.shift();
+        if command != current {
+            shell.publish((self.on_message)(PdfMessage::Command(current)));
+        }
+        if shift != shifted {
+            shell.publish((self.on_message)(PdfMessage::Shift(shifted)));
+        }
+        match gesture {
+            Gesture::Pan(active) => {
+                self.viewer
+                    .hand_drag
+                    .set(if active && self.viewer.hand_active() {
                         HandDrag::Held
                     } else {
                         HandDrag::Idle
                     });
-                    state.panning = Some(true);
-                    shell.publish((self.on_message)(PdfMessage::Panning(true)));
-                    shell.capture_event();
-                }
+                shell.publish((self.on_message)(PdfMessage::Panning(active)));
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if panning => {
-                self.viewer.hand_drag.set(HandDrag::Idle);
-                state.panning = Some(false);
-                shell.publish((self.on_message)(PdfMessage::Panning(false)));
-                shell.capture_event();
+            Gesture::Zoom { factor, anchor } => {
+                self.viewer.wheel_zoom_queued.set(!self.viewer.locks.zoom);
+                shell.publish((self.on_message)(PdfMessage::Zoom(Zoom::By {
+                    factor,
+                    anchor,
+                })));
             }
+            Gesture::Capture | Gesture::Pass => {}
+        }
+        if !matches!(gesture, Gesture::Pass) {
+            shell.capture_event();
+            return;
+        }
+        match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(position) = cursor.position_over(*viewport) else {
                     return;
@@ -582,37 +567,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
             }
-            // A plain wheel or touchpad brushed during a pan would scroll and
-            // fight the drag, while Cmd+wheel still zooms.
-            Event::Mouse(mouse::Event::WheelScrolled { .. })
-                if panning && !state.modifiers.command() =>
-            {
-                shell.capture_event();
-            }
-            Event::Mouse(mouse::Event::WheelScrolled { delta })
-                if state.modifiers.command()
-                    && (self.viewer.locks.zoom
-                        || wheel_zoom_ready(&mut state.last_plain_wheel, delta)) =>
-            {
-                let Some(position) = cursor.position_over(*viewport) else {
-                    return;
-                };
-                let lines = wheel_steps(delta);
-                if lines != 0.0 {
-                    let factor = LINE_SCROLL_ZOOM.powf(lines);
-                    let anchor = (position.x - viewport.x, position.y - viewport.y);
-                    self.viewer.wheel_zoom_queued.set(!self.viewer.locks.zoom);
-                    shell.publish((self.on_message)(PdfMessage::Zoom(Zoom::By {
-                        factor,
-                        anchor,
-                    })));
-                }
-                shell.capture_event();
-            }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                if !state.modifiers.command() {
-                    state.last_plain_wheel = Some(std::time::Instant::now());
-                }
                 if self.scroller_reports
                     && self.viewer.wheel_zoom_queued.get()
                     && cursor.position_over(*viewport).is_some()
@@ -622,7 +577,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     // zoom operation would overwrite that offset.
                     let travel = iced::widget::scrollable::wheel_distance(
                         *delta,
-                        state.modifiers.shift(),
+                        state.input.modifiers.shift(),
                         self.wheel_speed,
                     );
                     shell.publish((self.on_message)(PdfMessage::ScrollBy {
@@ -654,15 +609,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         if self.laser_active && cursor.is_over(*viewport) {
             return mouse::Interaction::Hidden;
         }
-        // A closed hand while panning, an open one with the command key
-        // held, as a drag will pan.
-        if state.panning.unwrap_or(self.viewer.panning()) {
-            return mouse::Interaction::Grabbing;
-        }
-        if (state.command.unwrap_or(self.viewer.command()) || self.viewer.hand_active())
-            && cursor.is_over(*viewport)
+        if let Some(hand) = state
+            .input
+            .cursor(self.viewer.hand_active(), cursor.is_over(*viewport))
         {
-            return mouse::Interaction::Grab;
+            return hand;
         }
         let Some(position) = cursor.position_over(*viewport) else {
             return mouse::Interaction::None;

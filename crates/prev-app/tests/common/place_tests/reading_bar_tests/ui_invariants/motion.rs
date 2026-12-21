@@ -688,7 +688,7 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
         (fixture(1512.), 1304.),
         (markdown_app(1100.), 900.),
         (photo_app(1100.), picture_laser(3.)), // Markup, Share, More
-        (svg_app(1100.), picture_laser(2.)),   // Share, More
+        (svg_app(1100.), picture_laser(3.)),   // Markup, Share, More
     ] {
         if app.size.width == 1512. {
             app.full_screen(true);
@@ -764,7 +764,11 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
             &[748., 752., 756., 1136., 1140., 1168.],
         ),
         ("Photo", photo_app, &[468., 480., 504.]),
-        ("SVG", svg_app, &[524., 540., 564.]),
+        (
+            "SVG",
+            svg_app,
+            &[524. + bar::PITCH, 540. + bar::PITCH, 564. + bar::PITCH],
+        ),
         (
             "Markdown",
             markdown_app,
@@ -861,13 +865,26 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
         assert_eq!(quiet, 2);
     }
 
+    // On a narrow photo or SVG bar the Laser steps into ⋯ first,
+    // as on the PDF bar, so turning it on moves no other tool there.
+    for (app, svg) in [(photo_app(450.), false), (svg_app(505. + bar::PITCH), true)] {
+        let width = app.size.width;
+        let mut stage = Stage::new(app, true);
+        let more = iced::Point::new(width - 21., 27.);
+        stage.press(more);
+        stage.rest();
+        let laser = label_bounds(&mut stage.app, "Laser Pointer")
+            .unwrap()
+            .center();
+        stage.press(laser);
+        stage.press(more);
+        stage.press(more);
+        stage.rest();
+        assert!(laser_active(&mut stage.app) && !overflow_tools(&mut stage.app, svg));
+    }
+
     // 4. Laser More refreshes on reopen, resize, and toolbar customization.
-    for (mut app, full, svg) in [
-        (fixture(790.), false, false),
-        (fixture(1150.), true, false),
-        (photo_app(450.), false, false),
-        (svg_app(505.), false, true),
-    ] {
+    for (mut app, full, svg) in [(fixture(790.), false, false), (fixture(1150.), true, false)] {
         let width = app.size.width;
         let title = if full { 0. } else { TITLE_BAR };
         app.frame(title, Size::new(width, 820.), full);

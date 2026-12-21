@@ -285,7 +285,7 @@ impl PdfWindow {
     /// This PDF, or alone in the middle.
     fn open_card_rect(&self, cards: WindowCards) -> iced::Rectangle {
         let canvas = self.canvas_bounds.get();
-        if cards.add {
+        if cards.add || cards.blocked.is_some() {
             return drop_card_bounds(canvas).1;
         }
         let probed = self.open_drop_card_bounds.get();

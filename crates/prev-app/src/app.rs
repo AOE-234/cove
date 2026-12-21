@@ -301,6 +301,9 @@ pub struct Prev {
     pub previews: start::preview::Previews,
     grading: Option<std::sync::Arc<ui::reading::folder::Preferences>>,
     folder_steps: BTreeMap<DocId, folder::Step>,
+    folder_holds: BTreeMap<window::Id, folder::Hold>,
+    /// The tool in hand before a folder step reached a file without markup.
+    folder_tools: BTreeMap<window::Id, pdf_window::StepTool>,
     /// The size and place the next document window opens with: the Start
     /// window it replaces, so opening a file from Start keeps the frame.
     pub next_frame: Option<(Size, Option<iced::Point>)>,

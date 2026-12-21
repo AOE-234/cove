@@ -128,7 +128,7 @@ pub struct State {
     pub(super) outline: bool,
     pub(super) outline_dirty: bool,
     pub outline_overlay: bool,
-    narrow: std::cell::Cell<bool>,
+    pub(super) narrow: std::cell::Cell<bool>,
     pub name: Option<RenameController>,
     name_id: Id,
     pub hover_code: Option<usize>,
@@ -218,7 +218,7 @@ const BACK_BTN: f32 = 32.;
 const SEARCH_OPEN: f32 = 262.;
 /// The Search pill's width once a search is typed, room
 /// allowing: the word, a four-digit match count, the arrows and Clear.
-const SEARCH_TYPED: f32 = 340.;
+const SEARCH_TYPED: f32 = 320.;
 /// A pill holding the word, Clear, both step arrows and a
 /// match count of up to "8888 of 8888" beside it.
 fn search_with_count() -> f32 {
@@ -614,6 +614,7 @@ impl MarkdownWindow {
                     self.update(Message::TextSizeCommit)
                 }
             }
+            Message::Outline if self.results.open => self.update(Message::CloseResults),
             Message::Outline => {
                 if self.chrome.narrow.get() {
                     self.chrome.outline_overlay = !self.chrome.outline_overlay;
@@ -676,11 +677,13 @@ impl MarkdownWindow {
                 self.chrome.search = false;
                 self.chrome.search_focused = false;
                 self.query.clear();
-                self.current = None;
-                unfocus()
+                self.results.open = false;
+                Task::batch([unfocus(), self.refresh_find(false)])
             }
             Message::Name(open) => {
                 self.overflow = false;
+                // A Folder Options pop-up never reopens with the menu.
+                self.folder.choosing = None;
                 RenameController::toggle(
                     &mut self.chrome.name,
                     open,
@@ -811,9 +814,7 @@ impl MarkdownWindow {
                     let query = sel.text.trim().to_owned();
                     if !query.is_empty() {
                         self.chrome.search = true;
-                        self.query = query;
-                        self.current = Some(0);
-                        return self.reveal();
+                        return self.update(Message::SearchChanged(query));
                     }
                 }
                 Task::none()

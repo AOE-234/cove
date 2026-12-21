@@ -459,7 +459,11 @@ impl MarkupBranches {
         );
         let mut anchor = mouse_area(row);
         if !open {
-            anchor = anchor.on_enter(Message::MarkupExtras(Branch::Hover(target)));
+            // As the ⋯ flyouts do: a row the pointer rests on after aiming
+            // past it opens, not only one it enters.
+            anchor = anchor
+                .on_enter(Message::MarkupExtras(Branch::Hover(target)))
+                .on_move(move |_| Message::MarkupExtras(Branch::Hover(target)));
         }
         anchored_popover(
             anchor,

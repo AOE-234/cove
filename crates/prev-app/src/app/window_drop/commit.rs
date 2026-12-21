@@ -142,6 +142,7 @@ impl Prev {
             return (Task::none(), None);
         }
         match over {
+            Over::Start(target) => (self.join_tabs(drop, target, None), Some(Dropped::Moved)),
             Over::Rails(_) => (Task::none(), None),
             Over::Edge(target, edge) => {
                 let task = self.open_on_side(target, edge, paired::Choice::Tab(drop.doc));

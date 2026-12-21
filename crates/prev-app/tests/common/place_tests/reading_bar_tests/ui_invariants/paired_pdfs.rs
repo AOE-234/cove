@@ -180,6 +180,40 @@ fn paired_pdfs_scroll_link_zoom_gesture_drop_and_restore_positions() {
 }
 
 #[test]
+fn ui_invariant_svg_384_pen_in_either_split_pane() {
+    use prev::shortcuts::ToolKey;
+    let mut app = svg_app(1120.);
+    let svg = app.doc();
+    let pdf = add(&mut app, "Notes.pdf", &[(480, 720)]);
+    app.shortcut(Action::ToggleSplitView);
+    let ticket = app.window().choosing().unwrap().ticket;
+    app.send(Message::Choose(ticket, paired::Choice::Tab(svg)));
+    finish(&mut app);
+    for dark in [false, true] {
+        app.send(Message::Strip(app.id, tabs::StripMessage::Select(svg)));
+        app.shortcut(Action::Tool(ToolKey::Pen));
+        finish(&mut app);
+        let _ = reading_image(&mut app, dark);
+        assert_eq!(app.prev.menu_state().active_tool, Some(ToolKey::Pen));
+        let pane = app.window().companion_bounds.get();
+        assert!(pane.width > 300. && pane.width < 700.);
+        app.shortcut(Action::FitWidth);
+        app.shortcut(Action::ZoomIn);
+        app.send(Message::Strip(app.id, tabs::StripMessage::Select(pdf)));
+        finish(&mut app);
+        let _ = reading_image(&mut app, dark);
+        assert_eq!(app.window().pair().unwrap().other(pdf), Some(svg));
+        assert!(app.prev.images_mut(svg).unwrap().markup_ready_shown());
+        app.send(Message::Pair(
+            app.id,
+            pdf,
+            svg,
+            pdf_window::PaneAction::Swap,
+        ));
+    }
+}
+
+#[test]
 fn ui_invariant_margin_choices_fit_width_and_horizontal_pan_single_and_paired() {
     // The share of the pane each side leaves, with the scroll
     // bar floating over the right-hand gap.
@@ -1268,4 +1302,34 @@ fn margin_pictures_and_pixel_gaps() {
         }
     }
     std::fs::write(out.join("313-gaps.tsv"), table).unwrap();
+}
+
+/// The Split View chooser's + menu is a panel like the rest: a
+/// click outside it or Escape closes the menu, leaving the chooser.
+#[test]
+fn ui_invariant_split_chooser_menu_closes_on_outside_click_and_escape() {
+    let mut app = fixture(1080.);
+    app.send(Message::External(crate::External::Menu(
+        Action::ToggleSplitView,
+    )));
+    finish(&mut app);
+    for close in ["outside", "escape"] {
+        let plus = label_bounds(&mut app, "+").unwrap();
+        toolbar_click(&mut app, plus.center());
+        assert!(label_bounds(&mut app, "Recent Files").is_some(), "{close}");
+        // A click on the menu itself keeps it.
+        toolbar_click_label(&mut app, "Recent Files");
+        assert!(label_bounds(&mut app, "Recent Files").is_some(), "{close}");
+        if close == "outside" {
+            let beside = iced::Point::new(app.size.width * 0.25, app.size.height * 0.5);
+            toolbar_click(&mut app, beside);
+        } else {
+            press_key(&mut app, keyboard::key::Named::Escape);
+        }
+        assert!(label_bounds(&mut app, "Recent Files").is_none(), "{close}");
+        assert!(
+            app.window().choosing().is_some() && label_bounds(&mut app, "+").is_some(),
+            "{close}: only the menu closes"
+        );
+    }
 }

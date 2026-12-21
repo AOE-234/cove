@@ -218,8 +218,10 @@ impl DropCard {
         title: String,
         subtitle: String,
         look: CardLook,
+        disabled: bool,
     ) -> iced::Element<'a, M> {
         let active = look.lit;
+        let strength = if disabled { 0.55 } else { 1. };
         let fade = look.fade;
         use crate::ui::{self, reading as bar};
         use iced::Center;
@@ -246,7 +248,7 @@ impl DropCard {
                     bar::title(theme)
                 }
             },
-            move || fade.now(),
+            move || fade.now() * strength,
         );
         let _ = icon;
         let title = text(title)
@@ -260,7 +262,7 @@ impl DropCard {
                     } else {
                         bar::title(theme)
                     }
-                    .scale_alpha(fade.now()),
+                    .scale_alpha(fade.now() * strength),
                 ),
             });
         let subtitle = text(subtitle)
@@ -459,7 +461,7 @@ pub fn new_window_overlay<'a, M: 'a>(
         fade: Fade::shown(),
     };
     drop_veil(
-        card.view(Icon::Add, "macwindow.badge.plus", title, line, look),
+        card.view(Icon::Add, "macwindow.badge.plus", title, line, look, false),
         drop_hint_pill(hint, room, look.fade),
         look.fade,
         Some(aside),
@@ -546,7 +548,14 @@ pub fn join_card<'a, M: 'a>(
         room - 2.0 * DROP_HINT_PADDING,
     );
     drop_veil(
-        card.view(Icon::Add, "plus.rectangle.on.rectangle", title, line, look),
+        card.view(
+            Icon::Add,
+            "plus.rectangle.on.rectangle",
+            title,
+            line,
+            look,
+            false,
+        ),
         drop_hint_pill(hint, room, look.fade),
         look.fade,
         aside,
@@ -604,7 +613,8 @@ impl PdfWindow {
 
         // Open in New Tabs alone is the one card in the middle,
         // as the Open in New Window card is.
-        let open_shape = if both.add {
+        let show_add = both.add || both.blocked.is_some();
+        let open_shape = if show_add {
             card
         } else {
             DropCard::alone(canvas)
@@ -688,8 +698,9 @@ impl PdfWindow {
                 Icon::NoteAdd,
                 "doc.badge.plus",
                 title(["Add to This PDF", "Add to PDF"]),
-                files_label,
+                both.blocked.map(str::to_owned).unwrap_or(files_label),
                 look(CanvasDropCard::AddToThisPdf),
+                both.blocked.is_some(),
             ),
             &self.add_drop_card_bounds,
         );
@@ -704,10 +715,11 @@ impl PdfWindow {
             open_title,
             unchanged_label,
             look(CanvasDropCard::OpenInNewTab),
+            false,
         );
         let card_pair: iced::Element<'a, Message> = if both.tabs == 0 {
             add_card
-        } else if !both.add {
+        } else if !show_add {
             ui::probe::probe(open_card, &self.open_drop_card_bounds)
         } else if stacked {
             column![add_card, open_card].spacing(DROP_ROW_GAP).into()

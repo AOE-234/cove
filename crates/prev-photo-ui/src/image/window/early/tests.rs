@@ -762,7 +762,7 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
         ))
         .unwrap();
         let mut ui = UserInterface::build(
-            w.toolbar_at(1200., false),
+            w.toolbar_at(1200., None, false),
             Size::new(1200., 56.),
             Cache::default(),
             &mut renderer,

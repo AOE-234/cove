@@ -228,16 +228,7 @@ impl Window {
         let Content::Document(d) = &self.active_tab().content else {
             return None;
         };
-        // Folder controls are part of the document for tab and split drops.
-        let mut area = d.drop_area()?;
-        if let Some(f) = d.folder()
-            && f.files.len() > 1
-            && !f.prefs.hide_bar
-        {
-            let frame = f.bounds.get();
-            area.height = area.height.max(frame.y + frame.height - area.y);
-        }
-        area.intersection(&self.below_toolbar())
+        d.drop_area()?.intersection(&self.below_toolbar())
     }
 
     pub fn card_bounds(&self) -> iced::Rectangle {

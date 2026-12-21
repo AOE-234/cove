@@ -38,6 +38,9 @@ fn picture(name: &str, dark: bool) -> RgbaImage {
     app.frame(TITLE_BAR, Size::new(480., height), false);
     app.deliver(vec![Message::ScaleFactor(app.id, 2.)]);
     finish(&mut app);
+    // Keep document reference pictures independent of the auto-hiding folder bar's arrival peek.
+    app.shortcut(Action::FolderBar(ui::reading::folder::Mode::Off));
+    finish(&mut app);
     if name.ends_with(".pdf") {
         app.tell_pdf(PdfMessage::Zoom(Zoom::To(1.)));
         if dark {

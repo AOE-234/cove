@@ -224,6 +224,7 @@ impl ImageWindow {
     /// Asks whether to close without the edits prev could not write,
     /// offering to export a copy that holds them.
     pub fn settle_tab(&mut self) -> Task<Message> {
+        self.fold_search();
         self.cancel_crop();
         self.overflow = false;
         self.settle_edits()

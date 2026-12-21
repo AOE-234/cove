@@ -121,7 +121,6 @@ catalog! {
         Action::Reading(Control::Zoom), "lock-zoom", "Lock Zoom";
         Action::Reading(Control::Horizontal), "lock-horizontal", "Lock Horizontal Scroll";
         Action::Reading(Control::Vertical), "lock-vertical", "Lock Vertical Scroll";
-        Action::Reading(Control::Unlock), "unlock-all", "Unlock All";
         Action::Paper(PaperMode::Original), "paper-original", "Original Paper";
         Action::Paper(PaperMode::Night), "paper-night", "Night Paper";
         Action::Paper(PaperMode::Hearth), "paper-hearth", "Hearth Paper";
@@ -493,6 +492,9 @@ mod tests {
         }
         assert_eq!(resolve(&toml::Table::new(), "P"), Some(PEN));
         assert_eq!(resolve(&toml::Table::new(), "Shift+P"), None);
+        // The user: "Don't need an unlocked all the way they can
+        // just click the locked to unlock it."
+        assert!(CATALOG.iter().all(|(_, _, title)| *title != "Unlock All"));
     }
 
     #[test]

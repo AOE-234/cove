@@ -321,8 +321,7 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
             < 0.01
     );
     assert!(
-        fitted_p.page_area(0).unwrap().height <= 800.0 - TOP_MARGIN - MARGIN + 0.5
-            && p_zoom < w_zoom
+        fitted_p.page_area(0).unwrap().height <= 800.0 - MARGIN - MARGIN + 0.5 && p_zoom < w_zoom
     );
     assert_eq!(
         resolve_zoom(
@@ -337,8 +336,11 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
 
     // 2. fits_across_until and fits_down_until match exact viewport boundary across all modes.
     let mixed = [LETTER, LANDSCAPE, LETTER, Size::new(300.0, 500.0), LETTER];
-    let vp = Size::new(1100.0, 760.0);
-    for placement in [Placement::Reading, Placement::Centered] {
+    for (placement, vp) in [
+        (Placement::Reading, Size::new(1100., 760.)),
+        (Placement::Centered, Size::new(1100., 760.)),
+        (Placement::Reading, Size::new(600., 1200.)),
+    ] {
         for mode in [
             ViewMode::Continuous,
             ViewMode::TwoPages,
@@ -353,7 +355,7 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
                         && (at(across).content.width - vp.width).abs() < 0.01
                         && at(across * 1.001).content.width > vp.width + 0.01
                 );
-                let down = fits_down_until(placement, mode, &mixed, current, vp.height).unwrap();
+                let down = fits_down_until(placement, mode, &mixed, current, vp).unwrap();
                 assert!(
                     at(down * 0.999).content.height <= vp.height + 0.01
                         && (at(down).content.height - vp.height).abs() < 0.01
@@ -374,7 +376,13 @@ fn centring_fit_width_zoom_thresholds_and_floating_bar() {
         None
     );
     assert_eq!(
-        fits_down_until(Placement::Reading, ViewMode::SinglePage, &[], 0, 700.0),
+        fits_down_until(
+            Placement::Reading,
+            ViewMode::SinglePage,
+            &[],
+            0,
+            Size::new(900., 700.)
+        ),
         None
     );
 
@@ -458,6 +466,9 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
             && p1.y == p0.bottom() + PAGE_GAP
             && (p0.x + p0.width / 2.0 - (p1.x + p1.width / 2.0)).abs() < 0.01
     );
+    let gap = 16. * 816. / (792. * 0.95);
+    assert!((p0.y - gap).abs() < 0.001);
+    assert!((cont.content.height - cont.page_area(2).unwrap().bottom() - gap).abs() < 0.001);
     // The column is rounded out to whole pixels on each side.
     let want = 1056.0 / 0.95 + BAR_RESERVE;
     assert!(
@@ -510,15 +521,16 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
             vp,
         );
         let first = l.page_area(0).unwrap();
-        assert_eq!(first.y, 0.0);
         if mode == ViewMode::Continuous {
+            assert_eq!(first.y, 16.0);
             assert_eq!(l.page_area(1).unwrap().y - first.bottom(), PAGE_GAP);
         } else {
-            assert!(l.content.height == vp.height && first.bottom() <= vp.height - MARGIN);
+            assert_eq!(l.content.height, vp.height);
+            assert!((first.y - (vp.height - first.bottom())).abs() < 0.001);
         }
         if mode == ViewMode::TwoPages {
             let shorter = l.page_area(1).unwrap();
-            assert_eq!(shorter.y, (first.height - shorter.height) / 2.0);
+            assert_eq!(shorter.y, first.y + (first.height - shorter.height) / 2.0);
         }
     }
 
@@ -533,7 +545,7 @@ fn continuous_two_pages_single_page_and_mixed_column_layout() {
     assert!(
         single.page_area(0).is_none()
             && single.page_area(2).is_none()
-            && single.page_area(1).unwrap().y == TOP_MARGIN
+            && single.page_area(1).unwrap().y == 186.
     );
     let centered = layout_for(
         Placement::Centered,
@@ -609,4 +621,38 @@ fn side_margins_scale_only_past_fit() {
             assert!((total - placement.bar_reserve() - right - left).abs() < 0.001);
         }
     }
+}
+
+#[test]
+fn short_pages_center_together_and_ink_hits_the_visible_paper() {
+    let strip = Size::new(600., 120.);
+    for count in [1, 2] {
+        let pages = [strip; 2];
+        let book = layout(
+            ViewMode::Continuous,
+            &pages[..count],
+            0,
+            0.75,
+            Size::new(800., 700.),
+        );
+        let top = if count == 1 { 290. } else { 224. };
+        assert_eq!(book.page_area(0).unwrap().y, top);
+        let last = book.page_area(count - 1).unwrap();
+        assert_eq!(last.bottom(), 700. - top);
+        let x = last.x + 40.;
+        let y = last.bottom() - 10.;
+        let ink = Point::new(40., 110.);
+        assert_eq!(book.hit(x, y), Some((count - 1, ink)));
+        assert_eq!(book.to_document(count - 1, ink), Some((x, y)));
+        assert_eq!(book.hit(x, top - 1.), None);
+    }
+    let tall = layout(
+        ViewMode::Continuous,
+        &[strip],
+        0,
+        0.75,
+        Size::new(800., 100.),
+    );
+    let page = tall.page_area(0).unwrap();
+    assert_eq!((page.y, tall.content.height - page.bottom()), (16., 16.));
 }

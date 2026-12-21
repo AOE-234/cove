@@ -4,7 +4,9 @@ use iced::widget::column;
 
 impl MarkdownWindow {
     pub(crate) fn reading_page_width(&self, window: f32) -> f32 {
-        if window >= OUTLINE_MIN && self.chrome.outline && self.headings().next().is_some() {
+        if window >= OUTLINE_MIN
+            && (self.results.open || (self.chrome.outline && self.headings().next().is_some()))
+        {
             window - OUTLINE_WIDTH
         } else {
             window
@@ -15,14 +17,18 @@ impl MarkdownWindow {
     /// window. The list and the page keep their places in the widget tree
     /// whether or not it shows, so it can slide and the page move over.
     pub(crate) fn with_outline<'a>(
-        &self,
+        &'a self,
         page: Element<'a, Message>,
         width: f32,
         panels: u8,
     ) -> Element<'a, Message> {
         use ui::fade::{Look, slot};
         let paper = self.paper;
-        let list = self.outline_list(width);
+        let list = if self.results.open {
+            Some(self.search_results(width))
+        } else {
+            self.outline_list(width)
+        };
         let wide = width >= OUTLINE_MIN;
         let over = !wide && list.is_some();
         let (beside, above) = if wide { (list, None) } else { (None, list) };
@@ -43,6 +49,42 @@ impl MarkdownWindow {
             slot(above, Look::FROM_LEFT).settled()
         ]
         .into()
+    }
+
+    fn search_results(&self, width: f32) -> Element<'_, Message> {
+        use bar::results::{Entry, Panel, ROW};
+        let lines = self.results.lines.borrow();
+        let generation = self.results.generation;
+        let panel = self.results.list.view(
+            Panel {
+                width: OUTLINE_WIDTH,
+                height: self.geometry.viewport,
+                query: &self.query,
+                searching: false,
+                count: lines.len(),
+                current: self.current,
+                close: Message::CloseResults,
+                scrolled: Message::ResultsScrolled,
+            },
+            |i| i as f32 * ROW,
+            |i| Entry {
+                heading: None,
+                snippet: lines[i].snippet(),
+                from_ocr: false,
+                key: (generation, self.content_revision, i),
+                choose: Message::ChooseResult(generation, i),
+            },
+        );
+        if width >= OUTLINE_MIN {
+            bar::frame::sidebar(panel, OUTLINE_WIDTH)
+        } else {
+            iced::widget::opaque(
+                container(panel)
+                    .width(OUTLINE_WIDTH)
+                    .height(Fill)
+                    .style(bar::menu_surface),
+            )
+        }
     }
 
     fn outline_list<'a>(&self, width: f32) -> Option<Element<'a, Message>> {

@@ -321,7 +321,7 @@ impl PdfWindow {
             && !fit.slots.iter().any(|slot| slot.item == Item::Sign);
         let more = ui::popover::popover(
             more,
-            hidden_signatures.then(|| dropdown::surface(self.signature_menu(), 300.0)),
+            hidden_signatures.then(|| bar_menu(self.signature_menu(), 300.0)),
             Message::Menu(None),
         );
         // Tools stay centred in the window and More stays alone at
@@ -533,9 +533,9 @@ impl PdfWindow {
             }
             let content = options_open.then(|| {
                 if menu == Menu::Signatures {
-                    dropdown::surface(self.signature_menu(), 300.)
+                    bar_menu(self.signature_menu(), 300.)
                 } else {
-                    dropdown::surface(Self::shape_entries(viewer.edit.tool), 140.)
+                    bar_menu(Self::shape_entries(viewer.edit.tool), 140.)
                 }
             });
             return attached_tool(control, content, in_more);
@@ -580,4 +580,12 @@ pub(super) fn attached_tool<'a>(
     } else {
         ui::popover::popover(anchor, content, Message::Menu(None))
     }
+}
+
+/// A drop-down's entries on the surface every bar panel shares.
+fn bar_menu<'a>(entries: Vec<Entry<Message>>, width: f32) -> Element<'a, Message> {
+    container(dropdown::rows(entries, width))
+        .padding([6, 0])
+        .style(bar::menu_surface)
+        .into()
 }

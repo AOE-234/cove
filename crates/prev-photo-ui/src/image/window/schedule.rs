@@ -332,7 +332,10 @@ impl ImageWindow {
         let view = self.view;
         let secondary = self.split_pane.as_ref().and_then(|pane| {
             let (width, height) = self.items[index].size?;
-            Some((pane.placement((width as f32, height as f32)), pane.view))
+            Some((
+                pane.placement((width as f32, height as f32), self.is_svg()),
+                pane.view,
+            ))
         });
         let Some(shown) = self.shown_mut(index) else {
             return Task::none();
@@ -560,7 +563,7 @@ impl ImageWindow {
         let secondary = self
             .split_pane
             .as_ref()
-            .map(|pane| level(pane.placement((w as f32, h as f32))))
+            .map(|pane| level(pane.placement((w as f32, h as f32), self.is_svg())))
             .unwrap_or(primary);
         let item = &mut self.items[self.current];
         let ItemState::Loaded(shown) = &mut item.state else {
@@ -629,12 +632,14 @@ impl ImageWindow {
             return shown.image.frames.get(self.frame).map(|(handle, _)| handle);
         }
         let placement = placement?;
-        let across = if shown.pending_turns % 2 == 1 {
-            placement.image.height
+        // Placement already reflects the turn. Match its width to the
+        // corresponding axis of the still-unrotated resident pixels.
+        let width = if shown.pending_turns % 2 == 1 {
+            shown.image.height
         } else {
-            placement.image.width
+            shown.image.width
         };
-        let level = view::downscale_level(shown.image.width, across * self.device_scale);
+        let level = view::downscale_level(width, placement.image.width * self.device_scale);
         shown
             .levels
             .get(&level)

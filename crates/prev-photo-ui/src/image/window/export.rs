@@ -27,7 +27,54 @@ fn replaces_svg(chosen: &Path, original: &Path) -> bool {
 const SVG_REPLACE_NOTICE: &str =
     "Choose a different file name so your SVG file is not replaced by an image.";
 
+/// Stage beside the SVG, decode the staged PNG, then publish it through
+/// `prev_store::atomic::write_validated_new` so an existing file is never replaced.
+pub(super) fn save_marked_png(original: &Path, frame: &Frame) -> Result<PathBuf, String> {
+    let bytes = prev_image::encode::encode(frame, SaveFormat::Png).map_err(|e| e.describe())?;
+    let validate = |staged: &[u8]| -> std::io::Result<()> {
+        let decoded = image::load_from_memory_with_format(staged, image::ImageFormat::Png)
+            .map_err(std::io::Error::other)?;
+        if (decoded.width(), decoded.height()) != (frame.width, frame.height)
+            || decoded.into_rgba8().as_raw() != &frame.pixels
+        {
+            return Err(std::io::Error::other(
+                "The saved picture did not match the marked-up drawing.",
+            ));
+        }
+        Ok(())
+    };
+    let mut stem = original.file_stem().unwrap_or_default().to_owned();
+    stem.push(" (Marked Up)");
+    for number in 1.. {
+        let mut name = stem.clone();
+        if number > 1 {
+            name.push(format!(" {number}"));
+        }
+        name.push(".png");
+        let path = original.with_file_name(name);
+        match prev_store::atomic::write_validated_new(&path, &bytes, validate) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(crate::fl!("export-failed", error = e.to_string())),
+        }
+    }
+    unreachable!()
+}
+
 impl ImageWindow {
+    pub(super) fn save_svg_copy(&mut self) -> Task<Message> {
+        if !self.is_svg()
+            || !self
+                .markup()
+                .is_some_and(|m| m.exporting == 0 && m.unexported())
+        {
+            return Task::none();
+        }
+        self.printed_frame()
+            .and_then(|frame| self.export_marked(None, frame, None))
+            .unwrap_or_else(Task::none)
+    }
+
     pub(super) fn on_quick_export_svg2x(&mut self) -> Task<Message> {
         self.chrome.context = None;
         self.overflow = false;
@@ -211,40 +258,39 @@ impl ImageWindow {
         let index = self.current;
         if let Some(svg) = self.shown().and_then(|shown| shown.image.svg.clone()) {
             let original = self.items[index].path.clone();
-            let PendingExport {
-                path,
-                format,
-                scale,
-                exact_size,
-                svg_background,
-                ..
-            } = pending;
-            if replaces_svg(&path, &original) {
+            if replaces_svg(&pending.path, &original) {
                 let err = SVG_REPLACE_NOTICE.to_owned();
                 self.notice = Some(err.clone());
                 self.exports_running += 1;
                 return Task::done(Message::Exported(index, None, Err(err)));
             }
-            let bg = svg_background.unwrap_or(editor::SvgBackground::Transparent);
+            let bg = pending
+                .svg_background
+                .unwrap_or(editor::SvgBackground::Transparent);
+            let frame = LatestFrame::svg(
+                svg,
+                pending.scale.unwrap_or(1.),
+                pending.exact_size,
+                bg.rgb(),
+            );
+            if self.markup().is_some_and(Markup::has_content) {
+                return self
+                    .export_marked(
+                        Some(PendingExport {
+                            svg_background: Some(bg),
+                            ..pending
+                        }),
+                        frame,
+                        None,
+                    )
+                    .unwrap_or_else(Task::none);
+            }
+            let PendingExport { path, format, .. } = pending;
             self.exports_running += 1;
             return Task::perform(
                 spawn(move || {
-                    let (w, h) = match exact_size {
-                        Some((w, h)) => (w, h),
-                        None => {
-                            let s = svg.effective_scale(scale.unwrap_or(1.0));
-                            let (sw, sh) = svg.size();
-                            (
-                                (sw * s).ceil().max(1.0) as u32,
-                                (sh * s).ceil().max(1.0) as u32,
-                            )
-                        }
-                    };
-                    let bg_rgb = bg.rgb();
-                    let frame = svg
-                        .render_exact(w, h, bg_rgb)
-                        .map_err(|error| error.describe())?;
-                    let matte = bg_rgb.unwrap_or([255, 255, 255]);
+                    let frame = frame.draw()?;
+                    let matte = bg.rgb().unwrap_or([255; 3]);
                     editor::export_with_matte(&original, &frame, &path, format, matte)
                         .map(|()| path)
                 }),
@@ -269,7 +315,7 @@ impl ImageWindow {
         let revision = shown.image.revision.clone();
         if self.markup().is_some_and(Markup::has_content) {
             return self
-                .export_marked(pending, frame, generation)
+                .export_marked(Some(pending), frame, generation)
                 .unwrap_or_else(Task::none);
         }
         let original = self.items[index].path.clone();
@@ -277,7 +323,7 @@ impl ImageWindow {
         self.exports_running += 1;
         Task::perform(
             spawn(move || {
-                let frame = frame.draw();
+                let frame = frame.draw()?;
                 editor::export_revision(&original, &frame, &path, format, revision.as_ref())
                     .map(|()| path)
             }),
@@ -373,11 +419,10 @@ impl ImageWindow {
             // Fine enough for paper, short of a picture too large to draw.
             let scale =
                 crate::print::DOTS_PER_PIXEL.min(PRINTED_SVG_SIDE / width.max(height).max(1.0));
-            let drawn = spawn(move || svg.render(scale).map_err(|error| error.describe()));
+            let frame = LatestFrame::svg(svg, scale, None, None);
+            let marked = self.marked_frame(self.current, frame, crate::fl!("print-stopped"));
             let page = async move {
-                let frame = drawn
-                    .await
-                    .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))?;
+                let frame = marked.await?;
                 Ok(crate::print::picture_page(frame, width, height))
             };
             return Some((page.boxed(), title));
@@ -400,6 +445,17 @@ impl ImageWindow {
 
     pub(super) fn printed_frame_at(&self, index: usize) -> Option<LatestFrame> {
         let shown = self.item_shown(index)?;
+        if let Some(svg) = shown.image.svg.clone() {
+            let (w, h) = svg.size();
+            let limit = prev_image::svg::MAX_EXPORT_SIDE;
+            let scale = 2f32.min(limit as f32 / w.max(h));
+            let size = |side: f32| ((side * scale).ceil() as u32).clamp(1, limit);
+            return Some(LatestFrame::Svg {
+                svg,
+                size: (size(w), size(h)),
+                background: None,
+            });
+        }
         let frame_index = if index == self.current { self.frame } else { 0 };
         if shown.image.frames.len() > 1
             && let Some((

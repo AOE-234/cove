@@ -91,9 +91,10 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
         let mut reverse = false;
         let mut height = size.height;
         let position = match placement {
+            // On the Retina pixel grid, so its outline is as crisp under
+            // every reader's name wherever the name falls.
             Placement::Name { bar_bottom } => Point::new(
-                self.anchor
-                    .x
+                ((self.anchor.x * 2.).round() / 2.)
                     .clamp(WINDOW_INSET, (max_x - WINDOW_INSET).max(WINDOW_INSET)),
                 bar_bottom + POPOVER_BAR_GAP,
             ),

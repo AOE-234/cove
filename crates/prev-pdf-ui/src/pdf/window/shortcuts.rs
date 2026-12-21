@@ -12,6 +12,36 @@ fn is_window_action(action: Action) -> bool {
 }
 
 impl PdfWindow {
+    pub fn step_tool(&self) -> StepTool {
+        self.viewer().map_or_else(
+            || self.pending_tool.unwrap_or(StepTool::pointer(false)),
+            |viewer| StepTool {
+                hand: viewer.hand_active(),
+                markup: self.markup_bar,
+                tool: viewer.edit.tool,
+            },
+        )
+    }
+
+    pub fn carry_tool(&mut self, choice: StepTool) -> Task<Message> {
+        if self.viewer().is_none() {
+            self.pending_tool = Some(choice);
+            return Task::none();
+        }
+        let bar = if choice.markup {
+            self.ensure_markup_bar_open()
+        } else {
+            Task::none()
+        };
+        let tool = if choice.hand {
+            self.tool_shortcut(Action::Pointer(true))
+                .unwrap_or_else(Task::none)
+        } else {
+            self.update(Message::Edit(EditMessage::SetTool(choice.tool)))
+        };
+        Task::batch([bar, tool])
+    }
+
     /// Handles a shortcut meant for this window. Returns `None` for actions
     /// that it does not handle.
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
@@ -269,15 +299,8 @@ impl PdfWindow {
         if self.shell.tips {
             return Some(self.show_tips(false));
         }
-        if search_dropdown_shown {
-            return Some(self.update(Message::SearchDropdown(false)));
-        }
-        if self.sidebar == Some(Sidebar::Search) {
-            self.search_focused = false;
-            return Some(Task::batch([
-                self.close_results(),
-                unfocus_widget(self.search_id.clone()),
-            ]));
+        if search_dropdown_shown || self.sidebar == Some(Sidebar::Search) || self.search_focused {
+            return Some(self.update(Message::DismissSearchInput));
         }
         if self.shell.laser.active {
             return Some(self.update(Message::Laser(laser::Event::SetActive(false))));
@@ -318,8 +341,8 @@ impl PdfWindow {
             viewer.release_hand();
             return Some(Task::none());
         }
-        if std::mem::take(&mut self.search_focused) {
-            return Some(Task::none());
+        if !viewer.search.query.is_empty() {
+            return Some(self.update(Message::DismissSearchInput));
         }
         viewer.replace_selection(None)?;
         Some(Task::none())
@@ -350,7 +373,7 @@ impl PdfWindow {
         ui::text_field::SearchKeys {
             next: Message::SearchReturn { previous: false },
             previous: Message::SearchReturn { previous: true },
-            dismiss: Some(Message::DismissSearchInput),
+            dismiss: Message::DismissSearchInput,
             enabled: self.search_accepts_keys(),
         }
     }

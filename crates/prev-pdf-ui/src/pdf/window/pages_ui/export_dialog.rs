@@ -249,11 +249,17 @@ impl PdfWindow {
                     send(ExportMessage::Format(format)),
                 )
             }));
+            // On/off is Settings' switch here too.
             let check = |label: String, checked: bool, message: fn(bool) -> ExportMessage| {
-                iced::widget::checkbox(checked)
-                    .label(label)
-                    .on_toggle(move |value| send(message(value)))
-                    .style(style::checkbox)
+                row![
+                    container(ui::aligned(ui::styled(label, Type::BodyMedium))).width(Fill),
+                    iced::widget::toggler(checked)
+                        .size(20)
+                        .style(style::switch)
+                        .on_toggle(move |value| send(message(value))),
+                ]
+                .spacing(12)
+                .align_y(iced::Center)
             };
 
             let mut options = column![
@@ -337,12 +343,11 @@ impl PdfWindow {
                     ui::styled(note, Type::BodySmall).style(style::on_surface_variant),
                 ));
             }
-            options = options.push(
-                iced::widget::checkbox(export.selected_only)
-                    .label(pages_label.clone())
-                    .on_toggle(move |value| send(ExportMessage::SelectedOnly(value)))
-                    .style(style::checkbox),
-            );
+            options = options.push(check(
+                pages_label.clone(),
+                export.selected_only,
+                ExportMessage::SelectedOnly,
+            ));
             if let Some(error) = &export.error {
                 options = options.push(ui::aligned(
                     ui::styled(error.as_str(), Type::BodyMedium).style(style::error_text),

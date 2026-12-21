@@ -14,7 +14,7 @@ fn caption(description: &str, keywords: &str) -> (Option<String>, Vec<String>) {
 impl ImageWindow {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.dispatch(message);
-        if self.chrome.search.field.is_some() {
+        if self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty() {
             Task::batch([task, self.refresh_search()])
         } else {
             task
@@ -71,6 +71,10 @@ impl ImageWindow {
             }
             Message::SearchChanged(query) => self.search_changed(query),
             Message::StepMatch { previous } => self.step_match(previous),
+            Message::FoldSearch => {
+                self.fold_search();
+                Task::none()
+            }
             Message::DismissSearch => self.dismiss_search(),
             Message::Recognized(index, load, generation, result) => {
                 self.recognized((index, load, generation), result)
@@ -562,6 +566,7 @@ impl ImageWindow {
             | Message::Backdrop(_)
             | Message::Named(_)
             | Message::Tips(_)
+            | Message::Pointer(_)
             | Message::MoreTips(_)
             | Message::CopyImage
             | Message::Copied(_, _)

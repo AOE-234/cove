@@ -414,7 +414,9 @@ impl crate::memory_budget::Cache for ImageWindow {
                     .filter(|_| selected)
                     .and_then(|pane| {
                         let (w, h) = item.size?;
-                        self.display_handle_at(Some(pane.placement((w as f32, h as f32))))
+                        self.display_handle_at(Some(
+                            pane.placement((w as f32, h as f32), self.is_svg()),
+                        ))
                     });
                 for allocation in shown.levels.values() {
                     let handle = allocation.handle();

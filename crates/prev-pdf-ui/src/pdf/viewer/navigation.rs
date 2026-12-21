@@ -10,6 +10,7 @@ impl PdfViewer {
         if self.fit_page.is_some() {
             self.fit_page = Some(self.current);
         }
+        let in_top_margin = self.view.y < self.layout.top_margin();
         let anchor = self.layout.hit_nearest(self.view.x, self.view.y);
         self.relayout(self.current);
         if let Some((page, point)) = anchor {
@@ -17,9 +18,11 @@ impl PdfViewer {
             // they keep the point; a single page shows from its top.
             if self.mode != ViewMode::SinglePage {
                 if let Some((x, y)) = self.layout.to_document(page, point) {
-                    // At the left edge, hit_nearest returns a point on
-                    // the paper. Preserve the gutter the reader also saw.
-                    self.scroll_to(if keep_left { 0.0 } else { x }, y);
+                    // hit_nearest clamps to paper. Keep the gutters at the edges.
+                    self.scroll_to(
+                        if keep_left { 0.0 } else { x },
+                        if in_top_margin { self.view.y } else { y },
+                    );
                 }
             } else {
                 self.scroll_to(0.0, 0.0);
@@ -389,7 +392,7 @@ impl PdfViewer {
                 self.mode,
                 &self.info.page_sizes,
                 self.current,
-                viewport.height,
+                viewport,
             )
             && let Some((area, scale)) = filling(self, zoom, None)
         {
@@ -515,8 +518,7 @@ impl PdfViewer {
         }
         let mut point = point.unwrap_or_default();
         if self.placement != layout::Placement::Centered {
-            // With no top inset, a link to the exact bottom edge would hide its
-            // own page. Leave one logical point of paper under the bar.
+            // A link to the bottom edge must leave its own page visible.
             let last = self.info.page_sizes[page].height
                 - 1.0 / layout::points_to_pixels(self.layout.zoom);
             point.y = point.y.min(last.max(0.0));
@@ -530,7 +532,19 @@ impl PdfViewer {
             } else {
                 self.view.x
             };
-            self.scroll_to(x, y - self.placement.top_margin());
+            // Keep the outer margin above the first row, but land directly on
+            // later pages so a jump never shows or targets the preceding sheet.
+            let first_row = page == 0
+                || self.mode == ViewMode::SinglePage
+                || (self.mode == ViewMode::TwoPages && page == 1);
+            self.scroll_to(
+                x,
+                if first_row {
+                    y - self.layout.top_margin()
+                } else {
+                    y
+                },
+            );
         }
         self.schedule()
     }
@@ -766,6 +780,13 @@ impl PdfViewer {
             } else {
                 self.pin_destination(place.page);
             }
+            // A saved point above page one is in the top gutter.
+            // Changing the pane width must not scale that gap with the paper.
+            let y = if place.page == 0 && place.y < 0.0 {
+                self.layout.top_margin() + place.y * layout::points_to_pixels(place.zoom)
+            } else {
+                y
+            };
             self.scroll_to(x, y);
         }
     }

@@ -56,6 +56,7 @@ impl ImageWindow {
             .reading
             .configure(scroll(canvas), Message::Reading)
             .grab_pan()
+            .stretch(true)
             .split_page(split)
             .id(pane.id)
             .initial_offset(scrollable::AbsoluteOffset {
@@ -79,6 +80,12 @@ impl ImageWindow {
     }
 
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
+        if let Some(markup) = self.markup() {
+            return markup
+                .window
+                .comparison_canvas()
+                .map(markup::wrap(self.current));
+        }
         match &self.items[self.current].state {
             ItemState::Failed(error) => component::empty_state(
                 Icon::BrokenImage,
@@ -141,22 +148,21 @@ impl ImageWindow {
     ) -> Element<'a, Message> {
         self.chrome.narrow.set(width < 640.);
         let index = self.current;
-        if let Some(parts) = self.markup_parts() {
+        let (primary_canvas, bar, overlay) = if let Some(parts) = self.markup_parts() {
             let wrap = markup::wrap(index);
             let bar = parts.bar.map(|bar| bar.map(wrap.clone()));
-            return self.frame_view(
+            (
                 self.with_image_context(parts.canvas.map(wrap.clone())),
                 bar,
                 parts.overlay.map(wrap),
-                side,
-                strip,
-                None,
-            );
-        }
-        // While a large photo is still being made ready for Markup, its bar
-        // shows a spinner and "Preparing photo…" where the tools will be.
-        let preparing = self.markup_preparing_shown().then(markup::preparing_bar);
-        let primary_canvas = self.comparison_canvas();
+            )
+        } else {
+            (
+                self.comparison_canvas(),
+                self.markup_preparing_shown().then(markup::preparing_bar),
+                space().into(),
+            )
+        };
         let canvas: Element<'_, Message> = if let Some(pane) = self.split_pane.as_ref()
             && let Some((w, h)) = self
                 .items
@@ -165,7 +171,7 @@ impl ImageWindow {
                 .or_else(|| self.last_shown.as_ref().map(|(_, s)| *s))
         {
             let size = (w as f32, h as f32);
-            let split_placement = pane.placement(size);
+            let split_placement = pane.placement(size, self.is_svg());
             let split_scroll = self.photo_scroll_pane(PhotoPane {
                 reading: self.reading.reference(),
                 handle: self.display_handle_at(Some(split_placement)),
@@ -195,7 +201,7 @@ impl ImageWindow {
         } else {
             primary_canvas
         };
-        self.frame_view(canvas, preparing, space().into(), side, strip, companion)
+        self.frame_view(canvas, bar, overlay, side, strip, companion)
     }
 
     pub fn drop_area(&self) -> iced::Rectangle {
@@ -262,7 +268,8 @@ impl ImageWindow {
             .into();
         // A row under the bar draws its own edge.
         let scrolled = self.view.1 > 0.5 && strip.is_none() && !bottom;
-        let mut top_bars = vec![self.toolbar(scrolled)];
+        let mut top_bars =
+            vec![self.toolbar(scrolled.then(|| self.scrolled_edge()), strip.is_some())];
         if let Some(strip) = strip {
             top_bars.push(strip);
         }
@@ -313,6 +320,21 @@ impl ImageWindow {
             width: image.width,
             height: image.height,
         })
+    }
+
+    /// The line under the scrolled bar spans the picture's width alone, as
+    /// a PDF's spans its pages: the backdrop beside a narrow
+    /// picture flows into the bar. Across the window in Split View, while
+    /// marking up, and before the canvas has first been drawn.
+    fn scrolled_edge(&self) -> (f32, f32) {
+        let canvas = self.split_bounds.get();
+        let Some(shown) = self.photo_shown().filter(|_| canvas.width > 0.) else {
+            return ui::reading::document::FULL_EDGE;
+        };
+        let snap = |x: f32| (x * 2.).round() / 2.;
+        let left = snap(canvas.x + shown.x).clamp(canvas.x, canvas.x + canvas.width);
+        let right = snap(canvas.x + shown.x + shown.width).clamp(left, canvas.x + canvas.width);
+        (left, right)
     }
 
     pub(super) fn export_dialog_open(&self) -> bool {

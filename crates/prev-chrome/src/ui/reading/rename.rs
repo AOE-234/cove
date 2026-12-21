@@ -1,17 +1,10 @@
-//! One Rename card with two kinds of field. The document worker supplies its
-//! own current file identity after saving. Direct moves use the stamp from open.
+//! One single-line Rename card for every reader. The PDF document worker
+//! supplies its own file identity after saving; direct moves use the stamp from open.
 use super::{self as bar, document as doc};
-use iced::widget::{Id, column, container, text};
-use iced::{Element, Fill, Task};
-use std::path::Path;
-use {
-    iced::{
-        Color, Theme,
-        widget::{text_editor, text_input},
-    },
-    prev_pdf::worker::{FileStamp, RenameMove},
-    std::path::PathBuf,
-};
+use iced::widget::{Id, column, container, row, text, text_input};
+use iced::{Color, Element, Fill, Task, Theme};
+use prev_pdf::worker::{FileStamp, RenameMove};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenamePhase {
@@ -106,6 +99,8 @@ impl<T> RenameController<T> {
         self.error = Some(error);
     }
 
+    /// One line: the name field, with Rename inside it once the name has
+    /// changed, then "Show in Finder" (or a status). Errors appear under it.
     fn card<'a, M: Clone + 'a>(
         &'a self,
         field: Element<'a, M>,
@@ -115,31 +110,43 @@ impl<T> RenameController<T> {
         reveal: M,
     ) -> Element<'a, M> {
         use doc::NameLeft::{Reveal, Status};
-        let (left, button) = match self.phase {
-            RenamePhase::WaitingToSettle { .. } => (Status(crate::fl!("rename-saving")), None),
-            RenamePhase::Renaming { .. } => (Status(crate::fl!("rename-renaming")), None),
-            RenamePhase::Editing => (
-                Reveal(reveal),
-                doc::name_can_rename(draft, filename(path)).then_some(submit),
-            ),
+        let editing = self.phase == RenamePhase::Editing;
+        let left = match self.phase {
+            RenamePhase::WaitingToSettle { .. } => Status(crate::fl!("rename-saving")),
+            RenamePhase::Renaming { .. } => Status(crate::fl!("rename-renaming")),
+            RenamePhase::Editing => Reveal(reveal),
         };
-        let mut content = column![doc::name_title(), field]
-            .spacing(bar::NAME_POPOVER_GAP)
-            .width(Fill);
-        if let (RenamePhase::Editing, Some(message)) = (&self.phase, &self.error) {
+        let confirm = (editing && doc::name_can_rename(draft, filename(path)))
+            .then(|| doc::name_confirm(submit));
+        let field = container(row![field].extend(confirm).align_y(iced::Center).spacing(4))
+            .width(Fill)
+            .padding(iced::padding::right(4))
+            .style(move |t| {
+                let style = field_style(t, !editing);
+                container::Style::default()
+                    .background(bar::field(t))
+                    .border(style.border)
+            });
+        let mut content = column![
+            row![field, doc::name_side(path, left)]
+                .align_y(iced::Center)
+                .spacing(6)
+        ]
+        .spacing(4)
+        .width(Fill);
+        if let (true, Some(message)) = (editing, &self.error) {
             content = content.push(
                 text(message.as_str())
-                    .size(11)
+                    .size(11.5)
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .style(|t| text::Style {
                         color: Some(bar::accent(t)),
                     }),
             );
         }
-        container(content.push(doc::name_actions(path, left, button)))
+        container(content)
             .width(Fill)
             .padding(bar::NAME_POPOVER_PADDING)
-            .style(bar::menu_surface)
             .into()
     }
 }
@@ -154,7 +161,6 @@ fn destination(path: &Path, draft: &str, current: &str) -> Result<Option<PathBuf
 
 fn field_style(t: &Theme, read_only: bool) -> text_input::Style {
     let mut style = bar::search_input_style(t, text_input::Status::Active);
-    style.background = bar::field(t).into();
     style.selection = Color {
         a: if t.extended_palette().is_dark {
             0.34
@@ -163,7 +169,7 @@ fn field_style(t: &Theme, read_only: bool) -> text_input::Style {
         },
         ..bar::accent(t)
     };
-    style.border = iced::border::rounded(6)
+    style.border = iced::border::rounded(7)
         .width(1)
         .color(bar::name_field_border(t, !read_only));
     if read_only {
@@ -176,11 +182,32 @@ fn field_style(t: &Theme, read_only: bool) -> text_input::Style {
 }
 
 impl RenameController {
+    /// A name the PDF worker renames, so it carries no stamp from open.
+    pub fn named(text: &str) -> Self {
+        Self::editing(StampedName {
+            draft: text.to_owned(),
+            stamp: None,
+        })
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.content.draft
+    }
+
+    pub fn target(&self, path: &Path) -> Result<Option<PathBuf>, String> {
+        destination(path, &self.content.draft, filename(path))
+    }
+
+    /// File names are one line: a pasted line break is dropped.
     pub fn input(slot: &mut Option<Self>, value: String) {
         if let Some(name) = slot
             && name.phase == RenamePhase::Editing
         {
-            name.content.draft = value;
+            name.content.draft = value
+                .chars()
+                .filter(|c| !matches!(c, '\r' | '\n'))
+                .collect();
+            name.error = None;
         }
     }
 
@@ -230,115 +257,13 @@ impl RenameController {
             .size(13)
             .padding(doc::NAME_FIELD_PADDING)
             .width(Fill)
-            .style(move |t, _| field_style(t, saving));
+            .style(move |t, _| text_input::Style {
+                border: iced::Border::default(),
+                ..field_style(t, saving)
+            });
         if !saving {
             input = input.on_input(on_input).on_submit(on_submit.clone());
         }
         self.card(input.into(), path, draft, on_submit, on_reveal)
-    }
-}
-
-impl RenameController<text_editor::Content> {
-    pub fn wrapped(text: &str) -> Self {
-        let mut content = text_editor::Content::with_text(text);
-        let stem_end = crate::rename::stem_end_bytes(text);
-        content.move_to(text_editor::Cursor {
-            position: text_editor::Position {
-                line: 0,
-                column: stem_end,
-            },
-            selection: Some(text_editor::Position { line: 0, column: 0 }),
-        });
-        Self::editing(content)
-    }
-
-    pub fn target(&self, path: &Path) -> Result<Option<PathBuf>, String> {
-        let current = path.file_name().unwrap_or_default().to_string_lossy();
-        destination(path, &self.content.text(), &current)
-    }
-
-    pub fn edit(&mut self, action: text_editor::Action) {
-        use text_editor::{Action as EditorAction, Edit};
-        if self.phase != RenamePhase::Editing {
-            return;
-        }
-        match action {
-            EditorAction::Edit(Edit::Enter)
-            | EditorAction::Edit(Edit::Insert('\r' | '\n' | '\t')) => {}
-            EditorAction::Edit(Edit::Paste(text)) => {
-                let cleaned: String = text
-                    .chars()
-                    .filter(|&c| !matches!(c, '\r' | '\n'))
-                    .collect();
-                self.content
-                    .perform(EditorAction::Edit(Edit::Paste(cleaned.into())));
-                self.error = None;
-            }
-            EditorAction::Edit(edit) => {
-                self.content.perform(EditorAction::Edit(edit));
-                self.error = None;
-            }
-            other => self.content.perform(other),
-        }
-    }
-
-    /// Wrap up to four lines, then scroll. Return submits and Escape cancels.
-    pub fn wrapped_panel<'a, M: Clone + 'a>(
-        &'a self,
-        path: &Path,
-        id: Id,
-        edit: fn(text_editor::Action) -> M,
-        submit: M,
-        close: M,
-        reveal: M,
-    ) -> Element<'a, M> {
-        use iced::keyboard::{Key, key::Named};
-        let read_only = self.phase != RenamePhase::Editing;
-        let mut editor = text_editor(&self.content)
-            .id(id)
-            .font(crate::ui::font::TEXT)
-            .size(13.)
-            .line_height(iced::widget::text::LineHeight::Relative(1.3))
-            .padding(0)
-            .height(iced::Length::Shrink)
-            .max_height(68.)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .style(move |t, _| {
-                let style = field_style(t, read_only);
-                text_editor::Style {
-                    background: Color::TRANSPARENT.into(),
-                    border: iced::Border::default(),
-                    placeholder: style.placeholder,
-                    value: style.value,
-                    selection: if read_only {
-                        Color::TRANSPARENT
-                    } else {
-                        style.selection
-                    },
-                }
-            });
-        if !read_only {
-            let enter = submit.clone();
-            editor = editor
-                .on_action(edit)
-                .key_binding(move |press| match press.key.as_ref() {
-                    Key::Named(Named::Enter) => Some(text_editor::Binding::Custom(enter.clone())),
-                    Key::Named(Named::Escape) => Some(text_editor::Binding::Custom(close.clone())),
-                    Key::Named(Named::Tab) => Some(text_editor::Binding::Sequence(Vec::new())),
-                    _ => text_editor::Binding::from_key_press(press),
-                });
-        }
-
-        let field = container(editor)
-            .width(iced::Length::Fill)
-            .padding(doc::NAME_FIELD_PADDING)
-            .style(move |t| {
-                let style = field_style(t, read_only);
-                container::Style::default()
-                    .background(style.background)
-                    .border(style.border)
-            });
-
-        self.card(field.into(), path, &self.content.text(), submit, reveal)
     }
 }

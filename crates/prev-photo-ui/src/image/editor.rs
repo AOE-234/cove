@@ -170,6 +170,13 @@ pub fn markup_document(frame: &Frame) -> Result<tempfile::TempPath, String> {
     let scale = markup_scale(frame.width, frame.height);
     let size =
         prev_pdf::geometry::Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
+    markup_document_at_size(frame, size)
+}
+
+pub(super) fn markup_document_at_size(
+    frame: &Frame,
+    size: prev_pdf::geometry::Size,
+) -> Result<tempfile::TempPath, String> {
     let bytes = prev_pdf::markup_document(frame.width, frame.height, &frame.pixels, size)
         .map_err(|error| error.describe())?;
     use std::io::Write;

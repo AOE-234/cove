@@ -154,7 +154,9 @@ impl Prev {
         let Some(window) = self.windows.get(&id) else {
             return text("").into();
         };
-        let tab = window.active_tab();
+        // A folder step keeps the file it left on screen while the next opens.
+        let held = self.folder_hold(id);
+        let tab = held.unwrap_or_else(|| window.active_tab());
         let doc = tab.id;
         remember_paced_doc(id, doc, window.pair().and_then(|p| p.other(doc)));
         match &tab.content {
@@ -303,6 +305,12 @@ impl Prev {
                 with_close(id, body)
             }
         };
+        // Nothing reaches the file being left; the next one is already in charge.
+        let body = if held.is_some() {
+            body.map(|_| Message::Nothing)
+        } else {
+            body
+        };
         // Layers over the window are always in the tree, empty when not
         // shown, so opening one keeps the state underneath, such as the
         // scroll position.
@@ -324,7 +332,13 @@ impl Prev {
         if let Content::Document(Document { pdf: Some(pdf), .. }) = &tab.content {
             pdf.set_drop_cards_aside(aside);
         }
-        let drop = if window.drag_hover && !window.settings_open {
+        let drop = if (window.drag_hover
+            || self
+                .window_drop
+                .as_ref()
+                .is_some_and(|drop| drop.over == Some(window_drop::Over::Start(id))))
+            && !window.settings_open
+        {
             if matches!(tab.content, Content::Start(_)) {
                 start::drop_ring(self.recent().is_empty())
             } else if let Some((owner, at, files)) = window.file_hover

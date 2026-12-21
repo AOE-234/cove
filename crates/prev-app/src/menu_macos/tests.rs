@@ -189,3 +189,50 @@ fn tools_follow_the_front_reader_and_keep_marking_separate_from_applying() {
         assert!(!MenuState::default().enabled_for(id));
     }
 }
+
+#[test]
+fn folder_bar_choices_can_restore_a_hidden_bar() {
+    let state = MenuState {
+        folder_bar: Some(FolderMode::Off),
+        has_window: true,
+        ..Default::default()
+    };
+    for (id, mode) in [
+        ("folder-always", FolderMode::Always),
+        ("folder-auto", FolderMode::AutoHide),
+        ("folder-off", FolderMode::Off),
+    ] {
+        assert_eq!(menu_action(id), Some(Action::FolderBar(mode)));
+        assert!(state.enabled_for(id));
+        assert_eq!(state.checked(id), mode == FolderMode::Off);
+    }
+}
+
+/// View ▸ Folder Bar has Folder Options' switches; skipping
+/// waits for checkmarks there as it does in Folder Options.
+#[test]
+fn folder_bar_menu_has_the_folder_options_switches() {
+    let state = |checkmarks| MenuState {
+        has_window: true,
+        folder_switches: Some(FolderSwitches {
+            sidebar: true,
+            checkmarks,
+            skip: true,
+        }),
+        ..Default::default()
+    };
+    for (id, action) in [
+        ("folder-sidebar", Action::FolderSidebar),
+        ("folder-checkmarks", Action::FolderCheckmarks),
+        ("folder-skip", Action::FolderSkip),
+    ] {
+        assert_eq!(menu_action(id), Some(action));
+        assert!(
+            !MenuState::default().enabled_for(id),
+            "{id} without a folder"
+        );
+        assert_eq!(state(false).enabled_for(id), id != "folder-skip");
+        assert!(state(true).enabled_for(id) && state(true).checked(id));
+    }
+    assert!(!state(false).checked("folder-skip"));
+}

@@ -77,6 +77,7 @@ pub enum Origin {
 /// What the pointer is over, in the window `target`'s own coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Over {
+    Start(window::Id),
     Edge(window::Id, paired::Edge),
     Rails(window::Id),
     Vacant(paired::Ticket),
@@ -92,7 +93,7 @@ impl Over {
     fn target(self) -> window::Id {
         match self {
             Over::Vacant(ticket) => ticket.window,
-            Over::Edge(id, _) | Over::Rails(id) => id,
+            Over::Start(id) | Over::Edge(id, _) | Over::Rails(id) => id,
             Over::Pages(id, _) | Over::Join(id, _) | Over::Row(id, _) => id,
         }
     }
@@ -101,6 +102,7 @@ impl Over {
 /// What letting go would choose, once the pointer has settled on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Spot {
+    Start(window::Id),
     Edge(window::Id, paired::Edge),
     Vacant(paired::Ticket),
     Row(window::Id),
@@ -113,7 +115,7 @@ impl Spot {
     pub fn settle(self, edge_delay: settings::EdgeSplitDelay) -> Option<Duration> {
         Some(match self {
             Spot::Row(_) => SETTLE_ROW,
-            Spot::Vacant(_) => SETTLE_OPEN,
+            Spot::Start(_) | Spot::Vacant(_) => SETTLE_OPEN,
             Spot::Edge(..) => return edge_delay.duration(),
             Spot::Join(_) | Spot::Card(_, DropTarget::OpenInNewTab) => SETTLE_OPEN,
             Spot::Card(_, DropTarget::PagesGap(_)) => Duration::ZERO,

@@ -38,7 +38,7 @@ impl MarkdownWindow {
             | Message::OpenFileRequest(_)
             | Message::SaveAsCopyChosen(Ok(None))
             | Message::ExportTarget(Ok(None))
-            | Message::Reveal(None) => Task::none(),
+            | Message::Reveal(_, None) => Task::none(),
             Message::FileLoaded(generation, path, result) => {
                 if generation != self.load_generation {
                     return Task::none();
@@ -70,6 +70,9 @@ impl MarkdownWindow {
                     self.file_edits.release();
                 }
                 self.source = source;
+                if self.search_source() {
+                    let _ = self.refresh_find(false);
+                }
                 self.chrome.selection = None;
                 self.chrome.hovered_link = None;
                 let anchor = anchor.after_reload(old.as_deref(), |i| self.item_key(i));
@@ -215,6 +218,7 @@ impl MarkdownWindow {
                     None => Task::perform(portal::open_uri(url), Message::UriOpened),
                 }
             }
+            Message::Back if self.results.open => self.update(Message::CloseResults),
             Message::Back => {
                 if self.back.last().is_some_and(|t| self.crosses_file(&t.path))
                     && self.has_unsaved_edits()
@@ -252,7 +256,7 @@ impl MarkdownWindow {
                 if self.edit.active {
                     self.edit.active = false;
                     self.release_if_clean();
-                    return self.sync_preview_from_buffer();
+                    return Task::batch([self.sync_preview_from_buffer(), self.refresh_find(true)]);
                 }
                 if !self.take_edit_access() {
                     return Task::none();
@@ -262,14 +266,20 @@ impl MarkdownWindow {
                 self.edit.active = true;
                 self.laser.deactivate();
                 self.chrome.pan_mode = false;
-                operation::focus(self.edit.editor_id.clone())
+                Task::batch([
+                    operation::focus(self.edit.editor_id.clone()),
+                    self.refresh_find(true),
+                ])
             }
             Message::SetEditPane(pane) => {
                 self.edit.pane = pane;
                 if pane != edit::EditPane::Source {
-                    return self.sync_preview_from_buffer();
+                    return Task::batch([self.sync_preview_from_buffer(), self.refresh_find(true)]);
                 }
-                operation::focus(self.edit.editor_id.clone())
+                Task::batch([
+                    operation::focus(self.edit.editor_id.clone()),
+                    self.refresh_find(true),
+                ])
             }
             // A queued editor event from the previous view can arrive
             // after the question has appeared, just like a menu shortcut.
@@ -279,6 +289,9 @@ impl MarkdownWindow {
                     return Task::none();
                 }
                 let changed = self.edit.perform(action);
+                if changed && self.search_source() {
+                    let _ = self.refresh_find(false);
+                }
                 if changed {
                     self.release_if_clean();
                 }
@@ -553,16 +566,51 @@ impl MarkdownWindow {
                 self.overflow = false;
                 Task::none()
             }
-            Message::SearchChanged(query) => {
-                let current = (!query.trim().is_empty()).then_some(0);
-                // Typing more of a word keeps the first match where it was;
-                // only a match that newly becomes current draws its focus.
-                if current.is_some() && self.current.is_none() {
-                    self.focused_at = Some(std::time::Instant::now());
+            Message::ShowResults => {
+                self.results.open = true;
+                let focus = if self.query.trim().is_empty() {
+                    self.update(Message::FocusSearch)
+                } else if self.search_drop_down_open() {
+                    self.update(Message::FoldFind)
+                } else {
+                    Task::none()
+                };
+                Task::batch([focus, self.follow_results(true)])
+            }
+            Message::CloseResults => {
+                self.results.open = false;
+                self.restore(self.geometry.anchor())
+            }
+            Message::FoldFind => {
+                self.chrome.search = false;
+                self.chrome.search_focused = false;
+                Task::none()
+            }
+            Message::ResultsScrolled(vp) => {
+                self.results.list.scrolled(vp);
+                Task::none()
+            }
+            Message::ChooseResult(generation, index) => {
+                if !self.results.open || generation != self.results.generation {
+                    return Task::none();
                 }
-                self.current = current;
+                if self.chrome.narrow.get() {
+                    self.results.open = false;
+                }
+                let reveal = self.choose_result(index);
+                if self.search_source() {
+                    Task::batch([reveal, operation::focus(self.edit.editor_id.clone())])
+                } else {
+                    reveal
+                }
+            }
+            Message::SearchChanged(query) => {
+                let cleared = !self.query.trim().is_empty() && query.trim().is_empty();
                 self.query = query;
-                self.reveal()
+                if cleared {
+                    self.results.open = false;
+                }
+                self.refresh_find(true)
             }
             Message::NextMatch => self.step_match(1),
             Message::PreviousMatch => self.step_match(-1),
@@ -573,10 +621,24 @@ impl MarkdownWindow {
                     Task::none()
                 }
             }
-            Message::Reveal(Some(y)) => operation::scroll_to(
-                self.scroll_id.clone(),
-                scrollable::AbsoluteOffset { x: 0.0, y },
-            ),
+            Message::Reveal(generation, Some((index, y))) => {
+                if generation != self.results.generation {
+                    return Task::none();
+                }
+                if self.current != Some(index) {
+                    self.focused_at = Some(std::time::Instant::now());
+                }
+                self.current = Some(index);
+                Task::batch([
+                    y.map_or_else(Task::none, |y| {
+                        operation::scroll_to(
+                            self.find_scroll_id(),
+                            scrollable::AbsoluteOffset { x: 0., y },
+                        )
+                    }),
+                    self.follow_results(false),
+                ])
+            }
             Message::ToggleInspector => {
                 self.inspector = !self.inspector;
                 Task::none()
@@ -694,6 +756,7 @@ impl MarkdownWindow {
                 if !self.split_active {
                     self.reading.linked = Default::default();
                     self.split_positions = [None; 2];
+                    self.results.reference = false;
                     self.reading.pane = Default::default();
                     self.split_drag_start = None;
                 }

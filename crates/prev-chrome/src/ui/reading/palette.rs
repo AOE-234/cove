@@ -444,10 +444,8 @@ pub fn menu_fill(t: &Theme) -> Color {
 }
 
 /// The Rename popover is one card in every format: the menu surface
-/// ([`menu_surface`], 12 pt corners), this padding, this gap between the
-/// name field and the line under it, and this field outline.
-pub const NAME_POPOVER_PADDING: f32 = 12.0;
-pub const NAME_POPOVER_GAP: f32 = 8.0;
+/// ([`menu_surface`], 12 pt corners), this padding and this field outline.
+pub const NAME_POPOVER_PADDING: f32 = 9.0;
 /// The editable name field's accent outline strength (55%).
 pub const NAME_FIELD_BORDER_ALPHA: f32 = 0.55;
 

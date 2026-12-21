@@ -287,7 +287,10 @@ fn command_hand_tracks_the_first_point_and_stops_on_new_input() {
     let md = App::open("long.md", |path| {
         std::fs::write(path, "Notes\n\n".repeat(120)).unwrap()
     });
-    for mut app in [fixture(900.), photo_app(900.), svg_app(900.), md] {
+    let jpeg = App::open("portrait.jpg", |path| {
+        ImageFixture::rgb(path, 600, 1200, [42, 80, 160]);
+    });
+    for mut app in [fixture(900.), jpeg, photo_app(900.), svg_app(900.), md] {
         for _ in 0..12 {
             let (view, content, offset) = app.scroller();
             if content.height - view.height - offset.y > 200. {
@@ -299,6 +302,16 @@ fn command_hand_tracks_the_first_point_and_stops_on_new_input() {
         assert!(content.height - view.height - before.y > 100.);
         let at = view.center();
         app.pointer = mouse::Cursor::Available(at);
+        app.shortcut(Action::Pointer(false));
+        app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        move_pointer(&mut app, iced::Point::new(at.x, at.y - 25.));
+        assert!(!matches!(
+            reading_cursor(&mut app),
+            mouse::Interaction::Grab | mouse::Interaction::Grabbing
+        ));
+        app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert_eq!(app.offset(), before);
+        move_pointer(&mut app, at);
         let key = Event::Keyboard(iced::keyboard::Event::ModifiersChanged(
             iced::keyboard::Modifiers::COMMAND,
         ));
@@ -433,6 +446,9 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
             app.shortcut(Action::ZoomIn);
         }
         finish(&mut app);
+        // Zoom preserves the center. Start at the top for this wraparound check.
+        let at = app.scroller().0.center();
+        wheel_at(&mut app, at, 100_000.);
         app.shortcut(Action::Find);
         app.settle("grading".chars().map(|ch| typed(&ch.to_string())).collect());
         let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
@@ -484,7 +500,8 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
         assert!(!shown(&mut app, "⌘F"));
         app.shortcut(Action::Find);
         app.settle(vec![typed("g"), typed("r")]);
-        assert!(shown(&mut app, "1 / 2"), "{:?}", laid_out_labels(&mut app));
+        // The second occurrence is still in view after narrowing the window.
+        assert!(shown(&mut app, "2 / 2"), "{:?}", laid_out_labels(&mut app));
     }
 }
 
@@ -509,5 +526,25 @@ fn picture_popovers_dismiss_on_escape_and_pointer_commands_change_the_cursor() {
             assert_eq!(app.prev.menu_state().hand, hand);
             assert_eq!(reading_cursor(&mut app) == mouse::Interaction::Grab, hand);
         }
+    }
+}
+
+#[test]
+fn pdf_keeps_its_top_margin_on_open_resize_and_return() {
+    let mut app = fixture(900.);
+    for width in [900., 1100.] {
+        app.frame(TITLE_BAR, Size::new(width, 700.), false);
+        let top = app.viewer().layout.page_area(0).unwrap().y;
+        assert_eq!(top - app.offset().y, 16.);
+        app.tell_pdf(PdfMessage::GoTo {
+            page: 4,
+            point: None,
+        });
+        assert_eq!(app.viewer().layout.visible_pages(&app.viewer().view), [4]);
+        app.tell_pdf(PdfMessage::GoTo {
+            page: 0,
+            point: None,
+        });
+        assert_eq!(top - app.offset().y, 16.);
     }
 }

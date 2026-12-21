@@ -312,6 +312,26 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &check("width-full", fl!("reading-width-full")),
         ],
     )?;
+    let folder_bar = Submenu::new("Folder Bar", true);
+    for &(id, action) in ACTIONS {
+        if let Action::FolderBar(mode) = action {
+            folder_bar.append(&check(id, mode.label().into()))?;
+        }
+    }
+    let position = Submenu::new("Position", true);
+    for &(id, action) in ACTIONS {
+        if let Action::FolderEdge(edge) = action {
+            position.append(&check(id, edge.label().into()))?;
+        }
+    }
+    folder_bar.append_items(&[&PredefinedMenuItem::separator(), &position])?;
+    // The switches under the file name's Folder Options, by the same names.
+    folder_bar.append_items(&[
+        &PredefinedMenuItem::separator(),
+        &check("folder-sidebar", "Show Folder Sidebar".into()),
+        &check("folder-checkmarks", "Show Checkmarks".into()),
+        &check("folder-skip", "Skip Checked Files".into()),
+    ])?;
     let cursor = check(
         "pointer-cursor",
         tool_label(fl!("reading-pointer-cursor"), Action::Pointer(false)),
@@ -358,11 +378,6 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     for &control in &LOCKS {
         locks.append(&control_item(control))?;
     }
-    locks.append(&item(
-        "unlock-all",
-        Control::Unlock.label().to_owned(),
-        &mut items,
-    ))?;
     let rates = [
         Submenu::new("Left speed", true),
         Submenu::new("Right speed", true),
@@ -384,6 +399,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("contents", fl!("menu-contents"), &mut items),
             &item("notes", fl!("menu-notes"), &mut items),
             &item("bookmarks", fl!("menu-bookmarks"), &mut items),
+            &folder_bar,
             &separator(),
             &zoom_in,
             &zoom_out,

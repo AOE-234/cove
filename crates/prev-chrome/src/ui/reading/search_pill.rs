@@ -8,7 +8,14 @@ use iced::{Center, Element, Length};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusAttach {
     Below,
+    BelowTabs,
     InPanel,
+}
+
+impl StatusAttach {
+    pub fn inline(tabs: bool) -> Self {
+        if tabs { Self::BelowTabs } else { Self::Below }
+    }
 }
 
 /// An idle field at least this wide shows the Find shortcut after the word Search.
@@ -86,7 +93,7 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
         let status = self.status.as_ref().map(|s| measure(s, COUNT) + GAP);
         let arrows = self.arrows.as_ref().map(|_| arrows(scale));
         let (status, arrows) = match self.attach {
-            StatusAttach::Below => (reserve(status), reserve(arrows)),
+            StatusAttach::Below | StatusAttach::BelowTabs => (reserve(status), reserve(arrows)),
             StatusAttach::InPanel => {
                 let arrows = reserve(arrows);
                 (reserve(status), arrows)
@@ -247,8 +254,13 @@ impl<'a, M: Clone + 'a> SearchPillSpec<'a, M> {
                     })
             })
             .into();
-        if attach == StatusAttach::Below && !inert {
-            popover::attached_below(pill, Some(status), 1.)
+        if attach != StatusAttach::InPanel && !inert {
+            let overlap = if attach == StatusAttach::BelowTabs {
+                -(bar::TAB_ROW_HEIGHT + scale.points(12.))
+            } else {
+                1.
+            };
+            popover::attached_below(pill, Some(status), overlap)
         } else {
             iced::widget::column![pill, status].width(width).into()
         }

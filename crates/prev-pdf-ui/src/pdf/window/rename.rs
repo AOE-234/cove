@@ -29,7 +29,7 @@ impl PdfWindow {
     }
 
     pub fn name_popover_text(&self) -> Option<String> {
-        self.name_popover.as_ref().map(|p| p.content.text())
+        self.name_popover.as_ref().map(|p| p.draft().to_owned())
     }
 
     pub fn validated_rename_target(&self) -> Result<Option<PathBuf>, String> {
@@ -38,19 +38,13 @@ impl PdfWindow {
             .map_or(Ok(None), |name| name.target(&self.path))
     }
 
-    pub fn name_popover_selection(&self) -> Option<String> {
-        self.name_popover
-            .as_ref()
-            .and_then(|p| p.content.selection())
-    }
-
     pub fn open_name_popover_with_text(&mut self, text: &str) -> Task<Message> {
         self.close_overflow();
         self.menu = None;
-        self.name_popover = Some(RenameController::wrapped(text));
+        self.name_popover = Some(RenameController::named(text));
         Task::batch([
             self.search_dropdown(false),
-            operation::focus(self.name_popover_id.clone()),
+            crate::ui::reading::document::focus_name_stem(self.name_popover_id.clone(), text),
         ])
     }
 

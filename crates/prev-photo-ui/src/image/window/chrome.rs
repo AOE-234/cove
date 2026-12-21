@@ -78,7 +78,7 @@ struct MoreBar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Fit,
-    /// Beside Rotate Right in full screen and wide windows, as on the PDF bar.
+    /// Beside Rotate Right where the PDF bar shows both arrows.
     RotateLeft,
     /// Rotate Right: the bar's one rotate button, as on the PDF bar.
     Rotate,
@@ -104,10 +104,8 @@ impl Tool {
     }
 }
 
-/// The window width from which a photo's bar shows both rotate arrows, about
-/// where the PDF bar's second arrow earns its place. Full screen always does.
-const BOTH_ROTATES_FROM: f32 = 1240.;
-
+/// The bar's tools for `width`. `wide` adds Rotate Left where the PDF bar
+/// would show its wide arrangement ([`crate::pdf::window::wide_bar_fits`]).
 fn layout(
     width: f32,
     filmstrip: bool,
@@ -115,6 +113,7 @@ fn layout(
     animated: bool,
     laser_active: bool,
     fullscreen: bool,
+    wide: bool,
 ) -> (Vec<Tool>, Vec<Tool>, f32, f32) {
     let leading = if filmstrip { doc::LEADING } else { 0. };
     let fixed = doc::leading_room(fullscreen) + leading + 8. + 2. * doc::PITCH + doc::END;
@@ -129,50 +128,60 @@ fn layout(
         if animated {
             tools.push(Tool::Play);
         }
-        if fullscreen || width >= BOTH_ROTATES_FROM {
+        if wide {
             tools.push(Tool::RotateLeft);
         }
         tools.push(Tool::Rotate);
         if laser_active {
             tools.push(Tool::Laser);
         }
-        tools.push(Tool::Markup);
         tools
     };
+    tools.push(Tool::Markup);
     tools.push(Tool::Share);
     let mut hidden = Vec::new();
-    // The Assistant steps into `…` first, then Share, as on the PDF bar.
+    // In the PDF bar's order (`customize::HIDE_ORDER`): Laser
+    // first, then the second rotate arrow, the Assistant, Share, Fit and
+    // Rotate Right, keeping Markup longest.
     let hide_order: &[_] = if svg {
         &[
+            Tool::Laser,
             Tool::Assistant,
             Tool::Share,
             Tool::Fit,
             Tool::Backdrop,
-            Tool::Laser,
+            Tool::Markup,
         ]
     } else {
         &[
+            Tool::Laser,
+            Tool::RotateLeft,
             Tool::Assistant,
             Tool::Share,
-            Tool::RotateLeft,
-            Tool::Rotate,
             Tool::Fit,
+            Tool::Rotate,
             Tool::Play,
             Tool::Markup,
-            Tool::Laser,
         ]
     };
     let mut room = width - fixed - tools.iter().map(|tool| tool.width()).sum::<f32>();
-    for tool in hide_order {
-        if room >= doc::NAME_FIRST + doc::NAME_GAP
-            && !(svg && width <= 420. && *tool != Tool::Laser)
-        {
-            break;
-        }
+    let mut hide = |tool: &Tool, room: &mut f32| {
         if let Some(i) = tools.iter().position(|t| t == tool) {
-            room += tools.remove(i).width();
+            *room += tools.remove(i).width();
             hidden.push(*tool);
         }
+    };
+    // The smallest window keeps an SVG bar to its name and the Laser.
+    if svg && width <= 420. {
+        for tool in hide_order.iter().filter(|&&t| t != Tool::Laser) {
+            hide(tool, &mut room);
+        }
+    }
+    for tool in hide_order {
+        if room >= doc::NAME_FIRST + doc::NAME_GAP {
+            break;
+        }
+        hide(tool, &mut room);
     }
     let free = room.max(0.);
     let room = (room - doc::NAME_GAP.min((room - doc::NAME_FIRST).max(0.))).max(0.);
@@ -231,12 +240,19 @@ impl ImageWindow {
                     return Task::none();
                 }
                 self.overflow = false;
+                // A Folder Options pop-up never reopens with the menu.
+                self.folder.choosing = None;
                 return RenameController::toggle(
                     &mut self.chrome.name,
                     open,
                     || &self.items[self.current].path,
                     self.chrome.name_id.clone(),
                 );
+            }
+            Message::Pointer(hand) => {
+                return self
+                    .shortcut(Action::Pointer(hand))
+                    .unwrap_or_else(Task::none);
             }
             Message::Tips(open) => {
                 self.tips = open;
@@ -313,6 +329,10 @@ impl ImageWindow {
                 self.next_frame = None;
             }
             Message::Save => {
+                if self.is_svg() && self.edited() {
+                    self.overflow = false;
+                    return self.save_svg_copy();
+                }
                 if self.edited()
                     && self.can_edit_current()
                     && (self.save_format().is_none() || self.marked())
@@ -669,6 +689,12 @@ impl ImageWindow {
         );
         let mut groups = vec![vec![ask, copy]];
         if is_svg {
+            groups.push(vec![action(
+                Icon::Edit,
+                crate::fl!("reading-markup"),
+                Action::ShowMarkup,
+                self.can_mark_up().then_some(Message::ToggleMarkup),
+            )]);
             groups[0].push(command(
                 Icon::ContentCopy,
                 crate::fl!("svg-copy-source"),

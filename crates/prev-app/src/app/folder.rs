@@ -1,8 +1,24 @@
 //! A folder step uses the standard open probe and the same save barrier as
-//! Close. The old tab stays live until both are ready.
+//! Close. The old tab stays live until both are ready, and stays on screen
+//! until the next file has something to show.
 use super::*;
 use std::sync::Arc;
-use ui::reading::folder::{Action as Pick, Folder, Preferences};
+use std::time::{Duration, Instant};
+use ui::reading::folder::{Action as Pick, Mode, Preferences};
+
+/// A step's source tab, out of the window but still drawn there while the
+/// file that replaced it opens, so the window never flashes "Opening…".
+pub(super) struct Hold {
+    old: Tab,
+    next: DocId,
+    to: PathBuf,
+    index: usize,
+    since: Instant,
+}
+
+/// The longest the source stays on screen; past it, a slow file shows its
+/// own progress.
+const HOLD: Duration = Duration::from_millis(700);
 
 pub(super) struct Step {
     batch: u64,
@@ -53,10 +69,29 @@ fn store() -> Option<PathBuf> {
     Some(prev_store::paths::state_dir()?.join("folder-grading.json"))
 }
 
+fn decode(bytes: &[u8]) -> Option<Preferences> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        hide_bar: Option<bool>,
+        show_bottom_bar: Option<bool>,
+        #[serde(flatten)]
+        prefs: Preferences,
+    }
+    let Saved {
+        hide_bar,
+        show_bottom_bar,
+        mut prefs,
+    } = serde_json::from_slice(bytes).ok()?;
+    if hide_bar == Some(true) || show_bottom_bar == Some(false) {
+        prefs.mode = Mode::Off;
+    }
+    Some(prefs)
+}
+
 pub(super) fn preferences() -> Option<Arc<Preferences>> {
     let path = store()?;
     match prev_store::paths::read_regular(&path, 16 * 1024 * 1024) {
-        Ok(bytes) => serde_json::from_slice(&bytes).ok().map(Arc::new),
+        Ok(bytes) => decode(&bytes).map(Arc::new),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
         Err(_) => None,
     }
@@ -79,9 +114,13 @@ impl Prev {
         if let Some(next) = saved {
             self.for_each_doc_mut(|d| {
                 if let Some(folder) = d.folder_mut() {
+                    let moved = folder.prefs.edge != next.edge;
+                    let changed = moved || folder.prefs.mode != next.mode;
                     folder.prefs = next.clone();
-                    if next.hide_bar {
-                        folder.panel = false;
+                    if changed {
+                        folder.context &= next.mode != Mode::Off;
+                        folder.panel &= next.mode != Mode::Off && !moved;
+                        folder.peek();
                     }
                 }
             });
@@ -94,16 +133,7 @@ impl Prev {
         }
     }
 
-    pub(super) fn folder_saved(&mut self, doc: DocId, path: PathBuf) {
-        if self
-            .grading
-            .as_ref()
-            .is_some_and(|p| p.track && !p.graded.contains(&path))
-        {
-            self.change_preferences(doc, |p| {
-                p.graded.insert(path.clone());
-            });
-        }
+    pub(super) fn folder_saved(&mut self, path: PathBuf) {
         self.for_each_doc_mut(|d| {
             if let Some(folder) = d.folder_mut() {
                 folder.previews.remove(&path);
@@ -128,14 +158,17 @@ impl Prev {
             return None;
         }
         let action = match key {
+            Key::Named(Named::Escape) if folder.context => Pick::Context(false),
             Key::Named(Named::Escape) if folder.panel => Pick::Panel,
             Key::Named(direction @ (Named::ArrowLeft | Named::ArrowRight))
                 if modifiers == Modifiers::ALT || (folder.panel && modifiers.is_empty()) =>
             {
-                let Some(path) = folder.neighbor(*direction == Named::ArrowRight) else {
-                    return Some(Task::none());
-                };
-                Pick::Go(path.clone())
+                let path = folder.neighbor(*direction == Named::ArrowRight).cloned();
+                let doc = tab.id;
+                self.document_mut(doc)?.folder_mut()?.peek();
+                return Some(
+                    path.map_or_else(Task::none, |path| self.folder_action(doc, Pick::Go(path))),
+                );
             }
             _ => return None,
         };
@@ -153,7 +186,7 @@ impl Prev {
         {
             return Task::none();
         }
-        let width = self.windows[&id].size.width;
+        let size = self.windows[&id].size;
         let Some(d) = self.document_mut(doc) else {
             return Task::none();
         };
@@ -161,16 +194,28 @@ impl Prev {
         let Some(f) = d.folder_mut() else {
             return Task::none();
         };
-        let width = panel_width(width, f);
+        let span = f.span(size);
         match action {
             Pick::Go(path) => {
                 let Some(index) = f.files.iter().position(|p| *p == path) else {
                     return Task::none();
                 };
-                if from == path || self.folder_steps.contains_key(&doc) {
+                if d.folder_blocked() {
                     return Task::none();
                 }
-                let probe = self.open_from(vec![path.clone()], OpenFrom::NewTab(id));
+                // The source can stay visible when the destination is already open.
+                let close = if d.pdf.is_some() {
+                    Message::Pdf(doc, pdf_window::Message::CloseNamePopover)
+                } else if d.images.is_some() {
+                    Message::Image(doc, image_window::Message::Named(false))
+                } else {
+                    Message::Markdown(doc, markdown::Message::Name(false))
+                };
+                let dismiss = self.update_inner(close);
+                if from == path || self.folder_steps.contains_key(&doc) {
+                    return dismiss;
+                }
+                let probe = self.open_from(vec![path.clone()], OpenFrom::Folder(id));
                 self.folder_steps.insert(
                     doc,
                     Step {
@@ -182,7 +227,7 @@ impl Prev {
                         ready: None,
                     },
                 );
-                return probe;
+                return Task::batch([dismiss, probe]);
             }
             Pick::Drag(path) => {
                 if f.files.contains(&path)
@@ -192,25 +237,39 @@ impl Prev {
                     prev::drag::start(prev::drag::file_data(&path), None, false);
                 }
             }
-            Pick::Options => f.options = !f.options,
+            Pick::Expand => self.change_preferences(doc, |p| p.expanded = !p.expanded),
+            Pick::Options => {
+                f.choosing = None;
+                self.change_preferences(doc, |p| p.options = !p.options);
+            }
+            Pick::Context(open) => f.context = open,
+            Pick::Choose(choice) => f.choosing = choice,
             Pick::Panel => {
                 f.panel = !f.panel;
-                f.center(width);
+                f.center(span);
             }
-            Pick::List(list) => f.list = list,
-            Pick::Scroll(delta) => f.scroll(delta, width),
-            Pick::Bar => self.change_preferences(doc, |p| p.hide_bar = !p.hide_bar),
+            Pick::ClosePanel => f.panel = false,
+            Pick::List(list) => self.change_preferences(doc, |p| p.list = list),
+            Pick::Scroll(delta) => f.scroll(delta, span),
+            Pick::Bar(mode) => {
+                if mode == Mode::Off {
+                    f.context = false;
+                }
+                f.choosing = None;
+                self.change_preferences(doc, |p| p.mode = mode);
+            }
+            Pick::Edge(edge) => {
+                f.choosing = None;
+                self.change_preferences(doc, |p| p.edge = edge);
+            }
             Pick::Sidebar => self.change_preferences(doc, |p| p.sidebar = !p.sidebar),
-            Pick::Track => self.change_preferences(doc, |p| {
-                p.track = !p.track;
-                p.skip = false;
-            }),
-            Pick::Skip => self.change_preferences(doc, |p| p.skip = p.track && !p.skip),
+            Pick::Checkmarks => self.change_preferences(doc, |p| p.checkmarks = !p.checkmarks),
+            Pick::Skip => self.change_preferences(doc, |p| p.skip = p.checkmarks && !p.skip),
             Pick::Tick(path) => {
-                if f.prefs.track && f.files.contains(&path) {
+                if f.prefs.checkmarks && f.files.contains(&path) {
                     self.change_preferences(doc, |p| {
-                        if !p.graded.remove(&path) {
-                            p.graded.insert(path);
+                        if !p.checked.remove(&path) {
+                            p.checked.insert(path);
                         }
                     });
                 }
@@ -296,7 +355,7 @@ impl Prev {
                     }
                     let next = DocId(self.next_doc);
                     tasks.push(self.opened_probes(step.batch, vec![file], true));
-                    // A busy existing owner can refuse a duplicate view. Never remove
+                    // An existing tab or filmstrip can take focus. Never remove
                     // the source unless a fresh destination exists in this window.
                     if self.active(id) != Some(next)
                         || self.windows[&id].tabs.last().is_none_or(|t| t.id != next)
@@ -307,24 +366,62 @@ impl Prev {
                     self.flush_place(doc, &step.from);
                     self.session.forget_tab(doc);
                     let window = self.windows.get_mut(&id).unwrap();
-                    let width = window.size.width;
-                    let mut old = window.tabs.swap_remove(slot);
+                    let old = window.tabs.swap_remove(slot);
                     window.active = slot;
                     window.strip.forget(doc);
                     window.strip.show_active();
-                    if let Content::Document(d) = &mut old.content
-                        && let Some(folder) = d.folder_mut()
+                    if let Content::Document(d) = &old.content
+                        && d.folder().is_some()
                         && let Content::Document(new) = &mut window.active_tab_mut().content
                         && let Some(target) = new.folder_mut()
                     {
-                        *target = std::mem::take(folder);
-                        target.options = false;
-                        target.loading = None;
+                        // Not a folder of its own to scan: the source's comes over.
                         target.scanned = Some(step.to.clone());
-                        target.current = step.index;
-                        target.center(panel_width(width, target));
+                        let mut tool = if let Some(pdf) = &d.pdf {
+                            pdf.step_tool()
+                        } else if let Some(images) = &d.images {
+                            images.step_tool()
+                        } else {
+                            pdf_window::StepTool::pointer(
+                                d.markdown.as_ref().is_some_and(|md| md.pan_mode()),
+                            )
+                        };
+                        // Markdown has no markup: the tool from before it comes
+                        // back on the next file that has it, unless Hand was
+                        // chosen meanwhile.
+                        if d.pdf.is_some() || d.images.is_some() {
+                            self.folder_tools.insert(id, tool);
+                        } else if tool.hand {
+                            self.folder_tools.remove(&id);
+                        } else if let Some(kept) = self.folder_tools.get(&id) {
+                            tool = *kept;
+                        }
+                        if let Some(pdf) = &mut new.pdf {
+                            tasks.push(pdf.carry_tool(tool).map(move |m| Message::Pdf(next, m)));
+                        } else if let Some(images) = &mut new.images {
+                            tasks.push(
+                                images
+                                    .carry_tool(tool)
+                                    .map(move |m| Message::Image(next, m)),
+                            );
+                        } else if let Some(md) = &mut new.markdown {
+                            tasks.push(
+                                md.update(markdown::Message::SetPanMode(tool.hand))
+                                    .map(move |m| Message::Markdown(next, m)),
+                            );
+                        }
                     }
-                    self.doc_gone(doc);
+                    self.folder_holds.insert(
+                        id,
+                        Hold {
+                            old,
+                            next,
+                            to: step.to,
+                            index: step.index,
+                            since: Instant::now(),
+                        },
+                    );
+                    tasks.push(Task::perform(prev::bg::delay(HOLD), |_| Message::Nothing));
                     continue;
                 }
             }
@@ -333,13 +430,68 @@ impl Prev {
         Task::batch(tasks)
     }
 
+    /// The source tab a step still shows in `id`, while its replacement opens.
+    pub(super) fn folder_hold(&self, id: window::Id) -> Option<&Tab> {
+        let hold = self.folder_holds.get(&id)?;
+        (self.windows.get(&id)?.active_tab().id == hold.next).then_some(&hold.old)
+    }
+
+    /// Hand the folder over and show the next file once it has something to
+    /// show, has failed, or has taken too long. A closed or switched-away tab
+    /// simply drops its source.
+    fn release_folder_holds(&mut self) {
+        let ids: Vec<_> = self.folder_holds.keys().copied().collect();
+        for id in ids {
+            let hold = &self.folder_holds[&id];
+            let next = hold.next;
+            let live = self.folder_hold(id).is_some();
+            let opening = self.tab(next).is_some_and(|tab| {
+                let Content::Document(d) = &tab.content else {
+                    return false;
+                };
+                d.pdf.as_ref().is_some_and(|p| p.opening())
+                    || d.images.as_ref().is_some_and(|i| i.opening())
+                    || d.markdown.as_ref().is_some_and(|m| m.opening())
+            });
+            if live && opening && hold.since.elapsed() < HOLD {
+                continue;
+            }
+            let Hold {
+                mut old, to, index, ..
+            } = self.folder_holds.remove(&id).unwrap();
+            let window = self.windows.get_mut(&id);
+            if live
+                && let Some(window) = window
+                && let Content::Document(d) = &mut old.content
+                && let Some(folder) = d.folder_mut()
+            {
+                let size = window.size;
+                if let Content::Document(new) = &mut window.active_tab_mut().content
+                    && let Some(target) = new.folder_mut()
+                {
+                    *target = std::mem::take(folder);
+                    target.context = false;
+                    target.peek();
+                    target.loading = None;
+                    target.scanned = Some(to);
+                    target.current = index;
+                    target.center(target.span(size));
+                }
+            }
+            self.doc_gone(old.id);
+        }
+    }
+
     pub(super) fn sync_folders(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         if !self.folder_steps.is_empty() {
             tasks.push(self.settle_folder_steps());
         }
+        if !self.folder_holds.is_empty() {
+            self.release_folder_holds();
+        }
         for window in self.windows.values_mut() {
-            let width = window.size.width;
+            let size = window.size;
             let tab = window.active_tab_mut();
             let doc = tab.id;
             let Content::Document(d) = &mut tab.content else {
@@ -372,17 +524,20 @@ impl Prev {
                     },
                 ));
             }
+            if let Some(pdf) = d.pdf.as_mut() {
+                pdf.sync_folder_margin();
+            }
             let Some(f) = d.folder_mut() else { continue };
-            if !f.panel || f.list {
+            if !f.panel || f.prefs.list {
                 f.previews.clear();
                 continue;
             }
             if f.loading.is_some() || f.files.len() < 2 {
                 continue;
             }
-            let width = panel_width(width, f);
-            f.scroll(0., width);
-            let range = f.visible(width);
+            let span = f.span(size);
+            f.scroll(0., span);
+            let range = f.visible(span);
             f.previews
                 .retain(|path, _| f.files[range.clone()].contains(path));
             if let Some(path) = f.files[range]
@@ -401,14 +556,22 @@ impl Prev {
     }
 }
 
-fn panel_width(width: f32, f: &Folder) -> f32 {
-    let actual = f.bounds.get().width;
-    let canvas = if actual > 0. {
-        actual
-    } else if f.prefs.sidebar {
-        width - 196.
-    } else {
-        width
-    };
-    (canvas - 36.).max(1.)
+#[test]
+fn folder_settings_keep_legacy_marks_and_respect_a_disabled_bar() {
+    let old =
+        decode(br#"{"hide_bar":true,"track":true,"skip":true,"graded":["/work/a.pdf"]}"#).unwrap();
+    assert_eq!(old.mode, Mode::Off);
+    assert!(old.checkmarks && old.skip && old.checked.contains(Path::new("/work/a.pdf")));
+    for (json, expected) in [
+        (r#"{"show_bottom_bar":false}"#, Mode::Off),
+        (r#"{"show_bottom_bar":true}"#, Mode::AutoHide),
+        (r#"{"hide_bar":false}"#, Mode::AutoHide),
+        ("{}", Mode::AutoHide),
+    ] {
+        let prefs = decode(json.as_bytes()).unwrap();
+        assert_eq!(prefs.mode, expected);
+        assert_eq!(prefs.edge, ui::reading::folder::Edge::Bottom);
+        assert!(!prefs.expanded && !prefs.options && !prefs.checkmarks && !prefs.skip);
+    }
+    assert!(decode(br#"{"mode":"bad"}"#).is_none());
 }

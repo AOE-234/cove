@@ -396,6 +396,12 @@ impl ImageWindow {
         }
         let frames = if index == self.current {
             self.last_shown = None;
+            if let Some(dnd::OnOpen::Carry(tool)) = self.items[index].on_open {
+                self.items[index].on_open = None;
+                if self.decoded() {
+                    pending_tasks.push(self.carry_tool(tool));
+                }
+            }
             self.restart_animation()
         } else {
             Task::none()

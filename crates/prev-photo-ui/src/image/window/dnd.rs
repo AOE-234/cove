@@ -24,6 +24,7 @@ pub struct SidebarPress {
 #[derive(Debug, Clone)]
 pub enum OnOpen {
     Tool(crate::shortcuts::Action),
+    Carry(crate::pdf::window::StepTool),
     Paste,
     Drop(f32, f32, Dropped),
 }

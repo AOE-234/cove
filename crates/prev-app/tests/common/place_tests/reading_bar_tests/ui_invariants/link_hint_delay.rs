@@ -24,7 +24,7 @@ fn ui_invariant_a_markdown_link_hint_waits_as_long_as_other_hover_help() {
     );
     app.frame(TITLE_BAR, Size::new(900., 700.), false);
     finish(&mut app);
-    let position = (90..220)
+    let position = (90..app.size.height as usize)
         .step_by(3)
         .find_map(|y| {
             let position = iced::Point::new(160., y as f32);
