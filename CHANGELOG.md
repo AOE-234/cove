@@ -2,6 +2,27 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.27 (2026-12-21)
+
+If you have 0.14.26 (or 0.14.24–0.14.25), Cove downloads this update for you.
+
+### SVG markup and Markdown Search Results
+
+- **Draw on SVGs without touching the original.** Open an SVG, pick Pen or another markup tool, and Cove saves a marked-up PNG copy beside your file while leaving the SVG untouched. Stepping from a PDF with Pen in hand keeps Pen on SVGs too.
+- **See all search matches in Markdown.** Press ⌘⇧F or click the match count to open the Search Results sidebar with surrounding context, click any result to jump there, and click Back to return to your sidebar. Find now starts from where you are reading across PDFs, Markdown, photos and SVGs, keeps your search words across tab switches, and closes in one Escape everywhere.
+
+### Folder Bar and File Name menu
+
+- **Step between files smoothly.** Next and Previous on the Folder Bar keep your current file on screen until the next one is ready instead of flashing an opening screen, and the bottom Folder Bar leaves room below photos and SVGs. Stepping past a Markdown file brings Pen back on the next PDF or SVG.
+- **A cleaner File Name menu.** Click the filename to rename in one line with Show in Finder beside it, tuck folder settings under collapsed Folder Options, and enjoy aligned left and right edges in light and dark themes.
+- **A slimmer Folder Bar on every edge.** Left and right Always show a slim capsule with the file number over the total, Auto-Hide rests as a subtle edge handle with a coral progress mark, and View ▸ Folder Bar ▸ Position lets you pick an edge from the menu bar.
+
+### Cross-format continuity
+
+- **Photos and SVGs match PDFs.** Fit Width works from the keyboard, zooming past fit stays centered, scrolling past the ends stretches softly, Space scrolls a page, and reopening a photo or SVG returns to your zoom, position and filmstrip state.
+- **Balanced margins and rotation.** Top and bottom margins grow proportionally with zoom alongside side margins across every reader, photo rotation preserves clean borders and sharp previews, and oversized phone-photo PDFs open fitted to the window.
+- **Warm scrollbars and matching menus everywhere.** Sideways scrollbars in zoomed files and Markdown code blocks stay warm coral, Split View scrollbars drag with Laser on, Export Options fits Cove's smallest window, and panels, menus, tooltips, drag targets and top bars work the same way across every format.
+
 ## 0.14.26 (2026-12-20)
 
 If you have 0.14.24 or 0.14.25, Cove downloads this update for you.
