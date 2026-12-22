@@ -1,7 +1,7 @@
 {
-  "source_commit": "6c44719fd72dd378a9e0599fde0334f342e56713",
-  "ui_commit": "781826e790f8d9b24099404d3f9f1d67b0ecddb4",
-  "generated_at": "2026-12-21T08:19:10.426534+00:00",
+  "source_commit": "84dcb983e7bb39214d0469972fe5ae3367b87941",
+  "ui_commit": "fb551b60d21ee63fa972126094897a1ff83d0db2",
+  "generated_at": "2026-12-22T17:50:36.109824+00:00",
   "screenshots": {
     "bar-windowed-900-dark.png": {
       "sha256": "161d9aa15df40986d222134558bca81c17f491698f27e0747be744af1332b74c",
@@ -88,13 +88,13 @@
       "windowed": true
     },
     "photo-filmstrip-dark.png": {
-      "sha256": "d1a198eb8ab95c4cf814ac46ac4e5517232f474e17d01ac12f1d58a37ad9f440",
+      "sha256": "7fbe31c1eef552574db1694d26744f2e8f3ee753b35dd2cd65288ddb1221ccf3",
       "width": 2080,
       "height": 1560,
       "windowed": true
     },
     "photo-filmstrip-light.png": {
-      "sha256": "4df7c8c82972c5b0253132f9664b36fba4968295c56cddd86d567d5252f73381",
+      "sha256": "a20722a51abd5cc9863d7311df650ee3a752882e0574dee253076e3c6288d170",
       "width": 2080,
       "height": 1560,
       "windowed": true
@@ -136,7 +136,7 @@
       "windowed": true
     },
     "svg-dark-backdrop-dark.png": {
-      "sha256": "3618f6bb8c9c5ac1334859ab71aef9a84f3d5a71d723526bda29fb0d36e52053",
+      "sha256": "f739fbe15fb606a68bf96d88d0de3444e618b227ac6368c41409873dfd613dca",
       "width": 2080,
       "height": 880,
       "windowed": true
