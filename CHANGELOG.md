@@ -6,7 +6,7 @@ All notable changes to **Cove** are listed here. Cove is built on [prev](https:/
 
 If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you.
 
-- **The Folder Bar says “File 13 of 15” again.** The folder icon and your place in the folder share one line above a thin coral progress line, with wider previous and next arrows that stay put as you step and no extra up arrow. Click the count to open the file list.
+- **A tidier Folder Bar.** A thin coral progress line now runs under “File 13 of 15” on the top and bottom bar, the previous and next arrows are wider and stay put as you step, and the small up arrow is gone. Click the count to open the file list.
 - **Paste warns you too.** Pasting text from a page’s right-click menu now tells you if a character, such as a color emoji, can’t be drawn.
 - **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page now show for whoever opens the file. Before, some of them arrived blank. Cove tells you if a character, such as a color emoji, still can’t be drawn.
 - **Safer files.** An export never replaces a file that turned up while Cove was working, a photo keeps its own caption, and a scan with several pages keeps them all. Cove warns you before a copy leaves out the words in your sticky notes.

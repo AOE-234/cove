@@ -117,7 +117,7 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you. If you use an older version, download 0.14.28 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- **The Folder Bar says “File 13 of 15” again.** The folder icon and your place in the folder share one line above a thin coral progress line, with wider previous and next arrows that stay put as you step and no extra up arrow.
+- **A tidier Folder Bar.** A thin coral progress line now runs under “File 13 of 15” on the top and bottom bar, the previous and next arrows are wider and stay put as you step, and the small up arrow is gone.
 - **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page show for whoever opens the file, and pasting or typing warns if a character cannot be drawn.
 - **Revert To and safer saves.** Choose File ▸ Revert To… to restore an earlier version of a PDF or photo, and edits save automatically after a short pause while you are still typing.
 - **Quicker everyday steps and smoother changes.** iPhone photos open sooner, Split View photos redraw without delay, Folder Bar previews reopen almost instantly, and erasing on heavily marked pages is about a third faster.
