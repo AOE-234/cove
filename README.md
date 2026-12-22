@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.27-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.27 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.28-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.28 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.27-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.28-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -65,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.27-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.28-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.27-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.28-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.27-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.28-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -113,15 +113,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.27
+## What's new in 0.14.28
 
-If you have 0.14.26 (or 0.14.24–0.14.25), Cove downloads this update for you. If you use an older version, download 0.14.27 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
+If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you. If you use an older version, download 0.14.28 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- **Draw on SVGs without touching the original.** Open an SVG, pick Pen or another markup tool, and Cove saves a marked-up PNG copy beside your file while leaving the SVG untouched.
-- **See all search matches in Markdown.** Press ⌘⇧F to open the Search Results sidebar with surrounding context, click any match to jump there, and click Back to return to your sidebar. Find now starts from where you are reading across every format and closes in one Escape.
-- **Step between files smoothly with a slimmer Folder Bar.** Next and Previous keep your current file visible until the next one is ready, left and right Always use a slim capsule, Auto-Hide rests as an edge handle with a coral progress mark, and the File Name menu aligns cleanly in light and dark themes.
-- **Photos and SVGs match PDFs.** Fit Width works from the keyboard, zooming past fit stays centered, scrolling past the ends stretches softly, Space scrolls a page, and reopening a photo or SVG returns to your zoom, position, and filmstrip state.
-- **Warm scrollbars and matching menus everywhere.** Sideways scrollbars stay warm coral, Split View scrollbars drag with Laser on, Export Options fits Cove's smallest window, and panels, menus, tooltips, drag targets, and top bars work the same way across every format.
+- **The Folder Bar says “File 13 of 15” again.** The folder icon and your place in the folder share one line above a thin coral progress line, with wider previous and next arrows that stay put as you step and no extra up arrow.
+- **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page show for whoever opens the file, and pasting or typing warns if a character cannot be drawn.
+- **Revert To and safer saves.** Choose File ▸ Revert To… to restore an earlier version of a PDF or photo, and edits save automatically after a short pause while you are still typing.
+- **Quicker everyday steps and smoother changes.** iPhone photos open sooner, Split View photos redraw without delay, Folder Bar previews reopen almost instantly, and erasing on heavily marked pages is about a third faster.
+- **Bad files never stop a folder run.** Damaged, empty or locked files explain what is wrong and offer Next File, while Emoji and dictation land right where you are typing.
 
 ---
 
@@ -147,7 +147,7 @@ If you have 0.14.26 (or 0.14.24–0.14.25), Cove downloads this update for you. 
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.27 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.28 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 
