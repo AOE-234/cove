@@ -1,9 +1,5 @@
 use super::{column, *};
 
-// ---------------------------------------------------------------------------
-// Drawing
-// ---------------------------------------------------------------------------
-
 /// The menu surface's inset around its rows, as in ⋯.
 pub(super) const INSET: f32 = doc::MENU_INSET;
 const PAIR_GAP: f32 = 2.;

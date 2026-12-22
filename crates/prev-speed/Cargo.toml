@@ -13,10 +13,10 @@ workspace = true
 
 [dependencies]
 prev = { path = "../prev" }
+prev-store.workspace = true
 prev-image.workspace = true
 prev-pdf.workspace = true
-prev-store.workspace = true
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "markdown"] }
+iced = { workspace = true, features = ["markdown"] }
 iced_runtime = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 iced_wgpu = { version = "0.14", features = ["frame-memory-measurements"] }
@@ -29,8 +29,3 @@ iced_winit = { version = "0.14", default-features = false }
 # Tests keep every file prev makes in a folder of their own, never in the
 # person's real Application Support folder.
 prev-store = { workspace = true, features = ["isolated-test-folders"] }
-
-[features]
-default = ["early"]
-# The Mac photo engine's early copies, which older builds lack.
-early = []

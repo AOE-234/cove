@@ -6,6 +6,13 @@ The complete crates.io archive is in `vendor/mupdf-sys`. Its original
 SHA-256 is `1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e`.
 MuPDF's license is in `mupdf/COPYING`.
 
+In `mupdf/source/fitz/font.c`, the Mac fallback for generated appearances
+uses the system CJK fonts with PDF character mappings and tries Zapf
+Dingbats and small subsets of installed STIX Two fonts for otherwise
+missing marks and scientific notation. No Mac font ships with Cove.
+`wrapper/font.c` and `mupdf/src/font.rs` expose the same glyph lookup
+to the editor so it can warn before saving an unsupported character.
+
 In `mupdf/source/pdf/pdf-xref.c`, `pdf_drop_document_imp` used to call
 `pdf_empty_store(ctx, doc)` at upstream line 2007. It now makes that call
 immediately after `fz_defer_reap_start`, while this document's resources
@@ -127,57 +134,6 @@ is no such list in `load_fallback_font` on purpose: what that finds is copied wh
 into the file when a styled text box is saved, about 20 MB. Run
 `cargo test -p prev-pdf --test pdf_editing asian` to check.
 
-## smithay-clipboard 0.7.3
-
-Copied from crates.io and wired in with `[patch.crates-io]` in the root
-`Cargo.toml`. License: MIT (see `smithay-clipboard/LICENSE`).
-
-**Why:** winit 0.30 has no file drag and drop on Wayland, and Hyprland
-delivers drag events only to the first `wl_data_device` a client creates.
-iced's clipboard creates that device, so a second device in prev would never
-see a drag.
-
-**Change:** `src/dnd.rs` is new, and `src/state.rs` (whose drag hooks are
-empty upstream) now handles drag and drop both ways, reported to a handler
-installed with `smithay_clipboard::dnd::set_drag_handler`:
-
-- Drops: drags offering any of the types given to `set_accepted_mimes`
-  (a trailing `*` matches by prefix, for Chromium's
-  `application/octet-stream;name="…"` file contents) are accepted in the
-  most preferred one, with copy or move (move while
-  `set_prefer_move` says the user holds Shift). On drop the data is read
-  and reported as `DragEvent::Dropped` with its type and action, before
-  the offer is finished.
-- Drags: `dnd::start_drag` starts a drag from the surface where the
-  pointer button is held (the press serial is tracked from the worker's
-  own pointer), offering each given type with its bytes and an optional
-  icon drawn into a `wl_shm` buffer on its own surface (`wl_compositor`
-  and `wl_shm` are bound for this). `DragEvent::SourceEnded` reports the
-  outcome.
-- Hyprland sends no `action` events, so when none arrives the Shift key
-  decides between copy and move on both sides.
-
-**Change:** `src/lib.rs` shares one worker among all `Clipboard`s on a
-display, and dropping them no longer stops it; `smithay_clipboard::shutdown`
-does, and prev calls it just before exiting, while the Wayland connection
-is still open.
-
-**Why:** iced makes a clipboard per window and drops it with the window.
-When prev replaced its start window with a document window, the worker
-released its data devices just as Hyprland sent them a new selection
-offer. libwayland discards events for destroyed objects without taking
-the server-allocated ids they carry, so the next offer's id left a gap in
-its object map ("not a valid new object id"), and the connection, and
-prev, ended.
-
-Clipboard behaviour is otherwise unchanged. The full diff is
-`smithay-clipboard-dnd.patch` (`diff -ruN` of `src/` against the crates.io
-release).
-
-**Updating:** when iced moves to a newer smithay-clipboard, re-apply the
-patch to that version, or drop the vendored copy if upstream has an
-equivalent drag API.
-
 ## iced_graphics and iced_widget
 
 Patched for right to left text input and pick lists; the copies now live
@@ -261,8 +217,10 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   tracking area delivers movement over an exposed unfocused window. Both
   movement and direct cursor updates check that AppKit reports this window
   under the pointer, so a covered window cannot take the front app's cursor.
-  Cursor rects still handle ordinary focused movement. Setting the cursor
-  directly also keeps a change on key press or drag start immediate.
+  A second, key-window tracking area answers AppKit cursor updates. Iced
+  renews hand requests on input, including stationary key and button changes.
+  Exit and focus loss release only the hand that window last displayed.
+  Held drags and the final release keep their outside positions.
   Toolbar hit regions forward movement as well as clicks. An exposed move
   or first click recovers a missed entry. The document and toolbar share
   one keyboard responder when clicked, leaving native sheets alone.
@@ -290,6 +248,12 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   Two such gaps in a row, a longer pause, a change of direction, axis or
   units, or a pointer move of at least 32 points starts over. Touch gestures,
   momentum and Command-wheel zoom pass through unchanged and reset the ramp.
+- `src/platform_impl/macos/view.rs`: text macOS inserts with no key press,
+  from the emoji panel, dictation or a service, reaches the text field as a
+  commit; winit dropped it. Text that ends a composition with no key press
+  no longer swallows the next key, and an accent picked while holding a
+  letter replaces that letter. Both winit copies carry this change;
+  `crates/prev/tests/text_insertion.rs` checks it.
 - `src/platform_impl/macos/view.rs`: a trackpad pinch is also sent as
   a Command-scroll: Command alone down, a scroll by pixels, then the keys
   held before. iced has no pinch event and drops winit's `PinchGesture`,

@@ -38,6 +38,7 @@ use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 /// Events from background threads, delivered through a subscription.
 #[derive(Debug, Clone)]
 pub enum External {
+    MemoryPressure,
     OpenPaths(Vec<PathBuf>),
     OpenRecentInNewTab(PathBuf),
     OpenRecentInNewWindow(PathBuf),
@@ -78,6 +79,7 @@ pub fn post(event: External) {
     }
 }
 
+pub const VERSION: &str = env!("COVE_VERSION");
 pub const COMMIT: &str = env!("PREV_COMMIT");
 pub const BUILT: &str = env!("PREV_BUILT");
 

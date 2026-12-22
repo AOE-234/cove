@@ -18,6 +18,7 @@ impl PdfWindow {
         Self {
             shell: Default::default(),
             lasting_notice: None,
+            warned_missing_symbol: false,
             path,
             state: State::Opening(handle),
             sidebar: None,
@@ -77,12 +78,13 @@ impl PdfWindow {
             outline_loaded: false,
             outline_revision: 0,
             collapsed_outline: Default::default(),
-            bench: Bench::from_env(),
             effects: Vec::new(),
             save_generation: 0,
             saved_generation: 0,
             edits_covered_by_save: 0,
             original_kept: false,
+            revert: None,
+            revert_to: None,
             unrelocated_version_paths: Vec::new(),
             redaction_version_warning: None,
             pending_redaction_notice: None,
@@ -205,6 +207,7 @@ impl PdfWindow {
 
     pub(super) fn live_reload_deferred_by_operation(&self) -> bool {
         self.export_dialog.is_some()
+            || self.revert.is_some()
             || self.redact_confirm.is_some()
             || self.unsaved_prompt
             || self.signature_dialog.is_some()
@@ -244,6 +247,7 @@ impl PdfWindow {
             fit: viewer.fit,
             page: viewer.current,
             view: viewer.view,
+            reverted: false,
         };
         self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
         let generation = self.live_reload_generation;
@@ -280,12 +284,22 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pdf-live-reload-dirty"));
             return Task::none();
         }
+        if place.reverted && matches!(result, Ok(Opened::NeedsPassword)) {
+            // The version is locked, as the file was when it opened.
+            self.last_known_stamp = handle.last_stamp();
+            self.state = State::Locked {
+                handle,
+                password: String::new(),
+                wrong: false,
+            };
+            return Task::none();
+        }
         let Ok(Opened::Ready(info)) = result else {
             // Keep the current valid document on screen if the external writer
             // was mid-write or produced an unreadable file.
             return Task::none();
         };
-        if info.page_sizes.is_empty() {
+        if info.repaired || info.page_sizes.is_empty() {
             return Task::none();
         }
         if self.has_sibling_tabs() {
@@ -387,8 +401,11 @@ impl PdfWindow {
         };
         self.last_known_stamp = handle.last_stamp();
         if info.page_sizes.is_empty() {
-            self.state = State::Failed(crate::fl!("pdf-no-pages"));
+            self.fail(crate::fl!("pdf-no-pages"));
             return Task::none();
+        }
+        if info.repaired {
+            self.notice = Some(crate::fl!("pdf-repaired-copy"));
         }
         self.editing_bookmark = None;
         if owner.is_none() {
@@ -455,13 +472,6 @@ impl PdfWindow {
             )
         });
         let scale = self.device_scale;
-        let bench = match &mut self.bench {
-            Some(bench) => {
-                bench.start_idle();
-                Task::perform(crate::bg::delay(bench::IDLE), |()| Message::BenchIdleDone)
-            }
-            None => Task::none(),
-        };
         let image = if self.image_mode {
             if let State::Ready(viewer) = &mut self.state {
                 viewer.placement = Placement::Centered;
@@ -487,7 +497,6 @@ impl PdfWindow {
             self.thumbnails_for(0.0, 1000.0),
             load_notes,
             outline,
-            bench,
             image,
             self.pending_tool
                 .take()

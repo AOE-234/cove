@@ -291,3 +291,222 @@ fn photos(fixtures: &Path, out: &Path) {
         }
     }
 }
+
+/// Timed saving benchmark across typed PDF, scanned PDF, 12 MP photo (JPEG & PNG),
+/// and Markdown atomic write, reporting median, p95, min, max and IQR.
+pub fn save_bench(fixtures: &Path, out: &Path, rounds: usize) {
+    use crate::scroll::ms;
+    use crate::stats;
+    use std::time::Instant;
+
+    println!("=== Saving benchmark (PDF typed/scanned, Photo 12 MP JPEG/PNG, Markdown) ===");
+    std::fs::create_dir_all(out.join("bench-work")).expect("output folder");
+    let work = out.join("bench-work");
+
+    let mut typed_save = Vec::new();
+    let mut typed_redact_save = Vec::new();
+    let mut typed_300_save = Vec::new();
+    let mut scan_save = Vec::new();
+    let mut scan_20_save = Vec::new();
+    let mut photo_jpg_save = Vec::new();
+    let mut photo_png_save = Vec::new();
+    let mut md_save = Vec::new();
+
+    // Decode 12 MP JPEG once outside the photo save-encode timing, or include edit+encode+write
+    let photo_orig = std::fs::read(fixtures.join("photo-12mp.jpg")).expect("read 12mp jpg");
+    let photo_dec = prev_image::decode::decode(&photo_orig, ImageFormat::Jpeg).expect("decode jpg");
+    let mut stack = EditStack::default();
+    stack.push(Operation::Rotate(1));
+    stack.set_color(ColorAdjust {
+        exposure: 0.2,
+        contrast: 0.15,
+        ..ColorAdjust::default()
+    });
+    let md_bytes = "# Graded Study Guide\n\n".repeat(2500).into_bytes();
+
+    for round in 0..=rounds.max(5) {
+        // 1. Typed PDF (3-page form): ink + text + field + rotate -> save
+        let working = work.join("form.pdf");
+        std::fs::copy(fixtures.join("form-3.pdf"), &working).expect("copy form");
+        let (handle, _) = open(&working);
+        let red = Rgb::new(0.85, 0.1, 0.1);
+        let stroke: Vec<Point> = (0..40)
+            .map(|s| {
+                Point::new(
+                    100.0 + s as f32 * 5.0,
+                    300.0 + (s as f32 / 3.0).sin() * 12.0,
+                )
+            })
+            .collect();
+        edit(
+            &handle,
+            0,
+            Edit::Add(
+                marked(
+                    "ink-1",
+                    Kind::Ink(vec![stroke]),
+                    Rect::new(95.0, 285.0, 305.0, 315.0),
+                    red,
+                ),
+                None,
+            ),
+        );
+        let markup = flatten(block_on(handle.markup(0))).expect("markup");
+        let field = markup.fields.first().expect("field").id;
+        edit(
+            &handle,
+            0,
+            Edit::SetField {
+                id: field,
+                value: "Ada Lovelace".into(),
+            },
+        );
+        let t0 = Instant::now();
+        flatten(block_on(handle.save(writer(working.clone())))).expect("save typed");
+        let dt_typed = ms(t0.elapsed());
+
+        // 2. Typed PDF redaction + save
+        edit(
+            &handle,
+            2,
+            Edit::Add(
+                marked(
+                    "redact-1",
+                    Kind::Redact,
+                    Rect::new(50.0, 60.0, 560.0, 130.0),
+                    red,
+                ),
+                None,
+            ),
+        );
+        let t0 = Instant::now();
+        flatten(block_on(handle.pages(PageEdit::ApplyRedactions))).expect("redact");
+        flatten(block_on(handle.save(writer(working.clone())))).expect("save redacted");
+        let dt_redact = ms(t0.elapsed());
+
+        // 3. Scanned PDF (3-page scanned form): circle + field + save
+        let scan_working = work.join("scans.pdf");
+        std::fs::copy(fixtures.join("scans-form-3.pdf"), &scan_working).expect("copy scan");
+        let (shandle, _) = open(&scan_working);
+        edit(
+            &shandle,
+            0,
+            Edit::Add(
+                marked(
+                    "circle-1",
+                    Kind::Circle,
+                    Rect::new(200.0, 200.0, 320.0, 260.0),
+                    Rgb::new(0.1, 0.2, 0.8),
+                ),
+                None,
+            ),
+        );
+        let t0 = Instant::now();
+        flatten(block_on(shandle.save(writer(scan_working.clone())))).expect("save scan");
+        let dt_scan = ms(t0.elapsed());
+
+        // 3b. Large 300-page typed PDF + 20-page scanned PDF save (real grading packet sizes)
+        let pkt_working = work.join("packet-300.pdf");
+        std::fs::copy(fixtures.join("packet-300.pdf"), &pkt_working).expect("copy packet-300");
+        let (phandle, _) = open(&pkt_working);
+        edit(
+            &phandle,
+            0,
+            Edit::Add(
+                marked(
+                    "box-300",
+                    Kind::Square,
+                    Rect::new(60.0, 400.0, 300.0, 460.0),
+                    red,
+                ),
+                None,
+            ),
+        );
+        let t0 = Instant::now();
+        flatten(block_on(phandle.save(writer(pkt_working.clone())))).expect("save packet-300");
+        let dt_typed_300 = ms(t0.elapsed());
+
+        let s20_working = work.join("scans-20.pdf");
+        std::fs::copy(fixtures.join("scans-20.pdf"), &s20_working).expect("copy scans-20");
+        let (s20handle, _) = open(&s20_working);
+        edit(
+            &s20handle,
+            0,
+            Edit::Add(
+                marked(
+                    "box-s20",
+                    Kind::Square,
+                    Rect::new(60.0, 400.0, 300.0, 460.0),
+                    red,
+                ),
+                None,
+            ),
+        );
+        let t0 = Instant::now();
+        flatten(block_on(s20handle.save(writer(s20_working.clone())))).expect("save scans-20");
+        let dt_scan_20 = ms(t0.elapsed());
+
+        // 4. Photo 12 MP JPEG & PNG (apply edits + encode + carry metadata + atomic write)
+        let t0 = Instant::now();
+        let edited = stack.apply(&photo_dec.frames[0]);
+        let jpg_bytes = encode::encode(&edited, SaveFormat::Jpeg { quality: 85 }).expect("jpg");
+        let jpg_bytes = encode::carry_metadata(&photo_orig, jpg_bytes);
+        prev_store::atomic::write(&work.join("photo-out.jpg"), &jpg_bytes).expect("write jpg");
+        let dt_pjpg = ms(t0.elapsed());
+
+        let t0 = Instant::now();
+        let png_bytes = encode::encode(&edited, SaveFormat::Png).expect("png");
+        let png_bytes = encode::carry_metadata(&photo_orig, png_bytes);
+        prev_store::atomic::write(&work.join("photo-out.png"), &png_bytes).expect("write png");
+        let dt_ppng = ms(t0.elapsed());
+
+        // 5. Markdown atomic write (~55 KB)
+        let t0 = Instant::now();
+        prev_store::atomic::write(&work.join("guide.md"), &md_bytes).expect("write md");
+        let dt_md = ms(t0.elapsed());
+
+        if round > 0 {
+            typed_save.push(dt_typed);
+            typed_redact_save.push(dt_redact);
+            typed_300_save.push(dt_typed_300);
+            scan_save.push(dt_scan);
+            scan_20_save.push(dt_scan_20);
+            photo_jpg_save.push(dt_pjpg);
+            photo_png_save.push(dt_ppng);
+            md_save.push(dt_md);
+        }
+    }
+    println!(
+        "  typed PDF save (3p):          {}",
+        stats::format_ms(&typed_save)
+    );
+    println!(
+        "  typed PDF redact + save (3p): {}",
+        stats::format_ms(&typed_redact_save)
+    );
+    println!(
+        "  typed PDF save (300p):        {}",
+        stats::format_ms(&typed_300_save)
+    );
+    println!(
+        "  scanned PDF save (3p):        {}",
+        stats::format_ms(&scan_save)
+    );
+    println!(
+        "  scanned PDF save (20p, 25MB): {}",
+        stats::format_ms(&scan_20_save)
+    );
+    println!(
+        "  photo 12 MP edit+JPEG save:   {}",
+        stats::format_ms(&photo_jpg_save)
+    );
+    println!(
+        "  photo 12 MP PNG encode+save:  {}",
+        stats::format_ms(&photo_png_save)
+    );
+    println!(
+        "  Markdown 55 KB atomic save:   {}",
+        stats::format_ms(&md_save)
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}

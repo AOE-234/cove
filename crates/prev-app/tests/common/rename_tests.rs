@@ -1085,3 +1085,57 @@ fn renaming_markdown_or_photo_updates_recent_files_and_refuses_collisions() {
         assert_eq!(std::fs::read(&new).unwrap(), original);
     }
 }
+
+/// Nothing from before a redaction is offered by Revert To, even when the
+/// kept copies could not be deleted at the time.
+#[test]
+fn revert_to_never_offers_what_a_redaction_removed() {
+    let store = VersionStore::default_location().unwrap();
+    let root = prev_store::paths::locations().unwrap().versions;
+    for stuck in [false, true] {
+        let (_dir, path) = pdf_in_folder("Redacted.pdf", "Private diagnosis");
+        let (mut driver, id) = Driver::timed(15).with_file(&path);
+        driver.edit(id, note("Before"));
+        wait_settled(&mut driver, id);
+        assert!(driver.run_until(AMPLE, |_| store.offered(&path).len() == 1));
+        add_redaction_and_settle(&mut driver, id, "redact-diagnosis");
+        let folder = version_folder_for(&root, &path).unwrap();
+        let guard = stuck.then(|| ReadOnlyFolder::lock_dir(&folder));
+        driver.send_pdf(driver.prev.doc(id), pdf_window::Message::ApplyRedactions);
+        wait_settled(&mut driver, id);
+        drop(guard);
+        check_qpdf(&path);
+        assert!(!extract_pdftotext(&path).contains("Private diagnosis"));
+        assert_eq!(!store.list(&path).is_empty(), stuck);
+
+        // Now, and after another session has kept a version of its own.
+        for later in [false, true] {
+            let id = if later {
+                driver.close_and_wait(id, AMPLE);
+                let id = driver.open(&path);
+                driver.edit(id, note("Later"));
+                wait_settled(&mut driver, id);
+                assert!(notes_on_disk(&path).iter().any(|n| n == "Later"));
+                id
+            } else {
+                id
+            };
+            let task = driver.prev.shortcut(driver.prev.doc(id), Action::RevertTo);
+            driver.add(task);
+            assert!(driver.run_until(AMPLE, |d| { d.pdf(id).unwrap().versions_shown().is_some() }));
+            let offered = driver.pdf(id).unwrap().versions_shown().unwrap().to_vec();
+            assert_eq!(offered.len(), usize::from(later && !stuck));
+            for version in offered {
+                let copy = path.with_file_name("kept.pdf");
+                let bytes = store.offered_contents(&path, &version).unwrap();
+                std::fs::write(&copy, bytes).unwrap();
+                check_qpdf(&copy);
+                assert!(!extract_pdftotext(&copy).contains("Private diagnosis"));
+            }
+            driver.send_pdf(
+                driver.prev.doc(id),
+                pdf_window::Message::Revert(pdf_window::RevertMessage::Cancel),
+            );
+        }
+    }
+}

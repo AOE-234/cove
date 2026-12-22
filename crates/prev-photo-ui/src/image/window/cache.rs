@@ -141,6 +141,7 @@ pub(super) fn load_for_display(
                 svg_paints_background,
                 reduced: None,
                 transparent: true,
+                copy_only: None,
                 revision: Some(editor::Revision::new(identity)),
             })
         }
@@ -148,6 +149,7 @@ pub(super) fn load_for_display(
             let (bytes, identity) = read_revision(path).map_err(|error| {
                 prev_image::decode::DecodeError::Io(error.to_string()).describe()
             })?;
+            let copy_only = prev_image::decode::copy_only(&bytes, format);
             let decoded = decode_owned(bytes, format).map_err(|error| error.describe())?;
             identity
                 .require_at(path)
@@ -156,6 +158,7 @@ pub(super) fn load_for_display(
                 u64::from(decoded.width()) * u64::from(decoded.height()) >= LARGE_STILL
             });
             let mut loaded = loaded_raster(decoded, screen);
+            loaded.copy_only = copy_only;
             loaded.revision = Some(editor::Revision::new(identity));
             Ok(loaded)
         }
@@ -234,6 +237,7 @@ pub(super) fn loaded_raster(
         thumbnail,
         reduced,
         transparent,
+        copy_only: None,
         revision: None,
     }
 }
@@ -299,19 +303,6 @@ pub(super) fn downscale(pixels: &[u8], width: u32, height: u32, divisor: u32) ->
 }
 
 /// Between the details in the toolbar.
-pub(super) fn format_bytes(bytes: u64) -> String {
-    match bytes {
-        0..1_000_000 => crate::fl!(
-            "image-size-kb",
-            size = format!("{:.0}", bytes as f64 / 1000.0)
-        ),
-        _ => crate::fl!(
-            "image-size-mb",
-            size = format!("{:.1}", bytes as f64 / 1_000_000.0)
-        ),
-    }
-}
-
 impl crate::memory_budget::Cache for ImageWindow {
     fn inventory(&self, pictures: &mut crate::memory_budget::Inventory, active: bool) {
         use crate::memory_budget::Priority;

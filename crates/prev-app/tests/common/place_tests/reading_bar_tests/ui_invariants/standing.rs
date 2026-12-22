@@ -87,6 +87,7 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "Named",
                         "FocusSearch",
                         "OpenReadingAssistant",
+                        "FitWidth",
                         "ActualSize",
                         "Edit RotateLeft",
                         "Edit RotateRight",
@@ -100,11 +101,14 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "Named",
                         "FocusSearch",
                         "OpenReadingAssistant",
+                        "FitWidth",
                         "ActualSize",
                         "Backdrop Warm",
                         "Backdrop Light",
                         "Backdrop Dark",
                         "Backdrop Check",
+                        "Edit RotateLeft",
+                        "Edit RotateRight",
                         "ToggleMarkup",
                         "Share",
                         "ToggleOverflow",
@@ -122,6 +126,37 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                 assert_eq!(actions, expected, "{name} {width}, fullscreen={fullscreen}");
             }
         }
+    }
+}
+
+#[test]
+fn photo_and_svg_fit_width_obeys_zoom_lock_and_moves_to_more() {
+    use prev::ui::reading::controls::Control;
+    for mut app in [photo_app(1280.), svg_app(1280.)] {
+        app.shortcut(Action::Reading(Control::Zoom));
+        app.settle(vec![]);
+        assert!(!commands(&mut app).iter().any(|cmd| cmd == "FitWidth"));
+        app.shortcut(Action::Reading(Control::Zoom));
+        app.frame(TITLE_BAR, Size::new(340., 820.), false);
+        app.settle(vec![]);
+        assert!(!commands(&mut app).iter().any(|cmd| cmd == "FitWidth"));
+        let doc = app.doc();
+        app.deliver(vec![Message::Image(doc, I::ToggleOverflow)]);
+        app.settle(vec![]);
+        let label = label_bounds(&mut app, "Tools").unwrap();
+        let hits = (0..6).find_map(|slot| {
+            let point = iced::Point::new(
+                label.x + (slot as f32 + 0.5) * prev::ui::reading::document::PITCH,
+                label.y + label.height + 22.,
+            );
+            app.mouse_click(point)
+                .into_iter()
+                .find(|m| matches!(m, Message::Image(_, I::FitWidth)))
+        });
+        app.deliver(vec![hits.expect("Fit Width in More")]);
+        app.settle(vec![]);
+        assert_eq!(image_fit(&mut app), Some(SavedFit::Width));
+        assert!(label_bounds(&mut app, "Fit Width").is_some());
     }
 }
 
@@ -289,7 +324,7 @@ pub(super) fn reference_mac(name: &str, pictures: &str) -> bool {
 fn ui_invariant_complete_default_bars_keep_their_icons() {
     // 1280 pt at 2x, the entire 54 pt bar including disabled icons.
     // The five PNGs are offscreen samples of Cove 0.14.9 on macOS 27.2.1.
-    // Photo and SVG include Search before Assistant, as on Markdown.
+    // Photo and SVG retaken with Fit Width beside the Fit toggle.
     // Compare local patches so removing one small icon cannot be hidden
     // by a large expanse of blank paper. Allow minor antialiasing noise.
     if !reference_mac("default-bar", "standing/*.png") {

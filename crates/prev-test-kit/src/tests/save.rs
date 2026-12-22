@@ -41,8 +41,16 @@ impl Default for SaveDriver {
 impl SaveDriver {
     pub fn new() -> Self {
         isolate_stores();
+        // Blank test pages look scanned. Turn recognition on where a test
+        // reads words from a picture.
+        let settings = Settings {
+            live_text_ocr: false,
+            ..Settings::default()
+        };
+        let mut prev = Prev::with_settings(settings, None, None);
+        prev.without_a_screen();
         Self {
-            prev: Prev::with_settings(Settings::default(), None, None),
+            prev,
             streams: Vec::new(),
             drop_ticks: 0,
             autosave: None,
@@ -198,12 +206,7 @@ impl SaveDriver {
 
     pub fn open(&mut self, path: &Path) -> window::Id {
         let before: Vec<window::Id> = self.prev.windows.keys().copied().collect();
-        let opening = match filetype::detect_path(path).unwrap() {
-            Some(FileKind::Image(fmt)) => self
-                .prev
-                .open_images(vec![(path.to_path_buf(), Source::Raster(fmt))]),
-            _ => self.prev.open_document(path.to_path_buf()),
-        };
+        let opening = super::formats::open(&mut self.prev, path);
         self.add(opening);
         let id = *self
             .prev
@@ -367,10 +370,8 @@ impl SaveDriver {
 }
 
 /// RAII Finder lock (`chflags uchg`) that unlocks on drop, even on panic.
-#[cfg(target_os = "macos")]
 pub struct FinderLock(PathBuf);
 
-#[cfg(target_os = "macos")]
 impl FinderLock {
     pub fn lock(path: &Path) -> Self {
         assert!(
@@ -385,7 +386,6 @@ impl FinderLock {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Drop for FinderLock {
     fn drop(&mut self) {
         let _ = std::process::Command::new("chflags")
@@ -396,10 +396,8 @@ impl Drop for FinderLock {
 }
 
 /// RAII read-only directory guard (`0o555`) that restores `0o755` on drop.
-#[cfg(unix)]
 pub struct ReadOnlyFolder(PathBuf);
 
-#[cfg(unix)]
 impl ReadOnlyFolder {
     pub fn lock_dir(dir: &Path) -> Self {
         use std::os::unix::fs::PermissionsExt;
@@ -412,7 +410,6 @@ impl ReadOnlyFolder {
     }
 }
 
-#[cfg(unix)]
 impl Drop for ReadOnlyFolder {
     fn drop(&mut self) {
         use std::os::unix::fs::PermissionsExt;

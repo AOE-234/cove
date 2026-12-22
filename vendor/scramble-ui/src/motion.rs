@@ -12,12 +12,12 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// Expressive spatial springs overshoot a little; use them for
-    /// position, size and shape.
+    /// The corners of a pressed button. No bounce.
     pub const FAST_SPATIAL: Motion = Motion {
         stiffness: 800.0,
-        damping: 0.6,
+        damping: 1.0,
     };
+    /// Overshoots a little. Bars and drop cards coming in.
     pub const DEFAULT_SPATIAL: Motion = Motion {
         stiffness: 380.0,
         damping: 0.8,
@@ -25,10 +25,6 @@ impl Motion {
     /// Effects springs never overshoot; use them for color and opacity.
     pub const FAST_EFFECTS: Motion = Motion {
         stiffness: 3800.0,
-        damping: 1.0,
-    };
-    pub const DEFAULT_EFFECTS: Motion = Motion {
-        stiffness: 1600.0,
         damping: 1.0,
     };
 }
@@ -164,7 +160,7 @@ impl Spring {
 /// answer, soft to land, never past its end. Springs are for things that
 /// bounce; this is for panels, menus and pages, which must be in place by a
 /// known moment.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Glide {
     from: f32,
     target: f32,
@@ -258,6 +254,12 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
+/// How far a move of `seconds` begun at `since` is by `now`, eased out:
+/// from 0 to 1.
+pub fn eased(since: Instant, now: Instant, seconds: f32) -> f32 {
+    ease_out(now.saturating_duration_since(since).as_secs_f32() / seconds.max(f32::EPSILON))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,21 +289,23 @@ mod tests {
 
     #[test]
     fn spatial_springs_overshoot_and_settle() {
-        let mut spring = Spring::new(0.0, Motion::FAST_SPATIAL);
+        let mut spring = Spring::new(0.0, Motion::DEFAULT_SPATIAL);
         spring.go_to(1.0);
         let peak = run(&mut spring, 1.0);
-        assert!(peak > 1.02, "expressive springs bounce, peak {peak}");
+        assert!(peak > 1.01, "expressive springs bounce, peak {peak}");
         assert!(spring.is_settled());
         assert_eq!(spring.value, 1.0);
     }
 
     #[test]
-    fn effects_springs_do_not_overshoot() {
-        let mut spring = Spring::new(0.0, Motion::DEFAULT_EFFECTS).precision(0.001);
-        spring.go_to(1.0);
-        let peak = run(&mut spring, 1.0);
-        assert!(peak <= 1.0 + 1e-3, "peak {peak}");
-        assert!(spring.is_settled());
+    fn effects_and_button_springs_do_not_overshoot() {
+        for motion in [Motion::FAST_EFFECTS, Motion::FAST_SPATIAL] {
+            let mut spring = Spring::new(0.0, motion).precision(0.001);
+            spring.go_to(1.0);
+            let peak = run(&mut spring, 1.0);
+            assert!(peak <= 1.0 + 1e-3, "peak {peak}");
+            assert!(spring.is_settled());
+        }
     }
 
     #[test]

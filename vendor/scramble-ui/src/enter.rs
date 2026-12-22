@@ -21,7 +21,6 @@ pub enum From {
 pub struct Enter<'a, Message> {
     content: Element<'a, Message>,
     from: From,
-    motion: Motion,
 }
 
 pub fn enter<'a, Message: 'a>(
@@ -31,22 +30,7 @@ pub fn enter<'a, Message: 'a>(
     Enter {
         content: content.into(),
         from,
-        motion: Motion::DEFAULT_SPATIAL,
     }
-}
-
-/// A snackbar rising from below.
-pub fn from_below<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    enter(content, From::Offset(0.0, 1.5)).into()
-}
-
-/// A dialog growing into place.
-pub fn grow<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let mut enter = enter(content, From::Scale(0.9));
-    enter.motion = Motion::FAST_SPATIAL;
-    enter.into()
 }
 
 struct State {
@@ -85,7 +69,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Enter<'a, Messa
     }
 
     fn state(&self) -> tree::State {
-        let mut progress = Spring::new(0.0, self.motion).precision(0.002);
+        let mut progress = Spring::new(0.0, Motion::DEFAULT_SPATIAL).precision(0.002);
         progress.go_to(1.0);
         tree::State::new(State { progress })
     }

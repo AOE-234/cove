@@ -106,6 +106,7 @@ impl PdfWindow {
 
     /// Drives the Two-Card Drop Overlay hover state (used both by live OS drags
     /// and deterministic tests / visual previews).
+    #[cfg(test)]
     pub fn set_canvas_drop_preview(&mut self, at: Option<(f32, f32)>, file_count: usize) {
         self.drop_hover = None;
         self.update_canvas_drop_hover_with_info(

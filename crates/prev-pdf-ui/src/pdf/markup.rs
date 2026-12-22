@@ -250,6 +250,7 @@ pub fn clip_segment(rect: Rect, a: Point, b: Point) -> Option<(Point, Point)> {
 
 /// Tests the whole sweep, including strokes the pointer jumped across
 /// between events. Thin strokes use their path rather than their box.
+#[cfg(test)]
 pub fn eraser_hits(annotation: &Annotation, a: Point, b: Point, slop: f32) -> bool {
     eraser_hits_in(annotation, frame(annotation), a, b, slop)
 }
@@ -287,6 +288,7 @@ fn eraser_hits_in(annotation: &Annotation, bounds: Rect, a: Point, b: Point, slo
 
 /// The topmost annotation under `point`: the last one drawn. Masks cover
 /// the page, so they are found separately with `hit_mask`.
+#[cfg(test)]
 pub fn hit_annotation(annotations: &[Annotation], point: Point, slop: f32) -> Option<&Annotation> {
     annotations
         .iter()

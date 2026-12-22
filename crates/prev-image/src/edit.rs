@@ -1,8 +1,8 @@
 //! Non-destructive edits: a list of operations applied in order to the
 //! decoded image, with undo and redo.
 
+use image::RgbaImage;
 use image::imageops::{self, FilterType};
-use image::{Rgba, RgbaImage};
 
 use crate::decode::Frame;
 
@@ -163,7 +163,30 @@ fn adjust_color(mut image: RgbaImage, adjust: &ColorAdjust) -> RgbaImage {
         1.0 - magenta,
         1.0 - warm + magenta * 0.5,
     ];
-    for Rgba([red, green, blue, _]) in image.pixels_mut() {
+    let pixels = image.as_mut().as_chunks_mut::<4>().0;
+    if pixels.len() < 1_000_000 {
+        adjust_pixels(pixels, adjust, &table, gains);
+    } else {
+        // Each pixel is independent until the sharpening pass.
+        std::thread::scope(|scope| {
+            for chunk in pixels.chunks_mut(pixels.len().div_ceil(4)) {
+                scope.spawn(|| adjust_pixels(chunk, adjust, &table, gains));
+            }
+        });
+    }
+    if adjust.sharpness > 0.0 {
+        sharpen(&mut image, adjust.sharpness);
+    }
+    image
+}
+
+fn adjust_pixels(
+    pixels: &mut [[u8; 4]],
+    adjust: &ColorAdjust,
+    table: &[f32; 256],
+    gains: [f32; 3],
+) {
+    for [red, green, blue, _] in pixels {
         let mut rgb = [
             table[*red as usize],
             table[*green as usize],
@@ -190,10 +213,6 @@ fn adjust_color(mut image: RgbaImage, adjust: &ColorAdjust) -> RgbaImage {
         let [r, g, b] = rgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
         (*red, *green, *blue) = (r, g, b);
     }
-    if adjust.sharpness > 0.0 {
-        sharpen(&mut image, adjust.sharpness);
-    }
-    image
 }
 
 /// Sharpen luminance at a fixed Gaussian radius. The slider controls gain.
@@ -344,6 +363,7 @@ impl EditStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
     use std::time::Duration;
 
     /// A 3x2 image whose pixels encode their position in red and green.

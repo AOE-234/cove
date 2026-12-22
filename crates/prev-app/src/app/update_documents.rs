@@ -41,23 +41,13 @@ impl Prev {
         Task::none()
     }
 
-    pub(super) fn on_full_screen_bar_changed(
-        &mut self,
-        layout: pdf_window::FullScreenBarLayout,
-    ) -> Task<Message> {
-        self.settings.reading_bar_full_screen = layout.to_settings();
-        self.save_settings_if_writable();
-        self.for_each_pdf_mut(|_, pdf| pdf.set_full_screen_bar_layout(layout.clone()));
-        Task::none()
-    }
-
     pub(super) fn on_assistant_mode_selected(
         &mut self,
         mode: settings::AssistantMode,
     ) -> Task<Message> {
         let previous = self.settings.assistant_mode;
         self.settings.assistant_mode = mode;
-        self.save_settings();
+        self.save_checked_settings();
         if self.settings_error.is_some() {
             self.settings.assistant_mode = previous;
             return Task::none();
@@ -147,13 +137,6 @@ impl Prev {
         {
             self.windows.get_mut(&id).unwrap().toggle_pair_link(doc);
         }
-        Task::none()
-    }
-
-    pub(super) fn on_markup_bar_changed(&mut self, layout: settings::MarkupBar) -> Task<Message> {
-        self.settings.markup_bar = (layout != Default::default()).then(|| layout.clone());
-        self.save_settings_if_writable();
-        self.for_each_pdf_mut(|_, pdf| pdf.set_markup_layout(layout.clone()));
         Task::none()
     }
 

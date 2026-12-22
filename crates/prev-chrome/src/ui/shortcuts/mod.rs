@@ -3,6 +3,7 @@
 //! table of the settings file.
 
 mod editor;
+mod label;
 pub use editor::*;
 
 use super::reading::actions::{CanvasBackdrop, PageAction};
@@ -32,6 +33,8 @@ pub enum Action {
     Save,
     Rename,
     RevealInFinder,
+    /// File ▸ Revert To: the versions Cove kept of this PDF or photo.
+    RevertTo,
     /// Moves the open file, or the files picked on the Start screen, to
     /// the Trash, after asking. From the File menu, with no
     /// shortcut of its own: ⌘⌫ there would take the key from text fields
@@ -108,6 +111,8 @@ pub enum Action {
     PreviousPage,
     FirstPage,
     LastPage,
+    NextFile,
+    PreviousFile,
     /// Back to where the view was before a jump, as in Preview.
     Back,
     Forward,
@@ -225,6 +230,8 @@ const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL | SHIFT, Chord::Character("s"), Action::Export),
     (ALT, Chord::Named(Named::ArrowDown), Action::NextPage),
     (ALT, Chord::Named(Named::ArrowUp), Action::PreviousPage),
+    (ALT, Chord::Named(Named::ArrowRight), Action::NextFile),
+    (ALT, Chord::Named(Named::ArrowLeft), Action::PreviousFile),
     (NONE, Chord::Named(Named::Home), Action::FirstPage),
     (NONE, Chord::Named(Named::End), Action::LastPage),
     (CTRL, Chord::Character("["), Action::Back),
@@ -381,10 +388,10 @@ const NAMED_KEYS: &[(Named, &str, &[&str])] = &[
         "Page Down",
         &["pagedown", "page down", "pgdn"],
     ),
-    (Named::ArrowUp, "Up", &["up", "arrowup"]),
-    (Named::ArrowDown, "Down", &["down", "arrowdown"]),
-    (Named::ArrowLeft, "Left", &["left", "arrowleft"]),
-    (Named::ArrowRight, "Right", &["right", "arrowright"]),
+    (Named::ArrowUp, "Up", &["up", "↑", "arrowup"]),
+    (Named::ArrowDown, "Down", &["down", "↓", "arrowdown"]),
+    (Named::ArrowLeft, "Left", &["left", "←", "arrowleft"]),
+    (Named::ArrowRight, "Right", &["right", "→", "arrowright"]),
     (Named::F1, "F1", &["f1"]),
     (Named::F2, "F2", &["f2"]),
     (Named::F3, "F3", &["f3"]),
@@ -583,26 +590,6 @@ pub fn hint(name: String, action: Action) -> String {
         Some(key) => format!("{name}  {key}"),
         None => name,
     }
-}
-
-/// A shortcut written as "Ctrl+Shift+Z", as the platform writes it: macOS
-/// puts its symbols in the order Option, Shift, Command before the key,
-/// with no plus signs ("⇧⌘Z").
-fn platform_label(label: &str) -> String {
-    let (mut modifiers, mut key) = (String::new(), label);
-    for (name, symbol) in [("MacControl+", "⌃"), ("Alt+", "⌥"), ("Shift+", "⇧")] {
-        if key.contains(name) {
-            modifiers.push_str(symbol);
-        }
-    }
-    let command = key.starts_with("Ctrl+");
-    for name in ["Ctrl+", "MacControl+", "Alt+", "Shift+"] {
-        key = key.strip_prefix(name).unwrap_or(key);
-    }
-    if command {
-        modifiers.push('⌘');
-    }
-    format!("{modifiers}{key}")
 }
 
 #[cfg(test)]

@@ -22,9 +22,14 @@
 //! The screen is a 16-inch MacBook Pro's: 3456 × 2234 pixels at 2× (1728 × 1117
 //! points), a full-screen window whose page area is about 1728 × 1070.
 
+mod find_bench;
 mod fixtures;
+mod folder_bench;
+mod markup_bench;
 mod open_sample;
+mod photo_bench;
 mod scroll;
+mod stats;
 mod viewer_bench;
 
 use std::path::{Path, PathBuf};
@@ -63,6 +68,18 @@ fn main() {
         }
         Some("hand") => scroll::hand(&dir()),
         Some("deep-zoom") => scroll::deep_zoom(&dir()),
+        Some("deep-zoom-edited") => markup_bench::deep_zoom_edited(&dir()),
+        Some("markup") => markup_bench::run(&dir(), rounds(2, 5)),
+        Some("markup-gpu") => markup_bench::run_gpu(&dir(), rounds(2, 3)),
+        Some("photo-open") => photo_bench::photo_open(&dir(), rounds(2, 5)),
+        Some("split-photo") => photo_bench::split_photo(&dir(), rounds(2, 5)),
+        Some("find-bench") => find_bench::run(&dir(), rounds(2, 5)),
+        Some("folder-step") => folder_bench::run(&dir(), rounds(2, 5)),
+        Some("save-bench") => save::save_bench(
+            &dir(),
+            &PathBuf::from(args.get(2).expect("an output folder")),
+            rounds(3, 5),
+        ),
         // Apple's photo engine exists only on the Mac.
         Some("imageio") => {
             for name in ["12mp", "24mp", "48mp"] {

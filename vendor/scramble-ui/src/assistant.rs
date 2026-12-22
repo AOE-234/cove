@@ -68,15 +68,14 @@ struct Shared {
     other: toml::Table,
 }
 
-/// The shared file: the installed apps' when `production`, else the
-/// development builds'.
-pub fn file(production: bool) -> Option<PathBuf> {
+/// Shared model settings beside the calling app’s settings directory.
+pub fn file(config_dir: &Path, production: bool) -> Option<PathBuf> {
     let name = if production {
         "assistant.toml"
     } else {
         "assistant-dev.toml"
     };
-    config_dir().map(|dir| dir.join("scramble").join(name))
+    Some(config_dir.parent()?.join("scramble").join(name))
 }
 
 /// The keychain service the models' keys are under.
@@ -86,10 +85,6 @@ pub fn keychain_service(production: bool) -> &'static str {
     } else {
         "scramble-assistant-dev"
     }
-}
-
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
 }
 
 /// The models in `path`; none when it does not exist yet.

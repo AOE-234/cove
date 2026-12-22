@@ -2,9 +2,11 @@
 
 pub mod atomic;
 pub mod bookmarks;
+mod catalog;
 pub mod note_folders;
 pub mod paths;
 pub mod places;
+pub mod private_log;
 pub mod recents;
 pub mod session;
 pub mod settings;
@@ -12,10 +14,7 @@ pub mod signatures;
 pub mod trash;
 pub mod versions;
 
-fn catalog_lock(path: Option<&std::path::Path>) -> std::io::Result<Option<StoreLock>> {
-    let Some(path) = path else {
-        return Ok(None);
-    };
+pub fn catalog_lock(path: &std::path::Path) -> std::io::Result<StoreLock> {
     // Before anything is made, even the folder or the lock file.
     paths::refuse_real_folder_in_tests(path);
     if let Some(parent) = path.parent() {
@@ -28,12 +27,20 @@ fn catalog_lock(path: Option<&std::path::Path>) -> std::io::Result<Option<StoreL
         .write(true)
         .truncate(false)
         .open(lock_path)?;
-    // The window thread can be here before the Close timer even starts.
-    // Leave the catalog intact if another process is still updating it.
-    try_store_lock(file).map(Some)
+    // Other Cove processes hold the lock only across a single merge.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(StoreLock(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
-struct StoreLock(std::fs::File);
+pub struct StoreLock(std::fs::File);
 
 impl Drop for StoreLock {
     fn drop(&mut self) {
@@ -45,6 +52,14 @@ impl Drop for StoreLock {
 fn try_store_lock(file: std::fs::File) -> std::io::Result<StoreLock> {
     file.try_lock().map_err(std::io::Error::from)?;
     Ok(StoreLock(file))
+}
+
+#[cfg(test)]
+static WRITES: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn writes(path: &std::path::Path) -> usize {
+    WRITES.lock().unwrap().iter().filter(|p| *p == path).count()
 }
 
 #[cfg(test)]

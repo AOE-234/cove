@@ -142,6 +142,7 @@ impl PdfWindow {
                 ]);
             }
             PageAction::Export | PageAction::ExportFlattened => {
+                let edits = viewer.edits_sent();
                 self.export_dialog = Some(ExportDialog {
                     format: Format::Pdf,
                     dpi: 150.0,
@@ -154,7 +155,11 @@ impl PdfWindow {
                     confirm: String::new(),
                     error: None,
                 });
-                return commit;
+                return if self.notes_current_at != Some(edits) {
+                    Task::batch([commit, self.load_notes()])
+                } else {
+                    commit
+                };
             }
             PageAction::Redact => {
                 return Task::batch([commit, self.request_redact_confirm()]);
@@ -389,8 +394,6 @@ impl PdfWindow {
         Task::none()
     }
 
-    // The Pages menu.
-
     /// The Pages menu's commands, used by the reading bar's Page tools row.
     pub(in crate::pdf::window) fn page_entries(
         &self,
@@ -481,12 +484,20 @@ impl PdfWindow {
         let path = self.path.clone();
         let mut first_error = self.load_version_cleanup(&store, &path).err();
         let earlier = &self.unrelocated_version_paths;
+        let mut own_remain = false;
         for location in std::iter::once(&path).chain(earlier.iter().filter(|old| **old != path)) {
             if let Err(error) = store.forget_after_rename(location, earlier) {
+                own_remain |= *location == path;
                 first_error.get_or_insert(error);
             }
         }
-        if first_error.is_none() {
+        if own_remain {
+            // On record until they are gone, so Revert To never offers them.
+            self.note_unrelocated_version_path(path.clone());
+        }
+        if first_error.is_some() {
+            let _ = store.set_pending_cleanup(&path, &self.unrelocated_version_paths);
+        } else {
             first_error = store.set_pending_cleanup(&path, &[]).err();
             if first_error.is_none() {
                 self.unrelocated_version_paths.clear();

@@ -909,6 +909,7 @@ fn ui_invariant_every_right_click_menu_fits_keeps_commands_and_shows_no_ellipsis
             "Zoom In",
             "Zoom Out",
             "Actual Size",
+            "Fit Width",
             "Zoom to Fit",
             "Share",
             "Print",
@@ -929,6 +930,8 @@ fn ui_invariant_every_right_click_menu_fits_keeps_commands_and_shows_no_ellipsis
             "Copy as PNG @2x",
             "Copy SVG Source",
             "Markup",
+            "Rotate Left",
+            "Rotate Right",
             "Export PNG @2x",
             &export,
             MORE,
@@ -1436,6 +1439,10 @@ fn ui_invariant_right_click_hover_submenus_in_all_readers() {
             click_again(&mut app, "Actual Size", cmd);
             assert_eq!(zoom(&mut app), if format == "Markdown" { 16. } else { 1. });
             if format != "Markdown" {
+                if matches!(format, "Photo" | "SVG") {
+                    click_again(&mut app, "Fit Width", cmd);
+                    assert_eq!(image_fit(&mut app), Some(SavedFit::Width));
+                }
                 let fit = if format == "PDF" {
                     "Fit Page"
                 } else {

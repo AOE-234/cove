@@ -147,9 +147,40 @@ pub enum StartCause {
     Init,
 }
 
+/// A native Mac input sample. The synthetic Command-wheel used by Iced for a
+/// pinch belongs to the same sample as the native magnification event.
+#[cfg(macos_platform)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct MacScrollSample {
+    pub received: Instant,
+    pub delta: MouseScrollDelta,
+    pub magnification: Option<f64>,
+    pub touch_phase: usize,
+    pub momentum_phase: usize,
+    pub allows_command_zoom: bool,
+    pub events: Vec<WindowEvent>,
+}
+
+#[cfg(macos_platform)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MacRefresh {
+    pub tick: Instant,
+    pub callback: Instant,
+    pub target: Instant,
+}
+
 /// Describes an event from a [`Window`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowEvent {
+    /// A physical gesture delivered to the recorder before widget processing.
+    #[cfg(macos_platform)]
+    MacScrollReceived { sample: MacScrollSample },
+    /// Ordered gesture samples, drained at a refresh or an immediate input barrier.
+    #[cfg(macos_platform)]
+    MacScrollBatch {
+        samples: Vec<MacScrollSample>,
+        refresh: Option<MacRefresh>,
+    },
     /// The activation token was delivered back and now could be used.
     #[cfg_attr(not(any(x11_platform, wayland_platform)), allow(rustdoc::broken_intra_doc_links))]
     /// Delivered in response to [`request_activation_token`].

@@ -17,13 +17,14 @@ fn photo_and_svg_bars_start_with_the_assistant_and_wide_bars_add_rotate_left() {
     let tools = |width, svg, wide| layout(width, false, svg, false, false, false, wide);
     let narrow = [
         Tool::Assistant,
+        Tool::FitWidth,
         Tool::Fit,
         Tool::Rotate,
         Tool::Markup,
         Tool::Share,
     ];
     let mut both = narrow.to_vec();
-    both.insert(2, Tool::RotateLeft);
+    both.insert(3, Tool::RotateLeft);
     for width in [1100., 1280.] {
         let (shown, hidden, ..) = tools(width, false, true);
         assert_eq!(shown, both, "{width}");
@@ -36,8 +37,11 @@ fn photo_and_svg_bars_start_with_the_assistant_and_wide_bars_add_rotate_left() {
             svg,
             [
                 Tool::Assistant,
+                Tool::FitWidth,
                 Tool::Fit,
                 Tool::Backdrop,
+                Tool::RotateLeft,
+                Tool::Rotate,
                 Tool::Markup,
                 Tool::Share
             ]
@@ -131,4 +135,18 @@ fn full_screen_gives_the_window_buttons_room_to_the_name() {
     }
     assert!(doc::leading_room(false) >= doc::TRAFFIC_LIGHT_ROOM);
     assert_eq!(doc::leading_room(true), doc::END);
+}
+
+#[test]
+fn narrow_photos_keep_rotate_and_both_readers_group_hidden_fit_controls() {
+    let (shown, hidden, ..) = layout(420., false, false, false, false, false, false);
+    assert!(shown.contains(&Tool::Rotate) && hidden.contains(&Tool::FitWidth));
+    for svg in [false, true] {
+        let (_, hidden, ..) = layout(300., false, svg, false, false, false, false);
+        assert!(
+            hidden
+                .windows(2)
+                .any(|pair| pair == [Tool::FitWidth, Tool::Fit])
+        );
+    }
 }

@@ -74,6 +74,7 @@ fn favorite_ink_survives_width_change_and_other_window_eraser() {
             (blue.color, expected.pen_width)
         );
         assert_eq!(driver.viewer(second).edit.tools, expected);
+        driver.prev.drain_preferences();
         let loaded = Settings::load_from(&prefs).unwrap();
         assert_eq!(
             (loaded.markup_tools, loaded.toolbar_favorites),
@@ -204,6 +205,7 @@ fn unfinished_favorite_cross_window_broadcast_and_font_persistence() {
         d.run_until(WAIT, |d| d.prev.settings.markup_tools.unwrap().text_font
             == FavoriteFont::Courier)
     );
+    d.prev.drain_preferences();
     let loaded = Settings::load_from(&prefs).unwrap();
     let tools = loaded.markup_tools.unwrap();
     assert_eq!(

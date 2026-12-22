@@ -79,10 +79,10 @@ const FITS_SLACK: f32 = 0.01;
 const EDGE_ZONE: f32 = 6.0;
 /// Pixels scrolled per step for each pixel the pointer is into that zone
 /// or past the edge, up to `EDGE_STEP_MAX`.
-const EDGE_SPEED: f32 = 0.35;
-const EDGE_STEP_MAX: f32 = 24.0;
-/// Time between steps of scrolling at the edge: about one frame.
-const EDGE_TICK: Duration = Duration::from_millis(16);
+const EDGE_SPEED: f32 = 0.175;
+const EDGE_STEP_MAX: f32 = 12.0;
+/// Time between scrolling steps at the edge: one frame.
+const EDGE_TICK: Duration = Duration::from_nanos(8_333_333);
 const LATENCY_SAMPLES: usize = 4096;
 /// How many other zooms' tiles may stand in for a page at once while its
 /// own render.
@@ -624,8 +624,8 @@ pub(super) enum PageMove {
     /// A jump or a zoom step.
     Stepped,
     Turned {
-        pages: Vec<usize>,
-        quarter_turns: i32,
+        /// Visible page to the generation still on screen and its turns to the new axes.
+        tiles: HashMap<usize, (u32, i32)>,
     },
 }
 
@@ -858,6 +858,9 @@ pub struct PdfViewer {
     pub read_only: bool,
     /// Counts the moves in `page_move`, so a canvas knows of a new one.
     page_moves: u64,
+    /// Signed turns since the last structural change. Several worker replies
+    /// can arrive between canvas frames. Only the animation reads this.
+    pub(super) page_turns: HashMap<usize, i32>,
     page_move: PageMove,
 }
 

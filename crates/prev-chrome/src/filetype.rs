@@ -23,61 +23,9 @@ const RAW_EXTENSIONS: &[&str] = &[
     "nef", "nrw", "orf", "pef", "raf", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
 
-pub const PDF_MIME_TYPES: &[&str] = &["application/pdf"];
-
-pub const IMAGE_MIME_TYPES: &[&str] = &[
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/avif",
-    "image/heif",
-    "image/heic",
-    "image/bmp",
-    "image/vnd.microsoft.icon",
-    "image/x-icon",
-    "image/tiff",
-    "image/jp2",
-    "image/jpx",
-    "image/x-dcraw",
-    "image/x-adobe-dng",
-    "image/x-canon-cr2",
-    "image/x-canon-cr3",
-    "image/x-canon-crw",
-    "image/x-fuji-raf",
-    "image/x-nikon-nef",
-    "image/x-nikon-nrw",
-    "image/x-olympus-orf",
-    "image/x-panasonic-rw2",
-    "image/x-pentax-pef",
-    "image/x-sony-arw",
-    "image/x-sony-sr2",
-    "image/x-sony-srf",
-    "image/x-samsung-srw",
-    "image/x-sigma-x3f",
-];
-
-pub const SVG_MIME_TYPES: &[&str] = &["image/svg+xml", "image/svg+xml-compressed"];
-
-pub const MARKDOWN_MIME_TYPES: &[&str] = &["text/markdown"];
-
-/// Every MIME type prev opens, in the order listed in the desktop file.
-pub fn supported_mime_types() -> impl Iterator<Item = &'static str> {
-    [
-        PDF_MIME_TYPES,
-        IMAGE_MIME_TYPES,
-        SVG_MIME_TYPES,
-        MARKDOWN_MIME_TYPES,
-    ]
-    .into_iter()
-    .flatten()
-    .copied()
-}
-
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn"];
 
-/// Every file extension prev opens, as the Windows installer registers
-/// them and macOS maps them to content types.
+/// Every file extension prev opens.
 pub const EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "avif", "heic", "heif", "bmp",
     "ico", "tif", "tiff", "jp2", "svg", "svgz", "md", "markdown", "3fr", "arw", "cr2", "cr3",
@@ -289,30 +237,6 @@ mod tests {
             assert!(!EXTENSIONS.contains(&extension));
             assert_eq!(detect(bytes, Some(extension)), None);
         }
-    }
-
-    #[test]
-    fn desktop_file_lists_every_supported_mime_type() {
-        let desktop = include_str!("../../../data/run.prev.desktop");
-        let listed = desktop
-            .lines()
-            .find_map(|line| line.strip_prefix("MimeType="))
-            .expect("MimeType line");
-        let listed: Vec<&str> = listed.split(';').filter(|mime| !mime.is_empty()).collect();
-        let supported: Vec<&str> = supported_mime_types().collect();
-        assert_eq!(listed, supported);
-    }
-
-    #[test]
-    fn windows_installer_lists_every_extension() {
-        let wxs = include_str!("../../../packaging/windows/prev.wxs");
-        let listed = wxs
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("<?define Extensions = "))
-            .and_then(|rest| rest.strip_suffix(" ?>"))
-            .expect("Extensions line");
-        let listed: Vec<&str> = listed.split(';').collect();
-        assert_eq!(listed, EXTENSIONS);
     }
 
     #[test]

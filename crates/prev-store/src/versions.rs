@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::atomic::{self, FileIdentity};
+use crate::paths;
 
 const INDEX: &str = "index.toml";
 
@@ -20,11 +21,18 @@ pub struct Version {
     /// Seconds since the Unix epoch.
     pub saved_at: u64,
     pub size: u64,
+    /// Which file these contents came from: a new number each time another
+    /// file is found at the document's path.
+    #[serde(default)]
+    line: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Index {
     path: PathBuf,
+    /// The file the newest versions belong to, as Cove last kept or wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holder: Option<String>,
     #[serde(default, rename = "version")]
     versions: Vec<Version>,
 }
@@ -33,6 +41,33 @@ struct Index {
 struct PendingCleanup {
     document: PathBuf,
     previous_paths: Vec<PathBuf>,
+}
+
+impl Index {
+    /// Whether the file now at the path is the one the newest versions came
+    /// from. Any other program's write makes that unknown, so it is not.
+    fn holds(&self, found: &FileIdentity) -> bool {
+        match (&self.holder, self.versions.last()) {
+            (Some(holder), _) => *holder == mark(found),
+            // Indexes from before the file was recorded: Cove wrote it in the
+            // same moment as it kept its last version.
+            (None, Some(last)) => u64::try_from(found.mtime_sec)
+                .is_ok_and(|wrote| (last.saved_at..last.saved_at + 2).contains(&wrote)),
+            (None, None) => false,
+        }
+    }
+}
+
+/// Text, since some drives number files beyond what TOML's numbers hold.
+fn mark(file: &FileIdentity) -> String {
+    let FileIdentity {
+        len,
+        dev,
+        ino,
+        mtime_sec,
+        mtime_nsec,
+    } = file;
+    format!("{dev}:{ino} {len} {mtime_sec}.{mtime_nsec}")
 }
 
 pub struct VersionStore {
@@ -68,6 +103,15 @@ impl VersionStore {
         paths::locations().map(|locations| Self::new(locations.versions))
     }
 
+    // Lock the stable directory, since a rewrite replaces the index inode
+    // and a rename can move the entire document folder.
+    fn lock(&self) -> io::Result<crate::StoreLock> {
+        std::fs::create_dir_all(&self.root)?;
+        let root = std::fs::File::open(&self.root)?;
+        root.lock()?;
+        Ok(crate::StoreLock(root))
+    }
+
     fn folder(&self, document: &Path) -> PathBuf {
         self.root
             .join(format!("{:016x}", stable_hash(&path_bytes(document))))
@@ -83,7 +127,7 @@ impl VersionStore {
         let index = Self::read_index(&self.folder(document)).filter(|index| index.path == document);
         index.unwrap_or_else(|| Index {
             path: document.to_path_buf(),
-            versions: Vec::new(),
+            ..Index::default()
         })
     }
 
@@ -103,9 +147,64 @@ impl VersionStore {
         std::fs::read(self.folder(document).join(&version.file))
     }
 
+    /// The versions that came from the very file now at `document`, newest
+    /// first. None while copies a redaction should have deleted remain.
+    pub fn offered(&self, document: &Path) -> Vec<Version> {
+        let cleared = self
+            .pending_cleanup(document)
+            .is_ok_and(|paths| paths.is_empty());
+        let index = self.load_index(document);
+        if !cleared || !FileIdentity::of_path(document).is_ok_and(|found| index.holds(&found)) {
+            return Vec::new();
+        }
+        let line = index.versions.last().map(|version| version.line);
+        let mut versions = index.versions;
+        versions.retain(|version| Some(version.line) == line);
+        versions.reverse();
+        versions
+    }
+
+    /// The contents of a version still offered for `document`, whole.
+    pub fn offered_contents(&self, document: &Path, version: &Version) -> io::Result<Vec<u8>> {
+        let _lock = self.lock()?;
+        if !self.offered(document).contains(version) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "this version is no longer kept for this file",
+            ));
+        }
+        let contents = self.contents(document, version)?;
+        if contents.len() as u64 != version.size {
+            return Err(io::Error::other("the kept version is incomplete"));
+        }
+        Ok(contents)
+    }
+
+    /// Records that Cove itself replaced `before` with `after` at `document`,
+    /// so its versions still belong to the file there.
+    pub fn wrote(
+        &self,
+        document: &Path,
+        before: &FileIdentity,
+        after: &FileIdentity,
+    ) -> io::Result<()> {
+        if !self.folder(document).exists() {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
+        let mut index = self.load_index(document);
+        if !index.versions.is_empty() && index.holds(before) {
+            index.holder = Some(mark(after));
+            self.save_index(document, &index)?;
+        }
+        Ok(())
+    }
+
     /// Stores the document's current contents as a new version.
     pub fn keep(&self, document: &Path) -> io::Result<Version> {
+        let found = FileIdentity::of_path(document).ok();
         let contents = std::fs::read(document)?;
+        let _lock = self.lock()?;
         let folder = self.folder(document);
         std::fs::create_dir_all(&folder)?;
         let mut index = self.load_index(document);
@@ -123,12 +222,16 @@ impl VersionStore {
             sequence += 1;
         };
         atomic::write(&folder.join(&file), &contents)?;
+        let line = index.versions.last().map_or(0, |last| last.line);
+        let same = found.as_ref().is_some_and(|found| index.holds(found));
         let version = Version {
             file,
             saved_at,
             size: contents.len() as u64,
+            line: line + u32::from(!same),
         };
         index.versions.push(version.clone());
+        index.holder = found.as_ref().map(mark);
         self.save_index(document, &index)?;
         Ok(version)
     }
@@ -198,11 +301,12 @@ impl VersionStore {
         if old_path == new_path {
             return Ok(());
         }
+        let _lock = self.lock()?;
         let old_folder = self.folder(old_path);
         let new_folder = self.folder(new_path);
         let Some(mut index) = Self::read_index(&old_folder) else {
             if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
-                self.forget(new_path)?;
+                self.forget_locked(new_path, &[])?;
             }
             return Ok(());
         };
@@ -212,9 +316,9 @@ impl VersionStore {
             ));
         }
         if index.versions.is_empty() {
-            self.forget(old_path)?;
+            self.forget_locked(old_path, &[])?;
             if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
-                self.forget(new_path)?;
+                self.forget_locked(new_path, &[])?;
             }
             return Ok(());
         }
@@ -243,6 +347,11 @@ impl VersionStore {
         document: &Path,
         previous_paths: &[PathBuf],
     ) -> io::Result<()> {
+        let _lock = self.lock()?;
+        self.forget_locked(document, previous_paths)
+    }
+
+    fn forget_locked(&self, document: &Path, previous_paths: &[PathBuf]) -> io::Result<()> {
         let folder = self.folder(document);
         let index = match std::fs::read_to_string(folder.join(INDEX)) {
             Ok(text) => Some(toml::from_str::<Index>(&text).map_err(io::Error::other)?),
@@ -265,6 +374,7 @@ impl VersionStore {
     /// Deletes versions older than `max_age`, then the oldest ones until all
     /// documents together use at most `max_bytes`.
     pub fn prune(&self, max_age: Duration, max_bytes: u64) -> io::Result<()> {
+        let _lock = self.lock()?;
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return Ok(());
         };
@@ -344,6 +454,32 @@ mod tests {
         let document = dir.path().join("photo.jpg");
         std::fs::write(&document, b"first").unwrap();
         (dir, store, document)
+    }
+
+    #[test]
+    fn concurrent_keeps_remain_individually_recoverable() {
+        let (_dir, store, document) = setup();
+        let start = std::sync::Barrier::new(8);
+        let kept = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        store.keep(&document).unwrap()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let indexed = store.list(&document);
+        assert_eq!(indexed.len(), kept.len());
+        for version in kept {
+            assert!(indexed.contains(&version));
+            assert_eq!(store.contents(&document, &version).unwrap(), b"first");
+        }
     }
 
     #[test]
@@ -427,6 +563,75 @@ mod tests {
         assert_eq!(describe_age(now() - 120), "2 minutes ago");
         assert_eq!(describe_age(now() - 3600), "1 hour ago");
         assert_eq!(describe_age(now() - 3 * 86_400), "3 days ago");
+    }
+
+    /// Only the file Cove kept or wrote is offered its versions: not another
+    /// put at its path, nor one of the same name elsewhere.
+    #[test]
+    fn versions_are_offered_only_to_the_file_they_came_from() {
+        let (dir, store, document) = setup();
+        let before = FileIdentity::of_path(&document).unwrap();
+        let first = store.keep(&document).unwrap();
+        let after = atomic::write_if_unchanged(&document, b"second", Some(&before)).unwrap();
+        assert!(store.offered(&document).is_empty());
+        store.wrote(&document, &before, &after).unwrap();
+        assert_eq!(store.offered(&document), std::slice::from_ref(&first));
+
+        let renamed = dir.path().join("renamed.jpg");
+        std::fs::rename(&document, &renamed).unwrap();
+        store.relocate(&document, &renamed).unwrap();
+        assert_eq!(store.offered(&renamed), std::slice::from_ref(&first));
+        std::fs::create_dir(dir.path().join("other")).unwrap();
+        let twin = dir.path().join("other/renamed.jpg");
+        std::fs::write(&twin, b"second").unwrap();
+        assert!(store.offered(&twin).is_empty());
+
+        // Another program's file, even with the same contents.
+        std::fs::remove_file(&renamed).unwrap();
+        std::fs::write(&renamed, b"second").unwrap();
+        assert!(store.offered(&renamed).is_empty());
+        assert!(store.offered_contents(&renamed, &first).is_err());
+        // Cove edits that file: only what it kept from then on is offered.
+        let own = store.keep(&renamed).unwrap();
+        assert_eq!(store.offered(&renamed), std::slice::from_ref(&own));
+        assert_eq!(store.offered_contents(&renamed, &own).unwrap(), b"second");
+        assert!(store.offered_contents(&renamed, &first).is_err());
+        assert_eq!(store.list(&renamed).len(), 2);
+    }
+
+    #[test]
+    fn a_drive_with_very_large_file_numbers_still_records_its_file() {
+        let (_dir, store, document) = setup();
+        store.keep(&document).unwrap();
+        let found = FileIdentity::of_path(&document).unwrap();
+        let far = FileIdentity {
+            ino: u64::MAX,
+            ..found.clone()
+        };
+        store.wrote(&document, &found, &far).unwrap();
+        assert!(store.load_index(&document).holds(&far));
+    }
+
+    /// Lists kept before Cove recorded the file: offered when Cove wrote the
+    /// file in the moment it kept the last version, not when it changed later.
+    #[test]
+    fn older_lists_are_offered_only_beside_coves_own_save() {
+        let (_dir, store, document) = setup();
+        let kept = store.keep(&document).unwrap();
+        let mut index = store.load_index(&document);
+        index.holder = None;
+        store.save_index(&document, &index).unwrap();
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&document)
+            .unwrap();
+        let at = |seconds| std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+        file.set_modified(at(kept.saved_at + 1)).unwrap();
+        assert_eq!(store.offered(&document), std::slice::from_ref(&kept));
+        for later in [kept.saved_at + 3, kept.saved_at - 1] {
+            file.set_modified(at(later)).unwrap();
+            assert!(store.offered(&document).is_empty());
+        }
     }
 
     #[test]

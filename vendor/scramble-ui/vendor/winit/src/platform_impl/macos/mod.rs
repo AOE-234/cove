@@ -11,7 +11,12 @@ mod ffi;
 mod menu;
 mod monitor;
 mod observer;
+pub(crate) use observer::queue_termination_reply;
 mod view;
+pub(crate) use view::{
+    flush_document_scroll, last_left_press, set_title_bar_drag_plan, take_document_scroll,
+    take_title_bar_drag_plan,
+};
 mod window;
 mod window_delegate;
 

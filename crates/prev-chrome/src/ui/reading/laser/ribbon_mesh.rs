@@ -180,6 +180,7 @@ fn resample_from_front(
 
 /// Computes the dot-anchored, centripetal Catmull-Rom smoothed moving orb wake
 /// behind the laser dot from recent pointer samples (`<= 160 ms` old).
+#[cfg(test)]
 pub fn build_wake_ribbon(
     wake: &[(Point, Instant)],
     cursor: Option<Point>,
@@ -386,7 +387,7 @@ fn append_contiguous_strip<const K: usize>(
         *radius = r;
     }
 
-    // Exact per-side safe offset caps: combine the 0.9 * rho inner-side
+    // Exact per-side safe offset caps: combine a 0.9 * rho inner-side
     // curvature clamp with exact segment non-inversion limits so every sub-quad
     // preserves strictly positive signed area on U-turns, zigzags, and circles.
     let mut pos_limit = vec![f32::INFINITY; n];

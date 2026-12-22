@@ -65,8 +65,6 @@ impl PdfWindow {
         })
     }
 
-    // Thumbnails.
-
     pub(in crate::pdf::window) fn thumbnail_pressed(&mut self, page: usize) -> Task<Message> {
         if self.page_commands_wait() {
             return Task::none();

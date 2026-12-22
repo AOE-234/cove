@@ -1238,7 +1238,7 @@ async fn run_instance<P>(
                             }
                             window.request_redraw(redraw_request);
                             window.request_input_method(input_method);
-                            window.update_mouse(mouse_interaction);
+                            window.update_mouse(mouse_interaction, &input::Batch::default());
                         }
 
                         runtime.broadcast(subscription::Event::Interaction {
@@ -1483,7 +1483,7 @@ async fn run_instance<P>(
                                     mouse_interaction,
                                     ..
                                 } => {
-                                    window.update_mouse(mouse_interaction);
+                                    window.update_mouse(mouse_interaction, &window_events);
 
                                     #[cfg(not(
                                         feature = "unconditional-rendering"

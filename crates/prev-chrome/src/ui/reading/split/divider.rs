@@ -1,6 +1,7 @@
 //! Only the divider handles presses in the center strip and the two overlay
 //! rails. Never dispatch a track press into a page (including a passive tab).
 use super::{SplitOrientation, resize};
+use crate::ui::follow::Moving;
 use crate::ui::reading as bar;
 use crate::ui::reading::reading_scroll::{self, Kind, Motion};
 use iced::advanced::widget::{Operation, Tree, tree};
@@ -10,6 +11,9 @@ use iced::widget::{Id, scrollable::SplitPage};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod axis;
+use axis::{Axis, Hit};
+
 const LANE: f32 = reading_scroll::GRAB;
 const PAD: f32 = 6.;
 
@@ -17,6 +21,7 @@ pub(super) struct Divider<'a, M> {
     pub link: Option<super::ScrollLink>,
     pub child: Element<'a, M>,
     pub orientation: SplitOrientation,
+    pub panels: u8,
     pub resize: Box<dyn Fn(resize::Drag) -> M + 'a>,
 }
 
@@ -35,85 +40,6 @@ pub(crate) fn divider_zone(a: Rectangle, b: Rectangle) -> Option<Rectangle> {
     Some(seam)
 }
 
-#[derive(Clone, Copy)]
-struct Axis {
-    strip: Rectangle,
-    vertical: bool,
-}
-impl Axis {
-    fn across(self, p: Point) -> f32 {
-        if self.vertical {
-            p.x - self.strip.x
-        } else {
-            p.y - self.strip.y
-        }
-    }
-    fn along(self, p: Point) -> f32 {
-        if self.vertical {
-            p.y - self.strip.y
-        } else {
-            p.x - self.strip.x
-        }
-    }
-    fn length(self) -> f32 {
-        if self.vertical {
-            self.strip.height
-        } else {
-            self.strip.width
-        }
-    }
-    fn rect(self, x: f32, y: f32, w: f32, h: f32) -> Rectangle {
-        let (x, y, width, height) = if self.vertical {
-            (x, y, w, h)
-        } else {
-            (y, x, h, w)
-        };
-        Rectangle {
-            x: self.strip.x + x,
-            y: self.strip.y + y,
-            width,
-            height,
-        }
-    }
-    fn hit(self, p: Point) -> Option<Hit> {
-        let x = self.across(p);
-        if !(0. ..self.length()).contains(&self.along(p))
-            || !(-LANE..resize::HANDLE_WIDTH + LANE).contains(&x)
-        {
-            None
-        } else if x < 0. {
-            Some(Hit::Rail(0))
-        } else if x >= resize::HANDLE_WIDTH {
-            Some(Hit::Rail(1))
-        } else {
-            Some(Hit::Resize)
-        }
-    }
-    fn thumb(self, page: SplitPage) -> Option<Thumb> {
-        let length = self.length() - 2. * PAD;
-        if page.locked || page.extent <= 0. || length <= 32. {
-            return None;
-        }
-        let size = (length * page.height / (page.height + page.extent)).clamp(32., length - 1.);
-        let travel = length - size;
-        Some(Thumb {
-            start: PAD + travel * (page.y / page.extent).clamp(0., 1.),
-            size,
-            travel,
-        })
-    }
-}
-
-struct Thumb {
-    start: f32,
-    size: f32,
-    travel: f32,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Hit {
-    Resize,
-    Rail(usize),
-}
 enum Grab {
     Resize(f32),
     Scroll {
@@ -125,6 +51,7 @@ enum Grab {
 }
 #[derive(Default)]
 struct State {
+    moving: Moving,
     visibility: Motion,
     expansion: [Motion; 2],
     handle: Motion,
@@ -233,6 +160,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
         let child = self.child.as_widget_mut();
         let t = &mut tree.children[0];
         let state = tree.state.downcast_mut::<State>();
+        (state.moving).update(self.panels.into(), axis.strip.into(), event, shell);
         match event {
             Event::Window(window::Event::Unfocused) => state.unfocused = true,
             Event::Window(window::Event::Focused) => state.unfocused = false,
@@ -476,8 +404,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
         self.child
             .as_widget()
             .draw(&tree.children[0], r, theme, style, layout, cursor, viewport);
-        let axis = self.axis(layout);
+        let mut axis = self.axis(layout);
         let state = tree.state.downcast_ref::<State>();
+        axis.strip = state.moving.drawn(axis.strip.into()).pane;
         // The page images and clipped canvas each own a renderer layer.
         // Submit the rails in their own layer above both, including at zoom.
         let Some(clip) = axis

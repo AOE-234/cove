@@ -26,7 +26,7 @@ use prev_pdf::mupdf_engine::MupdfEngine;
 
 use crate::i18n::Describe;
 
-/// The most device pixels per inch pages are rendered at, as on Windows.
+/// The most device pixels per inch pages are rendered at.
 const MAX_DPI: f64 = 300.0;
 
 pub struct Pages {

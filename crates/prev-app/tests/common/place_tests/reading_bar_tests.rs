@@ -1936,6 +1936,7 @@ fn toolbar_customization_drag_scroll_sync_resize_and_fullscreen_isolation() {
     begin_toolbar_drag(&mut app, start, BOOKMARK_DROP);
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     finish(&mut app);
+    app.prev.drain_preferences();
     assert_eq!(
         Settings::load_from(&path)
             .unwrap()

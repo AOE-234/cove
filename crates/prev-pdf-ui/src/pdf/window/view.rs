@@ -1,4 +1,4 @@
-use super::{column, *};
+use super::*;
 
 impl PdfWindow {
     pub fn sync_folder_margin(&mut self) {
@@ -137,9 +137,7 @@ impl PdfWindow {
             State::Opening(_) => {
                 component::empty_state(Icon::Draft, crate::fl!("pdf-opening"), name)
             }
-            State::Failed(error) => {
-                component::empty_state(Icon::Error, crate::fl!("pdf-open-failed"), error.as_str())
-            }
+            State::Failed(trouble) => self.folder.trouble(&self.path, trouble, Message::Side),
             State::Locked {
                 password, wrong, ..
             } => self.password_view(name, password, *wrong),
@@ -209,14 +207,9 @@ impl PdfWindow {
                         };
                     let secondary_strip = ui::reading::frame::top_strip(markup);
                     let peer = comparison.as_ref().map(|c| c.peer);
+                    let panels = self.panels_around(has_side);
                     let primary_pane = iced::widget::stack![
-                        self.canvas_beside(
-                            viewer,
-                            None,
-                            peer,
-                            self.laser_on_page(),
-                            self.panels_around(has_side)
-                        ),
+                        self.canvas_beside(viewer, None, peer, self.laser_on_page(), panels),
                         if has_tabs {
                             space().into()
                         } else {
@@ -226,17 +219,18 @@ impl PdfWindow {
                     .width(Fill)
                     .height(Fill);
                     let split_area: Element<'_, Message> = if let Some(pair) = comparison {
-                        pair.view(self, primary_pane.into())
+                        pair.view(self, primary_pane.into(), panels)
                     } else if let Some(split) = self.split_viewer.as_deref() {
                         let (first, second) = self
                             .reading
                             .pane
-                            .order(primary_pane.into(), self.split_canvas_pane(split));
+                            .order(primary_pane.into(), self.split_canvas_pane(split, panels));
                         ui::reading::split::panes(
                             first,
                             second,
                             self.split_orientation,
                             self.split_ratio,
+                            panels,
                             None,
                             Message::SplitResized,
                         )
@@ -260,6 +254,7 @@ impl PdfWindow {
                     let reading_viewport = ui::reading::frame::with_companion(
                         reading_viewport,
                         companion,
+                        panels,
                         Message::Side,
                     );
                     let content_and_markup = iced::widget::stack![
@@ -268,7 +263,7 @@ impl PdfWindow {
                             container(iced::widget::stack![
                                 iced::widget::row![
                                     sidebar,
-                                    self.folder.frame(reading_viewport, Message::Side),
+                                    self.folder.frame(reading_viewport, panels, Message::Side),
                                     inspector,
                                     assistant
                                 ],
@@ -301,7 +296,7 @@ impl PdfWindow {
         let body = if matches!(self.state, State::Ready(_)) {
             body
         } else {
-            self.folder.frame(body, Message::Side)
+            self.folder.frame(body, 0, Message::Side)
         };
         let body = if !self.fullscreen && !matches!(self.state, State::Ready(_)) {
             let title = container(self.reading_title_surface())
@@ -330,21 +325,20 @@ impl PdfWindow {
         use ui::reading::frame;
         // Layers over the document are always in the tree, empty when not
         // shown, so opening one keeps the scroll position underneath.
-        let notice: Element<'_, Message> = match self.shown_notice() {
-            Some(notice) => component::snackbar_above_bar(
-                frame::full_layer(),
-                notice,
-                Message::DismissNotice,
-                self.markup_bar,
-            ),
-            None => space().into(),
-        };
+        let notice = component::snackbar(
+            frame::full_layer(),
+            self.shown_notice(),
+            Message::DismissNotice,
+            self.folder.notice_room(self.markup_bar),
+        );
         let dialog = if self.unsaved_prompt {
             Some(self.unsaved_dialog(frame::full_layer()))
         } else if self.signature_dialog.is_some() {
             Some(self.signature_dialog_view(frame::full_layer()))
         } else if self.redact_confirm.is_some() {
             Some(self.redact_dialog(frame::full_layer()))
+        } else if let Some(sheet) = &self.revert {
+            Some(self.revert_dialog(frame::full_layer(), sheet))
         } else if self.export_dialog.is_some() {
             Some(self.export_dialog_view(frame::full_layer()))
         } else {
@@ -372,46 +366,10 @@ impl PdfWindow {
         }
     }
 
-    fn password_view<'a>(
-        &'a self,
-        name: String,
-        password: &'a str,
-        wrong: bool,
-    ) -> Element<'a, Message> {
-        let mut content = column![
-            icon::icon(Icon::Lock, 48).style(style::on_surface_variant),
-            ui::styled(
-                crate::fl!("pdf-password-protected", name = name),
-                Type::TitleLarge
-            ),
-            container(component::text_field(
-                crate::i18n::lasting(crate::fl!("pdf-password")),
-                password,
-                Backdrop::Surface,
-                |input| input
-                    .secure(true)
-                    .on_input(Message::PasswordChanged)
-                    .on_submit(Message::SubmitPassword),
-            ))
-            .width(320),
-        ]
-        .spacing(16)
-        .align_x(Center);
-        if wrong {
-            content = content.push(ui::aligned(
-                ui::styled(crate::fl!("pdf-password-wrong"), Type::BodyMedium)
-                    .style(style::error_text),
-            ));
-        }
-        content = content.push(
-            ui::button(Kind::Filled, crate::fl!("pdf-unlock")).on_press(Message::SubmitPassword),
-        );
-        container(content).center(Fill).into()
-    }
-
-    fn split_canvas_pane<'a>(&'a self, split: &'a PdfViewer) -> Element<'a, Message> {
-        let mut canvas =
-            PageCanvas::new(split, Message::SplitViewer, true).laser_active(self.laser_on_page());
+    fn split_canvas_pane<'a>(&'a self, split: &'a PdfViewer, panels: u8) -> Element<'a, Message> {
+        let mut canvas = PageCanvas::new(split, Message::SplitViewer, true)
+            .panels(panels)
+            .laser_active(self.laser_on_page());
         canvas.on_context = Some(|x, y| Message::SplitImageContext { x, y });
         canvas.wheel_speed = self.reading.reference().wheel_speed();
         let scrollbar = component::thin_scrollbar();
@@ -444,33 +402,20 @@ impl PdfWindow {
         viewer: &'a PdfViewer,
         backdrop: Option<Color>,
     ) -> Element<'a, Message> {
-        self.canvas_with_peer(viewer, backdrop, None, self.laser_on_page())
+        self.canvas_beside(viewer, backdrop, None, self.laser_on_page(), 0)
     }
 
     /// Which panels and rows stand around the pages. When one comes or goes
-    /// the pages move over with it. Beside a second pane they do not: its
-    /// divider is where it is at once.
+    /// the pages move over with it, and so does the divider between two.
     fn panels_around(&self, side: bool) -> u8 {
-        if self.reading.comparison.is_some() || self.split_view_active() {
-            return 0;
-        }
         u8::from(self.sidebar.is_some())
             | u8::from(self.inspector.is_some()) << 1
             | u8::from(self.markup_bar) << 2
             | u8::from(side) << 3
+            | u8::from(self.folder.sidebar_shown()) << 4
     }
 
-    pub(super) fn canvas_with_peer<'a>(
-        &'a self,
-        viewer: &'a PdfViewer,
-        backdrop: Option<Color>,
-        peer: Option<&'a PdfWindow>,
-        laser_active: bool,
-    ) -> Element<'a, Message> {
-        self.canvas_beside(viewer, backdrop, peer, laser_active, 0)
-    }
-
-    fn canvas_beside<'a>(
+    pub(super) fn canvas_beside<'a>(
         &'a self,
         viewer: &'a PdfViewer,
         backdrop: Option<Color>,

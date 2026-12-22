@@ -90,6 +90,7 @@ impl PdfWindow {
         // its count of redaction marks, or the Page Tools submenu.
         if self.sidebar != Some(Sidebar::Notes)
             && !self.markup_bar
+            && self.export_dialog.is_none()
             && self.menu != Some(Menu::Pages)
         {
             return Task::none();

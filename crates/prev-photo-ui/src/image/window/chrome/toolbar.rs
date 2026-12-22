@@ -6,21 +6,28 @@ impl ImageWindow {
         bar::rename::filename(self.current_path())
     }
 
-    pub(super) fn tool(&self, tool: Tool, hidden: bool) -> Element<'_, Message> {
-        let fit = self
-            .markup()
-            .and_then(|m| m.window.viewer())
-            .map_or(self.fit == Fit::Fit, |v| {
-                v.fit == crate::pdf::layout::Fit::Page
-            });
+    fn tool(&self, tool: Tool, overflow_width: Option<f32>) -> Element<'_, Message> {
+        let markup = self.markup().and_then(|m| m.window.viewer());
+        let fit_width = markup.map_or(self.fit == Fit::Width, |v| {
+            v.fit == crate::pdf::layout::Fit::Width
+        });
         let pitch_tool = |icon, tip, active, msg| {
             container(bar::document_tool(icon, tip, active, msg))
-                .width(doc::PITCH)
+                .width(overflow_width.unwrap_or(doc::PITCH))
                 .align_x(Center)
                 .into()
         };
         let (glyph, caption, message, active) = match tool {
+            Tool::FitWidth => (
+                Glyph::Width,
+                shortcuts::hint(crate::fl!("menu-fit-width"), Action::FitWidth),
+                (!self.reading.locks.zoom).then_some(Message::FitWidth),
+                fit_width,
+            ),
             Tool::Fit => {
+                let fit = markup.map_or(self.fit == Fit::Fit, |v| {
+                    v.fit == crate::pdf::layout::Fit::Page
+                });
                 let (label, key, action) = if fit {
                     (
                         crate::fl!("reading-actual-size"),
@@ -47,29 +54,30 @@ impl ImageWindow {
                     || format!("{label}\n{now}"),
                     |key| format!("{label} ({key})\n{now}"),
                 );
-                if !fit {
+                if !fit && !fit_width {
                     return pitch_tool(Icon::OneToOne, tip, false, Some(action));
                 }
-                (Glyph::Page, tip, Some(action), true)
+                (Glyph::Page, tip, Some(action), fit)
             }
             Tool::RotateLeft => (
                 Glyph::RotateLeft,
                 shortcuts::hint(crate::fl!("reading-rotate-left"), Action::RotateLeft),
-                self.can_rotate_or_flip()
-                    .then_some(Message::Edit(Edit::RotateLeft)),
+                self.can_rotate().then_some(Message::Edit(Edit::RotateLeft)),
                 false,
             ),
             Tool::Rotate => (
                 Glyph::Rotate,
                 shortcuts::hint(crate::fl!("reading-rotate-right"), Action::RotateRight),
-                self.can_rotate_or_flip()
+                self.can_rotate()
                     .then_some(Message::Edit(Edit::RotateRight)),
                 false,
             ),
             Tool::Laser => {
-                return self
-                    .shell
-                    .laser_toolbar_button(hidden, Message::Laser, None);
+                return self.shell.laser_toolbar_button(
+                    overflow_width.is_some(),
+                    Message::Laser,
+                    None,
+                );
             }
             Tool::Markup => (
                 Glyph::Pen,
@@ -114,13 +122,13 @@ impl ImageWindow {
                 );
             }
         };
-        if hidden {
+        if let Some(width) = overflow_width {
             bar::boxed_glyph(
                 glyph,
                 caption,
                 message,
                 active,
-                doc::PITCH,
+                width,
                 bar::BarScale::Standard,
             )
         } else {
@@ -266,9 +274,18 @@ impl ImageWindow {
                 if self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty() {
                     320.
                 } else {
-                    // Keep space to drag the window alongside the SVG backdrop swatches.
-                    (available * if svg { 0.20 } else { 0.22 })
-                        .clamp(bar::search_pill::SEARCH_BASIS, 320.)
+                    // Leave drag space for Fit Width and the SVG turn buttons.
+                    // Focus still expands Search.
+                    let width = if svg {
+                        let arrows = tools
+                            .iter()
+                            .filter(|t| matches!(t, Tool::RotateLeft | Tool::Rotate))
+                            .count();
+                        available * 0.20 - arrows as f32 * doc::PITCH
+                    } else {
+                        available * 0.22
+                    };
+                    (width - doc::PITCH).clamp(bar::search_pill::SEARCH_BASIS, 320.)
                 },
             )
         };
@@ -403,7 +420,7 @@ impl ImageWindow {
             .push(space().width(to_search))
             .push(self.search_control(search_width, tabs))
             .push(space().width(Fill))
-            .extend(tools.iter().map(|tool| self.tool(*tool, false)));
+            .extend(tools.iter().map(|tool| self.tool(*tool, None)));
         doc::bar(controls, more, drag, edge)
     }
 
@@ -428,6 +445,7 @@ impl ImageWindow {
         match tool {
             None => doc::tool_margin(Glyph::More),
             Some(Tool::Share) => doc::tool_margin(Glyph::Share),
+            Some(Tool::FitWidth) => doc::tool_margin(Glyph::Width),
             Some(Tool::Fit) => doc::tool_margin(Glyph::Page),
             // The bundled Play symbol.
             Some(Tool::Play | Tool::Grid) => (doc::PITCH - 20.) / 2.,
@@ -450,7 +468,7 @@ impl ImageWindow {
                 .map_or_else(String::new, |ext| ext.to_string_lossy().to_uppercase()),
         };
         let mut details = Vec::new();
-        let has_position = self.order.len() > 1;
+        let has_position = self.order.len() > 1 && self.folder.files.len() <= 1;
         if has_position {
             details.push(crate::fl!(
                 "image-position",
@@ -489,7 +507,7 @@ impl ImageWindow {
             String::new()
         };
         let font = ui::font::TEXT;
-        // Keep the folder/filmstrip counter first and drop secondary details
+        // Keep the filmstrip counter first and drop secondary details
         // from the right as the window narrows so "3 of 42" survives longest.
         let min_keep = usize::from(has_position);
         let max_keep = if self.chrome.narrow.get() && room < 155. && !self.is_svg() {
@@ -541,15 +559,24 @@ impl ImageWindow {
                     Tool::Backdrop | Tool::Laser | Tool::Assistant | Tool::Share
                 )
             })
-            .chain(svg.then_some(&Tool::Grid))
+            .filter(|tool| !(svg && matches!(tool, Tool::RotateLeft | Tool::Rotate)))
+            .chain(
+                [Tool::Grid, Tool::RotateLeft, Tool::Rotate]
+                    .iter()
+                    .filter(|_| svg),
+            )
             .collect();
         if !hidden_tools.is_empty() {
+            let width = doc::PITCH.min((bar::more::ROW_WIDTH - 4.) / hidden_tools.len() as f32);
             menu = menu
                 .push(doc::menu_label(crate::fl!("reading-tools")))
                 .push(
-                    container(row(hidden_tools
-                        .into_iter()
-                        .map(|tool| self.tool(*tool, true))))
+                    container(
+                        row(hidden_tools
+                            .into_iter()
+                            .map(|tool| self.tool(*tool, Some(width))))
+                        .align_y(Center),
+                    )
                     .width(Fill)
                     .padding(2)
                     .style(doc::field),
@@ -569,6 +596,7 @@ impl ImageWindow {
         }
         let fit = match self.fit {
             Fit::Fit => crate::fl!("menu-zoom-to-fit"),
+            Fit::Width => crate::fl!("menu-fit-width"),
             _ => String::new(),
         };
         menu = more.groups(
@@ -719,6 +747,14 @@ impl ImageWindow {
                     )
                 };
                 column![
+                    zoom(
+                        Icon::FitWidth,
+                        crate::fl!("menu-fit-width"),
+                        Action::FitWidth,
+                        Fit::Width,
+                        Message::FitWidth,
+                        "Fill the available width, leaving your chosen margins."
+                    ),
                     zoom(
                         Icon::FitPage,
                         crate::fl!("menu-zoom-to-fit"),

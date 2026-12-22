@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 iced_runtime = "0.14"
 prev-chrome.workspace = true
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced = { workspace = true, features = ["markdown"] }
 i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }

@@ -1,119 +1,13 @@
 //! 120 Hz animations, instant no-motion fallback, mid-movement click/save/page-command
 //! integrity, Start two-line folder card, animated More flyouts, and Laser More stability.
 
+pub(super) use super::stage::{FRAME, LONGEST, Stage};
 use super::*;
 use pdf_window::{Bar, PageAction, Sidebar};
-use std::time::Duration;
 
-pub(super) const FRAME: Duration = Duration::from_nanos(8_333_333);
-pub(super) const LONGEST: usize = 30;
+pub(super) type Act = (&'static str, fn(&mut Stage));
 
-pub(super) struct Stage {
-    pub(super) app: App,
-    clock: Instant,
-}
-
-impl Stage {
-    pub(super) fn new(mut app: App, animations: bool) -> Self {
-        app.prev.settings.animations = animations;
-        app.prev.system_animations = true;
-        app.prev.apply_motion();
-        app.pointer = mouse::Cursor::Unavailable;
-        let mut stage = Self {
-            app,
-            clock: Instant::now() + Duration::from_secs(120),
-        };
-        stage.rest();
-        stage
-    }
-
-    pub(super) fn frame(&mut self, mut events: Vec<Event>) -> (Vec<Message>, bool) {
-        self.clock += FRAME;
-        let (mut said, mut again) = (Vec::new(), false);
-        for _ in 0..4 {
-            events.push(Event::Window(window::Event::RedrawRequested(self.clock)));
-            let messages = self.app.pass(&events);
-            events.clear();
-            again = self.wants_frame();
-            if messages.is_empty() {
-                break;
-            }
-            said.extend(messages.clone());
-            self.app.deliver(messages);
-        }
-        (said, again)
-    }
-
-    pub(super) fn clock(&self) -> Instant {
-        self.clock
-    }
-
-    fn wants_frame(&mut self) -> bool {
-        self.draw(&cove_theme(false)).0
-    }
-
-    fn draw(&mut self, theme: &Theme) -> (bool, bool) {
-        let state = self
-            .app
-            .probe(|p| p.redraw(self.clock, theme, theme.palette().text));
-        let again = matches!(
-            state,
-            iced_runtime::user_interface::State::Updated {
-                redraw_request: window::RedrawRequest::NextFrame,
-                ..
-            }
-        );
-        (again, state.has_layout_changed())
-    }
-
-    pub(super) fn rest(&mut self) {
-        for _ in 0..120 {
-            if !self.frame(vec![]).1 {
-                return;
-            }
-        }
-        panic!("window never came to rest");
-    }
-
-    pub(super) fn frames_to_rest(&mut self) -> usize {
-        let mut frames = 0;
-        while self.frame(vec![]).1 {
-            frames += 1;
-            assert!(frames < 200, "window never came to rest");
-        }
-        frames
-    }
-
-    pub(super) fn picture(&mut self) -> Vec<u8> {
-        self.wants_frame();
-        self.app.renderer.screenshot(
-            Size::new(self.app.size.width as u32, self.app.size.height as u32),
-            1.,
-            Color::WHITE,
-        )
-    }
-
-    fn pdf(&mut self, message: P) {
-        let d = self.app.doc();
-        self.app.deliver(vec![Message::Pdf(d, message)]);
-    }
-
-    fn press(&mut self, at: iced::Point) -> Vec<String> {
-        self.app.pointer = mouse::Cursor::Available(at);
-        let (said, _) = self.frame(vec![
-            Event::Mouse(mouse::Event::CursorMoved { position: at }),
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        ]);
-        let (more, _) = self.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(
-            mouse::Button::Left,
-        ))]);
-        said.iter().chain(&more).map(|m| format!("{m:?}")).collect()
-    }
-}
-
-type Act = (&'static str, fn(&mut Stage));
-
-const PDF_ACTS: [Act; 14] = [
+pub(super) const PDF_ACTS: [Act; 14] = [
     ("sidebar opens", |s| {
         s.pdf(P::ShowSidebar(Some(Sidebar::Contents)))
     }),
@@ -167,17 +61,7 @@ pub(super) fn rotate(stage: &mut Stage) {
     let start = Instant::now();
     while stage.app.page_sizes() == before {
         assert!(start.elapsed() < Duration::from_secs(30), "never turned");
-        let held = stage.app.held.as_mut().unwrap();
-        held.pool.run_until_stalled();
-        while let Ok(action) = held.receiver.try_recv() {
-            match action {
-                iced_runtime::Action::Widget(op) => stage.app.pending.push(op),
-                iced_runtime::Action::Output(msg) => stage.app.ready.push(msg),
-                _ => {}
-            }
-        }
-        let batch = std::mem::take(&mut stage.app.ready);
-        stage.app.deliver(batch);
+        stage.receive();
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -548,7 +432,7 @@ fn toolbar_hover_chaining_start_folder_line_and_animated_more_sweeps() {
     let mut relayouts = 0;
     let end = (1..=LONGEST).find(|_| {
         stage.clock += FRAME;
-        let (again, changed) = stage.draw(&theme);
+        let (_, again, changed) = stage.redraw(&theme);
         if changed {
             relayouts += 1;
         }
@@ -746,7 +630,7 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
         for message in &sent {
             match message {
                 Message::Image(_, I::TogglePixelGrid) => return false,
-                Message::Image(_, I::ActualSize | I::FitToWindow) => return true,
+                Message::Image(_, I::ActualSize | I::FitToWindow | I::FitWidth) => return true,
                 _ => {}
             }
         }
@@ -763,12 +647,9 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
             fixture,
             &[748., 752., 756., 1136., 1140., 1168.],
         ),
-        ("Photo", photo_app, &[468., 480., 504.]),
-        (
-            "SVG",
-            svg_app,
-            &[524. + bar::PITCH, 540. + bar::PITCH, 564. + bar::PITCH],
-        ),
+        // One more button pitch for Fit Width on both bars.
+        ("Photo", photo_app, &[510., 522., 546.]),
+        ("SVG", svg_app, &[608., 624., 648.]),
         (
             "Markdown",
             markdown_app,
@@ -867,7 +748,7 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
 
     // On a narrow photo or SVG bar the Laser steps into ⋯ first,
     // as on the PDF bar, so turning it on moves no other tool there.
-    for (app, svg) in [(photo_app(450.), false), (svg_app(505. + bar::PITCH), true)] {
+    for (app, svg) in [(photo_app(492.), false), (svg_app(589.), true)] {
         let width = app.size.width;
         let mut stage = Stage::new(app, true);
         let more = iced::Point::new(width - 21., 27.);
@@ -947,5 +828,61 @@ fn ui_invariant_laser_more_switching_tools_grid_reopen_resize_and_customize() {
             label_bounds(app, "Laser Pointer").is_some()
                 && label_bounds(app, "Tools").is_some() == hidden
         );
+    }
+}
+
+#[test]
+fn rotation_399_photo_and_svg_turn_between_frames_but_export_the_exact_orientation() {
+    load_ui_fonts();
+    let art = br#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="200" height="300" fill="red"/><rect x="200" width="200" height="300" fill="blue"/></svg>"#;
+    for svg in [false, true] {
+        for animations in [false, true] {
+            let app = if svg {
+                svg_with_bytes("turn.svg", art, 1040.)
+            } else {
+                photo_app(1040.)
+            };
+            let mut stage = Stage::new(app, animations);
+            let doc = stage.app.doc();
+            let before = stage.picture();
+            let task = stage.app.prev.shortcut(doc, Action::RotateRight);
+            stage.app.absorb(task);
+            for _ in 0..5 {
+                assert_eq!(stage.frame(vec![]).1, animations, "svg={svg}");
+            }
+            let mid = stage.picture();
+            let canvas = 4 * 1040 * 80;
+            assert!(before[canvas..] != mid[canvas..]);
+            assert_eq!(stage.frame(vec![]).1, animations);
+            assert_eq!(mid[canvas..] != stage.picture()[canvas..], animations);
+            for action in [Action::RotateRight, Action::RotateLeft] {
+                let task = stage.app.prev.shortcut(doc, action);
+                stage.app.absorb(task);
+                assert_eq!(stage.frame(vec![]).1, animations);
+            }
+            let copy = stage.app._dir.path().join("turn.png");
+            stage.app.deliver(vec![
+                Message::Image(doc, I::Export),
+                Message::Image(doc, I::ExportFormat("png")),
+                Message::Image(doc, I::ExportTarget(Ok(Some((copy.clone(), vec![]))))),
+            ]);
+            // Export starts mid-turn. Time the turn before pumping the separate
+            // export notification, whose entrance also requests redraws.
+            assert!(stage.frames_to_rest() <= LONGEST);
+            assert!(!stage.frame(vec![]).1);
+            super::damaged_files::wait(&mut stage.app, |_| copy.is_file());
+            let pixels = ::image::open(copy).unwrap().into_rgb8();
+            if svg {
+                assert_eq!(pixels.dimensions(), (600, 800));
+                assert_eq!(pixels.get_pixel(300, 100).0, [255, 0, 0]);
+                assert_eq!(pixels.get_pixel(300, 700).0, [0, 0, 255]);
+                assert_eq!(
+                    std::fs::read(stage.app._dir.path().join("turn.svg")).unwrap(),
+                    art
+                );
+            } else {
+                assert_eq!(pixels.dimensions(), (240, 320));
+            }
+        }
     }
 }

@@ -4,7 +4,6 @@
 
 use super::context_menus::right_click;
 use super::*;
-use prev_store::settings::OpenSeveral;
 
 const NAMES: [&str; 3] = [
     "Week 5 Responses.md",
@@ -151,76 +150,6 @@ fn ui_invariant_316_escape_closes_a_menu_and_keeps_the_picks() {
             picked(&app),
             0,
             "by card {by_card}: a second Escape lets go"
-        );
-    }
-}
-
-/// Pictures: Start with two and three files picked, Open Both's ▾
-/// menu, a picked card's right-click menu and the new Settings → General
-/// row, light and dark. Run by hand with `PREV_WISH_SHOTS_OUT` set.
-#[test]
-#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
-fn open_several_pictures() {
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
-    std::fs::create_dir_all(&out).unwrap();
-    ui::motion::set_reduced(true);
-    load_ui_fonts();
-    for dark in [false, true] {
-        let shade = if dark { "dark" } else { "light" };
-        let theme = cove_theme(dark);
-        let mut app = start_listing(&NAMES);
-        app.frame(TITLE_BAR, Size::new(1100., 760.), false);
-        pick(&mut app, 2);
-        render_with_theme(
-            &mut app,
-            theme.clone(),
-            &out,
-            &format!("316-start-two-picked-{shade}.png"),
-        );
-        open_choices(&mut app);
-        render_with_theme(
-            &mut app,
-            theme.clone(),
-            &out,
-            &format!("316-open-both-menu-{shade}.png"),
-        );
-        app.send(Message::WindowMenu(app.id, None));
-        app.settle(vec![]);
-        let card = laid_out_labels(&mut app)
-            .into_iter()
-            .find(|(t, _)| t.starts_with("Lab Report"))
-            .unwrap()
-            .1;
-        right_click(&mut app, card.center());
-        app.settle(vec![]);
-        render_with_theme(
-            &mut app,
-            theme.clone(),
-            &out,
-            &format!("316-right-click-{shade}.png"),
-        );
-        app.send(Message::WindowMenu(app.id, None));
-
-        let mut three = start_listing(&NAMES);
-        three.frame(TITLE_BAR, Size::new(1100., 760.), false);
-        pick(&mut three, 3);
-        render_with_theme(
-            &mut three,
-            theme.clone(),
-            &out,
-            &format!("316-start-three-picked-{shade}.png"),
-        );
-
-        let mut settings =
-            open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
-        settings.prev.settings.open_several = OpenSeveral::Tabs;
-        settings.prev.theme = theme.clone();
-        settings.settle(vec![]);
-        render_with_theme(
-            &mut settings,
-            theme,
-            &out,
-            &format!("316-settings-general-{shade}.png"),
         );
     }
 }

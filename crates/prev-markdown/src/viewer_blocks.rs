@@ -3,6 +3,22 @@ use super::*;
 use iced::widget::column;
 
 impl MarkdownWindow {
+    /// Keep unchanged paragraphs in the same lazy widgets from the first
+    /// search frame. A match can cross links and formatting boundaries.
+    pub(super) fn index_paragraphs(&mut self) {
+        let query = self.query.trim();
+        self.unmatched.clear();
+        if !query.is_empty() {
+            self.unmatched
+                .extend(self.items.iter().map(|item| match item {
+                    markdown::Item::Paragraph(text) => {
+                        find::find_all(&text.plain_text(), query).is_empty()
+                    }
+                    _ => false,
+                }));
+        }
+    }
+
     /// The rendered document, with the matches of `query` marked.
     pub(super) fn rendered<'a>(
         &'a self,
@@ -74,18 +90,18 @@ impl MarkdownWindow {
             interactive,
         };
         let preferences = settings(theme, f32::from(self.font_size));
-        if std::ptr::eq(found, &self.found) {
+        if interactive {
             column(
                 self.items
                     .iter()
                     .zip(&self.blocks)
                     .enumerate()
                     .map(|(i, (item, id))| {
-                        let block = if query.is_empty()
+                        let block = if (query.trim().is_empty()
+                            || self.unmatched.get(i) == Some(&true))
                             && let markdown::Item::Paragraph(text) = item
                         {
                             // Reserve the same selection index on cache hits and misses.
-                            // Search counts matches while building, so live queries bypass the cache.
                             let index = viewer.next_text_block();
                             let key = (
                                 id,
@@ -525,6 +541,8 @@ impl<'a> Viewer<'a> {
         weight: Option<iced::font::Weight>,
     ) -> Element<'b, Message> {
         let first = self.finder.count();
+        #[cfg(test)]
+        TEXT_BUILDS.set(TEXT_BUILDS.get() + 1);
         let (mut spans, _) = self.finder.mark(spans);
         let block = self.next_text_block();
         let mut has_links = false;
@@ -878,7 +896,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
     }
 }
 
-/// Subtle non-invasive hover tooltip for Markdown links (design spec §4.4):
+/// Subtle non-invasive hover tooltip for Markdown links:
 /// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
 /// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
 /// middle-truncated monospace path. Long local names wrap inside the card.
@@ -995,4 +1013,9 @@ fn middle_truncate(s: &str, max_chars: usize) -> String {
     let left: String = chars[..keep_left].iter().collect();
     let right: String = chars[chars.len() - keep_right..].iter().collect();
     format!("{left}…{right}")
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEXT_BUILDS: Cell<usize> = const { Cell::new(0) };
 }

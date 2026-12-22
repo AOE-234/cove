@@ -1,7 +1,5 @@
 use super::*;
 
-// --- Drops onto prev ---------------------------------------------------
-
 thread_local! {
     /// The type the drag over a window would be taken in.
     static CHOSEN: RefCell<Option<String>> = const { RefCell::new(None) };

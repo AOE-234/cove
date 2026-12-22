@@ -150,6 +150,7 @@ impl PdfViewer {
         self.page_changes_in_flight > 0 || (self.edit.history.shared() && self.peer_changing_pages)
     }
 
+    #[cfg(test)]
     pub fn rotate_pages(&mut self, quarter_turns: i32) -> Task<PdfMessage> {
         self.rotate_pages_at(quarter_turns, None)
     }
@@ -491,6 +492,7 @@ impl PdfViewer {
         // Only the visible tiles follow a turn. Keep their original keys,
         // below the new geometry generation, so ordinary draws cannot use them.
         let mut turn_tiles = Vec::new();
+        let mut sources = HashMap::new();
         let mut rotated_standins = Vec::new();
         if let PageEdit::Rotate {
             pages,
@@ -503,12 +505,29 @@ impl PdfViewer {
                 .into_iter()
                 .filter(|p| pages.contains(p))
             {
-                if let Some(area) = self.layout.page_area(page) {
-                    for tile in super::layout::visible_tiles(&area, &self.view, self.device_scale) {
-                        let key = self.tile_key(page, &tile);
-                        if let Some(entry) = self.tiles.remove(&key) {
-                            turn_tiles.push((key, entry));
-                        }
+                // A second press can beat the first replacement raster. Carry
+                // the original tiles through with their accumulated angle.
+                let previous: Vec<_> = self.turned_tiles(page).map(|(k, _, q)| (k, q)).collect();
+                let keys = if let Some(&(key, turns)) = previous.first()
+                    && !self.page_tiles_ready(page)
+                {
+                    sources.insert(
+                        page,
+                        (key.generation, (turns + quarter_turns).rem_euclid(4)),
+                    );
+                    previous.into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+                } else if let Some(area) = self.layout.page_area(page) {
+                    sources.insert(page, (self.generation(page), *quarter_turns));
+                    super::layout::visible_tiles(&area, &self.view, self.device_scale)
+                        .iter()
+                        .map(|tile| self.tile_key(page, tile))
+                        .collect()
+                } else {
+                    continue;
+                };
+                for key in keys {
+                    if let Some(entry) = self.tiles.remove(&key) {
+                        turn_tiles.push((key, entry));
                     }
                 }
                 if let Some(turned) = self
@@ -646,11 +665,17 @@ impl PdfViewer {
             PageEdit::Rotate {
                 pages,
                 quarter_turns,
-            } => super::PageMove::Turned {
-                pages: pages.clone(),
-                quarter_turns: *quarter_turns,
-            },
-            _ => super::PageMove::Still,
+            } => {
+                for &page in pages {
+                    let total = self.page_turns.entry(page).or_default();
+                    *total = total.wrapping_add(*quarter_turns);
+                }
+                super::PageMove::Turned { tiles: sources }
+            }
+            _ => {
+                self.page_turns.clear();
+                super::PageMove::Still
+            }
         };
         self.relayout(page);
         let follow = match follow {
@@ -854,15 +879,22 @@ impl PdfViewer {
     pub(in crate::pdf) fn turned_tiles(
         &self,
         page: usize,
-    ) -> impl Iterator<Item = (TileKey, &iced::widget::image::Handle)> {
-        let generation = self.generation(page);
-        self.tiles
-            .range(super::page_tiles(page))
-            .filter_map(move |(key, (handle, _, _))| {
-                (key.generation.checked_add(2) == Some(generation)
-                    && self.geometry_generations.get(&page) == Some(&generation))
-                .then_some((*key, handle))
-            })
+    ) -> impl Iterator<Item = (TileKey, &iced::widget::image::Handle, i32)> {
+        let source = match self.last_page_move() {
+            super::PageMove::Turned { tiles }
+                if self.geometry_generations.get(&page) == Some(&self.generation(page)) =>
+            {
+                tiles.get(&page).copied()
+            }
+            _ => None,
+        };
+        source.into_iter().flat_map(move |(generation, turns)| {
+            self.tiles
+                .range(super::page_tiles(page))
+                .filter_map(move |(key, (handle, _, _))| {
+                    (key.generation == generation).then_some((*key, handle, turns))
+                })
+        })
     }
 }
 

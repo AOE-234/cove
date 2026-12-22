@@ -25,6 +25,15 @@ impl PdfWindow {
         matches!(self.state, State::Opening(_))
     }
 
+    /// Whether there is a page to look at, or a message in its place.
+    pub fn pictured(&self) -> bool {
+        match &self.state {
+            State::Opening(_) => false,
+            State::Ready(viewer) => viewer.pictured(),
+            State::Locked { .. } | State::Failed(_) => true,
+        }
+    }
+
     pub fn awaiting_first_view(&self) -> bool {
         matches!(self.state, State::Opening(_) | State::Locked { .. })
             || self.live_reload_pending.is_some()
@@ -135,6 +144,7 @@ impl PdfWindow {
                     fit: viewer.fit,
                     page: viewer.current,
                     view: viewer.view,
+                    reverted: false,
                 };
                 self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
                 let generation = self.live_reload_generation;

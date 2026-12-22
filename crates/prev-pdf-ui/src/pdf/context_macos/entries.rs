@@ -73,6 +73,8 @@ impl PageMenuActions {
             None
         };
         let mut groups: Vec<Vec<Entry>> = Vec::new();
+        // The most used commands go closest to the pointer: see
+        // docs/decisions/0007-custom-context-menu-and-hover-aim.md.
         let mut find = context::lookup_search_ask_group(
             ready.then_some(Item(LookUp, true)),
             None,

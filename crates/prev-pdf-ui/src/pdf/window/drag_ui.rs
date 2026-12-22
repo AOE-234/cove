@@ -46,7 +46,7 @@ pub enum DropTarget {
     PagesGap(usize),
 }
 
-/// Active file drag hovering over the PDF canvas, driving the Two-Card Drop Overlay.
+/// Active file drag hovering over the PDF canvas, driving the two-card drop overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasDropHover {
     pub card: Option<CanvasDropCard>,
@@ -132,10 +132,7 @@ impl Fade {
         if self.seconds <= 0.0 || crate::ui::motion::reduced() {
             return self.to;
         }
-        let t = (now.saturating_duration_since(self.start).as_secs_f32() / self.seconds)
-            .clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
-        self.from + (self.to - self.from) * eased
+        self.from + (self.to - self.from) * crate::ui::motion::eased(self.start, now, self.seconds)
     }
 
     /// The opacity now, and less of it where what is drawn steps aside for

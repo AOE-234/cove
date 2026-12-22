@@ -59,6 +59,7 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
 #[derive(Clone)]
 pub struct Svg {
     tree: Arc<usvg::Tree>,
+    turns: u8,
     declares_size: bool,
 }
 
@@ -69,29 +70,52 @@ impl std::fmt::Debug for Svg {
     }
 }
 
+fn svg_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, DecodeError> {
+    use std::io::Read;
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return Ok(bytes.into());
+    }
+    const MAX_XML: u64 = 32 * 1024 * 1024;
+    let mut xml = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(MAX_XML + 1)
+        .read_to_end(&mut xml)
+        .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+    if xml.len() as u64 > MAX_XML {
+        return Err(DecodeError::TooLarge(Some(
+            "This compressed SVG expands to more than 32 MB.".into(),
+        )));
+    }
+    Ok(xml.into())
+}
+
 impl Svg {
-    /// Parses SVG or gzipped SVGZ. `resources` resolves relative image links.
-    pub fn parse(bytes: &[u8], resources: Option<&Path>) -> Result<Self, DecodeError> {
+    /// File drawings and previews only resolve images embedded as data.
+    pub fn parse(bytes: &[u8], _resources: Option<&Path>) -> Result<Self, DecodeError> {
+        let embedded = usvg::ImageHrefResolver::default_data_resolver();
         let options = usvg::Options {
-            resources_dir: resources.map(Path::to_path_buf),
             fontdb: fonts(),
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new(move |mime, data, options| {
+                    // Nested SVGZ must go through the same bounded inflater.
+                    if data.starts_with(&[0x1f, 0x8b]) {
+                        let xml = svg_xml(&data).ok()?;
+                        let xml = std::str::from_utf8(&xml).ok()?;
+                        let doc = usvg::roxmltree::Document::parse(xml).ok()?;
+                        return usvg::Tree::from_xmltree(&doc, options)
+                            .ok()
+                            .map(usvg::ImageKind::SVG);
+                    }
+                    embedded(mime, data, options)
+                }),
+                resolve_string: Box::new(|_, _| None),
+            },
             ..usvg::Options::default()
         };
-        let unpacked;
-        let xml = if bytes.starts_with(&[0x1f, 0x8b]) {
-            unpacked = usvg::decompress_svgz(bytes)
-                .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-            unpacked.as_slice()
-        } else {
-            bytes
-        };
+        let xml = svg_xml(bytes)?;
         let xml =
-            std::str::from_utf8(xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let parsing = usvg::roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        };
-        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
+            std::str::from_utf8(&xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let document = usvg::roxmltree::Document::parse(xml)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         let root = document.root_element();
         let declares_size = ["width", "height"].into_iter().all(|key| {
@@ -102,45 +126,13 @@ impl Svg {
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         Ok(Self {
             tree: Arc::new(tree),
+            turns: 0,
             declares_size,
         })
     }
 
-    /// Parses SVG or SVGZ from someone's file for a small preview, without
-    /// reaching any other file: a picture the drawing links to by name is
-    /// left out (pictures stored inside the drawing still show).
     pub fn parse_isolated(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let options = usvg::Options {
-            resources_dir: None,
-            fontdb: fonts(),
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..usvg::Options::default()
-        };
-        let unpacked;
-        let xml = if bytes.starts_with(&[0x1f, 0x8b]) {
-            unpacked = usvg::decompress_svgz(bytes)
-                .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-            unpacked.as_slice()
-        } else {
-            bytes
-        };
-        let xml =
-            std::str::from_utf8(xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let parsing = usvg::roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        };
-        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let tree = usvg::Tree::from_xmltree(&document, &options)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        Ok(Self {
-            tree: Arc::new(tree),
-            declares_size: true,
-        })
+        Self::parse(bytes, None)
     }
 
     /// Parses an internally generated SVG (such as a Mermaid diagram or LaTeX
@@ -189,6 +181,7 @@ impl Svg {
         }
         Ok(Self {
             tree: Arc::new(tree),
+            turns: 0,
             declares_size,
         })
     }
@@ -205,7 +198,34 @@ impl Svg {
     /// Intrinsic size in CSS pixels.
     pub fn size(&self) -> (f32, f32) {
         let size = self.tree.size();
-        (size.width(), size.height())
+        if self.turns.is_multiple_of(2) {
+            (size.width(), size.height())
+        } else {
+            (size.height(), size.width())
+        }
+    }
+
+    /// A view of the same vector tree. The source file is never rewritten.
+    pub fn with_turns(&self, turns: u8) -> Self {
+        Self {
+            turns: turns % 4,
+            ..self.clone()
+        }
+    }
+
+    pub fn turns(&self) -> u8 {
+        self.turns
+    }
+
+    fn transform(&self, scale: f32) -> tiny_skia::Transform {
+        use tiny_skia::Transform;
+        let (w, h) = self.size();
+        match self.turns {
+            1 => Transform::from_row(0., scale, -scale, 0., w * scale, 0.),
+            2 => Transform::from_row(-scale, 0., 0., -scale, w * scale, h * scale),
+            3 => Transform::from_row(0., -scale, scale, 0., 0., h * scale),
+            _ => Transform::from_scale(scale, scale),
+        }
     }
 
     /// The scale actually used for `scale`, after the size cap.
@@ -228,11 +248,7 @@ impl Svg {
         let mut pixmap = tiny_skia::Pixmap::new(pixel_width, pixel_height).ok_or_else(|| {
             DecodeError::TooLarge(Some("this drawing is too large to render".into()))
         })?;
-        resvg::render(
-            &self.tree,
-            tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixmap.as_mut(),
-        );
+        resvg::render(&self.tree, self.transform(scale), &mut pixmap.as_mut());
         Ok(Frame {
             width: pixel_width,
             height: pixel_height,
@@ -277,7 +293,8 @@ impl Svg {
         let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
             DecodeError::TooLarge(Some("this area is too large to render at this zoom".into()))
         })?;
-        let transform = tiny_skia::Transform::from_scale(scale, scale)
+        let transform = self
+            .transform(scale)
             .post_translate(-(origin_x as f32), -(origin_y as f32));
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
         Ok(Frame {
@@ -390,7 +407,7 @@ impl Svg {
         let scale = (target_width as f32 / src_w).min(target_height as f32 / src_h);
         let dx = (target_width as f32 - src_w * scale) * 0.5;
         let dy = (target_height as f32 - src_h * scale) * 0.5;
-        let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy);
+        let transform = self.transform(scale).post_translate(dx, dy);
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
         Ok(Frame {
             width: target_width,
@@ -504,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn isolated_parse_never_reads_linked_files() {
+    fn drawings_and_previews_show_embedded_pictures_but_ignore_linked_files() {
         let dir = std::env::temp_dir().join(format!("prev-svg-isolated-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let picture = dir.join("linked.png");
@@ -512,20 +529,26 @@ mod tests {
             .save(&picture)
             .unwrap();
         let xml = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image width="4" height="4" xlink:href="{}"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="4">
+                <image width="4" height="4" xlink:href="{}"/>
+                <image x="4" width="4" height="4" xlink:href="linked.png"/>
+                <rect x="8" width="4" height="4" fill="red"/>
+                <image x="12" width="4" height="4" xlink:href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='4'%20height='4'%3E%3Crect%20width='4'%20height='4'%20fill='blue'/%3E%3C/svg%3E"/>
+            </svg>"#,
             picture.display()
         );
-        let linked = Svg::parse(xml.as_bytes(), None)
-            .unwrap()
-            .render(1.0)
-            .unwrap();
-        let isolated = Svg::parse_isolated(xml.as_bytes())
-            .unwrap()
-            .render(1.0)
-            .unwrap();
+        let drawings = [
+            Svg::parse(xml.as_bytes(), Some(&dir)),
+            Svg::parse_isolated(xml.as_bytes()),
+        ];
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(pixel(&linked, 1, 1), [255, 0, 0, 255]);
-        assert_eq!(pixel(&isolated, 1, 1)[3], 0, "the linked picture was read");
+        for drawing in drawings {
+            let frame = drawing.unwrap().render(1.).unwrap();
+            assert_eq!(pixel(&frame, 1, 1)[3], 0);
+            assert_eq!(pixel(&frame, 5, 1)[3], 0);
+            assert_eq!(pixel(&frame, 9, 1), [255, 0, 0, 255]);
+            assert_eq!(pixel(&frame, 13, 1), [0, 0, 255, 255]);
+        }
     }
 
     #[test]
@@ -565,12 +588,47 @@ mod tests {
     }
 
     #[test]
+    fn rotation_399_detail_tiles_and_exports_keep_the_same_quarter_turn() {
+        let source = Svg::parse(DRAWING, None).unwrap();
+        for (turns, x, y) in [(0, 60, 20), (1, 20, 60), (2, 20, 20), (3, 20, 20)] {
+            let svg = source.with_turns(turns);
+            let (w, h) = if turns.is_multiple_of(2) {
+                (80, 40)
+            } else {
+                (40, 80)
+            };
+            let export = svg.render_exact(w, h, None).unwrap();
+            let tile = svg.render_region(2., x - 5, y - 5, 10, 10).unwrap();
+            let blue = pixel(&export, x as u32, y as u32);
+            assert_eq!(blue, pixel(&tile, 5, 5));
+            assert_eq!(blue[2], 255);
+            assert!((120..=135).contains(&blue[3]));
+        }
+    }
+
+    #[test]
     fn huge_scales_are_capped() {
         let svg = Svg::parse(DRAWING, None).unwrap();
         let scale = svg.effective_scale(10_000.0);
         assert!(scale < 10_000.0);
         let pixels = f64::from(40.0 * scale) * f64::from(20.0 * scale);
         assert!(pixels <= MAX_RENDER_PIXELS * 1.001);
+    }
+
+    #[test]
+    fn oversized_svgz_is_refused_for_open_and_preview() {
+        use std::io::{Read, Write};
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(DRAWING).unwrap();
+        std::io::copy(
+            &mut std::io::repeat(b' ').take(32 * 1024 * 1024),
+            &mut encoder,
+        )
+        .unwrap();
+        let gzip = encoder.finish().unwrap();
+        for result in [Svg::parse(&gzip, None), Svg::parse_isolated(&gzip)] {
+            assert!(matches!(result, Err(DecodeError::TooLarge(_))));
+        }
     }
 
     #[test]

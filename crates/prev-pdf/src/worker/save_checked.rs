@@ -1,7 +1,12 @@
 use super::*;
 
 impl DocumentThread {
-    pub(super) fn save(&mut self, write: GuardedWriter, explicit: bool) -> Result<()> {
+    pub(super) fn save(
+        &mut self,
+        write: GuardedWriter,
+        explicit: bool,
+        typing: Option<Box<(usize, Edit)>>,
+    ) -> Result<()> {
         let explicit = explicit && !self.figures.superseded();
         let images = if explicit {
             &self.figures.active
@@ -12,16 +17,22 @@ impl DocumentThread {
         if let Some(stop) = self.stopped {
             // With nothing since the file was read or last written, there
             // is nothing to lose; otherwise the edits are only here.
-            return match self.edited || changed {
+            return match self.edited || changed || typing.is_some() {
                 true => Err(Error::WritesStopped(stop)),
                 false => Ok(()),
             };
         }
-        if !changed && !self.document.has_changes() {
+        if !changed && !self.document.has_changes() && typing.is_none() && !self.typing_on_disk {
             self.edited = false;
             return Ok(());
         }
-        let result = self.save_checked(write, images.clone(), changed);
+        let images = images.clone();
+        let result = if let Some(typing) = typing {
+            self.save_typing(write, images, *typing)
+        } else {
+            self.typing_on_disk = false;
+            self.save_checked(write, images, changed)
+        };
         if explicit && matches!(result, Ok(true)) {
             self.figures.acknowledge();
         }
@@ -36,19 +47,39 @@ impl DocumentThread {
         result.map(|_| ())
     }
 
-    fn save_checked(
+    /// Keep both copies on the ordinary validated save path. A whole-file
+    /// rewrite here would silently invalidate digital signatures. The live
+    /// document retains the original value for Undo and the editor keeps
+    /// its caret until the user actually commits.
+    fn save_typing(
         &mut self,
         write: GuardedWriter,
         images: Enhancements,
-        changed: bool,
+        (page, edit): (usize, Edit),
     ) -> Result<bool> {
-        let markup = self.document.has_changes();
-        let with_images = !images.is_empty() || !self.figures.baseline.is_empty();
-        if with_images && (self.expected_stamp.is_none() || !self.document.figure_access().1) {
-            return Err(Error::Engine(
-                "Cannot safely replace images in this file. Export a copy instead.".into(),
-            ));
+        let (bytes, live, pages) = self.validated_save()?;
+        self.document = live;
+        let mut copy = self.check(&bytes, pages)?;
+        drop(bytes);
+        match edit {
+            Edit::SetField { id, value } => {
+                copy.set_field(page, id, &value)?;
+            }
+            Edit::Add(mark, _) => copy.add_annotation(page, &mark, None)?,
+            Edit::Update(mark, _) => copy.update_annotation(page, &mark, None)?,
+            Edit::Remove(id) => {
+                copy.remove_annotation(page, &id)?;
+            }
+            _ => return Err(Error::Closed),
         }
+        let live = std::mem::replace(&mut self.document, copy);
+        let result = self.save_checked(write, images, false);
+        self.document = live;
+        self.typing_on_disk = result.is_ok();
+        result
+    }
+
+    fn validated_save(&mut self) -> Result<(Vec<u8>, Box<dyn Document>, usize)> {
         let pages = self.document.page_count()?;
         let notes = notes_of(self.document.as_ref(), pages);
         let fields = field_values(self.document.as_ref(), pages)?;
@@ -65,6 +96,32 @@ impl DocumentThread {
                 "The saved PDF did not keep every form field value.".into(),
             ));
         }
+        // What the save left out of the file stays in memory, so an undo
+        // after the save can still put it back. If it cannot be
+        // kept, the file is still right: an undo that needed it says it
+        // cannot come back, so the save goes on.
+        if let Some(kept) = self.document.left_out()
+            && let Err(error) = checked.carry(kept)
+        {
+            eprintln!("prev: what the save left out is not kept for undo: {error}");
+        }
+        Ok((bytes, checked, pages))
+    }
+
+    fn save_checked(
+        &mut self,
+        write: GuardedWriter,
+        images: Enhancements,
+        changed: bool,
+    ) -> Result<bool> {
+        let markup = self.document.has_changes();
+        let with_images = !images.is_empty() || !self.figures.baseline.is_empty();
+        if with_images && (self.expected_stamp.is_none() || !self.document.figure_access().1) {
+            return Err(Error::Engine(
+                "Cannot safely replace images in this file. Export a copy instead.".into(),
+            ));
+        }
+        let (bytes, checked, pages) = self.validated_save()?;
         // The worker always edits the current grade-bearing PDF with its
         // original resources intact. Never adopt the filtered PDF as that
         // base or a later edit would apply the filter twice.
@@ -94,15 +151,6 @@ impl DocumentThread {
             filtered = materialize(&self.figures.baseline)?;
         }
         let bytes = filtered.unwrap_or(bytes);
-        // What the save left out of the file stays in memory, so an undo
-        // after the save can still put it back. If it cannot be
-        // kept, the file is still right: an undo that needed it says it
-        // cannot come back, so the save goes on.
-        if let Some(kept) = self.document.left_out()
-            && let Err(error) = checked.carry(kept)
-        {
-            eprintln!("prev: what the save left out is not kept for undo: {error}");
-        }
         // Keep the validated revision for later edits or recovery, even if
         // the writer refused it. Reading the path again could pick up a
         // different file and lose this window's edits.

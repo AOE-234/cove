@@ -215,3 +215,33 @@ fn ui_invariant_open_file_recents_survive_a_diagonal_past_open_in_new_window() {
         "must open in a new tab: {msgs:?}"
     );
 }
+
+#[test]
+fn generated_menu_paths_keep_the_flyout_until_dismissed() {
+    let mut rng = crate::random::Rng::new(0x0002_4025_2303);
+    for (reader, (mut app, parent, sibling)) in readers(1100.).into_iter().enumerate() {
+        for escape in [true, false] {
+            let width = 1000. + rng.usize(500) as f32;
+            let (anchor, _, shown, goal) =
+                open_parent_submenu(&mut app, width, reader, parent, sibling);
+            let to = goal.center() + iced::Vector::new(0., rng.usize(9) as f32 - 4.);
+            for p in path(anchor.center(), to, 5. + rng.usize(10) as f32) {
+                move_pointer(&mut app, p);
+                assert_eq!(flyout(&mut app, anchor), shown);
+            }
+            let row = at(&mut app, "Reading Locks");
+            move_pointer(&mut app, row.center());
+            for _ in 0..2 + rng.usize(4) {
+                let choice = ["Lock Zoom", "Lock Vertical Scroll"][rng.usize(2)];
+                toolbar_click_label(&mut app, choice);
+                assert!(label_bounds(&mut app, "Lock Zoom").is_some());
+            }
+            if escape {
+                dispatch_real_escape(&mut app);
+            } else {
+                toolbar_click(&mut app, Point::new(55., 400.));
+            }
+            assert!(label_bounds(&mut app, "Reading Locks").is_none());
+        }
+    }
+}

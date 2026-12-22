@@ -230,6 +230,18 @@ impl PdfViewer {
             .all(|tile| self.tiles.contains_key(&self.tile_key(page, tile)))
     }
 
+    /// Whether all that is in view is drawn, so that it can show with
+    /// nothing blank.
+    pub fn pictured(&self) -> bool {
+        self.place_to_restore.is_none()
+            && self.pending_view.is_none()
+            && self
+                .layout
+                .visible_pages(&self.view)
+                .into_iter()
+                .all(|page| self.page_tiles_ready(page))
+    }
+
     pub fn generation(&self, page: usize) -> u32 {
         self.generations.get(&page).copied().unwrap_or(0)
     }

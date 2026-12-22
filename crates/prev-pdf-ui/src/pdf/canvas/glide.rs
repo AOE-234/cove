@@ -6,12 +6,15 @@
 //! reads those. This only decides where the pages are *painted* for the next
 //! fifth of a second. The canvas remembers where it last painted them; a
 //! press, a wheel or a pinch ends the glide so nobody works on a moving page.
+//! A redraw can run again before the paint, and still one change is one move.
 
 use super::super::layout::Area;
 use super::super::viewer::{PageMove, PdfViewer};
 use crate::ui::motion::{self, Glide};
 use iced::{Point, Rectangle, Size, Vector, window};
+use prev_chrome::rotation::{self, Pose};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Instant;
 
 /// A page as it is painted.
@@ -39,13 +42,14 @@ struct Seen {
     pane: Rectangle,
     panels: u8,
     moves: u64,
+    turns: HashMap<usize, i32>,
 }
 
 #[derive(Debug, Clone)]
 struct Under {
     progress: Glide,
     /// Where each page was, in the window.
-    from: Vec<Option<Rectangle>>,
+    from: Vec<Option<Pose>>,
     from_pane: Rectangle,
     to_pane: Rectangle,
     kind: Kind,
@@ -58,11 +62,6 @@ enum Kind {
     /// Too far to show the way: what was in view leaves by `by` as what is
     /// in view now arrives from the other side.
     Far { by: Vector, left: Box<Seen> },
-    /// These pages turn by so many quarter turns.
-    Turn {
-        pages: Vec<usize>,
-        quarter_turns: i32,
-    },
 }
 
 /// Kept in the canvas's state.
@@ -134,32 +133,39 @@ impl Pages {
             if comparable && (panel || stepped) {
                 // From where the pages show now, which may be part of the
                 // way through the move before.
+                let turn = stepped && matches!(kind, PageMove::Turned { .. });
                 let from = (0..last.pages.len())
                     .map(|page| {
                         let area = last.pages[page]?;
                         let there = to_window(&area, &last.view, last.pane);
-                        Some(match &self.under {
-                            Some(under) => under.at(page, there),
-                            None => there,
-                        })
+                        let pose = self
+                            .under
+                            .as_ref()
+                            .map_or(Pose::settled(there), |under| under.at(page, there));
+                        let delta = if turn {
+                            let total = viewer.page_turns.get(&page).copied().unwrap_or_default();
+                            total.wrapping_sub(last.turns.get(&page).copied().unwrap_or_default())
+                        } else {
+                            0
+                        };
+                        Some(pose.retarget(delta))
                     })
                     .collect();
                 let from_pane = self
                     .under
                     .as_ref()
                     .map_or(last.pane, |under| under.pane(last.pane));
-                let mut progress = Glide::new(0.0);
-                progress.go_to(1.0, if panel { Glide::PANEL } else { Glide::PAGE });
-                let kind = match kind {
-                    PageMove::Turned {
-                        pages,
-                        quarter_turns,
-                    } if stepped => Kind::Turn {
-                        pages: pages.clone(),
-                        quarter_turns: *quarter_turns,
-                    },
-                    _ if panel => Kind::Straight,
-                    _ => far(viewer, last, view, pane).unwrap_or(Kind::Straight),
+                let progress = if turn {
+                    rotation::progress()
+                } else {
+                    let mut glide = Glide::new(0.);
+                    glide.go_to(1., if panel { Glide::PANEL } else { Glide::PAGE });
+                    glide
+                };
+                let kind = if panel || turn {
+                    Kind::Straight
+                } else {
+                    far(viewer, last, view, pane).unwrap_or(Kind::Straight)
                 };
                 self.under = Some(Under {
                     progress,
@@ -173,6 +179,7 @@ impl Pages {
             }
             last.panels = panels;
             last.moves = moves;
+            last.turns.clone_from(&viewer.page_turns);
         }
         let Some(under) = &mut self.under else {
             return false;
@@ -210,8 +217,7 @@ impl Pages {
             let reach = if angle == 0.0 {
                 rect
             } else {
-                // A turning page reaches as far as its diagonal.
-                rect.expand(0.5 * (rect.width - rect.height).abs())
+                rect.rotate(iced::Radians(angle))
             };
             reach.intersects(&shown).then(|| Placed {
                 page,
@@ -234,8 +240,8 @@ impl Pages {
                 1.0,
                 here.into_iter()
                     .filter_map(|(page, area)| {
-                        let rect = under.at(page, to_window(&area, &view, pane));
-                        placed(page, area, rect, 0.0)
+                        let pose = under.at(page, to_window(&area, &view, pane));
+                        placed(page, area, pose.rect, pose.angle)
                     })
                     .collect(),
             )],
@@ -256,44 +262,6 @@ impl Pages {
                     .collect();
                 vec![(1.0 - t, leaving), (t, arriving)]
             }
-            Kind::Turn {
-                pages,
-                quarter_turns,
-            } => vec![(
-                1.0,
-                here.into_iter()
-                    .filter_map(|(page, area)| {
-                        let to = to_window(&area, &view, pane);
-                        let from = under.from.get(page).copied().flatten();
-                        let Some(from) = from.filter(|_| pages.contains(&page)) else {
-                            return placed(page, area, under.at(page, to), 0.0);
-                        };
-                        // The page as it is now, turned back to how it was.
-                        let across = if quarter_turns.rem_euclid(2) == 1 {
-                            to.height
-                        } else {
-                            to.width
-                        };
-                        let scale = mix(from.width / across.max(0.01), 1.0, t);
-                        let middle = from.center() + (to.center() - from.center()) * t;
-                        let size = Size::new(to.width * scale, to.height * scale);
-                        let rect = Rectangle::new(
-                            Point::new(middle.x - size.width / 2.0, middle.y - size.height / 2.0),
-                            size,
-                        );
-                        let turns = match quarter_turns.rem_euclid(4) {
-                            3 => -1.0,
-                            turns => turns as f32,
-                        };
-                        placed(
-                            page,
-                            area,
-                            rect,
-                            -turns * std::f32::consts::FRAC_PI_2 * (1.0 - t),
-                        )
-                    })
-                    .collect(),
-            )],
         })
     }
 
@@ -305,6 +273,11 @@ impl Pages {
                 if seen.pages != viewer.layout.pages {
                     seen.pages.clone_from(&viewer.layout.pages);
                 }
+                if seen.moves != viewer.page_moves() && seen.turns != viewer.page_turns {
+                    seen.turns.clone_from(&viewer.page_turns);
+                }
+                seen.moves = viewer.page_moves();
+                seen.panels = panels;
                 seen.view = view;
                 seen.pane = pane;
             }
@@ -315,6 +288,7 @@ impl Pages {
                     pane,
                     panels,
                     moves: viewer.page_moves(),
+                    turns: viewer.page_turns.clone(),
                 });
             }
         }
@@ -323,10 +297,10 @@ impl Pages {
 
 impl Under {
     /// Where a page bound for `to` shows now.
-    fn at(&self, page: usize, to: Rectangle) -> Rectangle {
+    fn at(&self, page: usize, to: Rectangle) -> Pose {
         match self.from.get(page).copied().flatten() {
-            Some(from) => between(from, to, self.progress.value()),
-            None => to,
+            Some(from) => from.toward(to, self.progress.value()),
+            None => Pose::settled(to),
         }
     }
 
@@ -408,6 +382,52 @@ pub(super) fn turned(rect: Rectangle, page: Rectangle, angle: f32) -> Rectangle 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_399_pdf_tracks_turns_between_frames_and_reverses_from_the_visible_angle() {
+        use iced::futures::{StreamExt, executor::block_on};
+        use std::time::Duration;
+        let (_dir, mut viewer) = super::super::lookup_tests::two_page_pdf_with_word();
+        let turn = |v: &mut PdfViewer, quarters| {
+            let mut replies = iced_runtime::task::into_stream(v.rotate_pages(quarters)).unwrap();
+            while let Some(action) = block_on(replies.next()) {
+                if let iced_runtime::Action::Output(message) = action {
+                    let _ = v.update(message);
+                }
+            }
+        };
+        let pane = Rectangle::with_size(Size::new(700., 600.));
+        let mut canvas = Pages::default();
+        canvas.painted_at(&viewer, viewer.view, pane, 0);
+        let now = Instant::now();
+        let mut frame = |v: &PdfViewer, ms| {
+            let now = now + Duration::from_millis(ms);
+            canvas.advance(v, v.view, pane, 0, now);
+            let moving = canvas.advance(v, v.view, pane, 0, now);
+            canvas.painted_at(v, v.view, pane, 0);
+            let pages = canvas.painted(v, v.view, pane);
+            assert_eq!(moving, pages.is_some());
+            pages.map(|passes| {
+                passes[0]
+                    .1
+                    .iter()
+                    .find(|p| p.page == 0)
+                    .unwrap()
+                    .angle
+                    .to_degrees()
+            })
+        };
+        turn(&mut viewer, 1);
+        turn(&mut viewer, 1);
+        assert!((-180.0..-150.0).contains(&frame(&viewer, 0).unwrap()));
+        let midway = frame(&viewer, 27).unwrap() + 180.;
+        assert!((75.0..100.0).contains(&midway));
+        turn(&mut viewer, -1);
+        let reversed = frame(&viewer, 35).unwrap() + 90.;
+        assert!((reversed - midway).abs() < 3.);
+        assert_eq!(frame(&viewer, 300), None);
+        assert_eq!(frame(&viewer, 308), None);
+    }
 
     #[test]
     fn a_part_of_a_turned_page_goes_round_its_middle() {

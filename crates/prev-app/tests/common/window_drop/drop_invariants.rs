@@ -27,12 +27,15 @@ fn ui_invariant_split_edge_every_source_obeys_the_same_deadline_and_slot() {
     use prev::dnd::DragEvent;
     use settings::EdgeSplitDelay::{BriefHold, Instant, Off};
 
+    let mut rng = crate::random::Rng::new(0x0002_5426_3382);
     let tick = Duration::from_nanos(1);
     let hold = BriefHold.duration().unwrap();
     assert_eq!(hold, Duration::from_millis(380));
     for source in ["Finder", "tab", "window"] {
         for (orientation, first) in EVERY_EDGE {
+            let elapsed = Duration::from_millis(rng.usize(760) as u64);
             for (delay, elapsed, ready) in [
+                (BriefHold, elapsed, elapsed >= hold),
                 (BriefHold, hold - tick, false),
                 (BriefHold, hold + tick, true),
                 (Instant, Duration::ZERO, true),
@@ -42,7 +45,13 @@ fn ui_invariant_split_edge_every_source_obeys_the_same_deadline_and_slot() {
                 let mut id = s.target;
                 let carried = s.source_doc;
                 let area = s.canvas;
-                let at = edge_point(area, orientation, first);
+                let mut at = edge_point(area, orientation, first);
+                let shift = rng.usize(31) as f32 - 15.;
+                if (at.x - area.center_x()).abs() < 1. {
+                    at.x += shift;
+                } else {
+                    at.y += shift;
+                }
                 let surface = 23001;
                 let (x, y) = (f64::from(at.x), f64::from(at.y));
                 let start = std::time::Instant::now();

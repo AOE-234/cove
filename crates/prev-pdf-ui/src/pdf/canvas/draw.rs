@@ -54,7 +54,7 @@ impl<Message> PageCanvas<'_, Message> {
     ) {
         use iced::advanced::Renderer as _;
         use iced::advanced::graphics::geometry::Renderer as _;
-        use iced::widget::canvas::{Cache, Frame};
+        use iced::widget::canvas::Frame;
         let viewer = self.viewer;
         let size = Size::new(view.width, view.height);
         let viewport = Rectangle::with_size(size);
@@ -89,7 +89,7 @@ impl<Message> PageCanvas<'_, Message> {
                     viewer.paper_mode(),
                 );
             };
-            let cache = Cache::new();
+            let cache = pending.geometry.for_view(mapping, viewer);
             let mut draw = |renderer: &mut iced::Renderer, clip: Rectangle| {
                 if let Some(quads) = straight {
                     let color = overlay::highlight_tint(&annotation.style);
@@ -248,6 +248,34 @@ impl<Message> PageCanvas<'_, Message> {
                 })
                 .collect();
             let points_to_pixels = points_to_pixels * shown_scale;
+            // New tiles fill gaps underneath the turning picture. Once it lands,
+            // keep the old tiles only as a fallback for unfinished areas.
+            let draw_turn = |renderer: &mut iced::Renderer, drawn: &mut Vec<_>| {
+                for (key, handle, quarter_turns) in viewer.turned_tiles(page) {
+                    let rotation = angle + quarter_turns as f32 * std::f32::consts::FRAC_PI_2;
+                    let (w, h) = if quarter_turns % 2 != 0 {
+                        (page_rect.height, page_rect.width)
+                    } else {
+                        (page_rect.width, page_rect.height)
+                    };
+                    let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+                        continue;
+                    };
+                    let scale = points_to_pixels * 1000. / key.scale as f32;
+                    let tile = Rectangle {
+                        x: page_rect.center_x() - w / 2. + key.x as f32 * scale,
+                        y: page_rect.center_y() - h / 2. + key.y as f32 * scale,
+                        width: *width as f32 * scale,
+                        height: *height as f32 * scale,
+                    };
+                    drawn.push(handle.id());
+                    renderer.draw_image(
+                        image(handle).rotation(iced::Radians(rotation)),
+                        glide::turned(tile, page_rect, rotation),
+                        *viewport,
+                    );
+                }
+            };
             // While tiles render, as after a zoom, the page's tiles from the
             // zooms before stand in, over its preview for what they miss.
             if tiles.iter().any(|(_, handle)| handle.is_none()) {
@@ -255,38 +283,8 @@ impl<Message> PageCanvas<'_, Message> {
                     drawn.push(preview.id());
                     renderer.draw_image(image(preview), page_rect, *viewport);
                 }
-                // Draw the same GPU tiles throughout the turn, under the
-                // replacement tiles. Rotate each centre about the page centre.
-                if let crate::pdf::viewer::PageMove::Turned {
-                    pages,
-                    quarter_turns,
-                } = viewer.last_page_move()
-                    && pages.contains(&page)
-                {
-                    let rotation = angle + *quarter_turns as f32 * std::f32::consts::FRAC_PI_2;
-                    let (w, h) = if quarter_turns % 2 != 0 {
-                        (page_rect.height, page_rect.width)
-                    } else {
-                        (page_rect.width, page_rect.height)
-                    };
-                    for (key, handle) in viewer.turned_tiles(page) {
-                        let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
-                            continue;
-                        };
-                        let scale = points_to_pixels * 1000. / key.scale as f32;
-                        let tile = Rectangle {
-                            x: page_rect.center_x() - w / 2. + key.x as f32 * scale,
-                            y: page_rect.center_y() - h / 2. + key.y as f32 * scale,
-                            width: *width as f32 * scale,
-                            height: *height as f32 * scale,
-                        };
-                        drawn.push(handle.id());
-                        renderer.draw_image(
-                            image(handle).rotation(iced::Radians(rotation)),
-                            glide::turned(tile, page_rect, rotation),
-                            *viewport,
-                        );
-                    }
+                if angle == 0. {
+                    draw_turn(renderer, &mut drawn);
                 }
                 let clip = (angle == 0.0).then_some(*viewport);
                 for (rect, handle) in
@@ -312,6 +310,9 @@ impl<Message> PageCanvas<'_, Message> {
                     );
                 }
             }
+            if angle != 0. {
+                draw_turn(renderer, &mut drawn);
+            }
             let on_page = |rect| page_rect_to_screen(page_rect, points_to_pixels, rect);
             if angle != 0.0 {
                 // The fields' tints turn with their page; the rest of what
@@ -322,7 +323,7 @@ impl<Message> PageCanvas<'_, Message> {
                 {
                     for field in markup.fields.iter().filter(|field| field.fillable()) {
                         renderer.draw_image(
-                            image(&glide::swatch(FIELD_TINT)),
+                            image(&glide::swatch(super::fields::TINT)),
                             glide::turned(on_page(field.rect), page_rect, angle),
                             *viewport,
                         );
@@ -469,33 +470,7 @@ impl<Message> PageCanvas<'_, Message> {
                     {
                         for field in markup.fields.iter().filter(|field| field.fillable()) {
                             let bounds = to_screen(field.rect);
-                            // Radio buttons are round, so their tint is too.
-                            let radius = if field.kind == FieldKind::Radio {
-                                bounds.width.min(bounds.height) / 2.0
-                            } else {
-                                0.0
-                            };
-                            renderer.fill_quad(
-                                Quad {
-                                    bounds,
-                                    border: Border {
-                                        radius: radius.into(),
-                                        color: theme.palette().primary,
-                                        width: if viewer
-                                            .edit
-                                            .field
-                                            .as_ref()
-                                            .is_some_and(|e| e.field.id == field.id)
-                                        {
-                                            2.
-                                        } else {
-                                            0.
-                                        },
-                                    },
-                                    ..Quad::default()
-                                },
-                                Background::Color(FIELD_TINT),
-                            );
+                            super::fields::tint(renderer, theme, viewer, field, bounds);
                         }
                     }
                     if let Some((_, _, quads)) = viewer.selection_with_quads(page) {
@@ -885,6 +860,3 @@ impl<Message> PageCanvas<'_, Message> {
         }
     }
 }
-
-/// Preview's light blue over a form field that can be filled in.
-const FIELD_TINT: Color = Color::from_rgba8(80, 140, 255, 0.12);

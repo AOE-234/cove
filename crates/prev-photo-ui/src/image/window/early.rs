@@ -2,7 +2,7 @@
 //! once; from those same bytes the Mac's own photo engine (ImageIO,
 //! through `prev_image::apple`) makes a copy at the size the screen needs
 //! — HEIC on the chip's media engine, JPEG decoded straight at a reduced
-//! size — while the full image decodes from the same buffer. Editing,
+//! size — before decoding the full image from the same buffer. Editing,
 //! saving, exporting and printing always start from the full image.
 //!
 //! Photos away from the one shown get their sidebar thumbnails from the
@@ -10,8 +10,8 @@
 //! photo is opened, and a photo prev cannot open loses it.
 //!
 //! Every result names the load it belongs to, so nothing made for an
-//! earlier load of an image is ever shown. On other systems, and for
-//! other formats, none of this runs.
+//! earlier load of an image is ever shown. For other formats, none of this
+//! runs.
 
 use iced::Task;
 use iced::widget::image::Handle;
@@ -61,8 +61,8 @@ thread_local! {
 impl ImageWindow {
     /// Starts the photo engine's thumbnail of image `index`, which is away
     /// from the one shown. `None` where the engine does not take part:
-    /// other systems, formats other than phone photos, or a thumbnail it
-    /// already failed to make.
+    /// formats other than phone photos, or a thumbnail it already failed to
+    /// make.
     pub(super) fn start_thumbnail(&mut self, index: usize) -> Option<Task<Message>> {
         let item = self.items.get_mut(index)?;
         if !in_play(item.source) || item.early_tried {
@@ -97,6 +97,15 @@ impl ImageWindow {
             use std::sync::Arc;
             let path = item.path.clone();
             let screen = self.screen_pixels();
+            // Through 24 MP the full JPEG wins the race, and racing two HEIC
+            // decodes blocks both. Keep the preview for large photos and AVIF.
+            let preview_limit = 24_000_000;
+            #[cfg(test)]
+            let preview_limit = if SCREEN.get().is_some() {
+                0
+            } else {
+                preview_limit
+            };
             let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
             std::thread::Builder::new()
                 .name("prev-image-load".into())
@@ -114,18 +123,14 @@ impl ImageWindow {
                             return;
                         }
                     };
-                    let early_bytes = Arc::clone(&bytes);
-                    let early_sender = sender.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("prev-image-early".into())
-                        .spawn(move || {
-                            let made =
-                                std::panic::catch_unwind(|| make(&early_bytes, false, screen))
-                                    .ok()
-                                    .flatten();
-                            let _ = early_sender
-                                .unbounded_send(Message::Early(index, load, false, made));
-                        });
+                    if format == prev_image::ImageFormat::Avif
+                        || prev_image::apple::pixel_count(&bytes).is_none_or(|n| n > preview_limit)
+                    {
+                        let made = std::panic::catch_unwind(|| make(&bytes, false, screen))
+                            .ok()
+                            .flatten();
+                        let _ = sender.unbounded_send(Message::Early(index, load, false, made));
+                    }
                     let result = std::panic::catch_unwind(|| {
                         let decoded = prev_image::decode::decode_shared(&bytes, format)
                             .map_err(|error| error.describe())?;

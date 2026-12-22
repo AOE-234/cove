@@ -39,6 +39,9 @@ over a zoomable view scrolled instead of zooming.
 - `iced_widget/src/text_input.rs` also takes a `placeholder_align`, so
   a search box's placeholder can sit on the interface's side while an
   empty field's cursor follows the language typed in.
+- `iced_widget/src/text_input.rs` and `src/text_editor.rs`: a focused field
+  keeps text input on while another window has the keyboard, so the emoji
+  panel can insert into it.
 - `iced_widget/src/pick_list.rs` and `src/overlay/menu.rs`: a
   `right_to_left` option puts a pick list's text and its menu's options
   on the right and the handle on the left. The text is measured and
@@ -103,24 +106,10 @@ or drop the vendored copies if iced handles right to left text input.
 
 ## winit 0.30.13
 
-The same copy prev carries in its own `vendor/winit`, from crates.io with
-prev's changes. License: Apache-2.0 (see `winit/LICENSE`).
+The Mac part of the copy prev builds with, `vendor/winit` there, for this
+crate's own checks. License: Apache-2.0 (see `winit/LICENSE`). prev's
+`vendor/PATCHES.md` describes the changes. Files for other systems, the
+examples and the tests are left out, as are their entries in `Cargo.toml`.
 
-**Why:** X11 and Wayland tell every client which of the keymap's layouts
-is active, but winit keeps it to itself. `src/input.rs` reads it to set
-the side an empty text field starts on.
-
-**Changes used here:**
-
-- `src/platform_impl/linux/common/xkb/state.rs`: the XKB state keeps the
-  keymap it was made from, and whenever the active layout changes (and
-  when the state is made) it looks up what that layout types on the
-  three letter rows.
-- `src/platform/keyboard_layout.rs` (new): `letters()` returns those
-  letters; `src/input.rs` tells the layout's direction from their script,
-  so it needs no list of layout names.
-
-The copy also has prev's macOS changes, described in prev's
-`vendor/PATCHES.md`. Files to open and drags act only when an app sets
-their hooks; the menu bar, cursor and appearance fixes apply to every
-iced app on macOS. The full diff is `winit.patch`.
+**Updating:** copy `src` from prev's `vendor/winit` again, leaving out the
+same files.

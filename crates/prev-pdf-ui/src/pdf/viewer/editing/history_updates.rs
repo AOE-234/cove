@@ -240,6 +240,7 @@ impl PdfViewer {
             .pending_overlays
             .retain(|o| o.page != page || o.annotation.id != a.id);
         self.edit.pending_overlays.push(PendingOverlay {
+            geometry: Default::default(),
             page,
             order: sent.order,
             min_generation: None,

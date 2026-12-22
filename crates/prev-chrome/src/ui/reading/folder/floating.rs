@@ -2,6 +2,7 @@
 //! capturing it, and only request a frame when a deadline falls due. Dragging
 //! the pill past a few points moves it to the nearest window edge instead.
 use super::{Action, Edge, Folder, INSET, Item, Mode};
+use crate::ui::follow::Moving;
 use iced::advanced::widget::{Operation, Tree, Widget, operation, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, renderer};
 use iced::keyboard::{self, Key, key::Named};
@@ -9,13 +10,22 @@ use iced::mouse::{self, Cursor};
 use iced::time::{Duration, Instant};
 use iced::{Element, Event, Point, Rectangle, Size, Theme, Vector, window};
 use scramble_ui::fade::{Look, Presence};
+use scramble_ui::motion::snap;
 
-const LOOK: Look = Look {
-    slide: (Vector::ZERO, Vector::new(0., 7.)),
-    appear: 0.16,
-    vanish: 0.16,
-    ..Look::DIALOG
-};
+/// The bar comes from the edge it is docked on, and goes back there.
+fn look(edge: Edge) -> Look {
+    const AWAY: f32 = 7.;
+    let (x, y) = match edge {
+        Edge::Bottom => (0., AWAY),
+        Edge::Top => (0., -AWAY),
+        Edge::Left => (-AWAY, 0.),
+        Edge::Right => (AWAY, 0.),
+    };
+    Look {
+        slide: (Vector::ZERO, Vector::new(x, y)),
+        ..Look::DIALOG
+    }
+}
 const REST: Duration = Duration::from_millis(120);
 const GRACE: Duration = Duration::from_millis(450);
 const PEEK: Duration = Duration::from_millis(1600);
@@ -141,13 +151,20 @@ impl Hover {
 struct Pill<'a> {
     folder: &'a Folder,
     canvas: Size,
+    around: u16,
     content: Item<'a>,
 }
 
-pub(super) fn pill<'a>(folder: &'a Folder, canvas: Size, content: Item<'a>) -> Item<'a> {
+pub(super) fn pill<'a>(
+    folder: &'a Folder,
+    canvas: Size,
+    around: u16,
+    content: Item<'a>,
+) -> Item<'a> {
     Element::new(Pill {
         folder,
         canvas,
+        around,
         content: super::bar::popover::context_anchor(content, |_| Action::Context(true), true),
     })
 }
@@ -155,6 +172,7 @@ pub(super) fn pill<'a>(folder: &'a Folder, canvas: Size, content: Item<'a>) -> I
 struct State {
     hover: Hover,
     presence: Presence,
+    moving: Moving,
     focus: Focus,
     wheel: bool,
     drag: Option<Drag>,
@@ -166,6 +184,19 @@ struct Drag {
     origin: Point,
     at: Point,
     edge: Option<Edge>,
+}
+
+impl Drag {
+    /// How far the pointer has taken the bar from `bounds`, within the page.
+    fn shift(self, bounds: Rectangle, frame: Rectangle) -> Vector {
+        let delta = self.at - self.origin;
+        Vector::new(
+            (bounds.x + delta.x).clamp(frame.x, frame.x + (frame.width - bounds.width).max(0.))
+                - bounds.x,
+            (bounds.y + delta.y).clamp(frame.y, frame.y + (frame.height - bounds.height).max(0.))
+                - bounds.y,
+        )
+    }
 }
 
 /// The reading area, from the pill's place against its edge.
@@ -282,7 +313,8 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                 visible: shown,
                 ..Hover::default()
             },
-            presence: Presence::new(shown, false, &LOOK),
+            presence: Presence::new(shown, false, &look(self.folder.prefs.edge)),
+            moving: Moving::default(),
             focus: Focus::default(),
             wheel: false,
             drag: None,
@@ -319,6 +351,13 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
         let bounds = layout.bounds();
         let edge = self.folder.prefs.edge;
         let frame = canvas(edge, bounds, self.canvas);
+        // An Escape or focus loss can cancel a press while the button is
+        // still down. Let the child clear that press without clicking it.
+        let cancelled_release = state.drag.is_none()
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            );
         let mut dropped = false;
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
@@ -340,8 +379,12 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(to) = state.drag.take().and_then(|d| d.edge) {
+                if let Some(drag) = state.drag.take()
+                    && let Some(to) = drag.edge
+                {
                     dropped = true;
+                    state.moving.let_go(bounds + drag.shift(bounds, frame));
+                    shell.request_redraw();
                     if to != edge {
                         shell.publish(Action::Edge(to));
                     }
@@ -352,9 +395,15 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                 ..
             })
             | Event::Window(window::Event::Unfocused)
-            | Event::Mouse(mouse::Event::CursorLeft) => state.drag = None,
+                if state.drag.take().is_some() =>
+            {
+                shell.request_redraw();
+            }
+            // AppKit keeps sending drag positions and the release after
+            // CursorLeft. Only clear hover below, not the held press.
             _ => {}
         }
+        (state.moving).update(self.around, bounds.into(), event, shell);
         let dragging = dropped || state.drag.is_some_and(|d| d.edge.is_some());
         let hover = &mut state.hover;
         hover.edge = edge;
@@ -425,14 +474,14 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
             shell.request_redraw_at(at);
         }
         self.folder.shown.set(hover.visible);
-        state.presence.set(hover.visible, &LOOK);
+        state.presence.set(hover.visible, &look(edge));
         state.presence.update(event, shell);
         child.update(
             &mut tree.children[0],
             event,
             layout,
             // A drag lets the controls release without clicking.
-            if hover.visible && !dragging {
+            if hover.visible && !dragging && !cancelled_release {
                 cursor
             } else {
                 Cursor::Unavailable
@@ -466,7 +515,11 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
             return mouse::Interaction::None;
         }
         if state.drag.is_some_and(|d| d.edge.is_some()) {
-            return mouse::Interaction::Grabbing;
+            return if cursor.is_over(*viewport) {
+                mouse::Interaction::Grabbing
+            } else {
+                mouse::Interaction::None
+            };
         }
         self.content.as_widget().mouse_interaction(
             &tree.children[0],
@@ -488,15 +541,14 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
-        let mut shift = Vector::ZERO;
-        if let Some(Drag {
-            origin,
-            at,
-            edge: Some(edge),
-        }) = state.drag
+        let bounds = layout.bounds();
+        let docked = self.folder.prefs.edge;
+        let look = look(docked);
+        let frame = canvas(docked, bounds, self.canvas);
+        let shift = if let Some(drag) = state.drag
+            && let Some(edge) = drag.edge
         {
             let coral = super::coral(theme);
-            let frame = canvas(self.folder.prefs.edge, layout.bounds(), self.canvas);
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: zone(frame, edge),
@@ -507,30 +559,30 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                 },
                 coral.scale_alpha(0.12),
             );
-            shift = at - origin;
-        }
-        if state.hover.visible {
-            renderer.with_translation(shift, |renderer| {
-                state
-                    .presence
-                    .draw(renderer, &LOOK, layout.bounds(), *viewport, |renderer| {
-                        self.content.as_widget().draw(
-                            &tree.children[0],
-                            renderer,
-                            theme,
-                            style,
-                            layout,
-                            cursor,
-                            viewport,
-                        );
-                    });
-            });
+            drag.shift(bounds, frame)
         } else {
+            let on_its_way = state.moving.drawn(bounds.into()).pane.center() - bounds.center();
+            Vector::new(snap(on_its_way.x), snap(on_its_way.y))
+        };
+        renderer.with_translation(shift, |renderer| {
+            if state.hover.visible {
+                state.presence.draw(renderer, &look, bounds, |renderer| {
+                    self.content.as_widget().draw(
+                        &tree.children[0],
+                        renderer,
+                        theme,
+                        style,
+                        layout,
+                        cursor,
+                        viewport,
+                    );
+                });
+                return;
+            }
             if self.folder.prefs.mode == Mode::AutoHide {
                 let folder = self.folder;
                 let progress = folder.current as f32 / (folder.files.len().max(2) - 1) as f32;
-                let frame = canvas(folder.prefs.edge, layout.bounds(), self.canvas);
-                let (line, mark) = handle(folder.prefs.edge, frame, layout.bounds(), progress);
+                let (line, mark) = handle(docked, frame, bounds, progress);
                 for (bounds, color) in [
                     (line, super::bar::ink(theme).scale_alpha(0.22)),
                     (mark, super::coral(theme)),
@@ -545,78 +597,10 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                     );
                 }
             }
-            state.presence.draw_leaving(renderer, &LOOK, *viewport);
-        }
+            state.presence.draw_leaving(renderer, &look);
+        });
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn visible(hover: &mut Hover, at: Instant, pinned: bool) -> bool {
-        let pill = Rectangle {
-            x: 300.,
-            y: 648.,
-            width: 200.,
-            height: 38.,
-        };
-        hover.update(at, pinned, pill, Size::new(800., 700.));
-        hover.visible
-    }
-
-    #[test]
-    fn rest_reveals_but_a_dock_pass_or_click_wobble_does_not() {
-        let mut h = Hover::default();
-        let now = Instant::now();
-        let at = |ms| now + Duration::from_millis(ms);
-        h.moved(Point::new(400., 643.), now);
-        assert!(!visible(&mut h, now, false));
-        h.moved(Point::new(400., 650.), at(100));
-        assert!(!visible(&mut h, at(100), false));
-        assert!(!visible(&mut h, at(130), false));
-        h.moved(Point::new(425., 650.), at(150));
-        assert!(!visible(&mut h, at(150), false));
-        assert!(!visible(&mut h, at(250), false));
-        h.moved(Point::new(425., 701.), at(260));
-        assert!(!visible(&mut h, at(500), false));
-        h.held = true;
-        h.moved(Point::new(400., 664.), at(501));
-        assert!(!visible(&mut h, at(800), false));
-        h.held = false;
-        h.moved(Point::new(400., 664.), at(810));
-        assert!(!visible(&mut h, at(810), false));
-        assert!(visible(&mut h, at(930), false));
-        h.moved(Point::new(600., 600.), at(950));
-        assert!(visible(&mut h, at(1500), false));
-        h.moved(Point::new(630., 600.), at(1510));
-        assert!(visible(&mut h, at(1510), false));
-        assert!(visible(&mut h, at(1959), false));
-        assert!(!visible(&mut h, at(1960), false));
-    }
-
-    #[test]
-    fn scrolling_cancels_the_peek_until_deliberate_motion_and_locks_hold() {
-        let mut h = Hover::default();
-        let now = Instant::now();
-        let at = |ms| now + Duration::from_millis(ms);
-        h.arrive(Some(now));
-        assert!(visible(&mut h, now, false));
-        assert!(visible(&mut h, at(1599), false));
-        assert!(!visible(&mut h, at(1600), false));
-        h.arrive(Some(at(1700)));
-        assert!(visible(&mut h, at(1700), false));
-        h.scroll(Point::new(400., 665.));
-        h.moved(Point::new(403., 665.), at(1800));
-        assert!(!visible(&mut h, at(1800), false));
-        assert!(!visible(&mut h, at(2000), false));
-        h.moved(Point::new(404., 665.), at(2010));
-        assert!(!visible(&mut h, at(2010), false));
-        assert!(visible(&mut h, at(2130), false));
-        h.last = None;
-        assert!(visible(&mut h, at(2200), true));
-        assert!(visible(&mut h, at(5200), true));
-        assert!(visible(&mut h, at(5200), false));
-        assert!(!visible(&mut h, at(5650), false));
-    }
-}
+mod tests;

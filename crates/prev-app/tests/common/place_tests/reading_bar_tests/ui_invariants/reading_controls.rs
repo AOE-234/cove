@@ -238,9 +238,15 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
                 assert!(label_bounds(&mut app, "Night").is_some());
             }
         } else {
-            for choice in ["Actual Size", "Zoom to Fit"] {
+            assert!(app.prev.menu_state().enabled_for("fit-width"));
+            app.shortcut(Action::FitWidth);
+            assert_eq!(image_fit(&mut app), Some(SavedFit::Width));
+            for choice in ["Actual Size", "Fit Width", "Zoom to Fit"] {
                 toolbar_click_label(&mut app, choice);
                 assert!(label_bounds(&mut app, "Image Display").is_some());
+                if choice == "Fit Width" {
+                    assert_eq!(image_fit(&mut app), Some(SavedFit::Width));
+                }
             }
         }
         for _ in 0..2 {
@@ -257,6 +263,12 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
         }
         let state = app.prev.menu_state();
         assert!(state.reading.locks.zoom && state.reading.locks.vertical);
+        assert!(!state.enabled_for("fit-width"));
+        if index >= 2 {
+            let locked = app.prev.images_mut(app.doc()).unwrap().zoom();
+            app.shortcut(Action::FitWidth);
+            assert_eq!(app.prev.images_mut(app.doc()).unwrap().zoom(), locked);
+        }
         assert_eq!(
             (
                 state.reading.locks.horizontal,
@@ -302,6 +314,7 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     assert!(label_bounds(&mut app, "Edge Bounce").is_some());
     toolbar_click_label(&mut app, "Off");
     finish(&mut app);
+    app.prev.drain_preferences();
     assert!(!app.prev.settings.laser_gravity && !Settings::load_from(&path).unwrap().laser_gravity);
     app.send_pdf(P::Laser(Laser::CloseOptions));
     app.shortcut(Action::Reading(C::Vertical));
@@ -342,6 +355,7 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     ] {
         toolbar_click_label(&mut app, label);
         finish(&mut app);
+        app.prev.drain_preferences();
         assert_eq!(
             Settings::load_from(&path).unwrap().edge_split_delay,
             expected
@@ -369,6 +383,7 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     // reading switches show without a More button.
     assert!(label_bounds(&mut app, "Laser Edge Bounce").is_none());
     finish(&mut app);
+    app.prev.drain_preferences();
     let saved = Settings::load_from(&path).unwrap();
     assert_eq!(
         (
@@ -481,7 +496,10 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
         ("Paper", &["Original", "Night", "Hearth"]),
     ];
     let photo_panels: &[(&str, &[&str])] = &[
-        ("Image Display", &["Zoom to Fit", "Actual Size"]),
+        (
+            "Image Display",
+            &["Fit Width", "Zoom to Fit", "Actual Size"],
+        ),
         (
             "Canvas Backdrop",
             &["Warm", "White", "Dark", "Checkerboard"],
@@ -510,7 +528,7 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
                 assert!(rect.y + rect.height < 600.);
             }
         }
-        assert!((10..=14).contains(&rows.len()));
+        assert!((10..=15).contains(&rows.len()));
         assert_scene_text_enclosure(&mut app, "More");
         for &(parent, children) in panels {
             toolbar_click_label(&mut app, parent);
@@ -559,6 +577,7 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
             app.prev.menu_state().split_active,
             Some(SplitOrientation::Horizontal)
         );
+        app.prev.drain_preferences();
         assert_eq!(
             Settings::load_from(&path).unwrap().split_orientation,
             SplitOrientation::Horizontal
@@ -643,7 +662,6 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
     }
 }
 
-#[cfg(target_os = "macos")]
 mod wheel_bursts {
     use super::*;
     use winit::dpi::PhysicalPosition;

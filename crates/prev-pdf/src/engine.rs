@@ -39,6 +39,7 @@ pub enum Error {
 /// Why a document is no longer written to its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteStop {
+    Repaired,
     /// A write of it failed, or what it would have written did not open
     /// as it should. The engine counts a save as made once it has the
     /// bytes, so a later save would build on bytes the file never got.
@@ -60,6 +61,9 @@ impl std::fmt::Display for Error {
             Self::SavedUnreadable => formatter.write_str("the saved document no longer opens"),
             Self::SavedLostNotes => formatter.write_str("the saved document was missing notes"),
             Self::Write(message) => formatter.write_str(message),
+            Self::WritesStopped(WriteStop::Repaired) => {
+                formatter.write_str("repaired PDF requires a recovery copy")
+            }
             Self::WritesStopped(WriteStop::Failed) => {
                 formatter.write_str("an earlier save failed, so the file is not written again")
             }
@@ -161,7 +165,6 @@ pub trait Document {
         Ok(())
     }
 
-    /// Turns a page clockwise by `quarter_turns` quarter turns.
     fn rotate_page(&mut self, page: usize, quarter_turns: i32) -> Result<()>;
     /// Takes a page out of the document, keeping it to put back.
     fn remove_page(&mut self, page: usize) -> Result<RemovedPage>;

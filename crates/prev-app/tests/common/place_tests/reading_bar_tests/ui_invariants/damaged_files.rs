@@ -114,13 +114,14 @@ fn oversized(ext: &str, mut bytes: Vec<u8>) -> Vec<u8> {
 #[test]
 fn corpus_damaged_documents_draw_errors_and_refuse_writes() {
     corpus_tests::isolated(|| {
-        let unknown = prev::fl!("app-cannot-open");
+        let empty = prev::fl!("file-empty");
         let image = prev::fl!("image-open-failed");
         let pdf = prev::fl!("pdf-open-failed");
         let md = prev::fl!("markdown-read-failed");
         for ext in ["pdf", "svg", "png", "jpg", "tiff", "heic"] {
-            rejected(&format!("empty.{ext}"), b"", &unknown);
-            rejected(&format!("junk.{ext}"), b"\0\xffbad", &unknown);
+            rejected(&format!("empty.{ext}"), b"", &empty);
+            let damaged = if ext == "pdf" { &pdf } else { &image };
+            rejected(&format!("junk.{ext}"), b"\0\xffbad", damaged);
         }
         rejected("broken.pdf", b"%PDF-1.7\nnot a document", &pdf);
         rejected("cut.pdf", &save_tests::form_pdf()[..35], &pdf);
@@ -132,7 +133,7 @@ fn corpus_damaged_documents_draw_errors_and_refuse_writes() {
         rejected("invalid.svg", b"<svg><g></svg>", &image);
         rejected("invalid.md", b"# heading\xff", &md);
         rejected("cut.md", b"# cut in a UTF-8 sequence \xf0\x9f", &md);
-        rejected("notes.jpg", b"# Plain text, no image signature", &unknown);
+        rejected("notes.jpg", b"# Plain text, no image signature", &image);
         for (ext, bytes) in corpus_tests::photos() {
             rejected(&format!("cut.{ext}"), &bytes[..16], &image);
             let mut damaged = bytes[..16].to_vec();

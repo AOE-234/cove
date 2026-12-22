@@ -198,6 +198,7 @@ impl PdfWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reading_bar_layout(&self) -> &ReadingBarLayout {
         &self.reading_bar
     }
@@ -207,13 +208,9 @@ impl PdfWindow {
         self.reading_bar = layout;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn full_screen_bar_layout(&self) -> &FullScreenBarLayout {
         &self.full_screen_bar
-    }
-
-    pub fn set_full_screen_bar_layout(&mut self, layout: FullScreenBarLayout) {
-        self.more_tools.clear();
-        self.full_screen_bar = layout;
     }
 
     pub fn is_customizing(&self) -> bool {
@@ -237,6 +234,7 @@ impl PdfWindow {
             || self.unsaved_prompt
             || self.signature_dialog.is_some()
             || self.redact_confirm.is_some()
+            || self.revert.is_some()
             || self.export_dialog.is_some()
             || self.laser.options_open
             || self.name_popover.is_some()
@@ -309,6 +307,7 @@ impl PdfWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn laser_duration(&self) -> prev_store::settings::LaserTrailDuration {
         self.laser.duration
     }
@@ -333,16 +332,19 @@ impl PdfWindow {
         self.canvas_id.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn laser_trail_len(&self) -> usize {
         self.laser.trail_len()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_laser_demo_trail(&mut self, points: Vec<iced::Point>) {
         if !self.image_mode {
             self.laser.set_demo_trail(points);
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_laser_demo_dot(&mut self, pos: iced::Point, wake_points: Vec<iced::Point>) {
         if !self.image_mode {
             self.laser.set_demo_dot(pos, wake_points);
@@ -651,17 +653,15 @@ impl PdfWindow {
     }
 
     /// The canvas, markup bar and dialogs, for an image window to place.
-    pub fn markup_parts(&self) -> Option<MarkupParts<'_>> {
+    pub fn markup_parts(&self, room: iced::Padding) -> Option<MarkupParts<'_>> {
         let State::Ready(viewer) = &self.state else {
             return None;
         };
         let full = || Element::from(space().width(Fill).height(Fill));
         let overlay = if self.signature_dialog.is_some() {
             self.signature_dialog_view(full())
-        } else if let Some(notice) = &self.notice {
-            component::snackbar_above_bar(full(), notice, Message::DismissNotice, self.markup_bar)
         } else {
-            space().into()
+            component::snackbar(full(), self.notice.as_deref(), Message::DismissNotice, room)
         };
         Some(MarkupParts {
             canvas: self.canvas(viewer, None),
@@ -699,6 +699,7 @@ impl PdfWindow {
             || self.menu.is_some()
             || self.overflow.is_some()
             || self.export_dialog.is_some()
+            || self.revert.is_some()
             || self.redact_confirm.is_some()
             || self.signature_dialog.is_some()
             || self.unsaved_prompt
@@ -718,34 +719,13 @@ impl PdfWindow {
         self.slideshow.is_some()
     }
 
-    /// Whether a benchmark or fading laser trail wants a message on every frame.
+    /// Whether a fading laser trail wants a message on every frame.
     pub fn wants_frames(&self) -> bool {
-        self.bench.as_ref().is_some_and(Bench::is_driving) || self.laser.wants_frames()
+        self.laser.wants_frames()
     }
 
-    pub fn bench_frame(&mut self, now: std::time::Instant) -> Task<Message> {
+    pub fn prune_laser(&mut self, now: std::time::Instant) {
         self.laser.prune(now);
-        let Some(step) = self.bench.as_mut().and_then(|bench| bench.frame(now)) else {
-            return Task::none();
-        };
-        match step {
-            Step::ScrollBy(dy) => self.viewer_update(PdfMessage::ScrollBy { dx: 0.0, dy }),
-            Step::Zoom(factor) => {
-                let State::Ready(viewer) = &self.state else {
-                    return Task::none();
-                };
-                let anchor = (viewer.view.width / 2.0, viewer.view.height / 2.0);
-                self.viewer_update(PdfMessage::Zoom(Zoom::By { factor, anchor }))
-            }
-            Step::Finish => {
-                if let (Some(bench), State::Ready(viewer)) = (&self.bench, &self.state) {
-                    let latencies: Vec<_> = viewer.tile_latencies.iter().copied().collect();
-                    eprintln!("{}", bench.report(&latencies));
-                }
-                self.effects.push(Effect::Quit);
-                Task::none()
-            }
-        }
     }
 
     pub fn set_device_scale(&mut self, scale: f32) -> Task<Message> {

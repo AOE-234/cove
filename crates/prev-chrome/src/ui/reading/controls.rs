@@ -929,13 +929,6 @@ pub fn explain<'a, M: 'a>(
     super::popover::explanation(control, help, bar::FilePlacement::Submenu)
 }
 
-pub fn settings_help<'a, M: 'a>(
-    control: impl Into<Element<'a, M>>,
-    help: impl Into<String>,
-) -> Element<'a, M> {
-    super::popover::explanation(control, help, bar::FilePlacement::Menu)
-}
-
 impl Control {
     pub fn help(self) -> &'static str {
         match self {

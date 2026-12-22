@@ -1,8 +1,6 @@
 use super::*;
 
 impl PdfViewer {
-    // Selection and links.
-
     pub fn selection(&self) -> Option<TextSelection> {
         self.selection.get()
     }

@@ -195,10 +195,7 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
 
 #[test]
 fn text_eraser_delivers_the_trim_through_close_quit_export_and_share() {
-    let mut commands = vec!["close", "quit", "export"];
-    if cfg!(target_os = "macos") {
-        commands.push("share");
-    }
+    let commands = ["close", "quit", "export", "share"];
     for command in commands {
         let (dir, path) = sample("/Highlight");
         let other = dir.path().join("other.pdf");
@@ -275,6 +272,7 @@ fn text_eraser_one_fast_swipe_and_cross_window_setting_persistence() {
     let (first, second) = (driver.open(&path), driver.open(&other));
     setting(&mut driver, first, ToolSetting::EraseHighlights(true));
     assert!(driver.run_until(WAIT, |d| d.viewer(second).edit.tools.erase_highlights));
+    driver.prev.drain_preferences();
     let loaded = Settings::load_from(&prefs).unwrap();
     let mut restarted = Driver::new();
     restarted.prev = Prev::with_settings(loaded, Some(prefs), None);

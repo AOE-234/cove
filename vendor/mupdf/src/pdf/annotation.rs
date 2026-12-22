@@ -1008,17 +1008,19 @@ impl PdfAnnotation {
                     i
                 ))
             }?;
-            let mut stroke = Vec::with_capacity(vertex_count as usize);
-            for k in 0..vertex_count {
-                let point = unsafe {
-                    ffi_try!(mupdf_pdf_annot_ink_list_stroke_vertex(
+            let mut stroke = vec![Point::new(0., 0.); vertex_count as usize];
+            if vertex_count > 0 {
+                // SAFETY: Point is repr(C) with the layout of fz_point.
+                // The wrapper writes exactly vertex_count points on success.
+                unsafe {
+                    ffi_try!(mupdf_pdf_read_ink_stroke(
                         context(),
                         self.inner.as_ptr(),
                         i,
-                        k
+                        vertex_count,
+                        stroke.as_mut_ptr().cast()
                     ))
                 }?;
-                stroke.push(point.into());
             }
             strokes.push(stroke);
         }

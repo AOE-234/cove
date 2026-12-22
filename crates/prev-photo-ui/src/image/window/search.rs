@@ -18,7 +18,7 @@ pub(super) struct Search {
 }
 
 fn labels(svg: &Svg) -> TextLayout {
-    let labels = svg.diagram_text();
+    let labels = svg.with_turns(0).diagram_text();
     let mut lines = Vec::new();
     for line in labels.lines {
         let mut chars = Vec::new();
@@ -36,7 +36,12 @@ fn labels(svg: &Svg) -> TextLayout {
             lines.push(TextLine { bounds, chars });
         }
     }
-    TextLayout { lines }
+    let mut layout = TextLayout { lines };
+    layout.turn(
+        prev_pdf::geometry::Size::new(1., 1.),
+        i32::from(svg.turns()),
+    );
+    layout
 }
 
 fn recognize(pixels: Pixels) -> Result<TextLayout, String> {

@@ -113,9 +113,11 @@ pub mod find_marks {
     pub const GLOW: Color = Color::from_rgba(224.0 / 255.0, 79.0 / 255.0, 46.0 / 255.0, 0.38);
     pub const GLOW_BLUR: f32 = 10.0;
     /// How far outside its place the ring starts when a match becomes
-    /// current, and how long it takes to settle.
+    /// current, and how long it takes to settle: the time the page glides
+    /// to it.
     pub const FOCUS_REACH: f32 = 6.0;
-    pub const FOCUS_TIME: Duration = Duration::from_millis(320);
+    pub const FOCUS_TIME: Duration =
+        Duration::from_millis((crate::ui::motion::Glide::PAGE * 1000.0) as u64);
 
     /// The mark around a line of matched text `line` (screen pixels): a tiny
     /// half-pixel horizontal cushion so the box never cuts into its own
@@ -151,9 +153,7 @@ pub mod find_marks {
         let Some(since) = since.filter(|_| !reduced) else {
             return 1.0;
         };
-        let t = (now.saturating_duration_since(since).as_secs_f32() / FOCUS_TIME.as_secs_f32())
-            .clamp(0.0, 1.0);
-        1.0 - (1.0 - t).powi(3)
+        crate::ui::motion::eased(since, now, FOCUS_TIME.as_secs_f32())
     }
 
     /// `a` blended towards `b` by `t`.

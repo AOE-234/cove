@@ -582,7 +582,7 @@ impl PdfWindow {
             .then(|| self.canvas_drop_overlay(hover, cards, fade, false))
     }
 
-    /// Renders the translucent Two-Card Drop Overlay over the PDF canvas
+    /// Renders the translucent two-card drop overlay over the PDF canvas
     /// while PDFs or images are dragged over it, with the cards `cards` a
     /// Cove window brings (both for files), as strong as `fade`; `live`
     /// while the drag is still over it.

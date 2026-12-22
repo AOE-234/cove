@@ -1,5 +1,5 @@
-//! Non-invasive floating selection pill (margin-rail design) shared by
-//! the PDF and Markdown readers.
+//! The floating selection pill shared by the PDF and Markdown readers. See
+//! docs/decisions/0009-markdown-edit-and-selection-pill.md.
 //!
 //! By default, places a slim `28 pt` vertical rail in the empty margin beside
 //! the first selected line so adjacent lines above and below stay 100% clear.
@@ -49,8 +49,8 @@ pub struct Placement {
     pub bounds: Rectangle,
 }
 
-/// Computes the exact pill mode and viewport-local rectangle using the
-/// 3-rule placement spec plus the 8 pt pointer guard.
+/// The pill's mode and viewport-local rectangle: the margin rail, else
+/// above, else below, then the 8 pt pointer guard.
 pub fn place(input: PlacementInput) -> Placement {
     let count = input.button_count.max(1) as f32;
     let span = PILL_PAD * 2.0 + BUTTON_SIZE * count;
@@ -207,11 +207,12 @@ pub fn overlay<'a, Message: Clone + 'a>(
         pill.into()
     };
 
-    Element::new(PositionedPill {
+    let pill = Element::new(PositionedPill {
         bounds: placement.bounds,
         pass_through: shift_faded,
         child: pill,
-    })
+    });
+    super::fade::slot(Some(pill), super::fade::Look::DIALOG).into()
 }
 
 fn sf_name_for_icon(icon: Icon) -> Option<&'static str> {

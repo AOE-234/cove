@@ -151,6 +151,7 @@ impl Prev {
                 self.previews.finish(key, &job, picture);
                 self.make_previews()
             }
+            Message::External(External::MemoryPressure) => self.fit_pictures(true),
             Message::PdfWatchTick => self.on_pdf_watch_tick(),
             Message::ThumbDragScrollTick => self.on_thumb_drag_scroll_tick(),
             Message::StartRecheck => self.on_start_recheck(),
@@ -248,11 +249,15 @@ impl Prev {
                 }
                 Task::none()
             }
-            Message::FolderPicture(doc, result) => {
+            Message::FolderPicture(doc, path, result) => {
                 if let Some(f) = self.document_mut(doc).and_then(Document::folder_mut)
-                    && let Some(path) = f.loading.take()
+                    && f.loading.remove(&path) == Some(true)
                 {
-                    f.previews.insert(path, result);
+                    f.previews
+                        .insert(path, result.as_ref().map(|(_, p)| p.handle.clone()));
+                    if let Some((key, picture)) = result {
+                        self.folder_previews.insert(key, Some(picture));
+                    }
                 }
                 Task::none()
             }
@@ -279,17 +284,6 @@ impl Prev {
             }
             Message::MoveShareEntry(entry_id, delta) => self.on_move_share_entry(entry_id, delta),
             Message::ReorderShare(from, to) => self.on_reorder_share(from, to),
-            #[cfg(headless)]
-            Message::ShareDragStart(entry_id) => self.on_share_drag_start(entry_id),
-            #[cfg(headless)]
-            Message::ShareDragMove(y) => self.on_share_drag_move(y),
-            #[cfg(headless)]
-            Message::ShareDragEnd => {
-                if self.share_drag.take().is_some() {
-                    self.save_settings();
-                }
-                Task::none()
-            }
             Message::RestoreShareDefaults => self.on_restore_share_defaults(),
             Message::External(External::Share(prev::share_macos::Event::Notice { path, text })) => {
                 if let Some(doc) = self.tab_showing(&path)
@@ -349,12 +343,6 @@ impl Prev {
             Message::MonitorSize(id, Some(monitor)) => self.on_monitor_size(id, monitor),
             Message::MonitorSize(_, None) => Task::none(),
             Message::ScaleFactor(id, scale) => self.on_scale_factor(id, scale),
-            Message::Pdf(_, pdf_window::Message::ToggleFloatingBars)
-            | Message::Image(_, image_window::Message::ToggleFloatingBars)
-            | Message::Markdown(_, markdown::Message::ToggleFloatingBars) => {
-                let enabled = !self.settings.auto_hide_toolbar;
-                self.update(Message::AutoHideToolbarToggled(enabled))
-            }
             Message::Pdf(id, pdf_window::Message::OpenSettings)
             | Message::Image(id, image_window::Message::OpenSettings)
             | Message::Markdown(id, markdown::Message::OpenSettings) => {
@@ -366,28 +354,13 @@ impl Prev {
             | Message::Markdown(id, markdown::Message::StartScreen) => {
                 self.perform(id, Action::StartScreen)
             }
-            Message::Pdf(id, pdf_window::Message::Open)
-            | Message::Image(id, image_window::Message::Open)
-            | Message::Markdown(id, markdown::Message::Open) => self.perform(id, Action::Open),
             Message::Pdf(id, pdf_window::Message::OpenFileRequest(request))
             | Message::Image(id, image_window::Message::OpenFileRequest(request))
             | Message::Markdown(id, markdown::Message::OpenFileRequest(request)) => {
                 self.handle_open_file_request(id, request)
             }
-            Message::Pdf(id, pdf_window::Message::ToggleFullscreen)
-            | Message::Image(id, image_window::Message::ToggleFullscreen)
-            | Message::Markdown(id, markdown::Message::ToggleFullscreen) => {
-                self.perform(id, Action::ToggleFullscreen)
-            }
-            Message::Pdf(id, pdf_window::Message::CloseWindow)
-            | Message::Image(id, image_window::Message::CloseWindow)
-            | Message::Markdown(id, markdown::Message::CloseWindow) => {
-                self.begin_tab_close(id, false)
-            }
-            Message::Pdf(id, pdf_window::Message::ToggleAssistant)
-            | Message::Image(id, image_window::Message::ToggleAssistant)
-            | Message::Markdown(id, markdown::Message::ToggleAssistant)
-            | Message::ToggleAssistant(id) => {
+            Message::Pdf(id, pdf_window::Message::CloseWindow) => self.begin_tab_close(id, false),
+            Message::ToggleAssistant(id) => {
                 if !self.settings.uses_assistant_panel() {
                     return Task::none();
                 }
@@ -407,7 +380,7 @@ impl Prev {
                 self.place_due(doc, ticket);
                 Task::none()
             }
-            Message::MarkupSettingsWritten(id) => self.markup_settings_written(id),
+            Message::PreferencesWritten(id) => self.preferences_written(id),
             Message::Nothing => Task::none(),
             Message::Strip(id, message) => self.strip_action(id, message),
             Message::Choose(ticket, choice) => self.choose(ticket, choice),
@@ -443,9 +416,6 @@ impl Prev {
             Message::Pdf(_, pdf_window::Message::ReadingBarChanged(layout)) => {
                 self.on_reading_bar_changed(layout)
             }
-            Message::Pdf(_, pdf_window::Message::FullScreenBarChanged(layout)) => {
-                self.on_full_screen_bar_changed(layout)
-            }
             Message::Pdf(id, pdf_window::Message::AskReady(capture, result)) => {
                 if !self.pdf_mut(id).is_some_and(|pdf| capture.current(pdf)) {
                     return Task::none();
@@ -472,7 +442,7 @@ impl Prev {
             Message::AssistantModeSelected(mode) => self.on_assistant_mode_selected(mode),
             Message::ClearReadingApp => {
                 let previous = self.settings.reading_assistant_app.take();
-                self.save_settings();
+                self.save_checked_settings();
                 if self.settings_error.is_some() {
                     self.settings.reading_assistant_app = previous;
                 }
@@ -621,9 +591,6 @@ impl Prev {
                 self.save_and_broadcast_laser_prefs(color, tail, gravity, duration, size);
                 Task::none()
             }
-            Message::Pdf(_, pdf_window::Message::MarkupBarChanged(layout)) => {
-                self.on_markup_bar_changed(layout)
-            }
             Message::Pdf(_, pdf_window::Message::ColorPrefsChanged(prefs))
             | Message::Image(
                 _,
@@ -633,7 +600,8 @@ impl Prev {
                 self.settings.custom_swatches = prefs.custom_swatches.clone();
                 self.settings.palette_overrides = prefs.palette_overrides.clone();
                 self.broadcast_color_prefs();
-                self.save_markup_settings()
+                self.save_settings_if_writable();
+                Task::none()
             }
             Message::Pdf(
                 id,

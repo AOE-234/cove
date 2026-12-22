@@ -24,7 +24,7 @@ prev-markdown.workspace = true
 prev-frame-timing = { path = "../prev-frame-timing" }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced = { workspace = true, features = ["markdown"] }
 iced_runtime = "0.14"
 scramble-ui.workspace = true
 # Public builds draw the turning ↻ on Start from the icon font.
@@ -51,7 +51,6 @@ prev-assist.workspace = true
 rmcp = { optional = true, version = "3", default-features = false, features = ["server", "transport-io"] }
 tokio = { optional = true, version = "1", features = ["rt", "sync"] }
 base64 = "0.23"
-libc = "0.2"
 futures-timer = "3"
 # iced's own winit, for the files Finder opens (patched, see
 # vendor/PATCHES.md).
@@ -66,9 +65,11 @@ rfd = { version = "0.15", default-features = false }
 [dev-dependencies]
 prev-test-kit.workspace = true
 prev-chrome = { workspace = true, features = ["test-support"] }
+prev-pdf-ui = { workspace = true, features = ["test-support"] }
 # Tests keep every file prev makes in a folder of their own, never in the
 # person's real Application Support folder.
 prev-store = { workspace = true, features = ["isolated-test-folders"] }
+libc = "0.2"
 sha2 = "0.11"
 # Reopen saved output independently in native verification tests only.
 mupdf = { version = "0.8", default-features = false }

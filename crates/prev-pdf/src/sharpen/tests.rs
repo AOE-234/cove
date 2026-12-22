@@ -949,7 +949,7 @@ fn figure_layer_survives_save_new_grade_export_print_and_inverse() {
     block_on(save).unwrap().unwrap();
     assert_eq!(std::fs::read(&source).unwrap(), bytes);
     handle.set_figures(map.clone());
-    block_on(handle.save_markup(Box::new(|_, _| panic!("background image write"))))
+    block_on(handle.save_markup(Box::new(|_, _| panic!("background image write")), None))
         .unwrap()
         .unwrap();
     handle.set_figures(Default::default());
@@ -1011,7 +1011,9 @@ fn figure_layer_survives_save_new_grade_export_print_and_inverse() {
     .unwrap()
     .unwrap();
     handle.set_figures(Default::default());
-    block_on(handle.save_markup(writer())).unwrap().unwrap();
+    block_on(handle.save_markup(writer(), None))
+        .unwrap()
+        .unwrap();
     assert!(handle.figures_dirty(&Default::default()));
     let graded = MupdfEngine.open(&source).unwrap();
     assert_eq!(

@@ -337,3 +337,36 @@ fn undo_and_redo_from_the_more_menu_step_through_typing() {
     let _ = w.update(Message::Replay { redo: false });
     assert_eq!(w.edit.current_text(), typed);
 }
+
+#[test]
+fn first_find_reuses_unchanged_paragraphs() {
+    use iced::advanced::renderer::Headless;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.md");
+    std::fs::write(&path, "Keep me.\n\nCafé **grade**.\n\nKeep me too.").unwrap();
+    let mut w = loaded(&path);
+    let mut renderer = block_on(iced::Renderer::new(
+        ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut cache = None;
+    let mut frame = |w: &MarkdownWindow| {
+        viewer_blocks::TEXT_BUILDS.set(0);
+        let theme = Theme::Light;
+        let ui = iced_runtime::UserInterface::build(
+            w.view(&theme),
+            iced::Size::new(960., 720.),
+            cache.take().unwrap_or_default(),
+            &mut renderer,
+        );
+        cache = Some(ui.into_cache());
+        viewer_blocks::TEXT_BUILDS.get()
+    };
+    assert_eq!(frame(&w), 3);
+    let _ = w.update(Message::SearchChanged("cafe grade".into()));
+    let changed = frame(&w);
+    assert_eq!(w.match_count(), 1);
+    assert_eq!(changed, 1);
+}

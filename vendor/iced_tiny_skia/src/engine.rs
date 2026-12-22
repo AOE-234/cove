@@ -724,12 +724,14 @@ impl Engine {
             #[cfg(feature = "image")]
             Image::Raster { image, bounds, .. } => {
                 let physical_bounds = *bounds * _transformation;
+                // Clip the footprint that reaches the pane during a turn.
+                let footprint = physical_bounds.rotate(image.rotation);
 
-                if !_clip_bounds.intersects(&physical_bounds) {
+                if !_clip_bounds.intersects(&footprint) {
                     return;
                 }
 
-                let clip_mask = (!physical_bounds.is_within(&_clip_bounds))
+                let clip_mask = (!footprint.is_within(&_clip_bounds))
                     .then_some(_clip_mask as &_);
 
                 let center = physical_bounds.center();

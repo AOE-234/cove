@@ -344,6 +344,12 @@ fn number(dictionary: CFTypeRef, key: CFTypeRef) -> Option<i64> {
     unsafe { CFNumberGetValue(value, CF_NUMBER_SINT64, (&raw mut out).cast()) }.then_some(out)
 }
 
+/// Read just the header to decide whether a separate preview is worthwhile.
+pub fn pixel_count(bytes: &Arc<Vec<u8>>) -> Option<u64> {
+    let (width, height, _) = properties(&open(bytes)?)?;
+    Some(u64::from(width) * u64::from(height))
+}
+
 /// Stored dimensions, followed by the orientation of the primary image.
 fn properties(source: &Source) -> Option<(u32, u32, u8)> {
     // SAFETY: `source` is valid and `index` one of its images.
@@ -385,7 +391,7 @@ fn is_raw(source: &Source) -> bool {
 }
 
 /// Ask for the primary image itself, never its embedded JPEG or a scaled
-/// thumbnail. A collection is a single still, just as with libheif.
+/// thumbnail. A collection is a single still.
 fn primary(source: &Source) -> Option<Owned> {
     // SAFETY: open checked the index and the source outlives this call.
     Owned::new(unsafe {
@@ -412,9 +418,43 @@ pub(crate) fn decode(bytes: &Arc<Vec<u8>>, format: ImageFormat) -> crate::decode
     if format == ImageFormat::Raw && !is_raw(&source) {
         return Err(DecodeError::Unsupported(format));
     }
-    let (width, height, orientation) = properties(&source).ok_or_else(invalid)?;
+    decode_index(&source, &invalid)
+}
+
+/// ImageIO follows the individual page dimensions, orientation and colour
+/// profile. Hand pages to the PDF writer one at a time.
+pub fn tiff_pages(
+    bytes: Vec<u8>,
+    mut add: impl FnMut(Frame) -> Result<(), String>,
+) -> Result<usize, String> {
+    let invalid = || DecodeError::Invalid("TIFF".into());
+    let mut source = open(&Arc::new(bytes)).ok_or_else(|| invalid().to_string())?;
+    // SAFETY: open retained the image source through the loop.
+    let count = unsafe { CGImageSourceGetCount(source.source.0) };
+    for index in 0..count {
+        source.index = index;
+        let decoded = decode_index(&source, &invalid).map_err(|e| e.to_string())?;
+        let frame = decoded
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid().to_string())?;
+        let frame = decoded
+            .display_profile
+            .and_then(|p| p.convert(&frame))
+            .unwrap_or(frame);
+        add(frame)?;
+    }
+    Ok(count)
+}
+
+fn decode_index(
+    source: &Source,
+    invalid: &dyn Fn() -> DecodeError,
+) -> crate::decode::Result<Decoded> {
+    let (width, height, orientation) = properties(source).ok_or_else(invalid)?;
     check_size(width, height)?;
-    let image = primary(&source).ok_or_else(invalid)?;
+    let image = primary(source).ok_or_else(invalid)?;
     // SAFETY: the image is retained and has not been transformed.
     if unsafe { (CGImageGetWidth(image.0), CGImageGetHeight(image.0)) }
         != (width as usize, height as usize)
@@ -472,7 +512,8 @@ fn profile_of(image: &Owned) -> Option<Vec<u8>> {
 }
 
 /// The editor and writer keep source RGB. Only a wide-gamut photo needs
-/// separate pixels for the untagged Metal surface.
+/// separate pixels for the untagged Metal surface. See
+/// docs/decisions/0004-image-colour-and-zero-copy-imageio.md.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayProfile(Arc<Vec<u8>>);
 

@@ -18,7 +18,7 @@ pub(super) fn content(app: &mut App) -> (Rectangle, Rectangle, Vector) {
 
 /// Draws at the stage's own clock, so a picture never moves the spring.
 pub(super) fn picture(stage: &mut Stage) -> ::image::RgbaImage {
-    let clock = stage.clock();
+    let clock = stage.clock;
     let theme = cove_theme(false);
     let app = &mut stage.app;
     app.prev.theme = theme.clone();

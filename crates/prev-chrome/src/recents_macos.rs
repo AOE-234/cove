@@ -104,7 +104,11 @@ pub fn note(path: &Path) -> Option<Metadata> {
 /// Only call after the originating reader accepted a completed move.
 pub fn note_rename(previous: &Path, path: &Path) -> Option<Metadata> {
     let metadata = path.metadata().ok()?;
-    record(path, &metadata, Some(previous)).then_some(metadata)
+    if !note_native(path, &metadata, Some(previous)) {
+        return None;
+    }
+    note_batch(vec![path.to_owned()], Some(previous.to_owned()));
+    Some(metadata)
 }
 
 /// Enabled by `main()` once the real Cove application is launching so the
@@ -146,17 +150,47 @@ fn store() -> Option<prev_store::recents::Recents> {
 /// Whether the file belongs in the reader's Recents. Use the same decision
 /// for the Mac menu and the durable list when running on the app thread.
 pub fn note_probed_file(path: &Path, metadata: &Metadata) -> bool {
-    record(path, metadata, None)
+    if !note_native(path, metadata, None) {
+        return false;
+    }
+    note_batch(vec![path.to_owned()], None);
+    true
 }
 
-fn record(path: &Path, metadata: &Metadata, previous: Option<&Path>) -> bool {
+thread_local! {
+    static MIRROR: std::cell::RefCell<Option<prev_store::recents::Mirror>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn with_mirror<T>(apply: impl FnOnce(&mut prev_store::recents::Mirror) -> T) -> Option<T> {
+    let store = store()?;
+    MIRROR.with_borrow_mut(|slot| {
+        Some(apply(slot.get_or_insert_with(|| {
+            prev_store::recents::Mirror::new(store)
+        })))
+    })
+}
+
+pub fn drain() {
+    MIRROR.with_borrow_mut(|slot| {
+        if let Some(mirror) = slot {
+            mirror.drain()
+        }
+    });
+}
+
+pub fn note_batch(paths: Vec<PathBuf>, previous: Option<PathBuf>) {
+    if !paths.is_empty() {
+        with_mirror(|mirror| mirror.note(paths, previous));
+    }
+}
+
+/// Adds a file to the Mac list alone, for a batch that reaches disk together.
+pub fn note_native(path: &Path, metadata: &Metadata, previous: Option<&Path>) -> bool {
     if !metadata.is_file() || is_disposable(path) {
         return false;
     }
     if let Some(mtm) = MainThreadMarker::new() {
-        if let Some(store) = store() {
-            let _ = store.note_replacing(path, previous);
-        }
         if let Some(old) = previous {
             remove_native(mtm, old);
         }
@@ -177,9 +211,7 @@ fn kept_oldest_first<T>(
 }
 
 pub fn remove(path: &Path) {
-    if let Some(store) = store() {
-        let _ = store.remove(path);
-    }
+    with_mirror(|mirror| mirror.remove(path.to_owned()));
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -212,9 +244,7 @@ pub fn reveal(path: &Path) {
 }
 
 fn clear(mtm: MainThreadMarker) {
-    if let Some(store) = store() {
-        let _ = store.clear();
-    }
+    with_mirror(|mirror| mirror.clear());
     // The sender is optional for this action.
     unsafe { controller(mtm).clearRecentDocuments(None) };
 }
@@ -295,11 +325,16 @@ pub fn clear_question(mtm: MainThreadMarker) -> (Retained<NSAlert>, Retained<NSB
     (alert, cancel)
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {pub static RECENT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };}
+
 /// The recent files, newest first, combining AppKit's live list with Cove's
 /// persistent Application Support mirror so ad-hoc re-signed updates never wipe
 /// Recents. When entries are restored from disk, they are quietly re-noted into
 /// AppKit so the Dock menu and File > Open Recent populate immediately too.
 pub fn recent_paths() -> Vec<PathBuf> {
+    #[cfg(feature = "test-support")]
+    RECENT_READS.set(RECENT_READS.get() + 1);
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
     };
@@ -309,10 +344,9 @@ pub fn recent_paths() -> Vec<PathBuf> {
         .iter()
         .map(|url| url_path(&url))
         .collect();
-    let Some(store) = store() else {
+    let Some(persisted) = with_mirror(|mirror| mirror.list().to_vec()) else {
         return live;
     };
-    let persisted = store.list();
     let had_live_only = live
         .iter()
         .any(|p| !is_disposable(p) && p.is_file() && !persisted.contains(p));
@@ -320,11 +354,15 @@ pub fn recent_paths() -> Vec<PathBuf> {
     // Backfill pre-upgrade AppKit live entries into recents.toml on first launch
     // so the very next re-signed update preserves them too.
     if had_live_only {
-        for path in merged.iter().rev() {
-            if !is_disposable(path) && path.is_file() {
-                let _ = store.note(path);
-            }
-        }
+        note_batch(
+            merged
+                .iter()
+                .rev()
+                .filter(|p| !is_disposable(p) && p.is_file())
+                .cloned()
+                .collect(),
+            None,
+        );
     }
     if !restored.is_empty() {
         static RESEEDED: Once = Once::new();
@@ -344,6 +382,7 @@ pub fn recent_paths() -> Vec<PathBuf> {
 
 /// Computes the existing files to show in `File > Open Recent`, newest first,
 /// skipping moved or deleted files cleanly while keeping surviving entries.
+#[cfg(any(test, feature = "test-support"))]
 pub fn open_recent_menu_paths(live: Vec<PathBuf>, persisted: Vec<PathBuf>) -> Vec<PathBuf> {
     let (merged, _) = prev_store::recents::Recents::merge_with_live(live, persisted);
     menu_entries(merged.into_iter().filter(|path| path.is_file()))

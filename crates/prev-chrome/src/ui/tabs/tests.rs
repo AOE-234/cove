@@ -1,6 +1,7 @@
 use super::*;
 use iced::advanced::renderer::Headless as _;
 use iced_runtime::user_interface::{Cache, UserInterface};
+use std::time::Duration;
 
 const WINDOW: Size = Size::new(800.0, 600.0);
 const ON_FIRST: Point = Point::new(100.0, 16.0);

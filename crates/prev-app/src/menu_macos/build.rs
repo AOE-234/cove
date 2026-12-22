@@ -1,49 +1,5 @@
+use super::item::{item, standard, stepper, tool_label};
 use super::*;
-
-/// The item for action `id`, with its label and shortcut, recorded so
-/// [`sync_menu_state`] can enable or disable it dynamically.
-fn item(id: &'static str, label: String, items: &mut HashMap<&'static str, MenuItem>) -> MenuItem {
-    let key = ACTIONS
-        .iter()
-        .find(|(candidate, _)| *candidate == id)
-        .and_then(|(_, action)| accelerator(*action));
-    let entry = MenuItem::with_id(id, label, true, key);
-    items.insert(id, entry.clone());
-    entry
-}
-
-// Show single-letter shortcuts without making AppKit intercept typing.
-fn tool_label(title: String, action: Action) -> String {
-    if accelerator(action).is_some() {
-        title
-    } else {
-        shortcuts::hint(title, action)
-    }
-}
-
-/// Copy, Paste and Select All: the system's own items while they keep
-/// their standard shortcuts, so text fields still get those keys; prev's,
-/// with the shortcut the settings give, when that changed.
-fn standard(
-    id: &'static str,
-    label: String,
-    system: fn(Option<&str>) -> PredefinedMenuItem,
-    standard: Code,
-    items: &mut HashMap<&'static str, MenuItem>,
-) -> Box<dyn IsMenuItem> {
-    let action = ACTIONS
-        .iter()
-        .find(|(candidate, _)| *candidate == id)
-        .map(|(_, action)| *action);
-    let unchanged = action
-        .and_then(accelerator)
-        .is_some_and(|key| key == Accelerator::new(Modifiers::META, standard));
-    if unchanged {
-        Box::new(system(Some(&label)))
-    } else {
-        Box::new(item(id, label, items))
-    }
-}
 
 /// Builds the menu bar in the interface's language and puts it up.
 /// Called at start and when the language changes; on the main thread.
@@ -71,14 +27,8 @@ pub fn install() {
     }
 }
 
-/// Construct the native hierarchy on the main thread without installing it.
-/// The headless parity test walks the same menu objects used at startup.
-pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
-    LAST_MENU_STATE.set(None);
-    use crate::fl;
-    let separator = PredefinedMenuItem::separator;
-    let mut items = HashMap::new();
-    let about = AboutMetadata {
+fn about_metadata() -> AboutMetadata {
+    AboutMetadata {
         name: Some("Cove".into()),
         version: Some(env!("COVE_VERSION").into()),
         short_version: Some(concat!("Build ", env!("COVE_BUILD")).into()),
@@ -91,12 +41,31 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         license: Some("AGPL-3.0-or-later".into()),
         website: Some("https://github.com/AOE-234/cove".into()),
         ..AboutMetadata::default()
-    };
+    }
+}
+
+#[test]
+fn about_uses_one_centered_two_line_credit() {
+    let about = about_metadata();
+    assert_eq!(
+        about.copyright.as_deref(),
+        Some("Built on prev by Scramble Tools\nAGPL-3.0-or-later · github.com/AOE-234/cove")
+    );
+    assert!(about.credits.is_none());
+}
+
+/// Construct the native hierarchy on the main thread without installing it.
+/// The headless parity test walks the same menu objects used at startup.
+pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
+    LAST_MENU_STATE.set(None);
+    use crate::fl;
+    let separator = PredefinedMenuItem::separator;
+    let mut items = HashMap::new();
     let app = Submenu::with_items(
         "Cove",
         true,
         &[
-            &PredefinedMenuItem::about(Some(&fl!("menu-about")), Some(about)),
+            &PredefinedMenuItem::about(Some(&fl!("menu-about")), Some(about_metadata())),
             #[cfg(feature = "public-updates")]
             &item("updates", "Check for Updates…".into(), &mut items),
             &separator(),
@@ -153,6 +122,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("save", fl!("menu-save"), &mut items),
             &item("rename", fl!("menu-rename"), &mut items),
             &item("reveal", fl!("menu-reveal"), &mut items),
+            &item("revert-to", fl!("menu-revert-to"), &mut items),
             &separator(),
             &item("move-to-trash", "Move to Trash".to_owned(), &mut items),
             &separator(),
@@ -343,7 +313,8 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let markdown_layout =
         Submenu::with_items(Panel::Layout.label(), true, &[&text_size, &reading_width])?;
     let image_fit = item("image-fit", fl!("menu-zoom-to-fit"), &mut items);
-    let image_layout = Submenu::with_items(Panel::Display.label(), true, &[&image_fit, &actual])?;
+    let image_layout =
+        Submenu::with_items(Panel::Display.label(), true, &[&width, &image_fit, &actual])?;
     let backdrop = Submenu::new(Panel::Backdrop.label(), true);
     for (id, value) in [
         ("backdrop-warm", CanvasBackdrop::Warm),
@@ -435,6 +406,9 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("next-page", fl!("menu-next-page"), &mut items),
             &item("last-page", fl!("menu-last-page"), &mut items),
             &item("go-to-page", fl!("menu-go-to-page"), &mut items),
+            &separator(),
+            &stepper(false, &mut items),
+            &stepper(true, &mut items),
             &separator(),
             &item("bookmark", fl!("menu-bookmark"), &mut items),
         ],

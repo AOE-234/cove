@@ -70,7 +70,7 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
     ) {
         let bounds = layout.bounds();
         self.presence
-            .draw(renderer, &Motion::MENU, bounds, bounds, |renderer| {
+            .draw(renderer, &Motion::MENU, bounds, |renderer| {
                 self.content
                     .as_widget()
                     .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);

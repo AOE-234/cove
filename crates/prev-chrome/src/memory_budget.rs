@@ -142,15 +142,24 @@ impl Budget {
     /// Applications call this after a delivery that may cross the high
     /// water mark.
     pub fn fit(&mut self, caches: &mut [(&mut dyn Cache, bool)]) -> Usage {
+        self.trim(caches, high_water())
+    }
+
+    /// On a system warning, give back every unprotected derived picture.
+    pub fn pressure(&mut self, caches: &mut [(&mut dyn Cache, bool)]) {
+        self.trim(caches, 0);
+    }
+
+    fn trim(&mut self, caches: &mut [(&mut dyn Cache, bool)], limit: usize) -> Usage {
         self.counted_at = GROWTH.load(Relaxed);
         let pictures = collect(caches);
         let mut cpu = pictures.cpu();
         let gpu = texture_bytes();
         let mut reconstructed = prev_pdf::sharpen::cached_bytes();
-        if cpu + gpu + reconstructed > high_water() {
+        if cpu + gpu + reconstructed > limit {
             // Reserve room for uploads and the next completed frame. A
             // renderer may retire a dropped allocation on its next draw.
-            let target = high_water() * 7 / 8;
+            let target = limit * 7 / 8;
             if reconstructed > 0 {
                 prev_pdf::sharpen::release_idle((cpu + gpu + reconstructed).saturating_sub(target));
                 reconstructed = prev_pdf::sharpen::cached_bytes();
@@ -205,4 +214,32 @@ mod tests {
         assert_eq!(pictures.cpu(), 16);
         assert_eq!(pictures.victims(4), HashSet::from([old.id()]));
     }
+}
+
+#[test]
+fn pressure_releases_only_disposable_pictures_even_below_budget() {
+    struct Pictures(Vec<Handle>);
+    impl Cache for Pictures {
+        fn inventory(&self, p: &mut Inventory, _: bool) {
+            p.keep(&self.0[0]);
+            for image in &self.0[1..] {
+                p.add(image, Priority::Prefetch, 0);
+            }
+        }
+        fn release(&mut self, ids: &HashSet<Id>) {
+            self.0.retain(|h| !ids.contains(&h.id()));
+        }
+    }
+    let mut pictures = Pictures(
+        (0..3)
+            .map(|_| Handle::from_rgba(1, 1, vec![0; 4]))
+            .collect(),
+    );
+    let visible = pictures.0[0].id();
+    let mut b = Budget::default();
+    b.fit(&mut [(&mut pictures, true)]);
+    assert_eq!(pictures.0.len(), 3);
+    b.pressure(&mut [(&mut pictures, true)]);
+    assert_eq!(pictures.0.len(), 1);
+    assert_eq!(pictures.0[0].id(), visible);
 }

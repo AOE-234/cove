@@ -66,7 +66,6 @@ pub(super) fn preparing_bar<'a>() -> Element<'a, Message> {
 /// ones the app handles.
 pub(super) fn wrap(index: usize) -> impl Fn(pdf_window::Message) -> Message + Clone {
     move |message| match message {
-        pdf_window::Message::ToggleFloatingBars => Message::ToggleFloatingBars,
         pdf_window::Message::OpenSettings => Message::OpenSettings,
         pdf_window::Message::Reading(control) => Message::Reading(control),
         message => Message::Markup(index, message),
@@ -356,8 +355,12 @@ impl ImageWindow {
             exported: 0,
             discarded_for_quit: None,
             exporting: 0,
+            shown: false,
         });
-        Task::batch([opening, device]).map(wrap(index))
+        Task::batch([
+            Task::batch([opening, device]).map(wrap(index)),
+            Self::wait_for_markup(index),
+        ])
     }
 
     pub(super) fn markup_message(
@@ -377,6 +380,7 @@ impl ImageWindow {
         markup.window.set_pointer_over_outer_sidebar(over_sidebar);
         let mut task = markup.window.update(message);
         self.markup_tools = markup.window.markup_tools();
+        markup.shown |= markup.window.pictured();
         // MuPDF keeps the file open, so it can go now; nothing is left
         // behind however the app ends.
         if opened {
@@ -431,11 +435,7 @@ impl ImageWindow {
 
     /// Passes the keys held to the markup, where Shift moves annotations.
     pub fn set_modifiers(&mut self, modifiers: iced::keyboard::Modifiers) {
-        for markup in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
+        for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.window.set_modifiers(modifiers);
         }
     }
@@ -443,11 +443,7 @@ impl ImageWindow {
     /// Syncs shared markup color picker preferences into this window and any open image markup.
     pub fn set_color_prefs(&mut self, prefs: pdf_window::ColorPrefs) {
         self.color_prefs = prefs.clone();
-        for markup in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
+        for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.window.set_color_prefs(prefs.clone());
         }
     }
@@ -459,11 +455,7 @@ impl ImageWindow {
     /// Syncs shared markup tool settings into this window and any open image markup.
     pub fn set_markup_tools(&mut self, tools: prev_store::settings::MarkupTools) {
         self.markup_tools = tools;
-        for markup in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
+        for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.window.set_markup_tools(tools);
         }
     }
@@ -483,11 +475,7 @@ impl ImageWindow {
     }
 
     pub(super) fn markup_pointer(&mut self, inside: bool) {
-        for markup in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
+        for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.window.set_pointer_inside(inside);
         }
     }
@@ -536,7 +524,6 @@ impl ImageWindow {
                     } = pending;
                     if let Some(bg) = svg_background {
                         editor::export_with_matte(
-                            &original,
                             &burned,
                             &path,
                             format,
@@ -551,7 +538,7 @@ impl ImageWindow {
                             revision.as_ref(),
                         )?;
                     }
-                    Ok(path)
+                    Ok(path.into_path())
                 })
                 .await
                 .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
@@ -643,11 +630,7 @@ impl ImageWindow {
     }
 
     pub fn confirm_quit_discard(&mut self) {
-        for m in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
+        for m in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             if m.unexported() && m.exporting == 0 {
                 m.discarded_for_quit = Some((m.window.edits(), m.window.is_typing()));
             }
@@ -655,33 +638,28 @@ impl ImageWindow {
     }
 
     pub fn reset_quit_discard(&mut self) {
-        for m in self
-            .items
-            .iter_mut()
-            .filter_map(|item| item.markup.as_mut())
-        {
-            m.discarded_for_quit = None;
+        for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
+            markup.discarded_for_quit = None;
         }
     }
 
     /// Wait for running exports, then ask only about markup still at risk.
     pub fn request_quit(&mut self) -> bool {
-        self.close_prompt = self
-            .items
-            .iter()
-            .filter_map(|item| item.markup.as_ref())
-            .any(|m| {
-                m.exporting == 0
-                    && m.unexported()
-                    && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
-            });
+        let mut markups = self.items.iter().flat_map(|item| &item.markup);
+        self.close_prompt = markups.any(|m| {
+            m.exporting == 0
+                && m.unexported()
+                && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
+        });
+        if self.close_prompt {
+            self.dismiss_sheets();
+        }
         !self.close_prompt
     }
 
     pub fn has_unexported_markup(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.markup.as_ref().is_some_and(Markup::unexported))
+        let mut markups = self.items.iter().flat_map(|item| &item.markup);
+        markups.any(Markup::unexported)
     }
 
     pub fn folder_blocked(&self) -> bool {
@@ -696,6 +674,7 @@ impl ImageWindow {
     /// first and the answer comes as `Message::Close`.
     pub fn request_close(&mut self) -> bool {
         if self.has_unexported_markup() {
+            self.dismiss_sheets();
             self.close_prompt = true;
             return false;
         }
@@ -744,24 +723,27 @@ impl ImageWindow {
         &'a self,
         page: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        let marked = self
-            .items
-            .iter()
-            .filter_map(|item| item.markup.as_ref())
-            .filter(|markup| markup.unexported());
-        let body = if marked.clone().any(Markup::may_have_notes) {
+        let markups = self.items.iter().flat_map(|item| &item.markup);
+        let marked = markups.filter(|markup| markup.unexported());
+        let notes = marked.clone().any(Markup::may_have_notes);
+        let body = if notes {
             crate::fl!("image-export-notes")
         } else {
             crate::fl!("image-close-body", count = marked.count())
         };
-        let svg = self
-            .items
-            .iter()
+        let mut items = self.items.iter();
+        let svg = items
             .find(|item| item.markup.as_ref().is_some_and(Markup::unexported))
             .is_some_and(|item| item.source == Source::Svg);
         let (title, body) = if svg {
-            ("Save a marked-up copy?".to_owned(),
-             "Save a PNG beside the SVG. The original drawing stays unchanged. Closing without saving discards all unsaved markup.".to_owned())
+            (
+                crate::fl!("image-svg-save-title"),
+                if notes {
+                    body
+                } else {
+                    crate::fl!("image-svg-save-body")
+                },
+            )
         } else {
             (crate::fl!("image-close-title"), body)
         };
@@ -793,7 +775,8 @@ impl ImageWindow {
 
     /// The markup canvas, bar and dialogs for the current image.
     pub(super) fn markup_parts(&self) -> Option<pdf_window::MarkupParts<'_>> {
-        self.markup()?.window.markup_parts()
+        let room = self.folder.notice_room(self.markup_shown());
+        self.markup()?.window.markup_parts(room)
     }
 }
 

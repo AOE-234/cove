@@ -27,9 +27,9 @@ use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::{Message, PdfWindow};
 
 /// A full-screen window on a 16-inch MacBook Pro, in points, at 2×.
-const WINDOW: (f32, f32) = (1728.0, 1117.0);
-const DEVICE_SCALE: f32 = 2.0;
-const FRAME: Duration = Duration::from_micros(8_333);
+pub(crate) const WINDOW: (f32, f32) = (1728.0, 1117.0);
+pub(crate) const DEVICE_SCALE: f32 = 2.0;
+pub(crate) const FRAME: Duration = Duration::from_micros(8_333);
 const HZ: f32 = 120.0;
 
 type Stream = iced::futures::stream::BoxStream<'static, iced_runtime::Action<Message>>;
@@ -109,10 +109,10 @@ fn profile(name: &str, page_pitch: f32) -> Vec<f32> {
     frames
 }
 
-struct Window {
-    window: PdfWindow,
+pub(crate) struct Window {
+    pub(crate) window: PdfWindow,
     tasks: Tasks,
-    renderer: iced::Renderer,
+    pub(crate) renderer: iced::Renderer,
     cache: Option<Cache>,
 }
 
@@ -123,7 +123,7 @@ impl Window {
         }
     }
 
-    fn apply(&mut self, messages: Vec<Message>) {
+    pub(crate) fn apply(&mut self, messages: Vec<Message>) {
         for message in messages {
             let task = self.window.update(message);
             self.push(task);
@@ -131,7 +131,7 @@ impl Window {
     }
 
     /// Hands the interface `events`; gives the messages it made.
-    fn events(&mut self, events: &[Event], cursor: mouse::Cursor) -> Vec<Message> {
+    pub(crate) fn events(&mut self, events: &[Event], cursor: mouse::Cursor) -> Vec<Message> {
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(
             self.window.view(),
@@ -152,7 +152,11 @@ impl Window {
     }
 
     /// Builds the interface (view and layout) and, with `draw`, draws it.
-    fn build_and_draw(&mut self, cursor: mouse::Cursor, draw: bool) -> (Duration, Duration) {
+    pub(crate) fn build_and_draw(
+        &mut self,
+        cursor: mouse::Cursor,
+        draw: bool,
+    ) -> (Duration, Duration) {
         let started = Instant::now();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(
@@ -178,7 +182,7 @@ impl Window {
 
     /// Whatever finished in the background, as the event loop hands it
     /// over between frames.
-    fn arrived(&mut self) -> Vec<Message> {
+    pub(crate) fn arrived(&mut self) -> Vec<Message> {
         self.tasks.outputs.try_iter().collect()
     }
 }
@@ -239,18 +243,18 @@ fn drawn(viewer: &PdfViewer) -> (Vec<(Id, u64)>, usize, usize, bool) {
 }
 
 #[derive(Default)]
-struct Frames {
+pub(crate) struct Frames {
     events: Vec<f64>,
     update: Vec<f64>,
     view: Vec<f64>,
     draw: Vec<f64>,
-    total: Vec<f64>,
+    pub(crate) total: Vec<f64>,
     gpu_mb: Vec<f64>,
-    late: usize,
+    pub(crate) late: usize,
     /// Longest run of late frames, in frames.
     late_run: usize,
     worst_missing: f64,
-    empty_frames: usize,
+    pub(crate) empty_frames: usize,
     travel: f32,
     horizontal: f32,
     peak_zoom: f32,
@@ -265,7 +269,7 @@ fn percentile(values: &[f64], share: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * share).round() as usize]
 }
 
-fn ms(duration: Duration) -> f64 {
+pub(crate) fn ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
@@ -279,7 +283,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
     })
 }
 
-fn drive(
+pub(crate) fn drive(
     window: &mut Window,
     steps: &[f32],
     cursor: mouse::Cursor,
@@ -435,7 +439,7 @@ fn report(label: &str, frames: &Frames) {
 }
 
 /// Opens `path` in a window, settled at Fit Width, ready to scroll.
-fn open(path: &Path, cursor: mouse::Cursor) -> Window {
+pub(crate) fn open(path: &Path, cursor: mouse::Cursor) -> Window {
     let renderer = block_on(iced::Renderer::new(
         prev::ui::font::TEXT,
         iced::Pixels(16.0),
@@ -445,7 +449,11 @@ fn open(path: &Path, cursor: mouse::Cursor) -> Window {
     open_with_renderer(path, cursor, renderer)
 }
 
-fn open_with_renderer(path: &Path, cursor: mouse::Cursor, renderer: iced::Renderer) -> Window {
+pub(crate) fn open_with_renderer(
+    path: &Path,
+    cursor: mouse::Cursor,
+    renderer: iced::Renderer,
+) -> Window {
     let (window, task) = PdfWindow::open(path.to_owned());
     let mut window = Window {
         window,
@@ -468,7 +476,7 @@ fn open_with_renderer(path: &Path, cursor: mouse::Cursor, renderer: iced::Render
 }
 
 /// Draws frames with no scrolling for `time`, letting work finish.
-fn settle(window: &mut Window, cursor: mouse::Cursor, time: Duration) {
+pub(crate) fn settle(window: &mut Window, cursor: mouse::Cursor, time: Duration) {
     let still = vec![0.0; (time.as_secs_f32() * HZ) as usize];
     let _ = scroll(window, &still, cursor);
 }
@@ -572,7 +580,7 @@ pub fn hand(dir: &Path) {
 
 pub mod memory;
 
-pub(super) fn timings(samples: &[f64]) -> String {
+pub(crate) fn timings(samples: &[f64]) -> String {
     format!(
         "p50/p95/p99/max {:.3}/{:.3}/{:.3}/{:.3} ms, over 8.33 ms {}/{}",
         percentile(samples, 0.50),

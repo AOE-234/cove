@@ -11,8 +11,6 @@ use crate::ui::{self, reading as bar};
 
 use super::Message;
 
-const FADE_IN: std::time::Duration = std::time::Duration::from_millis(120);
-
 pub(super) struct ThumbnailGhost {
     pub started: Instant,
     pub count: usize,
@@ -41,10 +39,7 @@ impl ThumbnailGhost {
         if ui::motion::reduced() {
             1.
         } else {
-            let t = (now.saturating_duration_since(self.started).as_secs_f32()
-                / FADE_IN.as_secs_f32())
-            .min(1.);
-            1. - (1. - t).powi(3)
+            ui::motion::eased(self.started, now, ui::motion::Glide::SHADE)
         }
     }
 }

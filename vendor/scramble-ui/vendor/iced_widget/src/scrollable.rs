@@ -48,6 +48,18 @@ pub use stretch::{
 mod stretch;
 mod hand;
 
+/// Transfer only the document position into a newly laid out scroller.
+/// A horizontal offset hidden while the page fit must not reappear.
+pub fn carry_position(before: &Tree, after: &mut Tree, width_fit: bool) {
+    let tag = tree::Tag::of::<State>();
+    if before.tag == tag && after.tag == tag {
+        let old = before.state.downcast_ref::<State>();
+        let new = after.state.downcast_mut::<State>();
+        new.offset_y = old.offset_y;
+        new.offset_x = if width_fit { Offset::Absolute(0.0) } else { old.offset_x };
+    }
+}
+
 /// A widget that can vertically display an infinite amount of content with a
 /// scrollbar.
 ///

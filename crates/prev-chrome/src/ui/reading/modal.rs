@@ -38,6 +38,16 @@ impl Tip {
         }
     }
 
+    /// The Folder Bar's keys, for every reader's sheet.
+    pub fn step_files() -> Self {
+        Self::new(
+            TipIcon::Icon(Icon::FolderOpen),
+            crate::fl!("tips-step-files"),
+            crate::fl!("tips-step-files-line"),
+        )
+        .keys(&[Action::PreviousFile, Action::NextFile])
+    }
+
     /// The live shortcuts for `actions`; an unbound action shows none.
     pub fn keys(mut self, actions: &[Action]) -> Self {
         self.keys

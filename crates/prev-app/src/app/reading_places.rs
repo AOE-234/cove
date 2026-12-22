@@ -49,11 +49,9 @@ impl Prev {
         };
         if images.current_index() != index {
             if let Some(path) = images.item_path(index).map(Path::to_owned) {
-                self.flush_place(doc, &path);
+                self.queue_place(doc, &path);
             }
-        } else if let (Some(old), Some(new)) = (before, images.reading_place())
-            && old != new
-        {
+        } else if let Some(new) = images.changed_reading_place(before) {
             return Task::batch([task, self.schedule_place(doc, new)]);
         }
         task
@@ -76,11 +74,21 @@ impl Prev {
             .is_some_and(|pending| pending.ticket == ticket)
             && let Some(path) = self.place_path(doc)
         {
-            self.flush_place(doc, &path);
+            self.queue_place(doc, &path);
         }
     }
 
     pub fn flush_place(&mut self, doc: DocId, path: &Path) {
+        self.queue_place(doc, path);
+        let _ = self.places.drain();
+    }
+
+    pub(super) fn queue_place(&mut self, doc: DocId, path: &Path) {
+        self.stage_place(doc, path);
+        self.submit_places();
+    }
+
+    pub(super) fn stage_place(&mut self, doc: DocId, path: &Path) {
         let pending_sidebar = self
             .pdf_mut(doc)
             .and_then(PdfWindow::take_pending_sidebar_place);
@@ -92,14 +100,19 @@ impl Prev {
             }
             (side, latest) => side.or(latest),
         };
-        if let Some(place) = place
-            && let Err(error) = self.places.remember(path, place)
-        {
-            eprintln!("Could not save PDF reading place: {error}");
+        if let Some(place) = place {
+            self.closing_places.push((path.to_owned(), place));
+        }
+    }
+
+    pub(super) fn submit_places(&mut self) {
+        if let Err(error) = self.places.queue(std::mem::take(&mut self.closing_places)) {
+            eprintln!("Could not save reading places: {error}");
         }
     }
 
     pub(super) fn forget_reading_places(&mut self) {
+        self.closing_places.clear();
         for pending in std::mem::take(&mut self.dirty_places).into_values() {
             pending.timer.abort();
         }
@@ -115,6 +128,12 @@ impl Prev {
             }) = &mut tab.content
             {
                 md.forget_reading_place();
+            } else if let Content::Document(Document {
+                images: Some(images),
+                ..
+            }) = &mut tab.content
+            {
+                images.forget_reading_place();
             }
         }
         if let Err(error) = self.places.clear() {

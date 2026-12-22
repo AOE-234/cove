@@ -174,7 +174,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             if Outline::follow(&mut state.outlines, self.viewer, pointed, *now) {
                 shell.request_redraw();
             }
-        } else if glide::takes_hold(event) && state.pages.land() {
+        } else if glide::takes_hold(event)
+            && (cursor.is_over(*viewport) || matches!(event, Event::Window(_)))
+            && state.pages.land()
+        {
             shell.request_redraw();
         }
 

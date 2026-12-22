@@ -14,6 +14,7 @@ pub mod results;
 pub mod search;
 pub mod search_pill;
 pub mod shell;
+pub mod versions;
 pub use paper::PaperMode;
 pub mod cascade;
 pub mod controls;

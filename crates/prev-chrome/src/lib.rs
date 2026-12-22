@@ -20,6 +20,7 @@ pub mod portal;
 pub mod print;
 mod print_macos;
 pub mod rename;
+pub mod rotation;
 pub mod saving;
 pub mod tile_budget;
 pub mod ui;

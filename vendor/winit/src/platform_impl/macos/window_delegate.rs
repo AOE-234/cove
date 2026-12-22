@@ -213,21 +213,19 @@ declare_class!(
         #[method(windowDidBecomeKey:)]
         fn window_did_become_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidBecomeKey:");
-            self.view().stop_hover();
+            self.view().cancel_hover_timer();
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
             // Re-apply hidden cursor when returning to a window whose active
             // tool (e.g. Laser Pointer) hides the system pointer.
-            if !self.view().cursor_visible() {
-                self.window().invalidateCursorRectsForView(&self.view());
-            }
-            self.apply_cursor_now();
+            self.view().apply_cursor_now();
             self.queue_event(WindowEvent::Focused(true));
         }
 
         #[method(windowDidResignKey:)]
         fn window_did_resign_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidResignKey:");
+            self.view().release_hand();
             self.view().cancel_force_click();
             self.view().stop_display_link();
             // It happens rather often, e.g. when the user is Cmd+Tabbing, that the
@@ -240,9 +238,7 @@ declare_class!(
             self.view().reset_modifiers();
 
             self.queue_event(WindowEvent::Focused(false));
-            if super::view::window_under_pointer(self.window()) {
-                self.view().watch_hover();
-            }
+            self.view().track_pointer();
         }
 
         /// Invoked when before enter fullscreen
@@ -997,12 +993,8 @@ impl WindowDelegate {
         // should be a reasonable default.
         let radius = if blur { 80 } else { 0 };
         let window_number = unsafe { self.window().windowNumber() };
-        unsafe {
-            ffi::CGSSetWindowBackgroundBlurRadius(
-                ffi::CGSMainConnectionID(),
-                window_number,
-                radius,
-            );
+        if let Some(connection) = ffi::main_connection() {
+            unsafe { ffi::CGSSetWindowBackgroundBlurRadius(connection, window_number, radius) };
         }
     }
 
@@ -1208,18 +1200,6 @@ impl WindowDelegate {
         buttons
     }
 
-    fn apply_cursor_now(&self) {
-        let view = self.view();
-        if super::view::window_under_pointer(self.window()) {
-            let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
-            let point = view.convertPoint_fromView(mouse, None);
-            let size = view.bounds().size;
-            if (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y) {
-                unsafe { view.effective_cursor().set() };
-            }
-        }
-    }
-
     pub fn set_cursor(&self, cursor: Cursor) {
         let view = self.view();
 
@@ -1228,15 +1208,17 @@ impl WindowDelegate {
             Cursor::Custom(cursor) => cursor.inner.0,
         };
 
+        // Only the key window has cursorUpdate:. On other windows the
+        // app-local currentCursor can match while the system shows an arrow.
         if view.cursor_icon() != cursor {
             view.set_cursor_icon(cursor);
-            self.window().invalidateCursorRectsForView(&view);
+        } else if self.window().isKeyWindow()
+            && unsafe { objc2_app_kit::NSCursor::currentCursor() } == cursor
+        {
+            return;
         }
-        // AppKit applies cursor rects only when the mouse moves, and not at
-        // all while a button is held, so a cursor changed by a key or a
-        // press would wait; set it now when the pointer is over the view.
         if view.cursor_visible() {
-            self.apply_cursor_now();
+            view.apply_cursor_now();
         }
     }
 
@@ -1260,8 +1242,7 @@ impl WindowDelegate {
         let view = self.view();
         let state_changed = view.set_cursor_visible(visible);
         if state_changed || !visible {
-            self.window().invalidateCursorRectsForView(&view);
-            self.apply_cursor_now();
+            view.apply_cursor_now();
         }
     }
 

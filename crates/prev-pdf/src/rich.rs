@@ -76,7 +76,6 @@ pub fn from_xhtml(xhtml: &str) -> Option<Vec<TextRun>> {
     Some(merge(runs))
 }
 
-/// The plain text of `runs`.
 pub fn plain(runs: &[TextRun]) -> String {
     runs.iter().map(|run| run.text.as_str()).collect()
 }

@@ -3,6 +3,7 @@ use super::*;
 /// What the UI needs to lay out a document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentInfo {
+    pub repaired: bool,
     pub has_form: bool,
     pub page_sizes: Vec<Size>,
     pub page_labels: Vec<Option<String>>,
@@ -216,7 +217,12 @@ pub(super) enum Request {
     AllAnnotations(oneshot::Sender<Result<DocumentAnnotations>>),
     Edit(usize, Box<Edit>, oneshot::Sender<Result<Edited>>),
     Figures(u64, Enhancements),
-    Save(GuardedWriter, bool, oneshot::Sender<Result<()>>),
+    Save(
+        GuardedWriter,
+        bool,
+        Option<Box<(usize, Edit)>>,
+        oneshot::Sender<Result<()>>,
+    ),
     DiskMatchesOpened(oneshot::Sender<bool>),
     StopWrites,
     Rename(Renamer, oneshot::Sender<Result<RenameMove>>),

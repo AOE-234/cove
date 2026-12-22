@@ -102,7 +102,6 @@ pub fn paced_window(doc: DocId) -> Option<window::Id> {
     })
 }
 
-/// The app id desktops match windows and launchers by: prev.run
 /// Whether `key` is ⌘⌫ (or ⌘ Delete) or ⌘A: the Start list's own keys
 ///.
 fn start_list_key(key: &Key, modifiers: Modifiers) -> bool {
@@ -223,19 +222,12 @@ pub struct ShareWait {
     checking_disk: bool,
 }
 
-#[cfg(headless)]
-#[derive(Debug, Clone)]
-pub struct ShareDrag {
-    pub entry_id: String,
-    pub last_y: Option<f32>,
-    pub accumulated_dy: f32,
-}
-
 pub struct Prev {
     #[cfg(feature = "public-updates")]
     pub updates: updates::Updates,
     pub session: session::Session,
     pub places: prev_store::places::Places,
+    watched: view::Watched,
     pub dirty_places: BTreeMap<DocId, reading_places::PendingPlace>,
     place_ticket: u64,
     pub open_batches: BTreeMap<u64, tab_open::Batch>,
@@ -277,8 +269,6 @@ pub struct Prev {
     /// text), and another Cove window may take the tab itself into Split View.
     pub drag_whole: bool,
     pub reading_app_picker: bool,
-    #[cfg(headless)]
-    share_drag: Option<ShareDrag>,
     pub share_customizer_entries: Vec<prev::share_macos::ShareEntry>,
     /// Whether Ctrl (Control on macOS) is held, which puts drops in the
     /// window's sidebar: among a document's pages, or with an image
@@ -300,8 +290,9 @@ pub struct Prev {
     /// The recent files' previews, made and to be made.
     pub previews: start::preview::Previews,
     grading: Option<std::sync::Arc<ui::reading::folder::Preferences>>,
+    folder_previews: start::preview::Previews,
     folder_steps: BTreeMap<DocId, folder::Step>,
-    folder_holds: BTreeMap<window::Id, folder::Hold>,
+    folder_holds: folder::hold::Holds,
     /// The tool in hand before a folder step reached a file without markup.
     folder_tools: BTreeMap<window::Id, pdf_window::StepTool>,
     /// The size and place the next document window opens with: the Start
@@ -323,7 +314,10 @@ pub struct Prev {
     pub settings: Settings,
     pub settings_path: Option<PathBuf>,
     pub settings_error: Option<String>,
-    markup_write: Option<preferences::MarkupWrite>,
+    settings_write: preferences::Latest<Settings>,
+    folder_write: preferences::Latest<ui::reading::folder::Preferences>,
+    folder_owner: Option<DocId>,
+    closing_places: Vec<(PathBuf, prev_store::places::Place)>,
     /// True when the settings file on disk failed to parse on startup and
     /// must not be overwritten by background reading-preference saves.
     settings_unreadable: bool,
@@ -494,15 +488,6 @@ pub fn check_storage(storage: Storage, path: &std::path::Path) -> Result<(), Str
     }
 }
 
-/// The app icon for window systems that take it from the window (X11);
-/// Wayland compositors use the desktop entry's.
-fn window_icon() -> Option<window::Icon> {
-    let png = include_bytes!("../../prev/assets/cove-window.png");
-    let image = image::load_from_memory(png).ok()?.into_rgba8();
-    let (width, height) = image.dimensions();
-    window::icon::from_rgba(image.into_raw(), width, height).ok()
-}
-
 /// Allow eligible Continuous PDF windows to carry their reading place.
 pub const KEEP_PLACE: bool = true;
 
@@ -629,9 +614,7 @@ fn read_system_accent() -> Task<Message> {
 }
 
 /// The seed color and whether the scheme is dark. With the system accent
-/// on, the Omarchy theme's accent is the seed, else the system's own, else
-/// prev's; in "Follow system" the Omarchy theme's own mode wins over the
-/// system's.
+/// on, the Mac's own accent is the seed, else prev's.
 pub fn theme_choice(
     settings: &Settings,
     system_accent: Option<Color>,
@@ -683,12 +666,9 @@ fn with_live_title_bar(
     })
 }
 
-/// The window's `wl_surface` pointer on Wayland, or its HWND on Windows:
-/// what drag events name the window by.
-fn wayland_surface(window: &dyn window::Window) -> Option<usize> {
+/// The window's content view: what drag events name the window by.
+fn native_view(window: &dyn window::Window) -> Option<usize> {
     match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Wayland(handle) => Some(handle.surface.as_ptr() as usize),
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as usize),
         RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr() as usize),
         _ => None,
     }

@@ -42,11 +42,12 @@ impl Kind {
     }
 }
 
-/// Only the front layer may take Tab. The reader may still have a
-/// focused field underneath a dialog so it can resume in the same place.
+/// Only the front layer takes Tab. The reader may still have a
+/// focused field under a dialog so it resumes in the same place.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyboardLayer {
     Reader,
+    Held,
     MarkdownPrompt,
     Settings,
     Share,
@@ -617,8 +618,12 @@ impl Content {
 #[derive(Debug, Clone)]
 pub enum Message {
     FolderFiles(DocId, PathBuf, std::sync::Arc<[PathBuf]>),
-    FolderPicture(DocId, Option<iced::widget::image::Handle>),
-    MarkupSettingsWritten(std::thread::ThreadId),
+    FolderPicture(
+        DocId,
+        PathBuf,
+        Option<(start::preview::Key, start::preview::Picture)>,
+    ),
+    PreferencesWritten(std::thread::ThreadId),
     #[cfg(feature = "public-updates")]
     Updates(updates::Event),
     RestoreSession(bool),
@@ -665,7 +670,7 @@ pub enum Message {
     /// The pointer moved, reported while a drag may leave its window.
     PointerMoved(window::Id, iced::Point),
     /// A file dropped through the windowing system rather than prev's own
-    /// drag and drop: on Windows and X11.
+    /// drag and drop.
     FileDropped(window::Id, PathBuf),
     /// A notice has shown for NOTICE_TIME.
     NoticeExpired(DocId, String),
@@ -754,12 +759,6 @@ pub enum Message {
     ToggleShareEntry(String, bool),
     MoveShareEntry(String, i8),
     ReorderShare(usize, usize),
-    #[cfg(headless)]
-    ShareDragStart(String),
-    #[cfg(headless)]
-    ShareDragMove(f32),
-    #[cfg(headless)]
-    ShareDragEnd,
     RestoreShareDefaults,
     AnimationsToggled(bool),
     /// The Settings switch for previews of recent files.

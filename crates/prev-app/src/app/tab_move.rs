@@ -538,7 +538,7 @@ impl Prev {
             _ => false,
         };
         window.closing_native
-            || self.keyboard_layer(id, window) != KeyboardLayer::Reader
+            || !self.keyboard_layer(id, window).reading()
             || showing
             || self.window_closing(id)
             || window.tabs.iter().any(|tab| {
@@ -660,7 +660,6 @@ impl Prev {
                     platform_specific: platform,
                     // Windows with markup that would be lost ask first.
                     exit_on_close_request: false,
-                    icon: window_icon(),
                     ..window::Settings::default()
                 });
                 self.windows.insert(id, window);
@@ -676,28 +675,6 @@ impl Prev {
             tasks.push(self.sync_title_bar(source, false));
         }
         Task::batch(tasks)
-    }
-
-    /// Moves tab `doc` to place `to` among its window's tabs.
-    /// The tab shown stays shown; nothing else about any tab changes.
-    pub(super) fn reorder_tab(&mut self, doc: DocId, to: usize) -> Task<Message> {
-        let Some((id, from)) = self.locate(doc) else {
-            return Task::none();
-        };
-        let window = self.windows.get_mut(&id).unwrap();
-        let to = to.min(window.tabs.len() - 1);
-        if from == to {
-            return Task::none();
-        }
-        let shown = window.tabs[window.active].id;
-        let tab = window.tabs.remove(from);
-        window.tabs.insert(to, tab);
-        window.active = window
-            .tabs
-            .iter()
-            .position(|tab| tab.id == shown)
-            .unwrap_or(to);
-        Task::none()
     }
 
     /// What the views of tab `doc` keep that its new window's will not,

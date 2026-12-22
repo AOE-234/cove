@@ -14,6 +14,35 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Dispatch the widget result to the window. Headless replays substitute
+    /// recorders for winit's two setters.
+    pub fn dispatch_cursor(
+        &self,
+        previous: &mut mouse::Interaction,
+        interaction: mouse::Interaction,
+        set_cursor: impl FnOnce(winit::window::CursorIcon),
+        set_visible: impl FnOnce(bool),
+    ) {
+        // AppKit can replace the hand between input events. A cached
+        // widget interaction alone cannot tell us what is on screen.
+        let refresh_hand = cfg!(target_os = "macos")
+            && !self.is_empty()
+            && matches!(interaction, mouse::Interaction::Grab | mouse::Interaction::Grabbing);
+        if interaction != *previous || refresh_hand {
+            if let Some(icon) = crate::conversion::mouse_interaction(interaction) {
+                set_cursor(icon);
+
+                if *previous == mouse::Interaction::Hidden {
+                    set_visible(true);
+                }
+            } else {
+                set_visible(false);
+            }
+
+            *previous = interaction;
+        }
+    }
+
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             events: Vec::with_capacity(capacity),

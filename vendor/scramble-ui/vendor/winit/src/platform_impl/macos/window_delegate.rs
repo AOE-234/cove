@@ -9,7 +9,7 @@ use core_graphics::display::{CGDisplay, CGPoint};
 use monitor::VideoModeHandle;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSAppKitVersionNumber, NSAppKitVersionNumber10_12, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSApplication, NSApplicationPresentationOptions, NSBackingStoreType,
@@ -123,6 +123,10 @@ pub(crate) struct State {
     is_simple_fullscreen: Cell<bool>,
     saved_style: Cell<Option<NSWindowStyleMask>>,
     is_borderless_game: Cell<bool>,
+    /// True when the unified `NSToolbar` used for windowed traffic-light
+    /// alignment was hidden upon entering full screen so hovering the top
+    /// edge does not drop down an empty 54-pt toolbar strip.
+    toolbar_hidden_for_fullscreen: Cell<bool>,
 }
 
 declare_class!(
@@ -152,6 +156,7 @@ declare_class!(
         fn window_will_close(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillClose:");
             self.view().stop_hover();
+            self.view().stop_display_link();
             // `setDelegate:` retains the previous value and then autoreleases it
             autoreleasepool(|_| {
                 // Since El Capitan, we need to be careful that delegate methods can't
@@ -208,15 +213,21 @@ declare_class!(
         #[method(windowDidBecomeKey:)]
         fn window_did_become_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidBecomeKey:");
-            self.view().stop_hover();
+            self.view().cancel_hover_timer();
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
+            // Re-apply hidden cursor when returning to a window whose active
+            // tool (e.g. Laser Pointer) hides the system pointer.
+            self.view().apply_cursor_now();
             self.queue_event(WindowEvent::Focused(true));
         }
 
         #[method(windowDidResignKey:)]
         fn window_did_resign_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidResignKey:");
+            self.view().release_hand();
+            self.view().cancel_force_click();
+            self.view().stop_display_link();
             // It happens rather often, e.g. when the user is Cmd+Tabbing, that the
             // NSWindowDelegate will receive a didResignKey event despite no event
             // being received when the modifiers are released.  This is because
@@ -227,9 +238,7 @@ declare_class!(
             self.view().reset_modifiers();
 
             self.queue_event(WindowEvent::Focused(false));
-            if super::view::window_under_pointer(self.window()) {
-                self.view().watch_hover();
-            }
+            self.view().track_pointer();
         }
 
         /// Invoked when before enter fullscreen
@@ -263,6 +272,7 @@ declare_class!(
         fn window_will_exit_fullscreen(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillExitFullScreen:");
 
+            self.restore_toolbar_from_fullscreen();
             self.ivars().in_fullscreen_transition.set(true);
         }
 
@@ -281,15 +291,9 @@ declare_class!(
             // still want to make this configurable for borderless fullscreen. Right now
             // we don't, for consistency. If we do, it should be documented that the
             // user-provided options are ignored in exclusive fullscreen.
-            let mut options = proposed_options;
-            let fullscreen = self.ivars().fullscreen.borrow();
-            if let Some(Fullscreen::Exclusive(_)) = &*fullscreen {
-                options = NSApplicationPresentationOptions::NSApplicationPresentationFullScreen
-                    | NSApplicationPresentationOptions::NSApplicationPresentationHideDock
-                    | NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar;
-            }
-
-            options
+            let exclusive = matches!(&*self.ivars().fullscreen.borrow(), Some(Fullscreen::Exclusive(_)));
+            let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
+            fullscreen_presentation_options(proposed_options, exclusive, !toolbar.is_null())
         }
 
         /// Invoked when entered fullscreen
@@ -298,9 +302,13 @@ declare_class!(
             trace_scope!("windowDidEnterFullScreen:");
             self.ivars().initial_fullscreen.set(false);
             self.ivars().in_fullscreen_transition.set(false);
+            self.hide_toolbar_for_fullscreen();
             if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
                 self.set_fullscreen(target_fullscreen);
             }
+            // Re-emit the settled size after fullscreen state updates so iced
+            // re-queries window::mode once the transition is complete.
+            self.emit_view_resized_event();
         }
 
         /// Invoked when exited fullscreen
@@ -313,6 +321,10 @@ declare_class!(
             if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
                 self.set_fullscreen(target_fullscreen);
             }
+            // `restore_state_from_fullscreen` clears `fullscreen` after the
+            // animation's final frameDidChange; notify iced so windowed chrome
+            // leaves full-screen mode immediately.
+            self.emit_view_resized_event();
         }
 
         /// Invoked when fail to enter fullscreen
@@ -336,6 +348,9 @@ declare_class!(
             trace_scope!("windowDidFailToEnterFullScreen:");
             self.ivars().in_fullscreen_transition.set(false);
             self.ivars().target_fullscreen.replace(None);
+            if !self.window().styleMask().contains(NSWindowStyleMask::FullScreen) {
+                self.restore_toolbar_from_fullscreen();
+            }
             if self.ivars().initial_fullscreen.get() {
                 unsafe {
                     self.window().performSelector_withObject_afterDelay(
@@ -346,6 +361,19 @@ declare_class!(
                 };
             } else {
                 self.restore_state_from_fullscreen();
+                self.emit_view_resized_event();
+            }
+        }
+
+        #[method(windowDidFailToExitFullScreen:)]
+        fn window_did_fail_to_exit_fullscreen(&self, _: Option<&AnyObject>) {
+            trace_scope!("windowDidFailToExitFullScreen:");
+            self.ivars().in_fullscreen_transition.set(false);
+            self.ivars().target_fullscreen.replace(None);
+            if self.window().styleMask().contains(NSWindowStyleMask::FullScreen) {
+                self.hide_toolbar_for_fullscreen();
+            } else {
+                self.restore_toolbar_from_fullscreen();
             }
         }
 
@@ -354,12 +382,19 @@ declare_class!(
         fn window_did_change_occlusion_state(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidChangeOcclusionState:");
             let visible = self.window().occlusionState().contains(NSWindowOcclusionState::Visible);
+            if !visible { self.view().stop_display_link(); }
             self.queue_event(WindowEvent::Occluded(!visible));
+        }
+
+        #[method(windowDidMiniaturize:)]
+        fn window_did_miniaturize(&self, _: Option<&AnyObject>) {
+            self.view().stop_display_link();
         }
 
         #[method(windowDidChangeScreen:)]
         fn window_did_change_screen(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidChangeScreen:");
+            self.view().update_display_rate();
             let is_simple_fullscreen = self.ivars().is_simple_fullscreen.get();
             if is_simple_fullscreen {
                 if let Some(screen) = self.window().screen() {
@@ -716,6 +751,7 @@ impl WindowDelegate {
         phase: crate::platform::drag_drop::Phase,
         sender: Option<&NSObject>,
     ) -> Option<usize> {
+        super::view::flush_document_scroll();
         let window = (self.window() as *const WinitWindow).cast();
         let info = sender.map_or(std::ptr::null(), |sender| (sender as *const NSObject).cast());
         crate::platform::drag_drop::call(phase, window, info)
@@ -783,6 +819,7 @@ impl WindowDelegate {
             is_simple_fullscreen: Cell::new(false),
             saved_style: Cell::new(None),
             is_borderless_game: Cell::new(attrs.platform_specific.borderless_game),
+            toolbar_hidden_for_fullscreen: Cell::new(false),
         });
         let delegate: Retained<WindowDelegate> = unsafe { msg_send_id![super(delegate), init] };
 
@@ -901,6 +938,13 @@ impl WindowDelegate {
         app_delegate.handle_window_event(window.id(), WindowEvent::Resized(physical_size));
     }
 
+    fn emit_view_resized_event(&self) {
+        let rect = self.view().frame();
+        let logical_size = LogicalSize::new(rect.size.width as f64, rect.size.height as f64);
+        let size = logical_size.to_physical::<u32>(self.scale_factor());
+        self.queue_event(WindowEvent::Resized(size));
+    }
+
     fn emit_move_event(&self) {
         let position = flip_window_screen_coordinates(self.window().frame());
         if self.ivars().previous_position.get() == position {
@@ -949,12 +993,8 @@ impl WindowDelegate {
         // should be a reasonable default.
         let radius = if blur { 80 } else { 0 };
         let window_number = unsafe { self.window().windowNumber() };
-        unsafe {
-            ffi::CGSSetWindowBackgroundBlurRadius(
-                ffi::CGSMainConnectionID(),
-                window_number,
-                radius,
-            );
+        if let Some(connection) = ffi::main_connection() {
+            unsafe { ffi::CGSSetWindowBackgroundBlurRadius(connection, window_number, radius) };
         }
     }
 
@@ -1168,22 +1208,17 @@ impl WindowDelegate {
             Cursor::Custom(cursor) => cursor.inner.0,
         };
 
-        if view.cursor_icon() == cursor {
+        // Only the key window has cursorUpdate:. On other windows the
+        // app-local currentCursor can match while the system shows an arrow.
+        if view.cursor_icon() != cursor {
+            view.set_cursor_icon(cursor);
+        } else if self.window().isKeyWindow()
+            && unsafe { objc2_app_kit::NSCursor::currentCursor() } == cursor
+        {
             return;
         }
-
-        view.set_cursor_icon(cursor.clone());
-        self.window().invalidateCursorRectsForView(&view);
-        // AppKit applies cursor rects only when the mouse moves, and not at
-        // all while a button is held, so a cursor changed by a key or a
-        // press would wait; set it now when the pointer is over the view.
-        if view.cursor_visible() && super::view::window_under_pointer(self.window()) {
-            let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
-            let point = view.convertPoint_fromView(mouse, None);
-            let size = view.bounds().size;
-            if (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y) {
-                unsafe { cursor.set() };
-            }
+        if view.cursor_visible() {
+            view.apply_cursor_now();
         }
     }
 
@@ -1206,8 +1241,8 @@ impl WindowDelegate {
     pub fn set_cursor_visible(&self, visible: bool) {
         let view = self.view();
         let state_changed = view.set_cursor_visible(visible);
-        if state_changed {
-            self.window().invalidateCursorRectsForView(&view);
+        if state_changed || !visible {
+            view.apply_cursor_now();
         }
     }
 
@@ -1288,10 +1323,31 @@ impl WindowDelegate {
         }
     }
 
+    fn hide_toolbar_for_fullscreen(&self) {
+        let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
+        if !toolbar.is_null() {
+            let visible: bool = unsafe { msg_send![toolbar, isVisible] };
+            if visible {
+                let _: () = unsafe { msg_send![toolbar, setVisible: false] };
+                self.ivars().toolbar_hidden_for_fullscreen.set(true);
+            }
+        }
+    }
+
+    fn restore_toolbar_from_fullscreen(&self) {
+        if self.ivars().toolbar_hidden_for_fullscreen.replace(false) {
+            let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
+            if !toolbar.is_null() {
+                let _: () = unsafe { msg_send![toolbar, setVisible: true] };
+            }
+        }
+    }
+
     /// This is called when the window is exiting fullscreen, whether by the
     /// user clicking on the green fullscreen button or programmatically by
     /// `toggleFullScreen:`
     pub(crate) fn restore_state_from_fullscreen(&self) {
+        self.restore_toolbar_from_fullscreen();
         self.ivars().fullscreen.replace(None);
 
         let maximized = self.ivars().maximized.get();
@@ -1793,6 +1849,26 @@ fn restore_and_release_display(monitor: &MonitorHandle) {
 }
 
 impl WindowExtMacOS for WindowDelegate {
+    fn set_document_pacing(&self, enabled: bool) {
+        self.view().set_document_pacing(enabled);
+    }
+    fn animate_document(&self) {
+        self.view().arm_display_link();
+    }
+    fn document_link_running(&self) -> bool {
+        self.view().link_running()
+    }
+
+    fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    ) {
+        self.view()
+            .set_title_bar_drag_regions(draggable, bar_height, no_drag_rects);
+    }
+
     #[inline]
     fn simple_fullscreen(&self) -> bool {
         self.ivars().is_simple_fullscreen.get()
@@ -1960,6 +2036,41 @@ pub fn appearance_to_theme(appearance: &NSAppearance) -> Theme {
         warn!(?appearance, "failed to determine the theme of the appearance");
         // Default to light in this case
         Theme::Light
+    }
+}
+
+fn fullscreen_presentation_options(
+    proposed_options: NSApplicationPresentationOptions,
+    exclusive: bool,
+    has_toolbar: bool,
+) -> NSApplicationPresentationOptions {
+    if exclusive {
+        NSApplicationPresentationOptions::NSApplicationPresentationFullScreen
+            | NSApplicationPresentationOptions::NSApplicationPresentationHideDock
+            | NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar
+    } else if has_toolbar
+        && proposed_options
+            .contains(NSApplicationPresentationOptions::NSApplicationPresentationFullScreen)
+        && !proposed_options
+            .contains(NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar)
+    {
+        // A unified NSToolbar used for steady windowed controls must auto-hide
+        // in native full screen rather than pinning a blank toolbar strip over
+        // the app's own full-screen bar. AppKit also requires a Dock option
+        // whenever AutoHideMenuBar is set; add AutoHideDock only if neither
+        // Dock flag was supplied so an existing HideDock choice stays intact.
+        let mut options = proposed_options
+            | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideMenuBar
+            | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideToolbar;
+        if !options.intersects(
+            NSApplicationPresentationOptions::NSApplicationPresentationAutoHideDock
+                | NSApplicationPresentationOptions::NSApplicationPresentationHideDock,
+        ) {
+            options |= NSApplicationPresentationOptions::NSApplicationPresentationAutoHideDock;
+        }
+        options
+    } else {
+        proposed_options
     }
 }
 

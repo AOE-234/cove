@@ -1,5 +1,6 @@
-//! Markdown Edit Mode (design spec §4.5): Source / Split / Preview editing with
-//! syntax highlighting, Undo/Redo, and Cove's atomic external-change-safe save.
+//! Markdown Edit Mode: Source / Split / Preview editing with syntax
+//! highlighting, Undo/Redo, and Cove's atomic external-change-safe save. See
+//! docs/decisions/0009-markdown-edit-and-selection-pill.md.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -202,28 +203,24 @@ impl EditState {
 /// 1. Refuses if the file's identity or exact on-disk bytes no longer match what was loaded/last saved.
 /// 2. Writes to a sibling temporary file in the same folder and calls `sync_all()`.
 /// 3. Reads the sibling temporary file back and verifies its exact bytes match `contents`.
-/// 4. Re-checks the target's `FileIdentity` immediately before atomic `rename`.
+/// 4. Checks the target revision both before and after the atomic exchange.
 pub fn atomic_save_markdown(
     path: &Path,
     contents: &str,
     expected_identity: Option<&FileIdentity>,
     expected_saved_text: &str,
 ) -> SaveOutcome {
-    if let Some(expected) = expected_identity
-        && expected.require_at(path).is_err()
-    {
-        return SaveOutcome::ExternalConflict;
-    }
-    // Belt-and-suspenders content check: catch even same-size, same-mtime edits.
-    if let Ok(on_disk) = std::fs::read(path) {
-        if on_disk != expected_saved_text.as_bytes() {
-            return SaveOutcome::ExternalConflict;
+    if let Some(expected) = expected_identity {
+        match expected.read_current(path) {
+            Ok(bytes) if bytes == expected_saved_text.as_bytes() => {}
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return SaveOutcome::Failed(crate::saving::save_error(path, e));
+            }
+            _ => return SaveOutcome::ExternalConflict,
         }
-    } else if expected_identity.is_some() {
-        return SaveOutcome::ExternalConflict;
     }
 
-    match atomic::write_checked_if_unchanged(path, contents.as_bytes(), expected_identity) {
+    match atomic::write_if_unchanged(path, contents.as_bytes(), expected_identity) {
         Ok(identity) => SaveOutcome::Saved {
             saved_text: contents.to_owned(),
             identity,
@@ -236,7 +233,7 @@ pub fn atomic_save_markdown(
         Err(err) if crate::saving::refused_as_locked(path, &err) => {
             SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))
         }
-        Err(err) => SaveOutcome::Failed(err.to_string()),
+        Err(err) => SaveOutcome::Failed(crate::saving::save_error(path, err)),
     }
 }
 

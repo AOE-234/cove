@@ -6,10 +6,11 @@ use crate::decode::{DecodeError, Decoded, Frame, Result};
 
 pub fn decode(bytes: &[u8]) -> Result<Decoded> {
     let invalid = |error: mupdf::Error| DecodeError::Invalid(error.to_string());
-    let pixmap = mupdf::Image::from_bytes(bytes)
-        .map_err(invalid)?
-        .to_pixmap()
-        .map_err(invalid)?;
+    let image = mupdf::Image::from_bytes(bytes).map_err(invalid)?;
+    let native =
+        (u64::from(image.width()) * u64::from(image.height())).saturating_mul(u64::from(image.n()));
+    crate::decode::check_image_size(image.width(), image.height(), native)?;
+    let pixmap = image.to_pixmap().map_err(invalid)?;
     let (width, height) = (pixmap.width(), pixmap.height());
     let components = usize::from(pixmap.n());
     let alpha = pixmap.alpha();

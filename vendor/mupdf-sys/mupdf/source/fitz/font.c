@@ -307,6 +307,7 @@ struct fz_font_context
 	fz_font *cjk[4];
 	struct { fz_font *serif, *sans; } fallback[256];
 	fz_font *symbol1, *symbol2, *math, *music, *boxes;
+	fz_font *grading[2];
 	fz_font *emoji;
 };
 
@@ -419,6 +420,8 @@ void fz_drop_font_context(fz_context *ctx)
 		fz_drop_font(ctx, ctx->font->music);
 		fz_drop_font(ctx, ctx->font->emoji);
 		fz_drop_font(ctx, ctx->font->boxes);
+		fz_drop_font(ctx, ctx->font->grading[0]);
+		fz_drop_font(ctx, ctx->font->grading[1]);
 		fz_free(ctx, ctx->font);
 		ctx->font = NULL;
 	}
@@ -518,6 +521,10 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 		case FZ_LANG_ko: index = UCDN_LAST_SCRIPT + 2; ordering = FZ_ADOBE_KOREA; break;
 		case FZ_LANG_zh_Hans: index = UCDN_LAST_SCRIPT + 3; ordering = FZ_ADOBE_GB; break;
 		case FZ_LANG_zh_Hant: index = UCDN_LAST_SCRIPT + 4; ordering = FZ_ADOBE_CNS; break;
+#ifdef __APPLE__
+		/* UniJIS drops simplified characters such as 营 in untagged text. */
+		default: ordering = FZ_ADOBE_GB; break;
+#endif
 		}
 	}
 	if (script == UCDN_SCRIPT_ARABIC)
@@ -553,6 +560,16 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 	case UCDN_SCRIPT_KATAKANA: script = UCDN_SCRIPT_HAN; ordering = FZ_ADOBE_JAPAN; break;
 	case UCDN_SCRIPT_BOPOMOFO: script = UCDN_SCRIPT_HAN; ordering = FZ_ADOBE_CNS; break;
 	}
+#ifdef __APPLE__
+	/* Use the same non-embedded CJK resources as ordinary form text.
+	 * Never copy a Mac font collection into an annotation. */
+	if (!*fontp && script == UCDN_SCRIPT_HAN)
+	{
+		*fontp = fz_load_system_cjk_font(ctx, "SourceHanSans", ordering, serif);
+		if (*fontp)
+			(*fontp)->flags.ft_substitute = 1;
+	}
+#endif
 	if (*fontp && (script == UCDN_SCRIPT_HAN))
 	{
 		(*fontp)->flags.cjk = 1;
@@ -2087,6 +2104,70 @@ fz_encode_character_by_glyph_name(fz_context *ctx, fz_font *font, const char *gl
 
 /* FIXME: This should take language too eventually, to allow for fonts where we can select different
  * languages using opentype features. */
+#ifdef __APPLE__
+/* A fixed subset per face lets PDF resources be shared between marks. */
+static fz_font *
+grading_font(fz_context *ctx, int boxes)
+{
+	static const int chars[] = {
+		0x2070, 0x2074, 0x2075, 0x2076, 0x2077, 0x2078, 0x2079, 0x207a, 0x207b,
+		0x2080, 0x2081, 0x2082, 0x2083, 0x2084, 0x2085, 0x2086, 0x2087, 0x2088, 0x2089,
+		0x208a, 0x208b, 0x2153, 0x2154, 0x2605, 0x2606, 0x2610, 0x2611, 0x2612
+	};
+	fz_font **cached = &ctx->font->grading[boxes];
+	fz_font *source = NULL, *font;
+	fz_buffer *small = NULL;
+	int gids[nelem(chars)+1] = { 0 };
+	int n = 1, i, j;
+	fz_lock(ctx, FZ_LOCK_ALLOC);
+	font = *cached;
+	fz_unlock(ctx, FZ_LOCK_ALLOC);
+	if (font)
+		return font;
+	fz_var(source);
+	fz_var(small);
+	fz_try(ctx)
+	{
+		source = fz_new_font_from_file(ctx, NULL, boxes ?
+			"/System/Library/Fonts/Supplemental/STIXTwoMath.otf" : "/System/Library/Fonts/Supplemental/STIXTwoText.ttf", 0, 0);
+		for (i = 0; i < (int)nelem(chars); ++i)
+		{
+			int gid;
+			if ((chars[i] >= 0x2600) != boxes)
+				continue;
+			gid = fz_encode_character(ctx, source, chars[i]);
+			if (!gid)
+				continue;
+			for (j = n++; j > 0 && gids[j-1] > gid; --j)
+				gids[j] = gids[j-1];
+			gids[j] = gid;
+		}
+		small = fz_subset_ttf_for_gids(ctx, source->buffer, gids, n, 0, 0);
+		font = fz_new_font_from_buffer(ctx, NULL, small, 0, 0);
+		fz_set_font_embedding(ctx, font, 1);
+		fz_lock(ctx, FZ_LOCK_ALLOC);
+		if (!*cached)
+		{
+			*cached = font;
+			font = NULL;
+		}
+		fz_unlock(ctx, FZ_LOCK_ALLOC);
+		fz_drop_font(ctx, font);
+	}
+	fz_always(ctx)
+	{
+		fz_drop_font(ctx, source);
+		fz_drop_buffer(ctx, small);
+	}
+	fz_catch(ctx)
+		fz_report_error(ctx);
+	fz_lock(ctx, FZ_LOCK_ALLOC);
+	font = *cached;
+	fz_unlock(ctx, FZ_LOCK_ALLOC);
+	return font;
+}
+#endif
+
 int
 fz_encode_character_with_fallback(fz_context *ctx, fz_font *user_font, int unicode, int script, int language, fz_font **out_font)
 {
@@ -2212,6 +2293,23 @@ fz_encode_character_with_fallback(fz_context *ctx, fz_font *user_font, int unico
 			return *out_font = font, gid;
 	}
 
+#ifdef __APPLE__
+	if ((unicode >= 0x2713 && unicode <= 0x2718) || unicode == 0x2605)
+	{
+		font = fz_new_base14_font(ctx, "ZapfDingbats");
+		fz_drop_font(ctx, font); /* Borrow the cached reference. */
+		gid = fz_encode_character(ctx, font, unicode);
+		if (gid > 0)
+			return *out_font = font, gid;
+	}
+	if ((unicode >= 0x2070 && unicode <= 0x208b) || unicode == 0x2153 || unicode == 0x2154 ||
+		(unicode >= 0x2605 && unicode <= 0x2612))
+	{
+		font = grading_font(ctx, unicode >= 0x2600);
+		if (font && (gid = fz_encode_character(ctx, font, unicode)) > 0)
+			return *out_font = font, gid;
+	}
+#endif
 	return *out_font = user_font, 0;
 }
 

@@ -40,12 +40,28 @@ impl FileIdentity {
         Ok(Self::from_metadata(&metadata))
     }
 
+    /// Check the opened descriptor as well as its name. The name alone
+    /// could point elsewhere while reading and then be restored.
+    pub fn read_current(&self, path: &Path) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        self.require_at(path)?;
+        let mut file = fs::File::open(path)?;
+        let check = |file: &fs::File| self.require(Self::from_metadata(&file.metadata()?));
+        check(&file)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        check(&file)?;
+        self.require_at(path)?;
+        Ok(bytes)
+    }
+
     /// Refuses if the path disappeared or now holds another revision.
     pub fn require_at(&self, path: &Path) -> io::Result<()> {
-        if Self::of_path(path)
-            .as_ref()
-            .is_ok_and(|found| found == self)
-        {
+        self.require(Self::of_path(path)?)
+    }
+
+    fn require(&self, found: Self) -> io::Result<()> {
+        if found == *self {
             Ok(())
         } else {
             Err(io::Error::new(
@@ -73,7 +89,9 @@ pub fn probe_writable_dir(folder: &Path) -> io::Result<()> {
 /// file, never a partial one. An existing file keeps its permissions and,
 /// on macOS, its creation time and extended attributes when possible.
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_with(path, contents, false, None, false).map(|_| ())
+    #[cfg(test)]
+    crate::WRITES.lock().unwrap().push(path.to_owned());
+    write_with(path, contents, None).map(|_| ())
 }
 
 /// As [`write`], but the new file is read back once it is written and
@@ -81,28 +99,65 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// replaces anything; otherwise it is removed and `path` is untouched.
 /// For exports, which may go over a file the reader chose to replace.
 pub fn write_checked(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_with(path, contents, true, None, false).map(|_| ())
+    ExportTarget::capture(path.to_owned()).write(contents)
 }
 
-/// Replaces the file only if it still matches the expected revision, when
-/// supplied. Returns the identity of the file this write put in place.
+/// The name and revision agreed to at the picker. A lookup error never
+/// authorizes overwriting a file that happens to be there later.
+#[derive(Debug)]
+pub struct ExportTarget {
+    path: PathBuf,
+    expected: io::Result<Option<FileIdentity>>,
+}
+
+impl std::ops::Deref for ExportTarget {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl ExportTarget {
+    pub fn capture(path: PathBuf) -> Self {
+        let expected = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Ok(Some(FileIdentity::from_metadata(&meta))),
+            Ok(_) => Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Choose a regular file for the export.",
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        Self { path, expected }
+    }
+
+    pub fn into_path(self) -> PathBuf {
+        self.path
+    }
+
+    pub fn expected(&self) -> io::Result<Option<&FileIdentity>> {
+        self.expected
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(|e| io::Error::new(e.kind(), e.to_string()))
+    }
+
+    pub fn write(&self, contents: &[u8]) -> io::Result<()> {
+        write_if_unchanged(&self.path, contents, self.expected()?).map(|_| ())
+    }
+}
+
+/// Read back the synced bytes before exchanging the file. A missing
+/// revision permits creating a new file only, never replacing one.
 pub fn write_if_unchanged(
     path: &Path,
     contents: &[u8],
     expected: Option<&FileIdentity>,
 ) -> io::Result<FileIdentity> {
-    write_with(path, contents, false, expected, false)
-}
-
-/// Like [`write_if_unchanged`], and also reads back the sibling temp file
-/// after syncing to verify its exact bytes match `contents` before renaming
-/// it into place.
-pub fn write_checked_if_unchanged(
-    path: &Path,
-    contents: &[u8],
-    expected: Option<&FileIdentity>,
-) -> io::Result<FileIdentity> {
-    write_with(path, contents, true, expected, false)
+    match expected {
+        Some(_) => write_with(path, contents, expected),
+        None => write_validated_new(path, contents, |_| Ok(())),
+    }
 }
 
 /// Creates a brand-new file at `path` with `contents`, refusing if
@@ -170,10 +225,7 @@ fn publish_new(
     link: io::Result<()>,
 ) -> io::Result<FileIdentity> {
     let Err(error) = link else { return Ok(staged) };
-    // Darwin distinguishes ENOTSUP (45) from EOPNOTSUPP (102).
-    let unsupported = error.kind() == io::ErrorKind::Unsupported
-        || matches!(error.raw_os_error(), Some(45 | 102));
-    if !unsupported {
+    if !unsupported(&error) {
         return Err(error);
     }
 
@@ -209,22 +261,10 @@ fn publish_new(
     result
 }
 
-/// A checked PDF edit. Where available, retain the displaced file until
-/// its identity is verified as well, even if a rename raced the last check.
-pub fn write_pdf_revision(
-    path: &Path,
-    contents: &[u8],
-    expected: &FileIdentity,
-) -> io::Result<FileIdentity> {
-    write_with(path, contents, true, Some(expected), true)
-}
-
 fn write_with(
     path: &Path,
     contents: &[u8],
-    check: bool,
     expected: Option<&FileIdentity>,
-    _exchange: bool,
 ) -> io::Result<FileIdentity> {
     crate::paths::refuse_real_folder_in_tests(path);
     if let Some(expected) = expected {
@@ -254,19 +294,24 @@ fn write_with(
         file.sync_all()?;
         let identity = FileIdentity::from_metadata(&file.metadata()?);
         drop(file);
-        if check && fs::read(&temp_path)? != contents {
+        if expected.is_some() && fs::read(&temp_path)? != contents {
             return Err(io::Error::other(
                 "the new file did not read back as it was written",
             ));
         }
-        if _exchange && let Some(expected) = expected {
+        #[cfg(test)]
+        if let Some(replace) = tests::BEFORE_PUBLISH.take() {
+            replace(path);
+        }
+        if let Some(expected) = expected {
             expected.require_at(path)?;
+            identity.require_at(&temp_path)?;
             cleanup = false;
-            exchange_pdf(&temp_path, path, expected, &identity)?;
+            exchange_revision(&temp_path, path, expected, &identity)?;
             sync_folder(parent);
             return Ok(identity);
         }
-        replace(&temp_path, path, expected)?;
+        fs::rename(&temp_path, path)?;
         sync_folder(parent);
         Ok(identity)
     })();
@@ -276,35 +321,80 @@ fn write_with(
     result
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Exchange two verified names atomically with macOS renamex_np"
-)]
-fn exchange_pdf(
+fn unsupported(error: &io::Error) -> bool {
+    // Darwin distinguishes ENOTSUP (45) from EOPNOTSUPP (102).
+    error.kind() == io::ErrorKind::Unsupported || matches!(error.raw_os_error(), Some(45 | 102))
+}
+
+const RENAME_SWAP: u32 = 2;
+const RENAME_EXCL: u32 = 4;
+
+#[expect(unsafe_code, reason = "macOS exclusive move or atomic exchange")]
+fn rename_with(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    unsafe extern "C" {
+        fn renamex_np(a: *const std::ffi::c_char, b: *const std::ffi::c_char, flags: u32) -> i32;
+    }
+    #[cfg(test)]
+    if flags == RENAME_SWAP && tests::NO_SWAP.get() {
+        return Err(io::Error::from_raw_os_error(45));
+    }
+    let a = CString::new(from.as_os_str().as_bytes())?;
+    let b = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both local C strings live through the call.
+    if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), flags) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+// Without exchange, leave the old revision recoverable beside the file
+// until the verified new one owns the name. Never fill an occupied name.
+fn replace_exclusively(
     staged: &Path,
     path: &Path,
     expected: &FileIdentity,
     candidate: &FileIdentity,
 ) -> io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    unsafe extern "C" {
-        fn renamex_np(a: *const std::ffi::c_char, b: *const std::ffi::c_char, flags: u32) -> i32;
-    }
-    let swap = || -> io::Result<()> {
-        let a = CString::new(staged.as_os_str().as_bytes())?;
-        let b = CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: both local C strings live through the call. RENAME_SWAP
-        // atomically exchanges the two names without unlinking either file.
-        if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), 2) } != 0 {
-            return Err(io::Error::last_os_error());
+    let backup = temp_sibling(path);
+    rename_with(path, &backup, RENAME_EXCL)?;
+    let publish = expected
+        .require_at(&backup)
+        .and_then(|()| candidate.require_at(staged))
+        .and_then(|()| rename_with(staged, path, RENAME_EXCL))
+        .and_then(|()| candidate.require_at(path));
+    if let Err(error) = publish {
+        if rename_with(&backup, path, RENAME_EXCL).is_err() {
+            return Err(io::Error::other(format!(
+                "Cove couldn’t restore the file. The previous file is at {}.",
+                backup.display()
+            )));
         }
-        Ok(())
-    };
+        return Err(error);
+    }
+    if expected.require_at(&backup).is_ok() {
+        let _ = fs::remove_file(backup);
+    }
+    Ok(())
+}
+
+fn exchange_revision(
+    staged: &Path,
+    path: &Path,
+    expected: &FileIdentity,
+    candidate: &FileIdentity,
+) -> io::Result<()> {
+    let swap = || rename_with(staged, path, RENAME_SWAP);
     if let Err(error) = swap() {
+        let result = if unsupported(&error) {
+            replace_exclusively(staged, path, expected, candidate)
+        } else {
+            Err(error)
+        };
         if candidate.require_at(staged).is_ok() {
             let _ = fs::remove_file(staged);
         }
-        return Err(error);
+        return result;
     }
     if expected.require_at(staged).is_ok() && candidate.require_at(path).is_ok() {
         let _ = fs::remove_file(staged);
@@ -317,22 +407,13 @@ fn exchange_pdf(
         let _ = fs::remove_file(staged);
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "The PDF changed during saving. Cove restored the other file.",
+            "The file changed during saving. Cove restored the other file.",
         ));
     }
     Err(io::Error::other(format!(
-        "The PDF changed again during saving. Check the preserved file at {}.",
+        "The file changed again during saving. Check the preserved file at {}.",
         staged.display()
     )))
-}
-
-fn replace(from: &Path, to: &Path, expected: Option<&FileIdentity>) -> io::Result<()> {
-    if let Some(expected) = expected {
-        expected.require_at(to)?;
-    }
-    // POSIX rename is atomic, but it does not compare the destination's
-    // identity. Another writer can still race the check and this syscall.
-    fs::rename(from, to)
 }
 
 /// The name has already been committed. A volume that cannot sync a
@@ -354,8 +435,84 @@ fn temp_sibling(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    thread_local! {
+        pub(super) static BEFORE_PUBLISH: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    }
+
     #[test]
-    fn pdf_exchange_detects_a_replacement_after_the_last_check() {
+    fn copy_keeps_a_different_file_that_arrived_after_the_picker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("copy.md");
+        for existed in [false, true] {
+            let picked = ExportTarget::capture(path.clone());
+            if existed {
+                fs::rename(&path, dir.path().join("previous.md")).unwrap();
+            }
+            fs::write(&path, "other work").unwrap();
+            assert_eq!(
+                picked.write(b"grade").unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "other work");
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_same_length_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grade.pdf");
+        fs::write(&path, "grade 81").unwrap();
+        let opened = FileIdentity::of_path(&path).unwrap();
+        // Written in place, so only its time tells the two apart.
+        let mut file = fs::File::options().write(true).open(&path).unwrap();
+        file.write_all(b"grade 99").unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1))
+            .unwrap();
+        drop(file);
+        assert!(write_if_unchanged(&path, b"grade 82", Some(&opened)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"grade 99");
+    }
+
+    #[test]
+    fn checked_export_refuses_a_replacement_while_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grade.pdf");
+        fs::write(&path, b"original").unwrap();
+        BEFORE_PUBLISH.set(Some(|path| {
+            fs::rename(path, path.with_file_name("kept.pdf")).unwrap();
+            fs::write(path, b"other").unwrap();
+        }));
+        let result = write_checked(&path, b"edited");
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        assert_eq!(fs::read(dir.path().join("kept.pdf")).unwrap(), b"original");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn saves_on_volumes_without_swap_protect_each_revision() {
+        NO_SWAP.set(true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grade.pdf");
+        let original = dir.path().join("original");
+        let staged = dir.path().join("staged");
+        let expected = write_create_new(&path, b"old").unwrap();
+        let saved = write_if_unchanged(&path, b"grade", Some(&expected)).unwrap();
+        saved.require_at(&path).unwrap();
+        let candidate = write_create_new(&staged, b"edits").unwrap();
+        fs::rename(&path, &original).unwrap();
+        fs::write(&path, b"another document").unwrap();
+        let error = exchange_revision(&staged, &path, &saved, &candidate).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"another document");
+        assert_eq!(fs::read(&original).unwrap(), b"grade");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        NO_SWAP.set(false);
+    }
+
+    thread_local! { pub(super) static NO_SWAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    #[test]
+    fn revision_exchange_detects_a_replacement_after_the_last_check() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("form.pdf");
         let staged = dir.path().join("staged");
@@ -367,9 +524,26 @@ mod tests {
         let candidate = FileIdentity::of_path(&staged).unwrap();
         expected.require_at(&path).unwrap();
         fs::rename(&other, &path).unwrap();
-        assert!(exchange_pdf(&staged, &path, &expected, &candidate).is_err());
+        assert!(exchange_revision(&staged, &path, &expected, &candidate).is_err());
         assert_eq!(fs::read(path).unwrap(), b"another document");
         assert!(!staged.exists());
+    }
+
+    #[test]
+    fn document_saves_cannot_replace_another_files_revision_or_an_unexpected_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("submission");
+        let revision = write_if_unchanged(&path, b"first", None).unwrap();
+        let other = dir.path().join("other");
+        fs::write(&other, b"other").unwrap();
+        fs::rename(other, &path).unwrap();
+        let replacement = FileIdentity::of_path(&path).unwrap();
+        for expected in [Some(&revision), None] {
+            let error = write_if_unchanged(&path, b"grade", expected).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            replacement.require_at(&path).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"other");
+        }
     }
 
     #[test]
@@ -381,7 +555,7 @@ mod tests {
         fs::rename(&path, &real).unwrap();
         std::os::unix::fs::symlink(&real, &path).unwrap();
         assert!(expected.require_at(&path).is_err());
-        assert!(write_checked_if_unchanged(&path, b"changed", Some(&expected)).is_err());
+        assert!(write_if_unchanged(&path, b"changed", Some(&expected)).is_err());
         assert!(path.is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"initial");
         let written = write_if_unchanged(&real, b"saved", Some(&expected)).unwrap();
@@ -499,6 +673,7 @@ mod tests {
             write(&target, b"data").is_err(),
             "cannot replace a directory"
         );
+        assert!(write_checked(&target, b"export").is_err());
         assert!(target.is_dir());
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
@@ -539,7 +714,7 @@ fn property_p6_guarded_writes_resist_external_changes() {
             3 => fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap(),
             _ => {}
         }
-        let result = write_checked_if_unchanged(&path, &new, Some(&identity));
+        let result = write_if_unchanged(&path, &new, Some(&identity));
         if mode == 3 {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         }

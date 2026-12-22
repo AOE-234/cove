@@ -342,13 +342,11 @@ where
         renderer: &Renderer,
         layout: Layout<'_>,
     ) -> InputMethod<&'b str> {
-        let Some(Focus {
-            is_window_focused: true,
-            ..
-        }) = &state.focus
-        else {
+        // Also while another window has the keyboard: macOS's emoji panel
+        // takes it before inserting here.
+        if state.focus.is_none() {
             return InputMethod::Disabled;
-        };
+        }
 
         let bounds = layout.bounds();
         let internal = self.content.0.borrow_mut();

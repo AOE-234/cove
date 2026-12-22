@@ -1,8 +1,6 @@
 use super::*;
 
 impl PdfViewer {
-    // Search.
-
     pub(super) fn start_search(&mut self, query: String, select_first: bool) -> Task<PdfMessage> {
         self.restart_search(query, select_first, None)
     }

@@ -95,11 +95,8 @@ impl ImageWindow {
         }) {
             self.items[self.current].markup = None;
         }
-        self.chrome.revert = None;
+        self.dismiss_sheets();
         self.pending_export = None;
-        if let Some(choice) = &mut self.export_choice {
-            choice.open = false;
-        }
         self.inspector = None;
         if self.panel != Some(Panel::Inspector) || self.items[index].awaiting_restore {
             self.panel = None;

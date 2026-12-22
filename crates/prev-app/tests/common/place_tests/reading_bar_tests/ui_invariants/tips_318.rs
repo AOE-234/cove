@@ -3,47 +3,6 @@
 
 use super::*;
 
-/// Pictures of the first view and every tip, light and dark, in each
-/// format. Run by hand with `PREV_WISH_SHOTS_OUT` set.
-#[test]
-#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
-fn tips_pictures() {
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
-    std::fs::create_dir_all(&out).unwrap();
-    ui::motion::set_reduced(true);
-    load_ui_fonts();
-    for dark in [false, true] {
-        let shade = if dark { "dark" } else { "light" };
-        let theme = cove_theme(dark);
-        let shoot = |app: &mut App, name: &str| {
-            app.prev.theme = theme.clone();
-            app.settle(vec![]);
-            render_with_theme(app, theme.clone(), &out, &format!("318-{name}-{shade}.png"));
-        };
-        let mut pdf = fixture(1040.);
-        pdf.frame(TITLE_BAR, Size::new(1040., 760.), false);
-        pdf.send_pdf(P::Tips(true));
-        shoot(&mut pdf, "pdf-tips");
-        pdf.send_pdf(P::MoreTips(true));
-        shoot(&mut pdf, "pdf-tips-more");
-        wheel_at(&mut pdf, iced::Point::new(520., 500.), -4000.);
-        shoot(&mut pdf, "pdf-tips-more-end");
-
-        let mut md = markdown_app(1040.);
-        md.send_markdown(M::Tips(true));
-        shoot(&mut md, "markdown-tips");
-        md.send_markdown(M::MoreTips(true));
-        shoot(&mut md, "markdown-tips-more");
-
-        for (mut app, name) in [(photo_app(1040.), "photo"), (svg_app(1040.), "svg")] {
-            app.send_image(I::Tips(true));
-            shoot(&mut app, &format!("{name}-tips"));
-            app.send_image(I::MoreTips(true));
-            shoot(&mut app, &format!("{name}-tips-more"));
-        }
-    }
-}
-
 fn shown(app: &mut App) -> Vec<String> {
     laid_out_labels(app)
         .into_iter()

@@ -3,6 +3,7 @@
 use super::*;
 pub mod chooser;
 pub mod edge;
+mod row;
 pub use chooser::{Choice, ComparisonState, Ticket};
 #[cfg(headless)]
 pub use edge::TEST_EDGE_TIME;
@@ -251,31 +252,32 @@ impl Window {
 }
 
 impl Prev {
-    /// Only the active tab owns a More menu, even in a comparison.
+    /// Only the active tab has a More menu, even in a comparison.
     pub(super) fn sync_pairing(&mut self) {
         for window in self.windows.values_mut() {
+            window.tabs_over_panes();
             let Some(tab) = window.tabs.get(window.active) else {
                 continue;
             };
-            // The active document determines the controls in a mixed window.
+            // The active document decides the controls in a mixed window.
             if window.kind != Kind::Single
                 && let kind @ (Kind::Reading | Kind::Viewer) = Kind::of(&tab.content)
             {
                 window.kind = kind;
             }
             let split = window.comparison_state.map(ComparisonState::orientation);
+            let pair = window.pair();
             let pairing = prev::pdf::window::Pairing {
                 available: window.can_compare(),
-                paired: window.pair().is_some(),
+                paired: pair.is_some(),
             };
-            if let Some(pair) = window.pair() {
+            if let Some(pair) = pair {
                 window.sync_pair_scrolling(pair);
             }
-            let pair = window.pair();
             let choosing = window.choosing();
             let active = window.active_tab().id;
-            // An inactive pane needs the same divider ownership and scrollbar
-            // policy as its peer. Clear both when the comparison ends.
+            // An inactive pane has its peer's divider and scroll bars.
+            // Clear both when the comparison ends.
             for tab in &mut window.tabs {
                 let Content::Document(document) = &mut tab.content else {
                     continue;

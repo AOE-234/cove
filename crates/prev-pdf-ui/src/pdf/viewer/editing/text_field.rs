@@ -593,6 +593,60 @@ impl PdfViewer {
             .take_if(|lift| lift.id == text.id && text.kind == Kind::FreeText);
     }
 
+    pub(in crate::pdf) fn missing_symbol(&self) -> bool {
+        if let Some(field) = &self.edit.field {
+            return prev_pdf::missing_symbol(&field.value);
+        }
+        self.edit.text.as_ref().is_some_and(|edit| {
+            edit.annotation.kind == Kind::FreeText && prev_pdf::missing_symbol(&edit.content.text())
+        })
+    }
+
+    pub(in crate::pdf) fn typing_snapshot(&self) -> Option<(usize, Edit)> {
+        if let Some(field) = &self.edit.field {
+            return self.edit.field_changed().then(|| {
+                (
+                    field.page,
+                    Edit::SetField {
+                        id: field.field.id,
+                        value: field.value.clone(),
+                    },
+                )
+            });
+        }
+        let edit = self.edit.text.as_ref()?;
+        let mut mark = edit.annotation.clone();
+        let body = edit.content.text();
+        if mark.kind == Kind::FreeText {
+            if body.trim().is_empty() {
+                return (!edit.fresh).then_some((edit.page, Edit::Remove(mark.id)));
+            }
+            mark.contents = body;
+            mark.runs = styled(edit.runs.clone());
+            self.refitted(edit.page, &mut mark, self.edit.open.tall);
+        } else {
+            let title = edit.title.trim();
+            if edit.fresh && body.trim().is_empty() && title.is_empty() {
+                return None;
+            }
+            if self.edit.open.clean.as_deref() != Some(body.as_str()) {
+                mark.contents = body.trim_end_matches('\n').to_owned();
+                mark.runs = styled(prev_pdf::rich::retext(&edit.runs, &mark.contents));
+            }
+            if title != note_title(&mark) {
+                mark.subject = Some(if title.is_empty() { "Note" } else { title }.to_owned());
+            }
+        }
+        Some((
+            edit.page,
+            if edit.fresh {
+                Edit::Add(mark, None)
+            } else {
+                Edit::Update(mark, None)
+            },
+        ))
+    }
+
     pub(super) fn commit_text(&mut self) -> Task<PdfMessage> {
         let open = std::mem::take(&mut self.edit.open);
         let Some(edit) = self.edit.text.take() else {

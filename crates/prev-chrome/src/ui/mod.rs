@@ -419,35 +419,6 @@ pub fn open_file<'a, Message: Clone + 'a>(message: Message) -> Element<'a, Messa
     component::tool(Icon::FolderOpen, crate::fl!("action-open"), Some(message))
 }
 
-/// The close button for a window without a toolbar, where the window
-/// manager draws no title bar to close it from, such as on Hyprland or
-/// niri.
-pub fn close_window<'a, Message: Clone + 'a>(message: Message) -> Option<Element<'a, Message>> {
-    (!desktop::draws_title_bars())
-        .then(|| component::tool(Icon::Close, crate::fl!("menu-close"), Some(message)))
-}
-
-/// The full screen and close buttons a window's toolbar ends with where
-/// the window manager draws no title bar to have them in.
-pub fn window_buttons<'a, Message: Clone + 'a>(
-    fullscreen: bool,
-    toggle_fullscreen: Message,
-    close: Message,
-) -> Option<Element<'a, Message>> {
-    let (glyph, label) = if fullscreen {
-        (Icon::FullscreenExit, crate::fl!("menu-exit-full-screen"))
-    } else {
-        (Icon::Fullscreen, crate::fl!("menu-full-screen"))
-    };
-    Some(component::group([
-        component::tool(glyph, label, Some(toggle_fullscreen)),
-        close_window(close)?,
-    ]))
-}
-
-/// The width of [`window_buttons`] in a toolbar.
-pub const WINDOW_BUTTONS_WIDTH: f32 = component::TOOL_WIDTH * 2.0 + 4.0;
-
 /// Room for a transparent system title bar `height` tall above `body`, in
 /// the chrome color, so the bar shows prev's toolbar color behind its
 /// buttons and title; a double-click on it gives `double_click`.
@@ -463,6 +434,7 @@ pub const WINDOW_BUTTONS_WIDTH: f32 = component::TOOL_WIDTH * 2.0 + 4.0;
 /// of zero fixed height, so the strip sits in a container that shrinks to
 /// it. At zero height it takes no room, draws nothing and no pointer is
 /// ever over it, so the body is laid out, drawn and reached as on its own.
+#[cfg(any(test, feature = "test-support"))]
 pub fn title_strip<'a, Message: Clone + 'a>(
     height: f32,
     double_click: Message,

@@ -188,3 +188,17 @@ pub fn type_character(app: &mut App, ch: &str) {
         repeat: false,
     })]);
 }
+
+pub fn open(prev: &mut Prev, path: &Path) -> Task<Message> {
+    let source = match filetype::detect_path(path).unwrap() {
+        Some(FileKind::Image(format)) => Some(Source::Raster(format)),
+        Some(FileKind::Svg) => Some(Source::Svg),
+        Some(_) => None,
+        None => image_window::image_source_by_extension(path),
+    };
+    let path = path.to_path_buf();
+    match source {
+        Some(source) => prev.open_images(vec![(path, source)]),
+        None => prev.open_document(path),
+    }
+}

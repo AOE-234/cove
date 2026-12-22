@@ -153,6 +153,7 @@ impl Glyph {
 /// The box a window-bar icon's visible strokes fill, in 2× Retina pixels,
 /// counting pixels at least a quarter opaque. Checks compare the drawn icon
 /// with it to prove the icon keeps its own proportions, never stretched.
+#[cfg(any(test, feature = "test-support"))]
 pub fn window_ink_size(glyph: Glyph) -> Option<(u32, u32)> {
     let mask = glyph.mask(BarScale::Windowed)?;
     let (width, height) = (usize::from(mask[0]), usize::from(mask[1]));
@@ -184,8 +185,7 @@ pub fn tab_symbol<'a, M: 'a>(failed: bool) -> Element<'a, M> {
     crate::ui::icon::icon(glyph, size).into()
 }
 
-/// Markup-strip tool icons loaded from macOS SF Symbols at runtime,
-/// falling back to bundled Material Symbols Rounded off macOS.
+/// Markup-strip tool icons, loaded from macOS SF Symbols at runtime.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum MarkGlyph {
     Pen,
@@ -259,9 +259,7 @@ impl SymbolTint {
     }
 }
 
-/// Renders a crisp 2× Retina macOS SF Symbol tinted from the live theme, with
-/// a Material Symbols Rounded fallback off macOS (or if a symbol name is
-/// unavailable).
+/// A 2× Retina macOS SF Symbol tinted from the live theme.
 pub fn sf_symbol<'a, M: 'a>(
     sf_name: &'static str,
     fallback: crate::ui::Icon,
@@ -584,6 +582,7 @@ fn trim_sides(mask: &[u8]) -> Vec<u8> {
 
 /// The Laser picture's mask at the Windowed (PDF) bar size and at the 18 pt
 /// tile size, for its pin test.
+#[cfg(any(test, feature = "test-support"))]
 pub fn laser_pin_masks() -> (&'static [u8], &'static [u8]) {
     (
         laser_mask(LaserSlot::Windowed),

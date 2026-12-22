@@ -1489,13 +1489,16 @@ fn drops_382_markdown_editor_keeps_its_other_tabs_when_split() {
 
 #[test]
 fn drops_382_drag_table() {
+    #[path = "../../../../test_rng.rs"]
+    mod random;
+    let mut rng = random::Rng::new(0x0003_8200_0337);
     use prev_test_kit::reading;
     reading::load_toolbar_picture_fonts();
     let mut folder = reading::pdf_fixture_with(900., "First.pdf", |p| {
         std::fs::write(p, prev_test_kit::save::form_pdf()).unwrap();
         std::fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
     });
-    let bar = reading::label_bounds(&mut folder, "File 1 of 2")
+    let bar = reading::label_bounds(&mut folder, "1 of 2")
         .unwrap()
         .center();
     let inset = folder.size.height - bar.y;
@@ -1534,7 +1537,8 @@ fn drops_382_drag_table() {
                 _ => unreachable!(),
             };
             let split = matches!(target, "edge" | "folder bar");
-            let count = if kind == "files" { 3 } else { 1 };
+            let at = at + Vector::new(rng.usize(13) as f32 - 6., rng.usize(5) as f32 - 2.);
+            let count = if kind == "files" { 2 + rng.usize(4) } else { 1 };
             let files: Vec<_> = (0..count)
                 .map(|i| student(s._dir.path(), &s.target_path, &format!("Dropped {i}.pdf")))
                 .collect();

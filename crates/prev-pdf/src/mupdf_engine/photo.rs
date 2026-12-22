@@ -4,6 +4,7 @@
 //! The page holds the photo's own colour numbers, so the Magnifier, Copy and
 //! Export read those; only a draw for the screen matches them to the display.
 use super::*;
+use std::collections::VecDeque;
 use std::sync::{Mutex, Weak};
 
 /// Turns packed RGB rows of `width` × `height` from the photo's own colours
@@ -40,7 +41,7 @@ type Tile = ((u32, PixelRect, bool), Box<[u8]>);
 pub(super) struct Background {
     contents: DisplayList,
     screen: Option<ScreenColours>,
-    tiles: Mutex<Vec<Tile>>,
+    tiles: Mutex<VecDeque<Tile>>,
 }
 
 impl Background {
@@ -73,22 +74,23 @@ impl Background {
         {
             pixmap.samples_mut().copy_from_slice(&shown);
         }
-        // One photo across all windows, at most 32 ordinary 512×512 RGB
-        // tiles (24 MiB). No photo pixels outlive their document.
+        // One owner per tile in insertion order. Evict only the oldest tile
+        // across windows. Two Retina panes need 20 each. Allow 48 (36 MiB)
+        // and drop pixels with their document.
         if pixmap.samples().len() <= 512 * 512 * 3 {
-            static ACTIVE: Mutex<Weak<Background>> = Mutex::new(Weak::new());
-            let mut active = ACTIVE.lock().unwrap();
-            if active.as_ptr() != Arc::as_ptr(self) {
-                if let Some(previous) = active.upgrade() {
-                    previous.tiles.lock().unwrap().clear();
-                }
-                *active = Arc::downgrade(self);
+            static OWNERS: Mutex<VecDeque<Weak<Background>>> = Mutex::new(VecDeque::new());
+            let mut owners = OWNERS.lock().unwrap();
+            owners.retain(|owner| owner.strong_count() != 0);
+            if owners.len() == 48
+                && let Some(oldest) = owners.pop_front().and_then(|owner| owner.upgrade())
+            {
+                oldest.tiles.lock().unwrap().pop_front();
             }
-            let mut tiles = self.tiles.lock().unwrap();
-            if tiles.len() == 32 {
-                tiles.remove(0);
-            }
-            tiles.push((key, pixmap.samples().into()));
+            self.tiles
+                .lock()
+                .unwrap()
+                .push_back((key, pixmap.samples().into()));
+            owners.push_back(Arc::downgrade(self));
         }
         Ok(())
     }
@@ -98,6 +100,47 @@ impl Background {
 #[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alternating_photos_reuse_their_own_screen_tiles() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let open = |red| {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let pixels = [red, 0, 0, 255].repeat(20);
+            let size = crate::geometry::Size::new(5., 4.);
+            std::fs::write(
+                file.path(),
+                crate::markup_document(5, 4, &pixels, size).unwrap(),
+            )
+            .unwrap();
+            let calls = Arc::clone(&calls);
+            let doc = PhotoEngine(Some(Arc::new(move |_, _, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                None
+            })))
+            .open(file.path())
+            .unwrap();
+            doc.display(0).unwrap()
+        };
+        let (left, right) = (open(60), open(180));
+        for _ in 0..3 {
+            for (page, red) in [(&left, 60), (&right, 180)] {
+                for x in 0..5 {
+                    for y in 0..4 {
+                        let area = PixelRect {
+                            x,
+                            y,
+                            width: 1,
+                            height: 1,
+                        };
+                        assert_eq!(page.render_for_display(1., area).unwrap().pixels[0], red);
+                    }
+                }
+            }
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 40);
+    }
 
     /// Screen tiles get the display's colours; every other draw (Magnifier,
     /// Copy, Export) keeps the photo's own numbers, in either order.

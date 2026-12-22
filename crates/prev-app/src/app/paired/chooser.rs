@@ -5,6 +5,8 @@ use prev_store::settings::SplitOrientation;
 use std::sync::atomic::{AtomicU64, Ordering};
 use ui::reading::{self as bar, split::Companion};
 
+mod room;
+
 #[derive(Clone, Copy, Debug)]
 pub enum ComparisonState {
     Choosing(Choosing),
@@ -114,19 +116,6 @@ impl Window {
             && !self.settings_open
             && self.companion_bounds.get().contains(point))
         .then_some(c.ticket)
-    }
-
-    pub(super) fn companion_length(&self) -> Option<f32> {
-        let bounds = self.companion_bounds.get();
-        let (first, ratio) = match self.comparison_state? {
-            ComparisonState::Choosing(c) => (c.empty_first, c.ratio),
-            ComparisonState::Paired(p) => (p.docs[0] != self.active_tab().id, p.ratio),
-        };
-        let extent = match self.comparison_state?.orientation() {
-            SplitOrientation::Vertical => bounds.width,
-            SplitOrientation::Horizontal => bounds.height,
-        };
-        (extent > 1.).then_some(extent / if first { ratio } else { 1. - ratio })
     }
 }
 
@@ -500,19 +489,9 @@ impl Prev {
             pdf.comparison_canvas()
                 .map(move |m| send(PaneAction::Peer(Box::new(m))))
         } else if let Some(image) = &d.images {
-            use prev::image::canvas::CanvasEvent;
-            image.comparison_canvas().map(move |m| match m {
-                image_window::Message::Markup(_, ref message) if passive_view(message) => {
-                    Message::Image(other, m)
-                }
-                image_window::Message::Canvas(
-                    CanvasEvent::ViewChanged { .. }
-                    | CanvasEvent::Tick(_)
-                    | CanvasEvent::ZoomBy { .. }
-                    | CanvasEvent::Pan { .. },
-                ) => Message::Image(other, m),
-                _ => Message::Nothing,
-            })
+            image
+                .comparison_canvas()
+                .map(move |m| Message::Image(other, m).view_only())
         } else if let Some(md) = &d.markdown {
             let width = if orientation == SplitOrientation::Vertical {
                 win.size.width * if first { pair.ratio } else { 1. - pair.ratio }
@@ -520,10 +499,7 @@ impl Prev {
                 win.size.width
             };
             md.comparison_canvas(&self.theme, width)
-                .map(move |m| match m {
-                    markdown::Message::Scrolled(_) => Message::Markdown(other, m),
-                    _ => Message::Nothing,
-                })
+                .map(move |m| Message::Markdown(other, m).view_only())
         } else {
             container(text("Opening…")).center(Fill).into()
         };

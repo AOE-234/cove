@@ -1,4 +1,5 @@
 //! Resolve placement before adding any of an open request's tabs.
+pub(super) mod named;
 use super::*;
 use iced::futures::{StreamExt, channel::oneshot, stream::FuturesUnordered};
 use std::time::Duration;
@@ -84,12 +85,12 @@ pub(super) fn probe_paths(
                         detect(&canonical)
                     }
                     .map_err(|error| error.to_string());
+                    let kind = named::or_by_name(kind, &canonical);
                     // Explicit pictures may spend the entire visit as
                     // thumbnails. Remember the revision here on the probe
                     // thread, never by looking up the filename again at quit.
                     // The Mac's Recent Files rows can use this same lookup.
                     let metadata = match kind {
-                        Ok(Some(FileKind::Image(_) | FileKind::Svg)) => canonical.metadata().ok(),
                         Ok(Some(_)) => canonical.metadata().ok(),
                         _ => None,
                     };
@@ -200,7 +201,7 @@ impl Prev {
     pub(super) fn tab_window(&self, id: window::Id) -> Option<&Window> {
         self.windows.get(&id).filter(|window| {
             window.accepts_tabs()
-                && self.keyboard_layer(id, window) == KeyboardLayer::Reader
+                && self.keyboard_layer(id, window).reading()
                 && !window.closing_native
                 && !self
                     .close_prompts
@@ -419,7 +420,7 @@ impl Prev {
             let existing =
                 showing(&self.windows, &path).or_else(|| self.session.sleeping_owner(&path));
             if let Some(info) = &metadata
-                && prev::recents_macos::note_probed_file(&path, info)
+                && prev::recents_macos::note_native(&path, info, None)
             {
                 recents.push(start::RecentFile::new(
                     path.clone(),
@@ -496,6 +497,7 @@ impl Prev {
                 entries.push((order, Incoming::File(path, kind)));
             }
         }
+        prev::recents_macos::note_batch(recents.iter().map(|r| r.path.clone()).collect(), None);
         if entries.is_empty() {
             self.name_missing(batch);
             return Task::none();
@@ -528,10 +530,8 @@ impl Prev {
                 // decision is pending on a different tab. Bring the question
                 // forward without changing the tab, image or document owner.
                 if let Some((id, _)) = self.locate(doc)
-                    && !matches!(
-                        self.keyboard_layer(id, &self.windows[&id]),
-                        KeyboardLayer::Reader | KeyboardLayer::Settings
-                    )
+                    && let layer = self.keyboard_layer(id, &self.windows[&id])
+                    && !(layer.reading() || layer == KeyboardLayer::Settings)
                 {
                     if first.is_none() && !batch.focused {
                         batch.focused = true;

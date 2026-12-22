@@ -1,14 +1,24 @@
-## Cove 0.14.27
+## Cove 0.14.28
 
-- **Draw on SVGs without touching the original.** Open an SVG, pick Pen or another markup tool, and Cove saves a marked-up PNG copy beside your file while leaving the SVG untouched. Stepping from a PDF with Pen in hand keeps Pen on SVGs too.
-- **See all search matches in Markdown.** Press ⌘⇧F or click the match count to open the Search Results sidebar with surrounding context, click any result to jump there, and click Back to return to your sidebar. Find now starts from where you are reading across PDFs, Markdown, photos and SVGs, keeps your search words across tab switches, and closes in one Escape everywhere.
-- **Step between files smoothly.** Next and Previous on the Folder Bar keep your current file on screen until the next one is ready instead of flashing an opening screen, and the bottom Folder Bar leaves room below photos and SVGs. Stepping past a Markdown file brings Pen back on the next PDF or SVG.
-- **A cleaner File Name menu.** The rename box, Show in Finder button, folder header, file rows and Folder Options now line up cleanly on both edges in light and dark themes.
-- **Photos and SVGs match PDFs.** Fit Width works from the keyboard, zooming past fit stays centered, scrolling past the ends stretches softly, Space scrolls a page, and reopening a photo or SVG returns to your zoom, position and filmstrip state.
-- **Warm scrollbars and matching menus everywhere.** Sideways scrollbars in zoomed files and Markdown code blocks stay warm coral, Split View scrollbars drag with Laser on, Export Options fits Cove’s smallest window, and panels, menus, tooltips, drag targets and top bars work the same way across every format.
-- **Rename in one line.** Click the filename to type a new name, with Show in Finder beside it. Rename appears in the field once the name changes. PDFs, photos, SVGs and Markdown files all work the same way.
-- **Find folder settings under Folder Options.** Folder Bar, Position and the switches stay tucked away until you open it, and opening it never shrinks the file list.
-- **Use a slimmer Folder Bar.** On the left or right it is a slim capsule with the file number over the total. On the top or bottom it takes less room. In Auto-Hide, a thin line with a coral mark shows your place in the folder; rest the pointer there to open the bar.
-- **Choose the Folder Bar’s edge from the menu bar.** Use View ▸ Folder Bar ▸ Position.
-- **Keep margins balanced as you zoom and rotate.** Top and bottom margins grow with zoom alongside the side margins across PDFs, photos, SVGs and Markdown. Rotating a photo keeps its clean border and sharp preview, and oversized phone-photo PDFs open fitted to the window.
-- **Click scrolled folder items and pan from inactive windows.** Clicking any file in a scrolled filename list opens it right away, and holding ⌘ over an inactive Cove window lets you pan immediately.
+- **The Folder Bar says “File 13 of 15” again.** The folder icon and your place in the folder share one line above a thin coral progress line, with wider previous and next arrows that stay put as you step and no extra up arrow. Click the count to open the file list.
+- **Paste warns you too.** Pasting text from a page’s right-click menu now tells you if a character, such as a color emoji, can’t be drawn.
+- **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page now show for whoever opens the file. Before, some of them arrived blank. Cove tells you if a character, such as a color emoji, still can’t be drawn.
+- **Safer files.** An export never replaces a file that turned up while Cove was working, a photo keeps its own caption, and a scan with several pages keeps them all. Cove warns you before a copy leaves out the words in your sticky notes.
+- **What you are typing is saved.** A grade, text box or note is saved after a short pause, even while you are still in it.
+- **Revert To.** Choose File > Revert To… to bring back an earlier version Cove kept of a PDF or photo. The version you have now is kept too.
+- **Every name over its own page.** With two tabs side by side, each name sits above the page it belongs to.
+- **Bad files don’t stop you.** A damaged, empty or locked file says what is wrong and offers Next File. Next File and Previous File are in the Go menu, and pointing at an arrow shows which file is next.
+- **No more waiting on lists.** Opening many files at once and stepping to the next one no longer pause the window.
+- **Smoother changes.** Pages turn the right way, the next file replaces the last without a white page, and panels, menus and notices move together.
+- **Emoji and dictation.** Text from the emoji panel or dictation goes where you are typing.
+- **Quicker everyday steps.** iPhone photos open sooner, two large photos in Split View redraw without delay, reopening the Folder Bar’s previews is almost instant, stepping through Markdown search results is quicker, and erasing on a heavily marked page takes about a third less time.
+- **Safer saving and renaming.** If another app replaces a file at the moment Cove saves, exports or renames it, Cove leaves that file alone and keeps yours. This now covers every kind of file, and drives that cannot swap two files in one step.
+- **SVGs from other people stay in their own file.** Pictures stored inside an SVG still show. Links to other files on your Mac are ignored.
+- **Fit and Fit Width side by side.** They sit together in the ⋯ menu for photos and SVGs, and Rotate stays on the bar longer in a narrow window.
+- **A smaller app.** Code left over from Linux and Windows is gone.
+- **One file count for photos in a folder.** Photo windows now show only the Folder Bar’s count, with no second picture-only count in the title bar.
+- **Fit Width for photos and SVGs.** Choose Fit Width from the zoom menu, the right-click menu or View in the menu bar.
+- **Drag the Folder Bar past the window edge.** The bar stays in your hand when the pointer leaves the window, docks cleanly on the nearest edge when you let go, and never leaves the grab hand stuck.
+- **A reliable ⌘ grab hand.** Holding ⌘ or ⌘-dragging shows the grab hand every time, and it always goes back to the normal pointer when you let go or switch apps.
+- **Smooth turns.** Rotating a PDF page, photo or SVG now turns smoothly like Preview, even when you rotate several times in a row, and turns instantly when Reduce Motion is on.
+- **Safer Combine Files and saving.** Combine Files warns before combining an open photo or SVG with unsaved markup or rotations, and Cove guards saved documents and memory more carefully when opening files from unknown sources.

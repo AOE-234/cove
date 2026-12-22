@@ -43,18 +43,15 @@ impl Prev {
         #[cfg(not(headless))]
         ui::component::set_floating_bars(prev.settings.auto_hide_toolbar);
         ui::shape::set_surface(prev.settings.corner_radius);
-        ui::component::set_floating_transparency(prev.settings.overlay_transparency);
         prev.apply_motion();
         prev.apply_input_direction();
-        {
-            prev::menu_macos::install();
-            // Re-seed AppKit / File > Open Recent from durable recents.toml on launch
-            // even when Cove opens directly into a document instead of the Start screen.
-            let _ = prev::recents_macos::recent_paths();
-        }
-        prev.refresh_theme();
         let had_paths = !paths.is_empty();
         let task = prev.open_at_launch(paths, prev_store::paths::session_file());
+        // File probes can run while AppKit builds the full menu. Start and
+        // session restore already load Recents on their own paths.
+        #[cfg(not(test))]
+        prev::menu_macos::install();
+        prev.refresh_theme();
         let recents_refresh = if had_paths {
             prev.refresh_recent_files()
         } else {
@@ -86,6 +83,7 @@ impl Prev {
         settings_path: Option<PathBuf>,
         settings_error: Option<String>,
     ) -> Self {
+        let grading = folder::preferences();
         let prev = Self {
             #[cfg(feature = "public-updates")]
             updates: Default::default(),
@@ -94,8 +92,6 @@ impl Prev {
             title_press: None,
             drag_whole: false,
             reading_app_picker: false,
-            #[cfg(headless)]
-            share_drag: None,
             share_customizer_entries: Vec::new(),
             control: false,
             modifiers: Modifiers::empty(),
@@ -106,7 +102,12 @@ impl Prev {
             recent_slow: false,
             recent_again: false,
             previews: Default::default(),
-            grading: folder::preferences(),
+            folder_write: preferences::Latest::new(
+                grading.clone().unwrap_or_default(),
+                folder::write,
+            ),
+            grading,
+            folder_previews: Default::default(),
             folder_steps: Default::default(),
             folder_holds: Default::default(),
             folder_tools: Default::default(),
@@ -118,6 +119,7 @@ impl Prev {
             rows_seen: Vec::new(),
             recheck_running: None,
             places: Default::default(),
+            watched: Default::default(),
             dirty_places: BTreeMap::new(),
             place_ticket: 0,
             open_batches: BTreeMap::new(),
@@ -135,12 +137,18 @@ impl Prev {
             motion_ticking: false,
             preview_ticket: 0,
             settings_unreadable: settings_error.is_some(),
+            settings_write: preferences::Latest::new(
+                std::sync::Arc::new(settings.clone()),
+                Settings::save_changes,
+            ),
             settings,
             settings_path,
-            markup_write: None,
+            folder_owner: None,
+            closing_places: Vec::new(),
             settings_error,
             assistant_models: Vec::new(),
-            models_path: ui::assistant::file(prev_store::paths::PRODUCTION),
+            models_path: prev_store::paths::config_dir()
+                .and_then(|dir| ui::assistant::file(&dir, prev_store::paths::PRODUCTION)),
             system_accent: None,
             system_mode: iced::theme::Mode::None,
             theme: Theme::Light,
@@ -281,7 +289,6 @@ impl Prev {
             platform_specific: platform,
             // Windows with markup that would be lost ask first.
             exit_on_close_request: false,
-            icon: window_icon(),
             ..window::Settings::default()
         });
         self.windows.insert(id, window);
@@ -344,12 +351,13 @@ impl Prev {
             })
     }
 
-    pub(super) fn fit_pictures(&mut self) -> Task<Message> {
-        let count = self.picture_budget.due();
+    pub(super) fn fit_pictures(&mut self, pressure: bool) -> Task<Message> {
+        let count = pressure || self.picture_budget.due();
         let mut tasks = Vec::new();
         let mut caches: Vec<(&mut dyn prev::memory_budget::Cache, bool)> = Vec::new();
         if count {
             caches.push((&mut self.previews, true));
+            caches.push((&mut self.folder_previews, false));
         }
         for window in self.windows.values_mut() {
             let paired = window.pair().and_then(|p| p.other(window.active_tab().id));
@@ -377,7 +385,9 @@ impl Prev {
                 }
             }
         }
-        if count {
+        if pressure {
+            self.picture_budget.pressure(&mut caches);
+        } else if count {
             self.picture_budget.fit(&mut caches);
         }
         Task::batch(tasks)
@@ -395,4 +405,53 @@ fn scroll_touch() -> iced::widget::scrollable::Touch {
         Mac::Coasting => Touch::Coasting,
         Mac::Lifted => Touch::Lifted,
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_reads_only_the_test_builds_shared_settings() {
+        use prev_store::paths;
+        let mut app = Prev::with_settings(Settings::default(), None, None);
+        let dir = paths::config_dir().unwrap();
+        let root = dir.parent().unwrap();
+        assert!(root.starts_with(std::env::temp_dir()));
+        let name = if paths::PRODUCTION {
+            "assistant.toml"
+        } else {
+            "assistant-dev.toml"
+        };
+        let expected = root.join("scramble").join(name);
+        assert_eq!(app.models_path.as_ref(), Some(&expected));
+        std::fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        std::fs::write(
+            expected,
+            "[[models]]\nid='isolated'\nprovider='ollama'\nmodel='sample'\n",
+        )
+        .unwrap();
+        let _ = app.load_models();
+        assert_eq!(app.assistant_models[0].id, "isolated");
+    }
+
+    #[test]
+    fn assistant_keeps_the_installed_and_development_filenames() {
+        let root = std::path::Path::new("/var/tmp/example/Library/Application Support");
+        assert_eq!(
+            ui::assistant::file(&root.join("prev"), true),
+            Some(root.join("scramble/assistant.toml"))
+        );
+        assert_eq!(
+            ui::assistant::file(&root.join("prev-dev"), false),
+            Some(root.join("scramble/assistant-dev.toml"))
+        );
+    }
+}
+
+#[test]
+fn single_startup_recent_read() {
+    let (prev, _) = Prev::boot(vec!["example.pdf".into()]);
+    assert_eq!(prev::recents_macos::RECENT_READS.get(), 1);
+    assert_eq!(prev.open_batches.len(), 1);
 }

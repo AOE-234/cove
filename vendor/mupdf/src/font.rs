@@ -132,6 +132,11 @@ impl Font {
         unsafe { fz_font_descender(context(), self.inner) }
     }
 
+    pub fn has_drawing(&self, ch: char) -> Result<bool, Error> {
+        // SAFETY: the font outlives the synchronous, exception-guarded lookup.
+        unsafe { ffi_try!(mupdf_has_drawing(context(), self.inner, ch as i32)) }.map(|gid| gid > 0)
+    }
+
     pub fn encode_character(&self, unicode: i32) -> Result<i32, Error> {
         unsafe { ffi_try!(mupdf_encode_character(context(), self.inner, unicode)) }
     }

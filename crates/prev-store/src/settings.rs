@@ -75,8 +75,6 @@ pub struct Settings {
     pub auto_hide_toolbar: bool,
     /// Corner radius of dialogs and floating toolbars, 0 to 32 pixels.
     pub corner_radius: f32,
-    /// How see-through floating toolbars are, in percent, 0 to 90.
-    pub overlay_transparency: f32,
     /// Interface motion: panels, pages, menus and dialogs. Off, or the
     /// system's reduced motion setting, makes changes happen at once. On in
     /// a new download. A settings file that does not say is an
@@ -509,7 +507,6 @@ impl Default for Settings {
             accent_color: None,
             auto_hide_toolbar: false,
             corner_radius: DEFAULT_CORNER_RADIUS,
-            overlay_transparency: 25.0,
             animations: true,
             outside_control: true,
             allowed_agents: Vec::new(),
@@ -872,6 +869,34 @@ impl Settings {
         }
     }
 
+    /// Only apply top-level choices changed by this instance. The last
+    /// successful local snapshot is the baseline, not an older disk copy.
+    pub fn save_changes(path: &Path, before: &Self, after: &Self) -> io::Result<()> {
+        let _guard = crate::catalog_lock(path)?;
+        let readable = |bytes| {
+            let text = String::from_utf8(bytes).ok()?;
+            toml::from_str::<Self>(&text).ok()?;
+            toml::from_str::<toml::Table>(&text).ok()
+        };
+        let current = match std::fs::read(path) {
+            Ok(bytes) => readable(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        // A missing or damaged file has no other copy's choices to keep.
+        let Some(mut current) = current else {
+            return after.save_to(path);
+        };
+        let old = toml::Table::try_from(before).map_err(io::Error::other)?;
+        let new = toml::Table::try_from(after).map_err(io::Error::other)?;
+        for key in old.keys().filter(|k| !new.contains_key(*k)) {
+            current.remove(key);
+        }
+        current.extend(new.into_iter().filter(|(k, v)| old.get(k) != Some(v)));
+        let merged: Self = current.try_into().map_err(io::Error::other)?;
+        merged.save_to(path)
+    }
+
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
         // Before anything is made, even the folder.
         paths::refuse_real_folder_in_tests(path);
@@ -901,3 +926,45 @@ mod markdown_preferences;
 mod reading_bar_tests;
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn another_copy_changing_the_pill_keeps_the_laser_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let base = Settings::default();
+    base.save_to(&path).unwrap();
+    let mut a = base.clone();
+    a.laser_gravity = !base.laser_gravity;
+    let mut b = base.clone();
+    b.selection_pill = !base.selection_pill;
+    Settings::save_changes(&path, &base, &a).unwrap();
+    Settings::save_changes(&path, &base, &b).unwrap();
+    let read = Settings::load_from(&path).unwrap();
+    assert_eq!(
+        (read.laser_gravity, read.selection_pill),
+        (a.laser_gravity, b.selection_pill)
+    );
+}
+
+/// Nothing in a missing or damaged file can be merged, so every choice in use
+/// replaces it, not only the one just changed.
+#[test]
+fn a_damaged_settings_file_can_be_saved_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let mut before = Settings::default();
+    before.laser_gravity = !before.laser_gravity;
+    let mut after = before.clone();
+    after.selection_pill = !before.selection_pill;
+    Settings::save_changes(&path, &before, &after).unwrap();
+    assert_eq!(Settings::load_from(&path).unwrap(), after);
+    for damaged in [
+        &b"selection_pill = ["[..],
+        b"selection-pill = 5",
+        b"\xff\xfe",
+    ] {
+        std::fs::write(&path, damaged).unwrap();
+        Settings::save_changes(&path, &before, &after).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), after);
+    }
+}

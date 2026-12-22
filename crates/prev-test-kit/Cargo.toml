@@ -18,7 +18,7 @@ prev-chrome.workspace = true
 prev-pdf.workspace = true
 prev-image.workspace = true
 prev-store.workspace = true
-iced = { version = "0.14", features = ["advanced"] }
+iced.workspace = true
 iced_runtime = "0.14"
 iced_winit = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

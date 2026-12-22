@@ -8,8 +8,6 @@ use iced::{Background, Border, Color, Theme, border};
 
 use super::{Scheme, blend, elevation, faded, shape, state_layer};
 
-// Containers.
-
 fn filled(color: Color, content: Color) -> container::Style {
     container::Style {
         text_color: Some(content),
@@ -192,8 +190,6 @@ pub fn drop_target(theme: &Theme) -> container::Style {
     }
 }
 
-// Text.
-
 pub fn on_surface_variant(theme: &Theme) -> iced::widget::text::Style {
     iced::widget::text::Style {
         color: Some(Scheme::of(theme).on_surface_variant),
@@ -212,9 +208,6 @@ pub fn error_text(theme: &Theme) -> iced::widget::text::Style {
     }
 }
 
-// Inputs.
-
-/// An outlined text field.
 pub fn outlined_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let scheme = Scheme::of(theme);
     let (color, width) = match status {
@@ -294,7 +287,6 @@ pub const SLIDER_GAP: f32 = 6.0;
 /// handle; panels full of sliders use a shorter one at desktop density.
 pub const SLIDER_HEIGHT: f32 = 32.0 + 2.0 * SLIDER_GAP;
 
-/// The M3 switch.
 pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
     let scheme = Scheme::of(theme);
     let (toggled, hovered, disabled) = match status {

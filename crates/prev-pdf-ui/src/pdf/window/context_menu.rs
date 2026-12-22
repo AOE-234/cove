@@ -1,7 +1,7 @@
 //! A PDF window's open right-click menu.
 //!
-//! The menu used to be AppKit's own, which held the app until a command was
-//! chosen. Cove's menu stays open as window state instead, so everything a
+//! Cove's menu stays open as window state
+//! (docs/decisions/0007-custom-context-menu-and-hover-aim.md), so everything a
 //! command acts on is noted when the menu opens, and checked again when a
 //! command is chosen: the same document, the same page numbering, no edit
 //! since, the same selection, chosen pages and view. If anything moved, the
@@ -104,6 +104,7 @@ impl PdfWindow {
 
     /// The page the open menu's page commands act on, and where on it the
     /// right-click landed: the page clicked, never another.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn context_target(&self) -> Option<(usize, Option<(f32, f32)>)> {
         match &self.context.as_ref()?.target {
             Target::Page(click) => Some((click.page, Some((click.point.x, click.point.y)))),

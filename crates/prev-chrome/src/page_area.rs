@@ -114,8 +114,11 @@ impl Input {
                 self.modifiers = *keys;
                 if !self.command() {
                     self.pixels = 0.;
-                    if mode == Mode::Text && !hand {
+                    if self.panning && !hand {
                         self.panning = false;
+                        if mode != Mode::Text {
+                            return Pan(false);
+                        }
                     }
                 }
             }
@@ -159,9 +162,13 @@ impl Input {
                         return Capture;
                     }
                     self.pixels = 0.;
+                    let factor = LINE_SCROLL_ZOOM.powf(steps);
+                    if !factor.is_finite() || factor <= 0. {
+                        return Capture;
+                    }
                     let point = cursor.position_in(viewport).unwrap();
                     return Zoom {
-                        factor: LINE_SCROLL_ZOOM.powf(steps),
+                        factor,
                         anchor: (point.x, point.y),
                     };
                 }
@@ -214,4 +221,41 @@ pub fn wheel_zoom_ready(
         return false;
     }
     true
+}
+
+#[test]
+fn invalid_wheels_cannot_break_the_next_zoom() {
+    for text in [false, true] {
+        let mut input = Input::new(true, false, false);
+        let mut scroll = |delta| {
+            input.handle(
+                &Event::Mouse(mouse::Event::WheelScrolled { delta }),
+                Cursor::Available(iced::Point::new(10., 10.)),
+                Rectangle::with_size(iced::Size::new(20., 20.)),
+                false,
+                if text {
+                    Mode::Text
+                } else {
+                    Mode::Scale { locked: false }
+                },
+            )
+        };
+        for y in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ] {
+            for delta in [
+                ScrollDelta::Lines { x: 0., y },
+                ScrollDelta::Pixels { x: 0., y },
+            ] {
+                assert!(matches!(scroll(delta), Gesture::Capture));
+            }
+        }
+        assert!(
+            matches!(scroll(ScrollDelta::Pixels { x: 0., y: 24. }), Gesture::Zoom { factor, .. } if factor > 1. && factor.is_finite())
+        );
+    }
 }

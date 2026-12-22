@@ -1,4 +1,6 @@
 use super::*;
+use name::marked_up;
+mod name;
 
 fn default_export_choice(
     format: &str,
@@ -43,10 +45,10 @@ pub(super) fn save_marked_png(original: &Path, frame: &Frame) -> Result<PathBuf,
         }
         Ok(())
     };
-    let mut stem = original.file_stem().unwrap_or_default().to_owned();
-    stem.push(" (Marked Up)");
+    let marked = marked_up(original);
+    let stem = marked.file_stem().unwrap_or_default();
     for number in 1.. {
-        let mut name = stem.clone();
+        let mut name = stem.to_owned();
         if number > 1 {
             name.push(format!(" {number}"));
         }
@@ -89,10 +91,14 @@ impl ImageWindow {
         choice.background = editor::SvgBackground::Transparent;
         choice.auto_black = false;
         choice.open = false;
+        if self.markup().is_some_and(super::Markup::may_have_notes) {
+            return self.export();
+        }
         self.open_export_dialog(None, None)
     }
 
     pub(super) fn on_export_target(&mut self, chosen: PathBuf) -> Task<Message> {
+        let chosen = prev_store::atomic::ExportTarget::capture(chosen);
         let Some(choice) = self.export_choice.clone() else {
             return Task::none();
         };
@@ -171,6 +177,7 @@ impl ImageWindow {
     }
 
     pub(super) fn export(&mut self) -> Task<Message> {
+        self.dismiss_sheets();
         let Some(shown) = self.shown() else {
             return Task::none();
         };
@@ -212,33 +219,7 @@ impl ImageWindow {
         name: Option<String>,
         folder: Option<PathBuf>,
     ) -> Task<Message> {
-        let format = self
-            .export_choice
-            .as_ref()
-            .map_or("png", |choice| choice.format.as_str());
-        let name = name.unwrap_or_else(|| {
-            if self.is_svg()
-                && let Some(choice) = &self.export_choice
-            {
-                let custom = if choice.size == "custom" {
-                    choice
-                        .custom_width
-                        .parse::<u32>()
-                        .ok()
-                        .zip(choice.custom_height.parse::<u32>().ok())
-                } else {
-                    None
-                };
-                editor::svg_export_name(
-                    &self.items[self.current].path,
-                    format,
-                    &choice.size,
-                    custom,
-                )
-            } else {
-                editor::export_name(&self.items[self.current].path, format)
-            }
-        });
+        let name = name.unwrap_or_else(|| self.suggested_name());
         let index = self.current;
         let load = self.items[index].load;
         self.export_picker_open += 1;
@@ -291,8 +272,8 @@ impl ImageWindow {
                 spawn(move || {
                     let frame = frame.draw()?;
                     let matte = bg.rgb().unwrap_or([255; 3]);
-                    editor::export_with_matte(&original, &frame, &path, format, matte)
-                        .map(|()| path)
+                    editor::export_with_matte(&frame, &path, format, matte)
+                        .map(|()| path.into_path())
                 }),
                 move |result| {
                     Message::Exported(
@@ -311,6 +292,12 @@ impl ImageWindow {
         let Some(frame) = shown.latest_frame() else {
             return Task::none();
         };
+        if let Some(warning) = shown.image.copy_warning()
+            && replaces_svg(&pending.path, &self.items[index].path)
+        {
+            self.notice = Some(warning);
+            return Task::none();
+        }
         let generation = shown.editor.as_ref().map(|editor| editor.generation);
         let revision = shown.image.revision.clone();
         if self.markup().is_some_and(Markup::has_content) {
@@ -325,7 +312,7 @@ impl ImageWindow {
             spawn(move || {
                 let frame = frame.draw()?;
                 editor::export_revision(&original, &frame, &path, format, revision.as_ref())
-                    .map(|()| path)
+                    .map(|()| path.into_path())
             }),
             move |result| {
                 Message::Exported(

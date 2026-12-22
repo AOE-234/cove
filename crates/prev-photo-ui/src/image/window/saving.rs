@@ -20,7 +20,7 @@ impl ImageWindow {
         scale: Option<f32>,
     ) -> Task<Message> {
         self.run_export(PendingExport {
-            path,
+            path: prev_store::atomic::ExportTarget::capture(path),
             format,
             format_choice: choice.to_owned(),
             scale,
@@ -37,9 +37,10 @@ impl ImageWindow {
     /// The format the current image is saved in, when prev can save it
     /// in place.
     pub fn save_format(&self) -> Option<SaveFormat> {
-        match self.items.get(self.current)?.source {
-            Source::Raster(format) => SaveFormat::for_saving(format, false),
-            Source::Svg => None,
+        match (self.items.get(self.current)?.source, self.shown()) {
+            (Source::Raster(format), Some(shown)) => shown.image.saves_as(format),
+            (Source::Raster(format), None) => SaveFormat::for_saving(format, false),
+            (Source::Svg, _) => None,
         }
     }
 
@@ -79,7 +80,8 @@ impl ImageWindow {
                     e.saved_generation
                 }
             }),
-            draft: self.has_unsaved_metadata()
+            draft: self.turned_svg(self.current)
+                || self.has_unsaved_metadata()
                 || self.markup().is_some_and(|markup| {
                     // Markup counts as missing from the file even once
                     // exported, as the export may have gone to another file.
@@ -114,7 +116,7 @@ impl ImageWindow {
                 return None;
             };
             let editor = shown.editor.as_ref().filter(|editor| !editor.is_saved())?;
-            SaveFormat::for_saving(format, false)?;
+            shown.image.saves_as(format)?;
             Some((
                 index,
                 editor.generation,
@@ -177,7 +179,7 @@ impl ImageWindow {
             else {
                 return false;
             };
-            SaveFormat::for_saving(format, false).is_none()
+            shown.image.saves_as(format).is_none()
                 && shown.editor.as_ref().is_some_and(|editor| {
                     !editor.is_saved() && shown.exported_generation < editor.generation
                 })
@@ -244,14 +246,28 @@ impl ImageWindow {
         .unwrap_or_else(Task::none)
     }
 
+    /// One sheet at a time: Export, Revert and Cove Tips make way for the next.
+    pub fn dismiss_sheets(&mut self) {
+        self.tips = false;
+        self.tips_more = false;
+        self.chrome.revert = None;
+        self.chrome.versions = None;
+        if let Some(choice) = &mut self.export_choice {
+            choice.open = false;
+        }
+    }
+
     pub fn ask_unsaved(&mut self) {
+        self.dismiss_sheets();
         self.unsaved_prompt = true;
     }
 
     pub(super) fn unsaved_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
         component::unsaved_dialog(
             base,
-            crate::fl!("image-unsaved-failed"),
+            self.shown()
+                .and_then(|s| s.image.copy_warning())
+                .unwrap_or_else(|| crate::fl!("image-unsaved-failed")),
             Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
             Message::Unsaved(pdf_window::UnsavedChoice::Discard),
             Message::Unsaved(pdf_window::UnsavedChoice::Export),

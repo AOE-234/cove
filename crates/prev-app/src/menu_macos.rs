@@ -254,6 +254,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("save", Action::Save),
     ("rename", Action::Rename),
     ("reveal", Action::RevealInFinder),
+    ("revert-to", Action::RevertTo),
     ("move-to-trash", Action::MoveToTrash),
     ("export", Action::Export),
     (
@@ -379,6 +380,8 @@ const ACTIONS: &[(&str, Action)] = &[
     ("back", Action::Back),
     ("forward", Action::Forward),
     ("go-to-page", Action::GoToPage),
+    ("next-file", Action::NextFile),
+    ("previous-file", Action::PreviousFile),
     ("bookmark", Action::ToggleBookmark),
     ("markup", Action::ShowMarkup),
     ("rotate-left", Action::RotateLeft),
@@ -397,10 +400,11 @@ fn accelerator(action: Action) -> Option<Accelerator> {
 
 fn native_accelerator(binding: &shortcuts::Binding) -> Option<Accelerator> {
     // AppKit resolves key equivalents before the focused field sees text.
-    // This includes Shift+letter and all key-only tab aliases. Option by
-    // itself also composes text on macOS, so route it through iced.
-    if !binding.command() && !binding.control() && (!binding.alt() || binding.character().is_some())
-    {
+    // This includes Shift+letter and all key-only tab aliases. Option also
+    // composes text and moves by word, so route it through iced.
+    let sideways = matches!(binding.named(), Some(Named::ArrowLeft | Named::ArrowRight));
+    let in_text = binding.character().is_some() || sideways;
+    if !binding.command() && !binding.control() && (!binding.alt() || in_text) {
         return None;
     }
     let mut modifiers = Modifiers::empty();
@@ -522,6 +526,7 @@ fn named_code(named: Named) -> Option<Code> {
 }
 
 mod build;
+mod item;
 mod state_sync;
 
 pub use build::{PAGE_TOOLS, build, install};

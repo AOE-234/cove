@@ -233,8 +233,23 @@ impl PdfWindow {
                     crate::fl!("menu-print"),
                     self.print_available().then_some(Message::Print),
                 ),
-            ))
-            .push(more.divider());
+            ));
+        if !self.image_mode {
+            items = items.push(
+                commands.help(
+                    command_row(
+                        icon::icon(Icon::History, 15),
+                        crate::fl!("menu-revert-to"),
+                        Action::RevertTo,
+                        self.can_revert()
+                            .then_some(Message::Revert(RevertMessage::Open)),
+                        false,
+                    ),
+                    "Go back to a version Cove kept of this PDF.",
+                ),
+            );
+        }
+        items = items.push(more.divider());
         items = items.push(
             commands.help(
                 menu_row(

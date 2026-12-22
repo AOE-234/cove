@@ -140,7 +140,7 @@ impl Prev {
             return;
         }
         let previous = std::mem::replace(&mut self.settings.keys, next);
-        self.save_settings();
+        self.save_checked_settings();
         if self.settings_error.is_some() {
             self.settings.keys = previous;
             return;

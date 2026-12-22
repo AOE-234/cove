@@ -666,6 +666,8 @@ fn ui_invariant_new_window_card_and_markdown_join_card_arrow() {
             let case = format!("dark {dark}, {width}×{height}");
             let mut app = two_tabs(1100.);
             app.prev.theme = theme.clone();
+            // Not the Folder Bar settings another test saved.
+            app.prev.pdf_mut(app.doc()).unwrap().folder.prefs = Default::default();
             app.frame(TITLE_BAR, Size::new(width, height), false);
             let _ = image_of(&mut app, &theme);
             let row = app.window().strip.bounds.get().unwrap();

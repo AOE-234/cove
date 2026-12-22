@@ -10,10 +10,14 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What only the app's headless tests ask a PDF window.
+test-support = []
+
 [dependencies]
 prev-chrome.workspace = true
 prev-frame-timing = { path = "../prev-frame-timing" }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced.workspace = true
 iced_runtime = "0.14"
 scramble-ui.workspace = true
 i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
@@ -28,7 +32,6 @@ tiny-skia = "0.11"
 usvg = "0.46"
 resvg = "0.46"
 unicode-segmentation = "1"
-rfd = { version = "0.15", default-features = false }
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSResponder", "NSRunningApplication", "NSSharingService", "NSStringDrawing", "NSTextAttachment", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }

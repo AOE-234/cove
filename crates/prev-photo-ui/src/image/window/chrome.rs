@@ -2,7 +2,7 @@
 
 use iced::widget::{button, canvas, column, container, image, mouse_area, row, space, stack, text};
 use iced::{Center, Color, Element, Fill, Length, Task, Theme};
-use prev_store::versions::Version;
+use prev_store::versions::{Version, VersionStore};
 use std::cell::Cell;
 
 use super::{Edit, Fit, ImageWindow, Message, Panel, Source, editor, spawn};
@@ -11,10 +11,10 @@ pub(super) use crate::ui::reading::actions::CanvasBackdrop as Backdrop;
 use crate::ui::reading::controls::{self, Panel as Group};
 use crate::ui::reading::rename::RenameController;
 use crate::ui::reading::{self as bar, Glyph, document as doc};
-use crate::ui::{self, Icon, component};
+use crate::ui::{self, Icon};
 
-/// Photo names under the filmstrip thumbnails: 11 pt, the library's
-/// smallest label, both when fitting a name into its 98 pt and when drawing it.
+/// Photo names under the filmstrip thumbnails: 11 pt, the library's smallest
+/// label, to fit a name in 98 pt and draw it.
 pub(crate) const FILMSTRIP_NAME_SIZE: f32 = 11.0;
 
 pub(super) struct State {
@@ -29,6 +29,8 @@ pub(super) struct State {
     pub context_drill: bool,
     pub filmstrip_context: Option<(usize, iced::Point)>,
     pub revert: Option<Version>,
+    /// File ▸ Revert To's sheet.
+    pub versions: Option<bar::versions::Sheet>,
     pub narrow: Cell<bool>,
     more_tools: doc::MoreTools<MoreBar, Tool>,
     pub filmstrip_overlay: bool,
@@ -49,6 +51,7 @@ impl Default for State {
             context_drill: false,
             filmstrip_context: None,
             revert: None,
+            versions: None,
             narrow: Cell::new(false),
             more_tools: Default::default(),
             filmstrip_overlay: false,
@@ -77,10 +80,11 @@ struct MoreBar {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
+    FitWidth,
     Fit,
     /// Beside Rotate Right where the PDF bar shows both arrows.
     RotateLeft,
-    /// Rotate Right: the bar's one rotate button, as on the PDF bar.
+    /// Rotate Right, the one rotate button, as on the PDF bar.
     Rotate,
     Play,
     Laser,
@@ -117,53 +121,35 @@ fn layout(
 ) -> (Vec<Tool>, Vec<Tool>, f32, f32) {
     let leading = if filmstrip { doc::LEADING } else { 0. };
     let fixed = doc::leading_room(fullscreen) + leading + 8. + 2. * doc::PITCH + doc::END;
-    let mut tools = if svg {
-        let mut tools = vec![Tool::Assistant, Tool::Fit, Tool::Backdrop];
-        if laser_active {
-            tools.push(Tool::Laser);
-        }
-        tools
-    } else {
-        let mut tools = vec![Tool::Assistant, Tool::Fit];
-        if animated {
-            tools.push(Tool::Play);
-        }
-        if wide {
-            tools.push(Tool::RotateLeft);
-        }
-        tools.push(Tool::Rotate);
-        if laser_active {
-            tools.push(Tool::Laser);
-        }
-        tools
-    };
+    let mut tools = vec![Tool::Assistant, Tool::FitWidth, Tool::Fit];
+    if svg {
+        tools.push(Tool::Backdrop);
+    } else if animated {
+        tools.push(Tool::Play);
+    }
+    if wide {
+        tools.push(Tool::RotateLeft);
+    }
+    tools.push(Tool::Rotate);
+    if laser_active {
+        tools.push(Tool::Laser);
+    }
     tools.push(Tool::Markup);
     tools.push(Tool::Share);
     let mut hidden = Vec::new();
-    // In the PDF bar's order (`customize::HIDE_ORDER`): Laser
-    // first, then the second rotate arrow, the Assistant, Share, Fit and
-    // Rotate Right, keeping Markup longest.
-    let hide_order: &[_] = if svg {
-        &[
-            Tool::Laser,
-            Tool::Assistant,
-            Tool::Share,
-            Tool::Fit,
-            Tool::Backdrop,
-            Tool::Markup,
-        ]
-    } else {
-        &[
-            Tool::Laser,
-            Tool::RotateLeft,
-            Tool::Assistant,
-            Tool::Share,
-            Tool::Fit,
-            Tool::Rotate,
-            Tool::Play,
-            Tool::Markup,
-        ]
-    };
+    // Keep Rotate on narrow photo bars. Fit Width and Fit stay together in More.
+    let hide_order = &[
+        Tool::Laser,
+        Tool::RotateLeft,
+        Tool::Assistant,
+        Tool::Share,
+        if svg { Tool::Rotate } else { Tool::FitWidth },
+        if svg { Tool::FitWidth } else { Tool::Fit },
+        if svg { Tool::Fit } else { Tool::Rotate },
+        Tool::Backdrop,
+        Tool::Play,
+        Tool::Markup,
+    ];
     let mut room = width - fixed - tools.iter().map(|tool| tool.width()).sum::<f32>();
     let mut hide = |tool: &Tool, room: &mut f32| {
         if let Some(i) = tools.iter().position(|t| t == tool) {
@@ -255,8 +241,8 @@ impl ImageWindow {
                     .unwrap_or_else(Task::none);
             }
             Message::Tips(open) => {
+                self.dismiss_sheets();
                 self.tips = open;
-                self.tips_more = false;
                 self.overflow = false;
             }
             Message::MoreTips(more) => self.tips_more = more,
@@ -331,7 +317,11 @@ impl ImageWindow {
             Message::Save => {
                 if self.is_svg() && self.edited() {
                     self.overflow = false;
-                    return self.save_svg_copy();
+                    return if self.markup().is_some_and(super::Markup::may_have_notes) {
+                        self.export()
+                    } else {
+                        self.save_svg_copy()
+                    };
                 }
                 if self.edited()
                     && self.can_edit_current()
@@ -363,10 +353,73 @@ impl ImageWindow {
                     self.chrome.revert = Some(version);
                 }
             }
-            Message::CancelRevert => self.chrome.revert = None,
+            Message::CancelRevert => {
+                if self.chrome.revert.take().is_none() && self.restoring.is_none() {
+                    self.chrome.versions = None;
+                }
+            }
             _ => unreachable!(),
         }
         Task::none()
+    }
+
+    /// The versions Revert To's sheet shows, once listed.
+    pub fn versions_shown(&self) -> Option<&[Version]> {
+        self.chrome.versions.as_ref()?.versions()
+    }
+
+    /// Whether the versions sheet or its question is open.
+    pub(super) fn reverting(&self) -> bool {
+        self.chrome.revert.is_some() || self.chrome.versions.is_some()
+    }
+
+    /// File ▸ Revert To: the versions, once everything shown is in the file.
+    pub(super) fn show_versions(&mut self) -> Task<Message> {
+        if self.is_svg()
+            || self.reverting()
+            || self.chrome.rename_target.is_some()
+            || self.items[self.current].markup_starting
+        {
+            return Task::none();
+        }
+        // An empty Mark up session just closes. Marks need the reader's choice.
+        let close = if self.markup().is_some_and(|markup| !markup.has_content()) {
+            self.toggle_markup()
+        } else {
+            Task::none()
+        };
+        if self.marked() {
+            self.notice = Some(crate::fl!("image-revert-markup"));
+            return close;
+        }
+        self.chrome.context = None;
+        self.overflow = false;
+        self.chrome.versions = Some(bar::versions::Sheet::Saving);
+        Task::batch([close, self.flush()])
+    }
+
+    /// Lists the versions as soon as the photo's edits are written, or gives
+    /// up when they could not be, which a notice already says.
+    pub(super) fn list_versions(&mut self) -> Task<Message> {
+        if self.chrome.versions != Some(bar::versions::Sheet::Saving) {
+            return Task::none();
+        }
+        if self.save_state() == crate::saving::SaveState::Failed {
+            self.chrome.versions = None;
+            return Task::none();
+        }
+        if !self.can_revert() || self.has_unsaved_metadata() {
+            return Task::none();
+        }
+        self.chrome.versions = Some(bar::versions::Sheet::Listing);
+        let item = &self.items[self.current];
+        let (load, path) = (item.load, item.path.clone());
+        Task::perform(
+            spawn(move || {
+                VersionStore::default_location().map_or_else(Vec::new, |store| store.offered(&path))
+            }),
+            move |versions| Message::VersionsListed(load, versions.unwrap_or_default()),
+        )
     }
 
     pub(super) fn can_revert(&self) -> bool {
@@ -632,6 +685,7 @@ impl ImageWindow {
                                 viewer.fit
                                     != Fit::Zoom(markup.scale / prev_pdf::engine::zoom_to_scale(1.))
                             }
+                            Zoom::FitWidth => viewer.fit != Fit::Width,
                             Zoom::FitPage => viewer.fit != Fit::Page,
                             _ => false,
                         }
@@ -658,6 +712,12 @@ impl ImageWindow {
                         crate::fl!("reading-actual-size"),
                         Action::ActualSize,
                         zoom(Zoom::ActualSize, self.fit != Fit::Zoom(1.)),
+                    ),
+                    action(
+                        Icon::FitWidth,
+                        crate::fl!("menu-fit-width"),
+                        Action::FitWidth,
+                        zoom(Zoom::FitWidth, self.fit != Fit::Width),
                     ),
                     action(
                         Icon::FitPage,
@@ -688,6 +748,23 @@ impl ImageWindow {
             Message::OpenReadingAssistant,
         );
         let mut groups = vec![vec![ask, copy]];
+        let rotations = || {
+            let turn = self.can_rotate();
+            vec![
+                action(
+                    Icon::RotateLeft,
+                    crate::fl!("reading-rotate-left"),
+                    Action::RotateLeft,
+                    turn.then_some(Message::Edit(Edit::RotateLeft)),
+                ),
+                action(
+                    Icon::RotateRight,
+                    crate::fl!("reading-rotate-right"),
+                    Action::RotateRight,
+                    turn.then_some(Message::Edit(Edit::RotateRight)),
+                ),
+            ]
+        };
         if is_svg {
             groups.push(vec![action(
                 Icon::Edit,
@@ -695,6 +772,7 @@ impl ImageWindow {
                 Action::ShowMarkup,
                 self.can_mark_up().then_some(Message::ToggleMarkup),
             )]);
+            groups.push(rotations());
             groups[0].push(command(
                 Icon::ContentCopy,
                 crate::fl!("svg-copy-source"),
@@ -723,7 +801,7 @@ impl ImageWindow {
         } else {
             let can_edit = self.can_edit_current();
             let editable = can_edit && !self.marked();
-            let turn = self.can_rotate_or_flip();
+
             // Marking up and cropping, the everyday edits, then the rarer.
             groups.push(vec![
                 action(
@@ -739,57 +817,28 @@ impl ImageWindow {
                     editable.then_some(Message::StartCrop),
                 ),
             ]);
-            groups.push(vec![
-                action(
-                    Icon::RotateLeft,
-                    crate::fl!("reading-rotate-left"),
-                    Action::RotateLeft,
-                    turn.then_some(Message::Edit(Edit::RotateLeft)),
-                ),
-                action(
-                    Icon::RotateRight,
-                    crate::fl!("reading-rotate-right"),
-                    Action::RotateRight,
-                    turn.then_some(Message::Edit(Edit::RotateRight)),
-                ),
-                doc::menu_row(
-                    Icon::Tune,
-                    "Sharpen Image",
-                    "",
-                    (editable && self.color.sharpness < 1.).then_some(Message::Edit(Edit::Sharpen)),
-                ),
-            ]);
+            let mut transforms = rotations();
+            transforms.push(doc::menu_row(
+                Icon::Tune,
+                "Sharpen Image",
+                "",
+                (editable && self.color.sharpness < 1.).then_some(Message::Edit(Edit::Sharpen)),
+            ));
+            groups.push(transforms);
         }
         groups.push(vec![view]);
         doc::menu(doc::menu_groups(groups))
     }
 
     pub(super) fn with_reading_dialog<'a>(
-        &self,
+        &'a self,
         base: Element<'a, Message>,
     ) -> Element<'a, Message> {
         if let Some(version) = &self.chrome.revert {
-            component::dialog(
-                base,
-                Some(Icon::History),
-                crate::fl!("reading-revert-version"),
-                crate::fl!("reading-revert-confirm"),
-                vec![
-                    doc::menu_row(
-                        Icon::Close,
-                        crate::fl!("reading-cancel"),
-                        "",
-                        Some(Message::CancelRevert),
-                    ),
-                    doc::menu_row(
-                        Icon::History,
-                        crate::fl!("reading-revert"),
-                        "",
-                        self.can_revert()
-                            .then_some(Message::Revert(version.clone())),
-                    ),
-                ],
-            )
+            let revert = self.can_revert().then(|| Message::Revert(version.clone()));
+            bar::versions::confirm(base, Message::CancelRevert, revert)
+        } else if let Some(sheet) = &self.chrome.versions {
+            bar::versions::sheet(base, sheet, Message::AskRevert, Message::CancelRevert)
         } else if self.tips {
             let tips = bar::modal::Tips {
                 sheet: tips_sheet(self.is_svg()),
@@ -825,10 +874,11 @@ impl ImageWindow {
         ShareOrigin {
             item: self.current,
             load: self.items[self.current].load,
-            pixels: self
-                .shown()
-                .and_then(|s| s.editor.as_ref())
-                .map_or(0, |editor| editor.generation),
+            pixels: self.shown().map_or(0, |s| {
+                s.editor
+                    .as_ref()
+                    .map_or(s.shown_generation, |e| e.generation)
+            }),
             markup: self.markup().map_or(0, |markup| markup.window.edits()),
             metadata: self.items[self.current].metadata_revision,
         }
@@ -847,7 +897,8 @@ impl ImageWindow {
     /// File > Share uses the original when possible. When a marked-up or
     /// unwritable photo needs a rendered copy, prepare a private attachment.
     pub fn prepare_share(&mut self) -> Option<Task<Message>> {
-        let needs_copy = self.markup().is_some_and(super::Markup::has_content)
+        let needs_copy = self.turned_svg(self.current)
+            || self.markup().is_some_and(super::Markup::has_content)
             || (self.edited() && self.save_format().is_none());
         if !needs_copy {
             return None;
@@ -872,6 +923,7 @@ impl ImageWindow {
                 origin.markup += typing;
                 task.map(super::markup::wrap(origin.item))
             });
+        let revision = self.shown().and_then(|s| s.image.revision.clone());
         let painted = self.marked_frame(origin.item, frame, crate::fl!("export-stopped"));
         let original = self.current_path().to_path_buf();
         let task = Task::perform(
@@ -883,7 +935,13 @@ impl ImageWindow {
                         .tempdir()
                         .map_err(|error| error.to_string())?;
                     let path = directory.path().join(editor::export_name(&original, "png"));
-                    editor::export(&original, &painted, &path, super::SaveFormat::Png)?;
+                    editor::export_revision(
+                        &original,
+                        &painted,
+                        &prev_store::atomic::ExportTarget::capture(path.clone()),
+                        super::SaveFormat::Png,
+                        revision.as_ref(),
+                    )?;
                     Ok(ShareCopy {
                         directory: std::sync::Arc::new(directory),
                         path,
@@ -912,6 +970,7 @@ pub fn tips_sheet(svg: bool) -> bar::modal::TipSheet {
     let reading = (
         crate::fl!("tips-group-reading"),
         vec![
+            Tip::step_files(),
             tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
             tip!(glyph(Glyph::Split), "tips-split", "tips-split-line")
                 .keys(&[Action::ToggleSplitView]),

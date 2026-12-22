@@ -2,11 +2,8 @@
 //! 1. Open old path `O_RDONLY | O_NOFOLLOW` and compare `fstat` identity.
 //! 2. Inside `NSFileCoordinator` (off the main thread, 15-second cancel),
 //!    move with `renamex_np(..., RENAME_EXCL)`.
-//! 3. Case-only changes on case-insensitive volumes use two exclusive steps
-//!    (`old -> unique temp -> new`), rolling back with `RENAME_EXCL` on failure.
-//! 4. After the move, `lstat` the new path and verify the revision matches the
-//!    open handle from step 1; on mismatch, try moving back with `RENAME_EXCL`
-//!    and stop all later writes.
+//! 3. Verify the moved source under a temporary name before publishing it.
+//! 4. Never roll back from a destination another app may already own.
 //! 5. Tell `NSFileCoordinator` the item moved and return the new identity.
 
 #![allow(
@@ -129,14 +126,10 @@ fn rename_file_impl(
             _ => return RenameMove::Stopped(crate::fl!("rename-changed")),
         }
 
-        if case_only {
-            if let Err(stopped_or_refused) =
-                move_case_only_exclusive(old_path, new_path, &old_c, &new_c, open_st.st_flags)
-            {
-                return stopped_or_refused;
-            }
-        } else if let Err(err) = rename_excl(&old_c, &new_c) {
-            return RenameMove::Refused(map_move_errno(err, open_st.st_flags));
+        if let Err(result) =
+            move_exclusive(old_path, &old_c, &new_c, open_identity, open_st.st_flags)
+        {
+            return result;
         }
 
         if let Some(hook) = after_move {
@@ -157,12 +150,7 @@ fn rename_file_impl(
                     identity: Some(identity_from_stat(&post_st)),
                 }
             }
-            _ => {
-                // A swap occurred during the move. Try moving back exclusively,
-                // and stop all further writes regardless of whether rollback works.
-                let _ = rename_excl(&new_c, &old_c);
-                RenameMove::Stopped(crate::fl!("rename-unsafe"))
-            }
+            _ => RenameMove::Stopped(crate::fl!("rename-unsafe")),
         }
     };
 
@@ -208,13 +196,13 @@ fn rename_file_impl(
     RenameMove::Refused(crate::fl!("rename-failed"))
 }
 
-/// Two exclusive moves for a verified same-entry case-only rename on a
-/// case-insensitive volume: `old -> unique temp -> new`.
-fn move_case_only_exclusive(
+/// Only the temporary name can safely be returned to the source. A
+/// replacement arriving at the public destination belongs there.
+fn move_exclusive(
     old_path: &Path,
-    new_path: &Path,
     old_c: &CString,
     new_c: &CString,
+    expected: FileStamp,
     old_flags: u32,
 ) -> Result<(), RenameMove> {
     let Some(parent) = old_path.parent() else {
@@ -240,11 +228,17 @@ fn move_case_only_exclusive(
         return Err(RenameMove::Refused(crate::fl!("rename-failed")));
     };
 
+    if !lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected) {
+        let _ = rename_excl(&temp_c, old_c);
+        return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
+    }
     match rename_excl(&temp_c, new_c) {
         Ok(()) => Ok(()),
         Err(err) => {
             // Second step failed: try to put it back at the old name exclusively.
-            let _ = new_path;
+            if !lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected) {
+                return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
+            }
             match rename_excl(&temp_c, old_c) {
                 Ok(()) => Err(RenameMove::Refused(map_move_errno(err, old_flags))),
                 Err(_) => Err(RenameMove::Stopped(crate::fl!("rename-unsafe"))),
@@ -677,7 +671,30 @@ mod tests {
     }
 
     #[test]
-    fn swap_during_move_triggers_rollback_and_stops_writes() {
+    fn source_replaced_after_check_returns_to_its_original_name() {
+        let (_dir, root) = canonical_temp();
+        let old = root.join("orig.pdf");
+        let saved = root.join("kept.pdf");
+        let new = root.join("dest.pdf");
+        std::fs::write(&old, b"original").unwrap();
+        let before = FileStamp::of_path(&old).unwrap();
+        std::fs::rename(&old, &saved).unwrap();
+        std::fs::write(&old, b"other").unwrap();
+        let result = move_exclusive(
+            &old,
+            &path_cstring(&old).unwrap(),
+            &path_cstring(&new).unwrap(),
+            before,
+            0,
+        );
+        assert!(matches!(result, Err(RenameMove::Stopped(_))));
+        assert_eq!(std::fs::read(old).unwrap(), b"other");
+        assert_eq!(std::fs::read(saved).unwrap(), b"original");
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn replacement_after_move_stays_at_its_own_name_and_stops_writes() {
         let (_dir, root) = canonical_temp();
         let old = root.join("orig.pdf");
         let new = root.join("dest.pdf");
@@ -685,13 +702,16 @@ mod tests {
         let before = FileStamp::of_path(&old).unwrap();
 
         let hook = |_old: &Path, moved_to: &Path| {
-            // Simulate an external swap landing at `dest.pdf` right after move.
+            std::fs::rename(moved_to, root.join("kept.pdf")).unwrap();
             let rogue = moved_to.with_file_name("rogue.pdf");
             std::fs::write(&rogue, b"swapped in").unwrap();
             std::fs::rename(&rogue, moved_to).unwrap();
         };
         let result = rename_file_impl(&old, &new, Some(before), COORDINATION_TIMEOUT, Some(&hook));
         assert_eq!(result, RenameMove::Stopped(crate::fl!("rename-unsafe")));
+        assert_eq!(std::fs::read(root.join("kept.pdf")).unwrap(), b"original");
+        assert_eq!(std::fs::read(new).unwrap(), b"swapped in");
+        assert!(!old.exists());
     }
 
     #[test]

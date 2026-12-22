@@ -133,24 +133,10 @@ pub fn search<'a, Message: Clone + 'a>(
 
 /// Reports when `field` gains or loses keyboard focus (a click, Tab, ⌘F,
 /// Esc, a click elsewhere, or the window going inactive), so the field's
-/// frame can show the focus ring only while typing would reach it.
-pub fn watch_focus<'a, Message: Clone + 'a>(
-    field: impl Into<Element<'a, Message>>,
-    focused: bool,
-    on_change: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
-    Element::new(FocusWatch {
-        field: field.into(),
-        focused,
-        on_change: Some(Box::new(on_change)),
-        search: None,
-        on_press: None,
-    })
-}
-
-/// Like [`watch_focus`], and also sends `on_press` when the person presses
-/// inside the field, so a deliberate click can be told apart from focus
-/// the app gave the field by itself.
+/// frame can show the focus ring only while typing would reach it. Also
+/// sends `on_press` when the person presses inside the field, so a
+/// deliberate click can be told apart from focus the app gave the field by
+/// itself.
 pub fn watch_focus_and_press<'a, Message: Clone + 'a>(
     field: impl Into<Element<'a, Message>>,
     focused: bool,

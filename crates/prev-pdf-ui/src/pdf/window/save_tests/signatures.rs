@@ -26,6 +26,7 @@ fn locked_form(rotation: i32) -> Vec<u8> {
 fn open_form(path: &Path, rotation: i32) -> PdfWindow {
     std::fs::write(path, locked_form(rotation)).unwrap();
     let (mut pdf, open) = PdfWindow::open(path.to_path_buf());
+    let _ = pdf.set_live_text_enabled(false);
     let _ = pdf.update(test_output(open));
     let _ = pdf.update(Message::PasswordChanged("test".into()));
     let unlocked = test_output(pdf.update(Message::SubmitPassword));

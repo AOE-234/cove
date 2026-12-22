@@ -34,11 +34,11 @@
 //! sliding in again as if just opened. It is only an animation's progress:
 //! nothing a press, a field or a scroll remembers.
 
-use iced::advanced::layout::{self, Layout};
+use iced::Element;
+use iced::advanced::layout;
 use iced::advanced::widget::{Tree, tree};
-use iced::advanced::{Shell, Widget, clipboard, renderer, text};
-use iced::widget::scrollable::{self, Scrollable};
-use iced::{Element, Event, Length, Point, Size, keyboard, mouse};
+use iced::advanced::{Widget, renderer, text};
+use iced::widget::scrollable;
 
 /// `content`, whose state is all made new when `shown` changes, except,
 /// when `keep` allows it, its scrollers' offsets.
@@ -84,95 +84,6 @@ fn entrance_tag() -> tree::Tag {
     ))
 }
 
-/// A scroller with no content of its own, to settle a scroller's state,
-/// with the window's own renderer, though it never draws.
-fn bare<'a, Renderer: text::Renderer + 'a>() -> Scrollable<'a, (), iced::Theme, Renderer> {
-    Scrollable::new(iced::widget::space().height(2.0))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new().spacing(0.0),
-        ))
-}
-
-/// What iced marks a scroller's state with, whatever draws it.
-fn scroller_tag<Renderer: text::Renderer>() -> tree::Tag {
-    Widget::<(), iced::Theme, Renderer>::tag(&bare::<Renderer>())
-}
-
-/// Leaves `state`, a scroller's, with its offsets and otherwise as a new
-/// scroller's: no scrollbar thumb held, no autoscroll or touch scroll, no
-/// scroll in progress keeping the wheel from its content, no modifier
-/// keys, its scrollbar shown until it is laid out, and nothing yet told of
-/// its viewport. It is done the only way iced allows from outside, by
-/// handing the state, in a bare scroller of its kind, the events that
-/// clear each of those; none of them moves the offsets.
-fn at_rest<Renderer: text::Renderer>(
-    state: &mut tree::State,
-    renderer: &Renderer,
-    width_fit: bool,
-) {
-    let id = iced::widget::Id::unique();
-    let mut scroller = bare::<Renderer>().id(id.clone());
-    let mut tree = Tree::new(&scroller as &dyn Widget<(), iced::Theme, Renderer>);
-    tree.state = std::mem::replace(state, tree::State::None);
-    // Laid out with more content than room, it shows its scrollbar, as a
-    // new scroller starts out doing.
-    let node = scroller.layout(
-        &mut tree,
-        renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0)),
-    );
-    if width_fit {
-        // The old viewport showed the whole width. An absolute offset
-        // hidden by iced's clamp must not appear when the window narrows.
-        let mut left = iced::advanced::widget::operation::scrollable::scroll_to(
-            id,
-            scrollable::AbsoluteOffset {
-                x: Some(0.0),
-                y: None,
-            },
-        );
-        scroller.operate(&mut tree, Layout::new(&node), renderer, &mut left);
-    }
-    let mut ignored = Vec::new();
-    let mut shell = Shell::new(&mut ignored);
-    let mut hand = |event: Event, node: &layout::Node| {
-        scroller.update(
-            &mut tree,
-            &event,
-            Layout::new(node),
-            mouse::Cursor::Unavailable,
-            renderer,
-            &mut clipboard::Null,
-            &mut shell,
-            &node.bounds(),
-        );
-    };
-    // Lets go of a thumb or a touch, ends an autoscroll and the scroll in
-    // progress.
-    hand(
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-        &node,
-    );
-    // No modifier keys, as a new scroller assumes until it is told.
-    hand(
-        Event::Keyboard(keyboard::Event::ModifiersChanged(
-            keyboard::Modifiers::default(),
-        )),
-        &node,
-    );
-    // The viewport it last told of becomes one at no place, which no real
-    // one ever equals, so it tells its next one as a new scroller would.
-    hand(
-        Event::Window(iced::window::Event::RedrawRequested(
-            iced::time::Instant::now(),
-        )),
-        &node.clone().move_to(Point::new(f32::NAN, f32::NAN)),
-    );
-    *state = tree.state;
-}
-
 /// How many scrollers marked with [`Carried`] `tree` holds.
 fn marks(tree: &Tree) -> usize {
     usize::from(tree.tag == tree::Tag::of::<Mark>())
@@ -184,13 +95,7 @@ fn marks(tree: &Tree) -> usize {
 /// the same kind in both; and, with `scrollers`, the scroller marked with
 /// [`Carried`] the offsets of its counterpart. Nothing else is carried,
 /// and nothing inside a marked scroller.
-fn carry<Renderer: text::Renderer>(
-    before: Tree,
-    after: &mut Tree,
-    tags: &Tags,
-    scrollers: bool,
-    renderer: &Renderer,
-) {
+fn carry(before: Tree, after: &mut Tree, entrance: tree::Tag, scrollers: bool) {
     if before.tag != after.tag {
         return;
     }
@@ -205,28 +110,19 @@ fn carry<Renderer: text::Renderer>(
         ) else {
             return;
         };
-        if before.tag == tags.scroller && after.tag == tags.scroller {
-            after.state = before.state;
-            at_rest(&mut after.state, renderer, width_fit);
-        }
+        scrollable::carry_position(&before, after, width_fit);
         // What it scrolls starts afresh, scrollers in it too.
         return;
     }
     let Tree {
         state, children, ..
     } = before;
-    if after.tag == tags.entrance {
+    if after.tag == entrance {
         after.state = state;
     }
     for (before, after) in children.into_iter().zip(&mut after.children) {
-        carry(before, after, tags, scrollers, renderer);
+        carry(before, after, entrance, scrollers);
     }
-}
-
-/// The kinds of widget [`carry`] carries something of.
-struct Tags {
-    scroller: tree::Tag,
-    entrance: tree::Tag,
 }
 
 /// What marks the scroller whose place may be kept.
@@ -358,11 +254,7 @@ where
         // offset, and the content is laid out again from there; only a
         // lone scroller, before and after, so it is certainly the same one.
         let scrollers = memory.scrollers && marks(&before) == 1 && marks(&tree.children[0]) == 1;
-        let tags = Tags {
-            scroller: scroller_tag::<Renderer>(),
-            entrance: entrance_tag(),
-        };
-        carry(before, &mut tree.children[0], &tags, scrollers, renderer);
+        carry(before, &mut tree.children[0], entrance_tag(), scrollers);
         self.content
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits)

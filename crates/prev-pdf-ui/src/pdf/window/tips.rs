@@ -140,6 +140,7 @@ pub fn sheet() -> TipSheet {
                         "tips-drag-pages",
                         "tips-drag-pages-line"
                     ),
+                    Tip::step_files(),
                     tip!(icon(Icon::FileOpen), "tips-combine", "tips-combine-line"),
                     tip!(icon(Icon::Tune), "tips-toolbar", "tips-toolbar-line"),
                     tip!(

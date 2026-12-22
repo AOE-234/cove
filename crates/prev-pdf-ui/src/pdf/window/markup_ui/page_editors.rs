@@ -287,7 +287,8 @@ impl PdfWindow {
                 .align_y(Center)
                 .into()
         } else {
-            let input = text_input("", label)
+            let top = ((height - size) / 2.).max(0.);
+            text_input("", label)
                 .id(self.field_input_id.clone())
                 .on_input(|value| Message::Edit(EditMessage::FieldInput(value)))
                 .on_submit(Message::Edit(EditMessage::CommitField))
@@ -295,7 +296,7 @@ impl PdfWindow {
                 .font(face.font)
                 .size(size)
                 .line_height(iced::widget::text::LineHeight::Relative(1.))
-                .padding([0.0, pad])
+                .padding([top, pad])
                 .width(width)
                 .style(move |theme: &Theme, _| {
                     let scheme = Scheme::of(theme);
@@ -307,8 +308,8 @@ impl PdfWindow {
                         value: Color::BLACK,
                         selection: crate::ui::faded(scheme.primary, 0.3),
                     }
-                });
-            container(input).height(height).align_y(Center).into()
+                })
+                .into()
         };
         let mut layers = stack![placed(input, origin)];
         if viewer.edit.choice_open

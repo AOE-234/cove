@@ -7,8 +7,6 @@ use std::sync::RwLock;
 pub struct Labels {
     pub close: String,
     pub more: String,
-    pub keep_toolbar_shown: String,
-    pub auto_hide_toolbar: String,
 }
 
 impl Default for Labels {
@@ -16,8 +14,6 @@ impl Default for Labels {
         Self {
             close: "Close".to_owned(),
             more: "More".to_owned(),
-            keep_toolbar_shown: "Keep toolbar shown".to_owned(),
-            auto_hide_toolbar: "Hide toolbar automatically".to_owned(),
         }
     }
 }

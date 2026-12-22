@@ -296,7 +296,9 @@ impl Finder<'_> {
     ) -> Element<'a, M> {
         let hits = first..self.count();
         let content = content.into();
-        if hits.is_empty() || self.current.is_some_and(|i| !hits.contains(&i)) {
+        // Keep matched blocks in the same widget tree when stepping. Removing
+        // their wrappers would discard text layout throughout the document.
+        if hits.is_empty() {
             return content;
         }
         Element::new(Current {
@@ -382,6 +384,9 @@ impl Operation<Target> for Reveal {
         else {
             return;
         };
+        if self.current.is_some_and(|i| !hits.contains(&i)) {
+            return;
+        }
         let top = content.y + offset.y;
         // Keep replacing earlier matches until the first visible or later one.
         if self
@@ -452,6 +457,36 @@ mod tests {
         assert!(marked[0].highlight.is_none() && marked[3].highlight.is_none());
         assert_eq!(finder.count(), 1);
         assert!(!current);
+    }
+
+    #[test]
+    fn stepping_reveals_only_the_requested_block() {
+        let id = Id::unique();
+        let mut reveal = Reveal::new(id.clone(), Some(2));
+        let viewport = Rectangle {
+            height: 90.,
+            width: 100.,
+            ..Default::default()
+        };
+        reveal.scroll = Some((
+            viewport,
+            Rectangle {
+                height: 800.,
+                ..viewport
+            },
+            Vector::ZERO,
+        ));
+        for (y, hits) in [(0., 0..2), (400., 2..3), (700., 3..4)] {
+            reveal.custom(
+                Some(&id),
+                Rectangle { y, ..viewport },
+                &mut CurrentMatch(hits),
+            );
+        }
+        assert!(matches!(
+            reveal.finish(),
+            Outcome::Some(Some((2, Some(370.))))
+        ));
     }
 
     #[test]

@@ -84,3 +84,30 @@ fn share_stays_off_while_an_image_shows_markup() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!image.request_close());
 }
+
+#[test]
+fn rotation_399_svg_shares_a_turned_copy_and_rejects_it_after_another_turn() {
+    use crate::image::window::{Edit, ImageWindow, Message as ImageMessage, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagram.svg");
+    let art = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="20" height="20" fill="red"/></svg>"#;
+    std::fs::write(&path, art).unwrap();
+    let (mut image, load) = ImageWindow::open(vec![(path.clone(), Source::Svg)]);
+    for message in all_outputs(load) {
+        let _ = image.update(message);
+    }
+    let _ = image.update(ImageMessage::Edit(Edit::RotateLeft));
+    assert!(!image.share_status().permits(true));
+    let ImageMessage::SharePrepared(origin, Ok(copy)) = test_output(image.prepare_share().unwrap())
+    else {
+        panic!("expected a rendered attachment")
+    };
+    assert!(image.still_showing_share(origin));
+    let pixels = ::image::open(copy.path).unwrap().into_rgba8();
+    assert_eq!(pixels.dimensions(), (40, 80));
+    assert_eq!(pixels.get_pixel(20, 60).0, [255, 0, 0, 255]);
+    let _ = image.update(ImageMessage::Edit(Edit::RotateRight));
+    assert!(!image.still_showing_share(origin));
+    assert!(image.share_status().permits(true));
+    assert_eq!(std::fs::read(path).unwrap(), art);
+}

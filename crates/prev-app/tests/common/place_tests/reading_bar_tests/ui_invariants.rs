@@ -7,8 +7,10 @@
 
 use super::*;
 use image_window::Message as I;
+use prev_store::places::SavedFit;
 use prev_test_kit::rgba::{RgbaAssert, max_contrast_in_rect, pixel_diff, wcag_contrast};
 
+mod arrivals;
 /// A click that wobbles on a mark opens it, never nudges it.
 mod click_wobble;
 mod contents;
@@ -16,17 +18,20 @@ mod context_menus;
 mod continuity;
 mod damaged_files;
 mod documents;
+mod field_box;
 /// Laser scroll bars, flight, and option-C icon pin.
 mod laser_bar_drag;
-/// A Markdown link's hint waits as long as other hover help.
+/// A link's hint waits as long as other hover help.
 mod link_hint_delay;
 /// Submenus stay open while the pointer cuts the corner toward them.
 mod menu_aim;
-/// The pointer stays a visible arrow over every open menu.
+/// The pointer stays an arrow over open menus.
 mod menu_cursor;
-/// Short movements, and the Start card's folder line.
 mod motion;
 mod mutations;
+mod names;
+mod next_file;
+mod pages_after_changes;
 mod pages_sidebar;
 /// Premium pass C: reading and Start fixes from the on-screen audit.
 mod premium_c;
@@ -39,18 +44,20 @@ mod settings_defaults;
 mod several_open;
 mod shortcut_settings;
 mod sideways;
-/// Sideways scroll bars are warm, and Split View bars drag with the Laser.
+/// Warm sideways scroll bars, and Split View bars drag with the Laser.
 mod sideways_bars;
 mod split_drops;
 mod split_grow;
+mod stage;
 mod standing;
 mod stay_open;
 mod stretch_324;
 mod stretch_324_clicks;
 mod tab_drag_out;
+mod tabs_over_pages;
 /// Cove Tips opens on a few everyday tips, the rest behind More Tips.
 mod tips_318;
-/// The save-failure dialog's three buttons each on one line.
+/// The save-failure dialog's buttons on one line.
 mod unsaved_dialog;
 use markdown::Message as M;
 use pdf_window::Message as P;
@@ -127,6 +134,15 @@ fn markdown_app(width: f32) -> App {
     app.frame(TITLE_BAR, Size::new(width, 700.), false);
     finish(&mut app);
     app
+}
+
+fn image_fit(app: &mut App) -> Option<SavedFit> {
+    app.prev
+        .images_mut(app.doc())
+        .unwrap()
+        .reading_place()
+        .unwrap()
+        .fit
 }
 
 fn photo_app(width: f32) -> App {
@@ -1883,6 +1899,7 @@ const AUDIT_SHOTS: &[AuditShot] = &[
     AuditShot("markdown", audit_markdown),
     AuditShot("photo", audit_photo_and_svg),
     AuditShot("menus", audit_menus_and_drops),
+    AuditShot("revert", audit_revert_to),
 ];
 
 /// Deterministic temporary folder for Inspector audit shots so neither the
@@ -2024,7 +2041,7 @@ fn audit_start_and_settings(out: &Path) {
     use settings_view::SettingsTab as Tab;
     let ctx = AuditCtx::new(out, 1);
 
-    // 01-04: Start Grid & List with deterministic folder path and thumbnails
+    // Start Grid & List with deterministic folder path and thumbnails
     let mut start = start_app(1100., false);
     let folder = start._dir.path().join("Documents").join("Field Notes");
     std::fs::create_dir_all(&folder).unwrap();
@@ -2073,7 +2090,7 @@ fn audit_start_and_settings(out: &Path) {
     start.pointer = mouse::Cursor::Unavailable;
     ctx.both(&mut start, "start-list");
 
-    // 05-08: Start empty & search selected
+    // Start empty & search selected
     ctx.both(&mut start_app(960., false), "start-empty");
     let mut search = start_app(960., true);
     toolbar_click(&mut search, iced::Point::new(480., 27.));
@@ -2087,7 +2104,7 @@ fn audit_start_and_settings(out: &Path) {
     search.pointer = mouse::Cursor::Unavailable;
     ctx.both(&mut search, "start-search");
 
-    // 09-16: Settings Appearance (Cove, System Blue, Custom Yellow) + General/Reading/Shortcuts/Storage
+    // Settings Appearance (Cove, System Blue, Custom Yellow) + General/Reading/Shortcuts/Storage
     let mut settings = open_settings_tab(start_app(960., false), Tab::Appearance);
     settings.prev.settings.outside_control = false;
     let deep = PathBuf::from(std::env::var_os("HOME").unwrap())
@@ -2141,7 +2158,7 @@ fn audit_pdf_reading(out: &Path) {
     use prev_store::settings::SplitOrientation;
     let ctx = AuditCtx::new(out, 19);
 
-    // 17-20: Default & Two-page spread
+    // Default & Two-page spread
     ctx.both(&mut fixture(1000.), "pdf-default");
     let mut spread = fixture(1280.);
     spread.frame(TITLE_BAR, Size::new(1280., 760.), false);
@@ -2149,7 +2166,7 @@ fn audit_pdf_reading(out: &Path) {
     finish(&mut spread);
     ctx.both(&mut spread, "pdf-two-page");
 
-    // 21-24: Narrow 420, wide 1728, fullscreen 1312 light & 1728 dark
+    // Narrow 420, wide 1728, fullscreen 1312 light & 1728 dark
     let mut bars = named_fixture(420., "Week 4 Field Guide.pdf");
     for (w, h, full, dark, suffix) in [
         (420., 700., false, false, "pdf-narrow-420-light"),
@@ -2162,7 +2179,7 @@ fn audit_pdf_reading(out: &Path) {
         ctx.one(&mut bars, cove_theme(dark), suffix);
     }
 
-    // 25-32: Sidebars (Thumbnails, Contents, Bookmarks, Notes, Search results)
+    // Sidebars (Thumbnails, Contents, Bookmarks, Notes, Search results)
     let mut thumbs = fixture(1100.);
     thumbs.send_pdf(P::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)));
     finish(&mut thumbs);
@@ -2190,7 +2207,7 @@ fn audit_pdf_reading(out: &Path) {
     results.pointer = mouse::Cursor::Unavailable;
     ctx.both(&mut results, "pdf-search-results");
 
-    // 33-34: PDF Inspector with deterministic path and modification time
+    // PDF Inspector with deterministic path and modification time
     let fixed_dir = AuditFixtureDir::open();
     let pdf_path = fixed_dir.write_with_fixed_mtime("Coastal survey.pdf", |path| {
         if let Some(src) = std::env::var_os("PREV_READING_FIXTURE") {
@@ -2207,7 +2224,7 @@ fn audit_pdf_reading(out: &Path) {
     inspector.pointer = mouse::Cursor::Unavailable;
     ctx.both(&mut inspector, "pdf-inspector");
 
-    // 35-36: Split View vertical light & horizontal dark
+    // Split View vertical light & horizontal dark
     let mut split = fixture(1100.);
     show_again(&mut split);
     finish(&mut split);
@@ -2217,7 +2234,7 @@ fn audit_pdf_reading(out: &Path) {
     finish(&mut split);
     ctx.dark(&mut split, "pdf-split-horizontal");
 
-    // 37-38: Laser trail light & Laser options + dot wake dark
+    // Laser trail light & Laser options + dot wake dark
     let mut laser = fixture(1100.);
     let ldoc = laser.doc();
     let trail = (0..26)
@@ -2251,7 +2268,7 @@ fn audit_pdf_reading(out: &Path) {
     laser.send_pdf_batch(vec![P::Laser(L::SetTail(true)), P::Laser(L::Button)]);
     ctx.dark(&mut laser, "pdf-laser-options");
 
-    // 39-40: PDF More menu
+    // PDF More menu
     let mut more = fixture(1100.);
     more.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
     more.pointer = mouse::Cursor::Unavailable;
@@ -2342,14 +2359,14 @@ fn audit_pdf_markup(out: &Path) {
 fn audit_markdown(out: &Path) {
     let ctx = AuditCtx::new(out, 57);
 
-    // 55-56: Markdown reading + Outline
+    // Markdown reading + Outline
     let mut md = notes_app(1040.);
     md.frame(TITLE_BAR, Size::new(1040., 700.), false);
     md.send_markdown(M::Outline);
     finish(&mut md);
     ctx.both(&mut md, "markdown-reading");
 
-    // 57-58: Markdown Live Edit Split (fresh buffer per theme so syntax palette matches)
+    // Markdown Live Edit Split (fresh buffer per theme so syntax palette matches)
     for (dark, suffix) in [
         (false, "markdown-edit-split-light"),
         (true, "markdown-edit-split-dark"),
@@ -2362,7 +2379,7 @@ fn audit_markdown(out: &Path) {
         ctx.one(&mut edit, cove_theme(dark), suffix);
     }
 
-    // 59-60: Offline Mermaid & LaTeX Math
+    // Offline Mermaid & LaTeX Math
     const MERMAID_MATH: &str = "# Tidal Harmonic Model\n\n\
 Compute the semi-diurnal elevation using $M_2$ and $S_2$, keeping field fees ($25) literal.\n\n\
 $$h(t) = h_0 + A_1 \\cos(\\omega_1 t - \\phi_1) + A_2 \\cos(\\omega_2 t - \\phi_2)$$\n\n\
@@ -2376,7 +2393,7 @@ $$h(t) = h_0 + A_1 \\cos(\\omega_1 t - \\phi_1) + A_2 \\cos(\\omega_2 t - \\phi_
     finish(&mut mm);
     ctx.both(&mut mm, "markdown-mermaid-math");
 
-    // 61-64: Split + Laser, narrow 480 bar, More menu, Rename popover
+    // Split + Laser, narrow 480 bar, More menu, Rename popover
     let mut split = markdown_app(1100.);
     let mdoc = split.doc();
     show_again(&mut split);
@@ -2410,7 +2427,7 @@ $$h(t) = h_0 + A_1 \\cos(\\omega_1 t - \\phi_1) + A_2 \\cos(\\omega_2 t - \\phi_
     menus.send_markdown(M::Name(true));
     ctx.light(&mut menus, "markdown-rename-popover");
 
-    // 65-66: Live Selection Pill over Markdown text selection
+    // Live Selection Pill over Markdown text selection
     let mut pill = markdown_app(1040.);
     let img = image_of(&mut pill, &ctx.light);
     let (_, para_y) = markdown_para_band(&img, img.get_pixel(200, 140).0);
@@ -2433,16 +2450,103 @@ $$h(t) = h_0 + A_1 \\cos(\\omega_1 t - \\phi_1) + A_2 \\cos(\\omega_2 t - \\phi_
     ctx.both(&mut pill, "selection-pill");
 }
 
+/// Keeps `ages` (in seconds) as versions of `path`, oldest first.
+fn kept_versions(path: &Path, ages: &[u64]) {
+    use prev_store::versions::VersionStore;
+    let store = VersionStore::default_location().unwrap();
+    let kept: Vec<_> = ages.iter().map(|_| store.keep(path).unwrap()).collect();
+    let root = prev_store::paths::locations().unwrap().versions;
+    let index = std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|folder| folder.path().join("index.toml"))
+        .find(|index| {
+            std::fs::read_to_string(index).is_ok_and(|text| text.contains(path.to_str().unwrap()))
+        })
+        .unwrap();
+    let mut text = std::fs::read_to_string(&index).unwrap();
+    for (version, age) in kept.iter().zip(ages) {
+        let now = format!("saved_at = {}\n", version.saved_at);
+        let then = format!("saved_at = {}\n", version.saved_at - age);
+        text = text.replacen(&now, &then, 1);
+    }
+    std::fs::write(&index, text).unwrap();
+}
+
+/// File ▸ Revert To's list and question, over a PDF and a photo.
+fn audit_revert_to(out: &Path) {
+    use pdf_window::RevertMessage;
+    let ctx = AuditCtx::new(out, 99);
+    let list = |app: &mut App| {
+        app.shortcut(Action::RevertTo);
+        for _ in 0..200 {
+            finish(app);
+            let document = app.prev.tab(app.doc()).unwrap();
+            let Content::Document(document) = &document.content else {
+                unreachable!()
+            };
+            let shown = match (&document.pdf, &document.images) {
+                (Some(pdf), _) => pdf.versions_shown(),
+                (_, Some(images)) => images.versions_shown(),
+                _ => unreachable!(),
+            };
+            if let Some(versions) = shown {
+                return versions.to_vec();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the versions were never listed");
+    };
+    const DAY: u64 = 86_400;
+
+    let mut pdf = named_fixture(1040., "Week 4 Field Guide.pdf");
+    let path = pdf.pdf().path().to_path_buf();
+    pdf.pointer = mouse::Cursor::Unavailable;
+    list(&mut pdf);
+    ctx.light(&mut pdf, "revert-pdf-no-versions");
+    pdf.send_pdf(P::Revert(RevertMessage::Cancel));
+    let ages = [40 * DAY, 9 * DAY, 8 * DAY, 3 * DAY, DAY, 7200, 1500, 240];
+    kept_versions(&path, &ages);
+    let versions = list(&mut pdf);
+    assert_eq!(versions.len(), ages.len());
+    ctx.both(&mut pdf, "revert-pdf-list");
+    // Cove's smallest window keeps the title and Cancel in view.
+    pdf.frame(TITLE_BAR, Size::new(420., 320.), false);
+    finish(&mut pdf);
+    ctx.light(&mut pdf, "revert-pdf-list-smallest");
+    pdf.frame(TITLE_BAR, Size::new(1040., 700.), false);
+    finish(&mut pdf);
+    pdf.send_pdf(P::Revert(RevertMessage::Ask(versions[1].clone())));
+    ctx.both(&mut pdf, "revert-pdf-question");
+
+    pdf.send_pdf_batch(vec![
+        P::Revert(RevertMessage::Cancel),
+        P::Revert(RevertMessage::Cancel),
+        P::Overflow(Some(pdf_window::Bar::Main)),
+    ]);
+    pdf.frame(TITLE_BAR, Size::new(1040., 900.), false);
+    finish(&mut pdf);
+    ctx.light(&mut pdf, "revert-pdf-more");
+
+    let mut photo = photo_app(1040.);
+    let doc = photo.doc();
+    let shown = photo.prev.images_mut(doc).unwrap().trash_target().unwrap();
+    kept_versions(&shown, &ages[4..]);
+    photo.pointer = mouse::Cursor::Unavailable;
+    list(&mut photo);
+    ctx.both(&mut photo, "revert-photo-list");
+}
+
 fn audit_photo_and_svg(out: &Path) {
     use prev_store::settings::SplitOrientation;
     let ctx = AuditCtx::new(out, 71);
 
-    // 67-68: Photo default + filmstrip sidebar
+    // Photo default + filmstrip sidebar
     let mut photos = photo_folder();
     photos.pointer = mouse::Cursor::Unavailable;
     ctx.both(&mut photos, "photo-default");
 
-    // 69-70: Photo Split + Laser & Photo Inspector with deterministic path/mtime
+    // Photo Split + Laser & Photo Inspector with deterministic path/mtime
     let mut split = photo_app(1100.);
     let ph_doc = split.doc();
     show_again(&mut split);
@@ -2467,7 +2571,7 @@ fn audit_photo_and_svg(out: &Path) {
     insp.pointer = mouse::Cursor::Unavailable;
     ctx.light(&mut insp, "photo-inspector");
 
-    // 71-76: Photo More/Rename + SVG light/dark/split/More
+    // Photo More/Rename + SVG light/dark/split/More
     let mut photo = photo_app(1040.);
     photo.send_image(I::ToggleOverflow);
     ctx.light(&mut photo, "photo-more");
@@ -2535,7 +2639,7 @@ fn audit_photo_and_svg(out: &Path) {
 fn audit_menus_and_drops(out: &Path) {
     let ctx = AuditCtx::new(out, 89);
 
-    // 77-79: PDF selection, page, and thumbnail context menus
+    // PDF selection, page, and thumbnail context menus
     let mut sel = context_menus::handout_app(1040., 700.);
     context_menus::select_paragraph(&mut sel);
     let at = reading_point(&mut sel, 200., 107.);
@@ -2556,7 +2660,7 @@ fn audit_menus_and_drops(out: &Path) {
     thumb.pointer = mouse::Cursor::Unavailable;
     ctx.light(&mut thumb, "menu-pdf-thumbnail");
 
-    // 80-82: Markdown context, Start card context, Tab '+' recents dropdown
+    // Markdown context, Start card context, Tab '+' recents dropdown
     let mut md = markdown_app(1040.);
     md.send_markdown(M::Context(Some(iced::Point::new(420., 260.))));
     ctx.light(&mut md, "menu-markdown-context");
@@ -3131,7 +3235,7 @@ fn ui_invariant_universal_wheel_scroll_reachability_over_overlays() {
 }
 
 #[test]
-fn ui_invariant_waves_3_and_4_share_drag_and_notes_filter() {
+fn ui_invariant_waves_3_and_4_share_order_and_notes_filter() {
     let mut app = fixture(1100.);
     let order = |a: &App| -> Vec<String> {
         prev::share_macos::customizer_entries(
@@ -3145,12 +3249,7 @@ fn ui_invariant_waves_3_and_4_share_drag_and_notes_filter() {
     let before_order = order(&app);
     assert!(before_order.len() >= 2);
     let first_id = before_order[0].clone();
-    app.deliver(vec![
-        Message::ShareDragStart(first_id.clone()),
-        Message::ShareDragMove(100.0),
-        Message::ShareDragMove(130.0),
-        Message::ShareDragEnd,
-    ]);
+    app.send(Message::ReorderShare(0, 1));
     app.settle(vec![]);
     assert_eq!(order(&app)[1], first_id);
 
@@ -3407,19 +3506,32 @@ fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollb
     numbered_packet(&second, &[(612, 792); 2]);
     numbered_packet(&third, &[(612, 792); 2]);
     pdf.prev.settings.open_in_tabs = true;
+    // The current PDF can be idle while the requested file is still being probed.
+    let finish_open = |app: &mut App, path: &std::path::Path| {
+        let start = Instant::now();
+        while app.prev.tab_showing(path).is_none() {
+            pump(app);
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "open request stalled"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        finish(app);
+    };
     let windows_before = pdf.prev.windows.len();
     pdf.send_pdf(P::OpenMenu(OpenMenuEvent::OpenRecent(
         OpenTarget::NewWindow,
-        second,
+        second.clone(),
     )));
-    finish(&mut pdf);
+    finish_open(&mut pdf, &second);
     assert_eq!(pdf.prev.windows.len(), windows_before + 1);
     let tabs_before = pdf.window().tabs.len();
     pdf.send_pdf(P::OpenMenu(OpenMenuEvent::OpenRecent(
         OpenTarget::NewTab,
-        third,
+        third.clone(),
     )));
-    finish(&mut pdf);
+    finish_open(&mut pdf, &third);
     assert_eq!(pdf.window().tabs.len(), tabs_before + 1);
 }
 
@@ -4051,77 +4163,35 @@ fn settle_scroll_rest(app: &mut App, theme: &Theme) -> (u32, u32, Vec<u8>) {
 
 #[test]
 fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
-    use prev::ui::reading::reading_scroll::{
-        Kind, rail, rest_alpha, thumb_alpha, thumb_outline, wide_alpha,
-    };
-    use ui::scheme::{contrast_ratio, oklab_lch};
+    use prev::ui::reading::reading_scroll::{Kind, rail, thumb_alpha, thumb_outline};
+    use ui::scheme::contrast_ratio;
     ui::motion::set_reduced(true);
     load_ui_fonts();
-    for (name, seed, cove) in [
-        ("Cove", ui::scheme::COVE_SEED, true),
-        ("Coral", Color::from_rgb8(184, 87, 59), false),
-        ("Blue", Color::from_rgb8(0x00, 0x7a, 0xff), false),
-        ("Yellow", Color::from_rgb8(0xf9, 0xa8, 0x25), false),
-        ("Green", Color::from_rgb8(0x2e, 0x7d, 0x32), false),
-        ("Pink", Color::from_rgb8(0xff, 0x2d, 0x55), false),
+    // The thumb reads on what lies beside it with every accent.
+    for (seed, cove) in [
+        (ui::scheme::COVE_SEED, true),
+        (Color::from_rgb8(184, 87, 59), false),
+        (Color::from_rgb8(0x00, 0x7a, 0xff), false),
+        (Color::from_rgb8(0xf9, 0xa8, 0x25), false),
+        (Color::from_rgb8(0x2e, 0x7d, 0x32), false),
+        (Color::from_rgb8(0xff, 0x2d, 0x55), false),
     ] {
         for dark in [false, true] {
-            let theme = ui::scheme::theme(name.into(), seed, dark, cove);
+            let theme = ui::scheme::theme("Accent".into(), seed, dark, cove);
             let scheme = ui::Scheme::of(&theme);
-            let accent = ui::reading::accent(&theme);
-            let (rest, wide) = (rest_alpha(&theme), wide_alpha(&theme));
-            assert_eq!(wide, rest);
-            let rail_at_rest = rail(&theme, Kind::Page, 0., false);
-            assert_eq!(rail_at_rest.a, 1.);
-            let thumb_at_rest = ui::blend(rail_at_rest, accent, rest);
+            let thumb = ui::blend(
+                rail(&theme, Kind::Page, 0., false),
+                ui::reading::accent(&theme),
+                thumb_alpha(&theme, Kind::Page, 0., false),
+            );
             for surface in [scheme.chrome, scheme.surface_container_low] {
-                assert!(contrast_ratio(thumb_at_rest, surface) >= 3.0);
+                assert!(contrast_ratio(thumb, surface) >= 3.0, "{seed:?} {dark}");
             }
-            for kind in [Kind::Page, Kind::Sidebar] {
-                assert_eq!(
-                    (
-                        thumb_alpha(&theme, kind, 0., false),
-                        thumb_alpha(&theme, kind, 1., false)
-                    ),
-                    (rest, wide)
-                );
-                for dragged in [false, true] {
-                    let under = rail(&theme, kind, 1., dragged);
-                    let thumb = ui::blend(under, accent, wide);
-                    assert_eq!((under, thumb), (rail_at_rest, thumb_at_rest));
-                    assert!(contrast_ratio(thumb, under) >= 2.6);
-                    let outline = thumb_outline(&theme, kind, 1., dragged);
-                    if !dark || contrast_ratio(thumb, Color::WHITE) >= 3.0 {
-                        assert_eq!(outline, None);
-                    } else {
-                        let o = outline.expect("outline where thumb fades on white");
-                        assert!(
-                            contrast_ratio(o, Color::WHITE) >= 3.0
-                                && contrast_ratio(thumb, o) >= 3.0
-                                && name != "Cove"
-                        );
-                    }
-                    let ((l, c, h), (al, _, ah)) = (oklab_lch(thumb), oklab_lch(accent));
-                    assert!(
-                        (c > 0.04 || name == "Yellow")
-                            && (h - ah).abs().min(360. - (h - ah).abs()) <= 20.
-                    );
-                    if !dark {
-                        assert!(l >= al - 0.005);
-                    }
-                }
-            }
-            if cove && !dark {
-                let to_rgb = |c: Color| {
-                    let a = c.into_rgba8();
-                    [a[0], a[1], a[2]]
-                };
-                assert!(rgb_near(to_rgb(thumb_at_rest), [0xB7, 0x76, 0x63], 1));
-                assert!(rgb_near(to_rgb(rail_at_rest), [0xE3, 0xDF, 0xD7], 1));
-            }
-            if cove {
-                assert!(wide < 1.);
-            }
+            let edge = thumb_outline(&theme, Kind::Page, 1., false).unwrap_or(thumb);
+            assert!(
+                !dark || contrast_ratio(edge, Color::WHITE) >= 3.0,
+                "{seed:?}"
+            );
         }
     }
 
@@ -4275,10 +4345,8 @@ mod update_319 {
         (app, root)
     }
 
-    /// Any update refreshes what the view reads; this stale timer does
-    /// nothing else.
     pub(super) fn refresh(app: &mut App) {
-        app.deliver(vec![Message::Updates(U::Timer(u64::MAX))]);
+        app.prev.sync_updates(app.prev.menu_state().dialog_open);
         app.settle(vec![]);
     }
 

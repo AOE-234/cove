@@ -182,7 +182,7 @@ impl Prev {
             }
         };
         self.sync_pairing();
-        let task = Task::batch([task, self.fit_pictures()]);
+        let task = Task::batch([task, self.fit_pictures(false)]);
         let menu = self.menu_state();
         prev::menu_macos::sync_menu_state(menu);
         #[cfg(feature = "public-updates")]
@@ -235,7 +235,7 @@ impl Prev {
         {
             prev_frame_timing::scope_document(window);
         }
-        Task::batch([task, self.time_notices()])
+        Task::batch([task, self.time_notices(), self.write_preferences()])
     }
 
     /// A window shows one panel on its right at a time: one of its own,

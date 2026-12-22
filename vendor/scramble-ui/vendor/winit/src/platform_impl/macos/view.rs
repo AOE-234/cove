@@ -4,16 +4,21 @@ use std::collections::{HashMap, VecDeque};
 
 use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
     NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSCopying,
     NSMutableAttributedString, NSNotFound, NSNotificationCenter, NSObject, NSObjectProtocol,
     NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger,
 };
+
+use objc2_quartz_core::CADisplayLink;
+mod display_link;
+pub(crate) use display_link::{flush_document_scroll, stop_document_scroll, take_document_scroll};
 
 use super::app_state::ApplicationDelegate;
 use super::cursor::{default_cursor, invisible_cursor};
@@ -23,7 +28,7 @@ use super::event::{
 };
 use super::window::WinitWindow;
 use super::DEVICE_ID;
-use crate::dpi::{LogicalPosition, LogicalSize};
+use crate::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use crate::event::{
     DeviceEvent, ElementState, Ime, KeyEvent, Modifiers, MouseButton, MouseScrollDelta, TouchPhase,
     WindowEvent,
@@ -35,6 +40,37 @@ use crate::platform::macos::OptionAsAlt;
 struct CursorState {
     visible: bool,
     cursor: Retained<NSCursor>,
+}
+
+fn is_hand(icon: &NSCursor) -> bool {
+    icon == &*NSCursor::openHandCursor() || icon == &*NSCursor::closedHandCursor()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HandOwner {
+    id: super::WindowId,
+    background: bool,
+}
+
+// The permission is per process. Keep it only while a background hand
+// owns the pointer. Revoking it immediately after set can drop a stationary
+// hand back to an arrow even though NSCursor.currentCursor still says hand.
+fn set_hand_owner(next: Option<HandOwner>) -> bool {
+    let was_background = CURSOR_OWNER.get().is_some_and(|owner| owner.background);
+    let background = next.is_some_and(|owner| owner.background);
+    if background != was_background && !super::ffi::allow_background_cursor(background) {
+        return false;
+    }
+    CURSOR_OWNER.set(next);
+    true
+}
+
+fn release_owned_hand(id: super::WindowId, current: &NSCursor, restore: impl FnOnce(bool)) {
+    let Some(owner) = CURSOR_OWNER.get().filter(|owner| owner.id == id) else { return };
+    if owner.background || is_hand(current) {
+        restore(owner.background);
+    }
+    set_hand_owner(None);
 }
 
 impl Default for CursorState {
@@ -112,13 +148,22 @@ pub struct ViewState {
     /// Strong reference to the global application state.
     app_delegate: Retained<ApplicationDelegate>,
 
+    force_click: Cell<crate::platform::force_click::Gesture>,
+    scroll_zoom_gate: Cell<crate::platform::pinch::ScrollZoomGate>,
+    wheel: Cell<crate::platform::macos::pacing::WheelAcceleration>,
+    pacing_enabled: Cell<bool>,
+    link: RefCell<Option<Retained<CADisplayLink>>>,
+    expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
+    captured: RefCell<Option<crate::event::MacScrollSample>>,
+    pending: RefCell<crate::platform::macos::pacing::ScrollQueue>,
     cursor_state: RefCell<CursorState>,
     ime_position: Cell<NSPoint>,
     ime_size: Cell<NSSize>,
     modifiers: Cell<Modifiers>,
     phys_modifiers: RefCell<HashMap<Key, ModLocationMask>>,
-    tracking_area: RefCell<Option<Retained<NSTrackingArea>>>,
+    tracking_areas: RefCell<Vec<Retained<NSTrackingArea>>>,
     hover_timer: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
+    pointer_inside: Cell<bool>,
     ime_state: Cell<ImeState>,
     input_source: RefCell<String>,
 
@@ -126,6 +171,10 @@ pub struct ViewState {
     ///
     /// Can be set using `set_ime_allowed`
     ime_allowed: Cell<bool>,
+
+    /// While AppKit interprets a key press. Text it inserts then arrives with
+    /// the key itself; at any other time nothing else would deliver it.
+    in_key_down: Cell<bool>,
 
     /// True if the current key event should be forwarded
     /// to the application, even during IME
@@ -136,9 +185,169 @@ pub struct ViewState {
 
     // Weak reference because the window keeps a strong reference to the view
     _ns_window: WeakId<WinitWindow>,
+    window_id: super::WindowId,
 
     /// The state of the `Option` as `Alt`.
     option_as_alt: Cell<OptionAsAlt>,
+
+    /// Cached `(draggable, quantized_rects)` so steady frames never mutate AppKit's view tree.
+    no_drag_signature: RefCell<Option<(bool, Vec<[i32; 4]>)>>,
+    /// Transparent `NSView` punch-outs that keep interactive controls and below-bar space
+    /// non-draggable while letting WindowServer move the window from empty bar space.
+    no_drag_views: RefCell<Vec<Retained<WinitNoDragView>>>,
+    /// Punch-outs waiting for the mouse button to come up. A click that
+    /// changes the top bar (a tab switch) must not remove the view its press
+    /// went to before its release: AppKit sends the release to that view,
+    /// and a removed view has no superview to hand it on to.
+    no_drag_held: RefCell<Option<(bool, Vec<[i32; 4]>)>>,
+    /// Punch-outs taken out of the view at the last rebuild, kept alive until
+    /// the next so none is freed while an event it handed on is under way.
+    no_drag_retired: RefCell<Vec<Retained<WinitNoDragView>>>,
+}
+
+thread_local! {
+    // A late exit from the previous window must not change the new one's cursor.
+    static CURSOR_OWNER: Cell<Option<HandOwner>> = const { Cell::new(None) };
+    static PENDING_DRAG_PLAN: RefCell<Option<crate::platform::macos::TitleBarDragPlan>> =
+        const { RefCell::new(None) };
+    static LAST_LEFT_PRESS: Cell<Option<(isize, u64, isize)>> = const { Cell::new(None) };
+    static LEFT_PRESS_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn set_title_bar_drag_plan(plan: crate::platform::macos::TitleBarDragPlan) {
+    PENDING_DRAG_PLAN.with(|slot| *slot.borrow_mut() = Some(plan));
+}
+
+pub(crate) fn take_title_bar_drag_plan() -> Option<crate::platform::macos::TitleBarDragPlan> {
+    PENDING_DRAG_PLAN.with(|slot| slot.borrow_mut().take())
+}
+
+pub(crate) fn last_left_press() -> Option<(isize, u64, isize)> {
+    LAST_LEFT_PRESS.with(Cell::get)
+}
+
+declare_class!(
+    #[derive(Debug)]
+    pub(super) struct WinitNoDragView;
+
+    unsafe impl ClassType for WinitNoDragView {
+        #[inherits(NSResponder, NSObject)]
+        type Super = NSView;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "WinitNoDragView";
+    }
+
+    impl DeclaredClass for WinitNoDragView {}
+
+    unsafe impl WinitNoDragView {
+        #[method(mouseDownCanMoveWindow)]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+
+        #[method(acceptsFirstResponder)]
+        fn accepts_first_responder(&self) -> bool {
+            // AppKit requires a view in the titlebar band to return YES from
+            // `acceptsFirstResponder` (with `mouseDownCanMoveWindow == NO`) to
+            // exclude its rect from WindowServer's native drag region.
+            true
+        }
+
+        #[method(becomeFirstResponder)]
+        fn become_first_responder(&self) -> bool {
+            if let Some(superview) = unsafe { self.superview() } {
+                if let Some(window) = self.window() {
+                    let _ = window.makeFirstResponder(Some(&superview));
+                }
+            }
+            false
+        }
+
+        #[method(acceptsFirstMouse:)]
+        fn accepts_first_mouse(&self, event: Option<&NSEvent>) -> bool {
+            if let Some(superview) = unsafe { self.superview() } {
+                unsafe { msg_send![&*superview, acceptsFirstMouse: event] }
+            } else {
+                false
+            }
+        }
+
+        #[method(mouseMoved:)]
+        fn mouse_moved(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseMoved: event] };
+            }
+        }
+
+        #[method(mouseDown:)]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseDown: event] };
+            }
+        }
+
+        #[method(mouseDragged:)]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseDragged: event] };
+            }
+        }
+
+        #[method(mouseUp:)]
+        fn mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseUp: event] };
+            }
+        }
+
+        #[method(rightMouseDown:)]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseDown: event] };
+            }
+        }
+
+        #[method(rightMouseDragged:)]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseDragged: event] };
+            }
+        }
+
+        #[method(rightMouseUp:)]
+        fn right_mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseUp: event] };
+            }
+        }
+
+        #[method(otherMouseDown:)]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseDown: event] };
+            }
+        }
+
+        #[method(otherMouseDragged:)]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseDragged: event] };
+            }
+        }
+
+        #[method(otherMouseUp:)]
+        fn other_mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseUp: event] };
+            }
+        }
+    }
+);
+
+impl WinitNoDragView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), initWithFrame: frame] }
+    }
 }
 
 declare_class!(
@@ -156,37 +365,61 @@ declare_class!(
     }
 
     unsafe impl WinitView {
+        #[method(prevScrollExpiry:)]
+        fn scroll_expiry(&self, timer: &objc2_foundation::NSTimer) {
+            self.check_expiry(timer);
+        }
+
+        #[method(prevDisplayTick:)]
+        fn display_tick(&self, link: &CADisplayLink) {
+            self.on_display_tick(link);
+        }
+
         #[method(isFlipped)]
         fn is_flipped(&self) -> bool {
             // `winit` uses the upper-left corner as the origin.
             true
         }
 
+        #[method(mouseDownCanMoveWindow)]
+        fn mouse_down_can_move_window(&self) -> bool {
+            self.ivars()._ns_window.load().is_some_and(|window| {
+                !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+                    && unsafe { window.isMovable() }
+            })
+        }
+
         #[method(updateTrackingAreas)]
         fn update_tracking_areas(&self) {
             let _: () = unsafe { objc2::msg_send![super(self), updateTrackingAreas] };
-            if let Some(area) = self.ivars().tracking_area.take() {
+            for area in self.ivars().tracking_areas.take() {
                 unsafe { self.removeTrackingArea(&area) };
             }
-            let options = NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
-                | NSTrackingAreaOptions::NSTrackingMouseMoved
-                | NSTrackingAreaOptions::NSTrackingActiveAlways
-                | NSTrackingAreaOptions::NSTrackingInVisibleRect;
+            // AppKit doesn't support CursorUpdate with ActiveAlways. Keep
+            // background hover separate from key-window cursor ownership.
             let mtm = MainThreadMarker::from(self);
-            let area = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    mtm.alloc(), self.bounds(), options, Some(self), None,
-                )
-            };
-            unsafe { self.addTrackingArea(&area) };
-            self.ivars().tracking_area.replace(Some(area));
+            let areas = [
+                NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
+                    | NSTrackingAreaOptions::NSTrackingMouseMoved
+                    | NSTrackingAreaOptions::NSTrackingEnabledDuringMouseDrag
+                    | NSTrackingAreaOptions::NSTrackingActiveAlways,
+                NSTrackingAreaOptions::NSTrackingCursorUpdate
+                    | NSTrackingAreaOptions::NSTrackingActiveInKeyWindow,
+            ].map(|options| unsafe {
+                let area = NSTrackingArea::initWithRect_options_owner_userInfo(
+                    mtm.alloc(), self.bounds(), options | NSTrackingAreaOptions::NSTrackingInVisibleRect,
+                    Some(self), None,
+                );
+                self.addTrackingArea(&area);
+                area
+            });
+            self.ivars().tracking_areas.replace(areas.into());
         }
 
         #[method(frameDidChange:)]
         fn frame_did_change(&self, _event: &NSEvent) {
             trace_scope!("frameDidChange:");
             let rect = self.frame();
-
             // Emit resize event here rather than from windowDidResize because:
             // 1. When a new window is created as a tab, the frame size may change without a window resize occurring.
             // 2. Even when a window resize does occur on a new tabbed window, it contains the wrong size (includes tab height).
@@ -222,17 +455,9 @@ declare_class!(
             None
         }
 
-        #[method(resetCursorRects)]
-        fn reset_cursor_rects(&self) {
-            trace_scope!("resetCursorRects");
-            let bounds = self.bounds();
-            let cursor_state = self.ivars().cursor_state.borrow();
-            // We correctly invoke `addCursorRect` only from inside `resetCursorRects`
-            if cursor_state.visible {
-                self.addCursorRect_cursor(bounds, &cursor_state.cursor);
-            } else {
-                self.addCursorRect_cursor(bounds, &invisible_cursor());
-            }
+        #[method(cursorUpdate:)]
+        fn cursor_update(&self, _: &NSEvent) {
+            self.apply_cursor_now();
         }
     }
 
@@ -386,8 +611,7 @@ declare_class!(
         }
 
         #[method(insertText:replacementRange:)]
-        fn insert_text(&self, string: &NSObject, _replacement_range: NSRange) {
-            // TODO: Use _replacement_range, requires changing the event to report surrounding text.
+        fn insert_text(&self, string: &NSObject, replacement_range: NSRange) {
             trace_scope!("insertText:replacementRange:");
 
             // SAFETY: This method is guaranteed to get either a `NSString` or a `NSAttributedString`.
@@ -403,11 +627,32 @@ declare_class!(
 
             let is_control = string.chars().next().is_some_and(|c| c.is_control());
 
-            // Commit only if we have marked text.
             if unsafe { self.hasMarkedText() } && self.is_ime_enabled() && !is_control {
                 self.queue_event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
                 self.queue_event(WindowEvent::Ime(Ime::Commit(string)));
-                self.ivars().ime_state.set(ImeState::Committed);
+                if self.ivars().in_key_down.get() {
+                    self.ivars().ime_state.set(ImeState::Committed);
+                } else {
+                    // No key press is left to end the composition, as with
+                    // dictation; the next one must type.
+                    *self.ivars().marked_text.borrow_mut() = NSMutableAttributedString::new();
+                    self.ivars().ime_state.set(ImeState::Ground);
+                }
+            } else if self.ivars().ime_allowed.get() && !is_control && !string.is_empty() {
+                let in_key_down = self.ivars().in_key_down.get();
+                // An accent picked while holding a letter replaces that letter.
+                let accent = replacement_range.location != NSNotFound as NSUInteger
+                    && replacement_range.length == 1;
+                if accent {
+                    self.queue_backspace();
+                    if in_key_down {
+                        self.ivars().ime_state.set(ImeState::Committed);
+                    }
+                }
+                // The emoji panel, dictation or a service inserts with no key.
+                if accent || !in_key_down {
+                    self.queue_event(WindowEvent::Ime(Ime::Commit(string)));
+                }
             }
         }
 
@@ -461,7 +706,9 @@ declare_class!(
             // is not handled by IME and should be handled by the application)
             if self.ivars().ime_allowed.get() {
                 let events_for_nsview = NSArray::from_slice(&[&*event]);
+                let interpreting = KeyDown::start(&self.ivars().in_key_down);
                 unsafe { self.interpretKeyEvents(&events_for_nsview) };
+                drop(interpreting);
 
                 // If the text was committed we must treat the next keyboard event as IME related.
                 if self.ivars().ime_state.get() == ImeState::Committed {
@@ -518,12 +765,19 @@ declare_class!(
             let Some(window) = self.ivars()._ns_window.load() else {
                 return self.stop_hover();
             };
-            if window.isKeyWindow() || !window.isVisible() || !window_under_pointer(&window) {
+            let background = !self.app_active();
+            if (window.isKeyWindow() && !background) || self.pointer_in_view().is_none() {
                 return self.stop_hover();
             }
             let flags = super::event::modifiers_from_flags(unsafe { NSEvent::modifierFlags_class() });
-            if self.ivars().modifiers.replace(flags) != flags {
+            if self.replace_modifiers(flags) != flags {
                 self.queue_event(WindowEvent::ModifiersChanged(flags));
+            } else if CURSOR_OWNER.get().is_some_and(|owner| {
+                owner.id == window.id() && owner.background != background
+            }) {
+                // Another window became key or the app deactivated while
+                // this one was already non-key. Its focus didn't change.
+                self.apply_cursor_now();
             }
         }
 
@@ -531,6 +785,16 @@ declare_class!(
         fn flags_changed(&self, event: &NSEvent) {
             trace_scope!("flagsChanged:");
 
+            // A newly exposed window may not have received a mouse move yet.
+            if !self.ivars().pointer_inside.get() {
+                if let Some(point) = self.pointer_in_view() {
+                    self.enter_if_needed();
+                    self.queue_event(WindowEvent::CursorMoved {
+                        device_id: DEVICE_ID,
+                        position: LogicalPosition::new(point.x, point.y).to_physical(self.scale_factor()),
+                    });
+                }
+            }
             self.update_modifiers(event, true);
         }
 
@@ -615,18 +879,30 @@ declare_class!(
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
             // The activation click may arrive before windowDidBecomeKey.
-            // Activate on Command-clicks too so Command-drag grab-hand panning
-            // works immediately in an unfocused Cove window.
+            // Preserve native Command-drag without raising a background window.
             let window = self.window();
             if unsafe { window.attachedSheet() }.is_none() {
-                if !window.isKeyWindow() {
-                    let mtm = MainThreadMarker::from(self);
-                    #[allow(deprecated)]
-                    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+                if !window.isKeyWindow() && !event_mods(event).state().super_key() {
                     window.makeKeyAndOrderFront(None);
                 }
                 let _ = window.makeFirstResponder(Some(self));
             }
+            self.enter_if_needed();
+            let seq = LEFT_PRESS_SEQ.with(|counter| {
+                let next = counter.get().wrapping_add(1).max(1);
+                counter.set(next);
+                next
+            });
+            LAST_LEFT_PRESS.with(|slot| {
+                slot.set(Some((
+                    unsafe { event.windowNumber() },
+                    seq,
+                    unsafe { event.clickCount() },
+                )));
+            });
+            let mut gesture = self.ivars().force_click.get();
+            gesture.press();
+            self.ivars().force_click.set(gesture);
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Pressed);
         }
@@ -635,7 +911,15 @@ declare_class!(
         fn mouse_up(&self, event: &NSEvent) {
             trace_scope!("mouseUp:");
             self.mouse_motion(event);
-            self.mouse_click(event, ElementState::Released);
+            let mut gesture = self.ivars().force_click.get();
+            let forced = gesture.release();
+            self.ivars().force_click.set(gesture);
+            if forced {
+                self.force_event(ElementState::Released);
+            } else {
+                self.mouse_click(event, ElementState::Released);
+            }
+            self.release_held_no_drag(event);
         }
 
         #[method(rightMouseDown:)]
@@ -650,11 +934,19 @@ declare_class!(
             trace_scope!("rightMouseUp:");
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Released);
+            self.release_held_no_drag(event);
         }
 
         #[method(otherMouseDown:)]
         fn other_mouse_down(&self, event: &NSEvent) {
             trace_scope!("otherMouseDown:");
+            let mtm = MainThreadMarker::from(self);
+            let window = self.window();
+            if !unsafe { NSApplication::sharedApplication(mtm).isActive() }
+                || !window_under_pointer(&window)
+            {
+                return;
+            }
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Pressed);
         }
@@ -664,6 +956,7 @@ declare_class!(
             trace_scope!("otherMouseUp:");
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Released);
+            self.release_held_no_drag(event);
         }
 
         // No tracing on these because that would be overly verbose
@@ -671,7 +964,10 @@ declare_class!(
         #[method(mouseMoved:)]
         fn mouse_moved(&self, event: &NSEvent) {
             if window_under_pointer(&self.window()) {
+                self.enter_if_needed();
                 self.mouse_motion(event);
+            } else {
+                self.stop_hover();
             }
         }
 
@@ -693,14 +989,14 @@ declare_class!(
         #[method(mouseEntered:)]
         fn mouse_entered(&self, event: &NSEvent) {
             trace_scope!("mouseEntered:");
-            if !window_under_pointer(&self.window()) {
-                return;
-            }
-            self.queue_event(WindowEvent::CursorEntered {
-                device_id: DEVICE_ID,
-            });
-            if unsafe { NSEvent::pressedMouseButtons() } == 0 {
-                self.mouse_motion(event);
+            if window_under_pointer(&self.window()) {
+                self.enter_if_needed();
+                // Entry may be the only event when the pointer stops just
+                // inside an inactive window. CursorEntered has no position.
+                // Leave held-button motion to the native drag events.
+                if unsafe { NSEvent::pressedMouseButtons() } == 0 {
+                    self.mouse_motion(event);
+                }
             }
         }
 
@@ -708,9 +1004,12 @@ declare_class!(
         fn mouse_exited(&self, _event: &NSEvent) {
             trace_scope!("mouseExited:");
             self.stop_hover();
+            self.ivars().pointer_inside.set(false);
             if !self.window().isKeyWindow() {
                 self.reset_modifiers();
             }
+            self.cancel_force_click();
+            self.ivars().wheel.take();
 
             self.queue_event(WindowEvent::CursorLeft {
                 device_id: DEVICE_ID,
@@ -721,17 +1020,50 @@ declare_class!(
         fn scroll_wheel(&self, event: &NSEvent) {
             trace_scope!("scrollWheel:");
 
-            self.mouse_motion(event);
-
             let delta = {
                 let (x, y) = unsafe { (event.scrollingDeltaX(), event.scrollingDeltaY()) };
                 if unsafe { event.hasPreciseScrollingDeltas() } {
-                    let delta = LogicalPosition::new(x, y).to_physical(self.scale_factor());
-                    MouseScrollDelta::PixelDelta(delta)
+                    // prev: in points, as macOS gives them. iced takes pixel
+                    // deltas as points, so on a Retina display device pixels
+                    // scrolled twice as far as the fingers moved.
+                    MouseScrollDelta::PixelDelta(PhysicalPosition::new(x, y))
                 } else {
                     MouseScrollDelta::LineDelta(x as f32, y as f32)
                 }
             };
+
+            let touch_phase = unsafe { event.phase().0 };
+            let momentum_phase = unsafe { event.momentumPhase().0 };
+            let cmd_held = event_mods(event).state.super_key();
+            let allows_zoom = {
+                let mut gate = self.ivars().scroll_zoom_gate.get();
+                let allowed = gate.allows_command_zoom(touch_phase, momentum_phase, cmd_held);
+                self.ivars().scroll_zoom_gate.set(gate);
+                allowed
+            };
+
+            // Keep raw input in the timing recorder and device event. Only
+            // scale the window event, once, for both paced and immediate input.
+            let mut wheel = self.ivars().wheel.get();
+            let position = unsafe { event.locationInWindow() };
+            let travel = wheel.scroll(
+                delta,
+                unsafe { event.timestamp() },
+                (position.x, position.y),
+                touch_phase,
+                momentum_phase,
+                cmd_held,
+            );
+            self.ivars().wheel.set(wheel);
+            self.begin_scroll(event, delta, None, allows_zoom);
+            if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_pinch_active(false);
+                crate::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
+                crate::platform::scroll_touch::set_touch(
+                    crate::platform::scroll_touch::from_phases(touch_phase, momentum_phase),
+                );
+            }
+            self.motion(event, true);
 
             // The "momentum phase," if any, has higher priority than touch phase (the two should
             // be mutually exclusive anyhow, which is why the API is rather incoherent). If no momentum
@@ -751,18 +1083,18 @@ declare_class!(
             self.update_modifiers(event, false);
 
             self.ivars().app_delegate.maybe_queue_device_event(DeviceEvent::MouseWheel { delta });
-            self.queue_event(WindowEvent::MouseWheel {
+            self.queue_gesture_event(WindowEvent::MouseWheel {
                 device_id: DEVICE_ID,
-                delta,
+                delta: travel,
                 phase,
             });
+            self.finish_scroll();
         }
 
         #[method(magnifyWithEvent:)]
         fn magnify_with_event(&self, event: &NSEvent) {
             trace_scope!("magnifyWithEvent:");
-
-            self.mouse_motion(event);
+            self.ivars().wheel.take();
 
             #[allow(non_upper_case_globals)]
             let phase = match unsafe { event.phase() } {
@@ -770,14 +1102,30 @@ declare_class!(
                 NSEventPhase::Changed => TouchPhase::Moved,
                 NSEventPhase::Cancelled => TouchPhase::Cancelled,
                 NSEventPhase::Ended => TouchPhase::Ended,
-                _ => return,
+                _ => { self.mouse_motion(event); return; },
             };
 
-            self.queue_event(WindowEvent::PinchGesture {
+            let magnification = unsafe { event.magnification() };
+            self.begin_scroll(
+                event,
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                Some(magnification),
+                true,
+            );
+            if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_pinch_active(true);
+                crate::platform::pinch::set_wheel_zoom_allowed(true);
+            }
+            self.motion(event, true);
+            self.queue_gesture_event(WindowEvent::PinchGesture {
                 device_id: DEVICE_ID,
-                delta: unsafe { event.magnification() },
+                delta: magnification,
                 phase,
             });
+            // iced has no pinch event and drops this one, so prev also sends
+            // the pinch as the Command-scroll it zooms with.
+            self.queue_pinch_as_command_scroll(magnification);
+            self.finish_scroll();
         }
 
         #[method(smartMagnifyWithEvent:)]
@@ -817,11 +1165,39 @@ declare_class!(
         fn pressure_change_with_event(&self, event: &NSEvent) {
             trace_scope!("pressureChangeWithEvent:");
 
+            if !self.window_active_for_lookup() {
+                self.cancel_force_click();
+                return;
+            }
+
             self.queue_event(WindowEvent::TouchpadPressure {
                 device_id: DEVICE_ID,
                 pressure: unsafe { event.pressure() },
                 stage: unsafe { event.stage() } as i64,
             });
+
+            let mut gesture = self.ivars().force_click.get();
+            let forced = gesture.pressure(unsafe { event.stage() } as i64);
+            self.ivars().force_click.set(gesture);
+            if forced {
+                self.mouse_motion(event);
+                self.force_event(ElementState::Pressed);
+            }
+        }
+
+        // Three-finger tap and mouse-utility "Look Up" actions arrive via
+        // `quickLookWithEvent:` on macOS; route them through the same Look Up
+        // trigger as Force Click at the event's pointer location, but only
+        // while this app is active and this window is key and unobstructed.
+        #[method(quickLookWithEvent:)]
+        fn quick_look_with_event(&self, event: &NSEvent) {
+            trace_scope!("quickLookWithEvent:");
+            if !self.window_active_for_lookup() {
+                self.cancel_force_click();
+                return;
+            }
+            self.mouse_motion(event);
+            self.force_event(ElementState::Pressed);
         }
 
         // Allows us to receive Ctrl-Tab and Ctrl-Esc.
@@ -841,7 +1217,49 @@ declare_class!(
     }
 );
 
+/// Marks a key press as being interpreted until dropped, whatever happens
+/// inside.
+struct KeyDown<'a> {
+    flag: &'a Cell<bool>,
+    before: bool,
+}
+
+impl<'a> KeyDown<'a> {
+    fn start(flag: &'a Cell<bool>) -> Self {
+        Self { flag, before: flag.replace(true) }
+    }
+}
+
+impl Drop for KeyDown<'_> {
+    fn drop(&mut self) {
+        self.flag.set(self.before);
+    }
+}
+
 impl WinitView {
+    /// Deletes the character before the cursor, as the Delete key does.
+    fn queue_backspace(&self) {
+        use crate::keyboard::PhysicalKey;
+        for state in [ElementState::Pressed, ElementState::Released] {
+            self.queue_event(WindowEvent::KeyboardInput {
+                device_id: DEVICE_ID,
+                event: KeyEvent {
+                    physical_key: PhysicalKey::Code(KeyCode::Backspace),
+                    logical_key: Key::Named(NamedKey::Backspace),
+                    text: None,
+                    location: KeyLocation::Standard,
+                    state,
+                    repeat: false,
+                    platform_specific: KeyEventExtra {
+                        text_with_all_modifiers: None,
+                        key_without_modifiers: Key::Named(NamedKey::Backspace),
+                    },
+                },
+                is_synthetic: false,
+            });
+        }
+    }
+
     /// prev: sends the application Command and `character` (virtual key
     /// `key_code`), for an edit command from the menu bar. When the menu
     /// item's key equivalent chose it, that key press is the current
@@ -895,21 +1313,36 @@ impl WinitView {
         let mtm = MainThreadMarker::from(window);
         let this = mtm.alloc().set_ivars(ViewState {
             app_delegate: app_delegate.retain(),
+            force_click: Cell::default(),
+            scroll_zoom_gate: Cell::default(),
+            wheel: Cell::default(),
+            pacing_enabled: Default::default(),
+            link: Default::default(),
+            expiry: Default::default(),
+            captured: Default::default(),
+            pending: Default::default(),
             cursor_state: Default::default(),
             ime_position: Default::default(),
             ime_size: Default::default(),
             modifiers: Default::default(),
             phys_modifiers: Default::default(),
-            tracking_area: Default::default(),
+            tracking_areas: Default::default(),
             hover_timer: Default::default(),
+            pointer_inside: Cell::new(false),
             ime_state: Default::default(),
             input_source: Default::default(),
             ime_allowed: Default::default(),
+            in_key_down: Default::default(),
             forward_key_to_app: Default::default(),
             marked_text: Default::default(),
             accepts_first_mouse,
             _ns_window: WeakId::new(&window.retain()),
+            window_id: window.id(),
             option_as_alt: Cell::new(option_as_alt),
+            no_drag_signature: RefCell::new(None),
+            no_drag_views: RefCell::new(Vec::new()),
+            no_drag_held: RefCell::new(None),
+            no_drag_retired: RefCell::new(Vec::new()),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
 
@@ -938,6 +1371,14 @@ impl WinitView {
         self.ivars()._ns_window.load().expect("view to have a window")
     }
 
+    fn queue_gesture_event(&self, event: WindowEvent) {
+        if let Some(sample) = self.ivars().captured.borrow_mut().as_mut() {
+            sample.events.push(event);
+            return;
+        }
+        self.queue_event(event);
+    }
+
     fn queue_event(&self, event: WindowEvent) {
         self.ivars().app_delegate.maybe_queue_window_event(self.window().id(), event);
     }
@@ -958,12 +1399,76 @@ impl WinitView {
             .unwrap_or_default()
     }
 
+    fn pointer_in_view(&self) -> Option<NSPoint> {
+        let window = self.ivars()._ns_window.load()?;
+        if !window.isVisible() {
+            return None;
+        }
+        let mouse = unsafe { window.mouseLocationOutsideOfEventStream() };
+        let point = self.convertPoint_fromView(mouse, None);
+        let size = self.bounds().size;
+        ((0.0..size.width).contains(&point.x)
+            && (0.0..size.height).contains(&point.y)
+            && window_under_pointer(&window)).then_some(point)
+    }
+
+    pub(super) fn apply_cursor_now(&self) {
+        if self.pointer_in_view().is_none() {
+            if self.ivars().hover_timer.borrow().is_some()
+                || CURSOR_OWNER.get().is_some_and(|owner| owner.id == self.ivars().window_id)
+            {
+                self.stop_hover();
+            }
+            return;
+        }
+        let cursor = self.effective_cursor();
+        let background = !self.app_active();
+        let hand = is_hand(&cursor);
+        if background && !hand {
+            // No hidden cursor or editing tools over a background window.
+            if CURSOR_OWNER.get().is_some_and(|owner| owner.background) {
+                unsafe { default_cursor().set() };
+            }
+            set_hand_owner(None);
+            return;
+        }
+        if background {
+            self.watch_hover();
+        }
+        let owner = hand.then_some(HandOwner { id: self.ivars().window_id, background });
+        if set_hand_owner(owner) {
+            unsafe { cursor.set() };
+        }
+    }
+
+    fn app_active(&self) -> bool {
+        unsafe { NSApplication::sharedApplication(MainThreadMarker::from(self)).isActive() }
+    }
+
+    pub(super) fn release_hand(&self) {
+        if is_hand(&self.cursor_icon()) {
+            self.set_cursor_icon(default_cursor());
+        }
+        let current = unsafe { NSCursor::currentCursor() };
+        release_owned_hand(self.ivars().window_id, &current, |background| {
+            // Once outside, let WindowServer restore the destination app's
+            // cursor. Never write a background arrow across that boundary.
+            if (!background && self.app_active()) || self.pointer_in_view().is_some() {
+                unsafe { default_cursor().set() };
+            }
+        });
+    }
+
     pub(super) fn cursor_icon(&self) -> Retained<NSCursor> {
         self.ivars().cursor_state.borrow().cursor.clone()
     }
 
     pub(super) fn cursor_visible(&self) -> bool {
         self.ivars().cursor_state.borrow().visible
+    }
+
+    pub(super) fn effective_cursor(&self) -> Retained<NSCursor> {
+        if self.cursor_visible() { self.cursor_icon() } else { invisible_cursor() }
     }
 
     pub(super) fn set_cursor_icon(&self, icon: Retained<NSCursor>) {
@@ -1009,11 +1514,66 @@ impl WinitView {
         input_context.invalidateCharacterCoordinates();
     }
 
+    pub(super) fn cancel_force_click(&self) {
+        let mut gesture = self.ivars().force_click.get();
+        gesture.cancel();
+        self.ivars().force_click.set(gesture);
+    }
+
+    fn window_active_for_lookup(&self) -> bool {
+        let window = self.window();
+        self.app_active() && window.isKeyWindow() && window_under_pointer(&window)
+    }
+
+    fn force_event(&self, state: ElementState) {
+        self.queue_event(WindowEvent::MouseInput {
+            device_id: DEVICE_ID,
+            state,
+            button: MouseButton::Other(crate::platform::force_click::BUTTON),
+        });
+    }
+
     /// Reset modifiers and emit a synthetic ModifiersChanged event if deemed necessary.
     pub(super) fn reset_modifiers(&self) {
         if !self.ivars().modifiers.get().state().is_empty() {
             self.ivars().modifiers.set(Modifiers::default());
             self.queue_event(WindowEvent::ModifiersChanged(self.ivars().modifiers.get()));
+        }
+    }
+
+    /// Sends a trackpad pinch as a Command-scroll, which prev zooms with
+    /// about the pointer, as Preview does a pinch; only while prev says the
+    /// pointer is over something a pinch zooms (`platform::pinch`), so
+    /// lists and sliders elsewhere stay put. The view grows by
+    /// `1 + magnification`, as in Preview: prev zooms by 1.1 for each 3
+    /// points of Command-scroll (`LINE_SCROLL_ZOOM` and
+    /// `PIXELS_PER_ZOOM_STEP` in its PDF and image canvases), and iced hands
+    /// pixel deltas on as they come. For the scroll Command alone is held,
+    /// whatever other keys are, and then the keys held before come back;
+    /// the view's own record of the modifiers is left alone.
+    fn queue_pinch_as_command_scroll(&self, magnification: f64) {
+        let factor = 1.0 + magnification;
+        if magnification == 0.0
+            || !factor.is_finite()
+            || factor <= 0.0
+            || !crate::platform::pinch::zooms()
+        {
+            return;
+        }
+        let pixels = 3.0 * factor.ln() / 1.1f64.ln();
+        let held = self.ivars().modifiers.get();
+        let changed = held.state() != ModifiersState::SUPER;
+        if changed {
+            let command = Modifiers::from(ModifiersState::SUPER);
+            self.queue_gesture_event(WindowEvent::ModifiersChanged(command));
+        }
+        self.queue_gesture_event(WindowEvent::MouseWheel {
+            device_id: DEVICE_ID,
+            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, pixels)),
+            phase: TouchPhase::Moved,
+        });
+        if changed {
+            self.queue_gesture_event(WindowEvent::ModifiersChanged(held));
         }
     }
 
@@ -1025,6 +1585,122 @@ impl WinitView {
         self.ivars().option_as_alt.get()
     }
 
+    pub(super) fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    ) {
+        let Some(window) = self.ivars()._ns_window.load() else {
+            return;
+        };
+        let bounds = self.bounds();
+        let view_w = bounds.size.width.max(0.0);
+        let view_h = bounds.size.height.max(0.0);
+        if view_w <= 0.0 || view_h <= 0.0 {
+            return;
+        }
+        let frame = window.frame();
+        let content = unsafe { window.contentLayoutRect() };
+        let native_titlebar_h = (frame.size.height - content.size.height).max(0.0);
+        let bar_h = f64::from(bar_height.max(0.0)).min(view_h);
+        // Extend the below-bar exclusion past AppKit's unified titlebar frame
+        // (66 pt on macOS 27 vs Cove's 54 pt reading bar) so the markup row,
+        // tab strip, and top of the document canvas never drag the window.
+        let guard_bottom = (native_titlebar_h + 12.0)
+            .max(bar_h + 32.0)
+            .min(view_h);
+
+        let effective_draggable = draggable
+            && !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+            && unsafe { window.isMovable() };
+
+        let mut quantized: Vec<[i32; 4]> = Vec::new();
+        if !effective_draggable {
+            let w = view_w.ceil() as i32;
+            let h = guard_bottom.ceil() as i32;
+            if w > 0 && h > 0 {
+                quantized.push([0, 0, w, h]);
+            }
+        } else {
+            for &[x, y, w, h] in no_drag_rects {
+                if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+                    continue;
+                }
+                let x0 = f64::from(x).clamp(0.0, view_w).floor() as i32;
+                let y0 = f64::from(y).clamp(0.0, guard_bottom).floor() as i32;
+                let x1 = f64::from(x + w).clamp(0.0, view_w).ceil() as i32;
+                let y1 = f64::from(y + h).clamp(0.0, guard_bottom).ceil() as i32;
+                if x1 > x0 && y1 > y0 {
+                    quantized.push([x0, y0, x1 - x0, y1 - y0]);
+                }
+            }
+            let by0 = bar_h.floor() as i32;
+            let by1 = guard_bottom.ceil() as i32;
+            let bw = view_w.ceil() as i32;
+            if bw > 0 && by1 > by0 {
+                quantized.push([0, by0, bw, by1 - by0]);
+            }
+            quantized.sort_unstable();
+            quantized.dedup();
+        }
+
+        let sig = (effective_draggable, quantized);
+        if self.ivars().no_drag_signature.borrow().as_ref() == Some(&sig) {
+            *self.ivars().no_drag_held.borrow_mut() = None;
+            return;
+        }
+        // A button is down: its release goes to the view its press went to,
+        // which must still be in place to hand it on. Rebuild once it is up.
+        if unsafe { NSEvent::pressedMouseButtons() } != 0 {
+            *self.ivars().no_drag_held.borrow_mut() = Some(sig);
+            return;
+        }
+        *self.ivars().no_drag_held.borrow_mut() = None;
+        self.rebuild_no_drag(sig);
+    }
+
+    /// A mouse button has come up: punch-outs held back while it was down
+    /// go in now, unless another button is still down.
+    fn release_held_no_drag(&self, event: &NSEvent) {
+        let button = unsafe { event.buttonNumber() };
+        let this = if (0..usize::BITS as isize).contains(&button) {
+            1usize << button
+        } else {
+            0
+        };
+        if unsafe { NSEvent::pressedMouseButtons() } & !this != 0 {
+            return;
+        }
+        let held = self.ivars().no_drag_held.borrow_mut().take();
+        if let Some(sig) = held {
+            self.rebuild_no_drag(sig);
+        }
+    }
+
+    fn rebuild_no_drag(&self, sig: (bool, Vec<[i32; 4]>)) {
+        let mtm = MainThreadMarker::from(self);
+        let mut views = self.ivars().no_drag_views.borrow_mut();
+        let mut retired = self.ivars().no_drag_retired.borrow_mut();
+        retired.clear();
+        for old in views.drain(..) {
+            unsafe { old.removeFromSuperview() };
+            retired.push(old);
+        }
+        drop(retired);
+        for &[x, y, w, h] in &sig.1 {
+            let rect = NSRect::new(
+                NSPoint::new(f64::from(x), f64::from(y)),
+                NSSize::new(f64::from(w), f64::from(h)),
+            );
+            let blocker = WinitNoDragView::new(mtm, rect);
+            unsafe { self.addSubview(&blocker) };
+            views.push(blocker);
+        }
+        drop(views);
+        *self.ivars().no_drag_signature.borrow_mut() = Some(sig);
+    }
+
     /// Update modifiers if `event` has something different
     fn update_modifiers(&self, ns_event: &NSEvent, is_flags_changed_event: bool) {
         use ElementState::{Pressed, Released};
@@ -1034,8 +1710,7 @@ impl WinitView {
             unsafe { ns_event.modifierFlags() },
             || (!self.window().isKeyWindow()).then(|| unsafe { NSEvent::modifierFlags_class() }),
         );
-        let prev_modifiers = self.ivars().modifiers.get();
-        self.ivars().modifiers.set(current_modifiers);
+        let prev_modifiers = self.replace_modifiers(current_modifiers);
 
         // This function was called form the flagsChanged event, which is triggered
         // when the user presses/releases a modifier even if the same kind of modifier
@@ -1169,28 +1844,81 @@ impl WinitView {
         });
     }
 
+    // Entry while covered is filtered out. AppKit may then deliver only
+    // movement or a click when the window is exposed under the pointer.
+    fn enter_if_needed(&self) {
+        if !self.ivars().pointer_inside.replace(true) {
+            self.queue_event(WindowEvent::CursorEntered { device_id: DEVICE_ID });
+            // Some readers clear modifiers on exit. AppKit sends no new
+            // flagsChanged: if Command stayed down throughout the round trip.
+            let modifiers = self.ivars().modifiers.get();
+            if modifiers.state().super_key() {
+                self.queue_event(WindowEvent::ModifiersChanged(modifiers));
+            }
+        }
+    }
+
+    fn replace_modifiers(&self, flags: Modifiers) -> Modifiers {
+        let previous = self.ivars().modifiers.replace(flags);
+        if previous.state().super_key()
+            && !flags.state().super_key()
+            && self.ivars().hover_timer.borrow().is_some()
+        {
+            self.stop_hover();
+            // A second stationary press has no mouseEntered: to start a
+            // new watch. Arm it only if the pointer still belongs here.
+            self.track_pointer();
+        }
+        previous
+    }
+
     // Only the key window receives flagsChanged. ActiveAlways does not
     // deliver cursorUpdate. Sample modifier state only over a non-key view,
     // without monitoring keyboard events in other apps.
-    pub(super) fn watch_hover(&self) {
+    pub(super) fn track_pointer(&self) {
+        if self.pointer_in_view().is_some() {
+            self.watch_hover();
+        } else {
+            self.stop_hover();
+        }
+    }
+
+    fn watch_hover(&self) {
         if self.ivars().hover_timer.borrow().is_some() {
             return;
         }
         let timer = unsafe {
-            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            let timer = objc2_foundation::NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
                 1.0 / 30.0, self, sel!(coveHoverFlags:), None, true,
-            )
+            );
+            objc2_foundation::NSRunLoop::mainRunLoop()
+                .addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes);
+            timer
         };
         self.ivars().hover_timer.replace(Some(timer));
     }
 
-    pub(super) fn stop_hover(&self) {
+    pub(super) fn cancel_hover_timer(&self) {
         if let Some(timer) = self.ivars().hover_timer.take() {
             unsafe { timer.invalidate() };
         }
     }
 
+    pub(super) fn stop_hover(&self) {
+        self.cancel_hover_timer();
+        self.release_hand();
+    }
+
     fn mouse_motion(&self, event: &NSEvent) {
+        // Iced requests the current hand again on every batch of input.
+        // Don't replay a stale icon here before it has hit-tested the point.
+        self.motion(event, false);
+        if !self.window().isKeyWindow() {
+            self.track_pointer();
+        }
+    }
+
+    fn motion(&self, event: &NSEvent, gesture_anchor: bool) {
         let window_point = unsafe { event.locationInWindow() };
         let view_point = self.convertPoint_fromView(window_point, None);
         let frame = self.frame();
@@ -1201,8 +1929,10 @@ impl WinitView {
             || view_point.y > frame.size.height
         {
             let mouse_buttons_down = unsafe { NSEvent::pressedMouseButtons() };
-            if mouse_buttons_down == 0 {
-                // Point is outside of the client area (view) and no buttons are pressed
+            // The last drag sample may precede the actual off-window drop.
+            if unsafe { event.r#type() } == objc2_app_kit::NSEventType::LeftMouseUp {
+                self.stop_hover();
+            } else if mouse_buttons_down == 0 {
                 return;
             }
         }
@@ -1211,16 +1941,11 @@ impl WinitView {
 
         self.update_modifiers(event, false);
 
-        // AppKit does not apply cursor rectangles to an inactive view.
-        if !self.window().isKeyWindow() && window_under_pointer(&self.window()) {
-            self.watch_hover();
-            let cursor = if self.cursor_visible() { self.cursor_icon() } else { invisible_cursor() };
-            unsafe { cursor.set() };
-        }
-        self.queue_event(WindowEvent::CursorMoved {
+        let moved = WindowEvent::CursorMoved {
             device_id: DEVICE_ID,
             position: view_point.to_physical(self.scale_factor()),
-        });
+        };
+        if gesture_anchor { self.queue_gesture_event(moved); } else { self.queue_event(moved); }
     }
 }
 
@@ -1286,5 +2011,38 @@ fn replace_event(event: &NSEvent, option_as_alt: OptionAsAlt) -> Retained<NSEven
         }
     } else {
         event.copy()
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+    use crate::platform_impl::WindowId;
+    use crate::window::CursorIcon;
+    use super::super::cursor::cursor_from_icon;
+
+    #[test]
+    fn leaving_releases_only_the_hand_this_window_set() {
+        let (first, second) = (WindowId(1), WindowId(2));
+        assert_ne!(NSCursor::openHandCursor(), NSCursor::closedHandCursor());
+        for (icon, hand) in [
+            (CursorIcon::Grab, NSCursor::openHandCursor()),
+            (CursorIcon::Grabbing, NSCursor::closedHandCursor()),
+        ] {
+            let current = cursor_from_icon(icon);
+            assert_eq!(current, hand);
+            let owner = Some(HandOwner { id: second, background: false });
+            set_hand_owner(owner);
+            let mut restored = 0;
+            for id in [first, second, second] {
+                release_owned_hand(id, &current, |_| {
+                    assert_eq!(id, second);
+                    restored += 1;
+                });
+            }
+            assert_eq!(restored, 1);
+            set_hand_owner(owner);
+            release_owned_hand(second, &NSCursor::pointingHandCursor(), |_| panic!());
+        }
     }
 }

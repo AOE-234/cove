@@ -410,13 +410,11 @@ where
         layout: Layout<'_>,
         value: &Value,
     ) -> InputMethod<&'b str> {
-        let Some(Focus {
-            is_window_focused: true,
-            ..
-        }) = &state.is_focused
-        else {
+        // Also while another window has the keyboard: macOS's emoji panel
+        // takes it before inserting here.
+        if state.is_focused.is_none() {
             return InputMethod::Disabled;
-        };
+        }
 
         let secure_value = self.is_secure.then(|| value.secure());
         let value = secure_value.as_ref().unwrap_or(value);
@@ -1386,7 +1384,9 @@ where
                             ),
                         );
                     }
+                }
 
+                if state.is_focused.is_some() {
                     shell.request_input_method(&self.input_method(
                         state,
                         layout,

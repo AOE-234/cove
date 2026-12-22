@@ -172,11 +172,9 @@ impl Motion {
                 self.since = None;
             } else {
                 let duration = if self.wide { EXPAND } else { RETRACT };
-                let t = (now.saturating_duration_since(since).as_secs_f32()
-                    / duration.as_secs_f32())
-                .min(1.);
+                let t = crate::ui::motion::eased(since, now, duration.as_secs_f32());
                 let target = if self.wide { 1. } else { 0. };
-                self.value = target + (self.start - target) * (1. - t).powi(3);
+                self.value = self.start + (target - self.start) * t;
                 if t >= 1. {
                     self.since = None;
                 }
@@ -243,12 +241,9 @@ pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
 /// control's shape readable) against the bare chrome and the reading surface
 /// beside the bar, and in dark mode against white paper zoomed under it.
 ///
-/// Against its own faint rail, the light thumb measures 2.7:1, below the
-/// 3:1 an earlier version darkened the widened thumb to reach. Reaching 3:1
-/// there would need a darker, browner thumb (the look this change undid) or a rail
-/// about a third as strong (#EFEAE4, no longer the chosen track), so the chosen look
-/// wins and that ratio is reported, not raised.
-pub fn rest_alpha(theme: &Theme) -> f32 {
+/// Against its own faint rail the light thumb measures 2.7:1, by choice: see
+/// docs/decisions/0006-scroll-thumb-contrast-tradeoff.md.
+fn rest_alpha(theme: &Theme) -> f32 {
     thumb_colors(theme).0
 }
 
@@ -305,12 +300,6 @@ fn compute_alpha(theme: &Theme) -> f32 {
         .unwrap_or(1.0)
 }
 
-/// The widened (hovered or dragged) thumb's alpha: the resting one, so the
-/// bar only grows and keeps its colour.
-pub fn wide_alpha(theme: &Theme) -> f32 {
-    rest_alpha(theme)
-}
-
 /// The thumb's alpha over its rail at widening `t` in `[0, 1]`.
 pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f32 {
     let t = if dragged { 1. } else { widened.clamp(0., 1.) };
@@ -335,7 +324,7 @@ pub const OUTLINE: f32 = 0.5;
 
 /// A dark-mode outline in the window's chrome colour, drawn only if the warm
 /// widened thumb could not reach 3:1 against white paper on its own. With the
-/// solid rail and `wide_alpha` that never happens in Cove, System or the
+/// solid rail and one alpha that never happens in Cove, System or the
 /// custom colours the tests try, so no outline is drawn; this stays as a
 /// safety net for an unusual custom colour.
 pub fn thumb_outline(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Option<Color> {

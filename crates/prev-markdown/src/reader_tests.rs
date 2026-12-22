@@ -15,6 +15,24 @@ fn open_md(name: &str, source: &str) -> (tempfile::TempDir, PathBuf, MarkdownWin
 }
 
 #[test]
+fn repeated_find_keeps_counts_and_results_after_query_and_document_changes() {
+    let (_dir, path, mut window) = open_md("notes.md", "Tea\n\nCafé and **cafe**\n\n# Tea\n");
+    window.results.open = true;
+    let check = |window: &MarkdownWindow, query, count| {
+        for _ in 0..3 {
+            let _ = window.rendered(&Theme::Light, query, &window.found, 800.);
+            assert_eq!(window.found.get(), count);
+            assert_eq!(window.results.lines.borrow().len(), count);
+        }
+    };
+    check(&window, "cafe", 2);
+    check(&window, "tea", 2);
+    std::fs::write(&path, "Coffee\n\nTea\n").unwrap();
+    let _ = window.update(Message::Loaded(Ok(read_revision(&path).unwrap())));
+    check(&window, "tea", 1);
+}
+
+#[test]
 fn stale_jobs_external_conflict_share_staleness_and_mid_save_leave() {
     use iced::futures::{StreamExt, executor::block_on};
     use iced::widget::text_editor::Content;

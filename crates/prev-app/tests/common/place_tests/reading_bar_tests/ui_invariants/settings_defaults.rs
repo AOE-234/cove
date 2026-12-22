@@ -39,52 +39,6 @@ fn reading_shows_default_paper_and_tucks_the_pdf_layout_behind_more() {
     );
 }
 
-/// Pictures of the changed tabs, light and dark. Run by hand with
-/// `PREV_WISH_SHOTS_OUT` set.
-#[test]
-#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
-fn new_settings_pictures() {
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
-    std::fs::create_dir_all(&out).unwrap();
-    ui::motion::set_reduced(true);
-    load_ui_fonts();
-    for dark in [false, true] {
-        let shade = if dark { "dark" } else { "light" };
-        let theme = cove_theme(dark);
-        let mut reading =
-            open_settings_tab(start_app(960., false), settings_view::SettingsTab::Reading);
-        reading.prev.theme = theme.clone();
-        reading.settle(vec![]);
-        render_with_theme(
-            &mut reading,
-            theme.clone(),
-            &out,
-            &format!("312-settings-reading-{shade}.png"),
-        );
-        reading.send(Message::MoreReadingOptions(true));
-        reading.settle(vec![]);
-        wheel_at(&mut reading, iced::Point::new(480., 450.), -2000.);
-        render_with_theme(
-            &mut reading,
-            theme.clone(),
-            &out,
-            &format!("312-settings-reading-more-{shade}.png"),
-        );
-
-        let mut storage =
-            open_settings_tab(start_app(960., false), settings_view::SettingsTab::Storage);
-        storage.prev.theme = theme.clone();
-        storage.prev.reset_storage_drafts();
-        storage.settle(vec![]);
-        render_with_theme(
-            &mut storage,
-            theme,
-            &out,
-            &format!("312-settings-storage-{shade}.png"),
-        );
-    }
-}
-
 /// What's New beside Updates lists what changed, from the words
 /// kept with the program, and Back or reopening Settings returns to General.
 #[test]

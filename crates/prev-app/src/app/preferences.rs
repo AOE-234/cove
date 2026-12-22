@@ -1,10 +1,86 @@
 use super::{column, *};
 
-/// One atomic write at a time. Slider ticks during a write only replace
-/// the pending snapshot, never queue a backlog of disk syncs.
-pub(super) struct MarkupWrite {
-    job: std::thread::JoinHandle<std::io::Result<()>>,
-    next: Option<Box<Settings>>,
+use std::{
+    io,
+    sync::Arc,
+    thread::{JoinHandle, ThreadId},
+};
+
+/// One write in flight and one replaceable snapshot per file. A completion
+/// for a job drained on close can never retire its successor.
+pub(super) struct Latest<T: Send + Sync + 'static> {
+    saved: Arc<T>,
+    next: Option<(PathBuf, Arc<T>)>,
+    running: Option<JoinHandle<io::Result<Arc<T>>>>,
+    write: fn(&Path, &T, &T) -> io::Result<()>,
+}
+
+impl<T: Send + Sync + 'static> Drop for Latest<T> {
+    fn drop(&mut self) {
+        // If the runtime tears down without another update, the final
+        // snapshot must still follow the older write before we let go.
+        if let Err(error) = self.drain() {
+            eprintln!("Could not finish saving preferences: {error}");
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> Latest<T> {
+    pub(super) fn new(saved: Arc<T>, write: fn(&Path, &T, &T) -> io::Result<()>) -> Self {
+        Self {
+            saved,
+            write,
+            next: None,
+            running: None,
+        }
+    }
+    pub(super) fn queue(&mut self, path: PathBuf, next: Arc<T>) {
+        self.next = Some((path, next));
+    }
+    fn start(&mut self) -> io::Result<Task<Message>> {
+        if self.running.is_some() {
+            return Ok(Task::none());
+        }
+        let Some((path, next)) = self.next.take() else {
+            return Ok(Task::none());
+        };
+        let previous = self.saved.clone();
+        let write = self.write;
+        let (done, ready) = iced::futures::channel::oneshot::channel();
+        let job = std::thread::Builder::new()
+            .name("cove-preferences".into())
+            .spawn(move || {
+                let result = write(&path, &previous, &next);
+                let _ = done.send(());
+                result.map(|()| next)
+            })?;
+        let id = job.thread().id();
+        self.running = Some(job);
+        Ok(Task::perform(ready, move |_| {
+            Message::PreferencesWritten(id)
+        }))
+    }
+    fn finish(&mut self, id: Option<ThreadId>) -> io::Result<()> {
+        if let Some(job) = self
+            .running
+            .take_if(|j| id.is_none_or(|id| j.thread().id() == id))
+        {
+            self.saved = job
+                .join()
+                .map_err(|_| io::Error::other("preferences writer stopped"))??;
+        }
+        Ok(())
+    }
+    pub(super) fn drain(&mut self) -> io::Result<()> {
+        let earlier = self.finish(None);
+        if self.next.is_none() {
+            return earlier;
+        }
+        // The waiting snapshot also holds whatever an earlier write failed
+        // to save, so only its own outcome counts.
+        let _ = self.start()?;
+        self.finish(None)
+    }
 }
 
 impl Prev {
@@ -421,80 +497,8 @@ impl Prev {
             return Task::none();
         }
         self.settings.markup_tools = Some(tools);
-        // Only colours and widths wait; other choices reach disk first.
-        let colours_and_width = settings::MarkupTools {
-            pen_color: tools.pen_color,
-            pen_width: tools.pen_width,
-            highlight_color: tools.highlight_color,
-            line_color: tools.line_color,
-            text_color: tools.text_color,
-            note_color: tools.note_color,
-            ..before
-        };
-        let save = if tools == colours_and_width {
-            self.save_markup_settings()
-        } else {
-            self.save_settings_if_writable();
-            Task::none()
-        };
+        self.save_settings_if_writable();
         self.for_each_doc_mut(|document| document.set_markup_tools(tools));
-        save
-    }
-
-    pub(super) fn save_markup_settings(&mut self) -> Task<Message> {
-        if self.settings_unreadable || self.settings_error.is_some() {
-            return Task::none();
-        }
-        if let Some(write) = &mut self.markup_write {
-            write.next = Some(Box::new(self.settings.clone()));
-            return Task::none();
-        }
-        self.write_markup_settings(self.settings.clone())
-    }
-
-    fn write_markup_settings(&mut self, settings: Settings) -> Task<Message> {
-        let Some(path) = self.settings_path.clone() else {
-            self.settings_error = Some(prev::fl!("settings-no-location"));
-            return Task::none();
-        };
-        let (done, ready) = iced::futures::channel::oneshot::channel();
-        let job = std::thread::Builder::new()
-            .name("prev-markup-settings".into())
-            .spawn(move || {
-                let result = settings.save_to(&path);
-                let _ = done.send(());
-                result
-            });
-        let job = match job {
-            Ok(job) => job,
-            Err(error) => {
-                self.settings_error =
-                    Some(prev::fl!("settings-save-failed", error = error.to_string()));
-                return Task::none();
-            }
-        };
-        let id = job.thread().id();
-        self.markup_write = Some(MarkupWrite { job, next: None });
-        Task::perform(ready, move |_| Message::MarkupSettingsWritten(id))
-    }
-
-    pub(super) fn markup_settings_written(&mut self, id: std::thread::ThreadId) -> Task<Message> {
-        if let Some(write) = self
-            .markup_write
-            .take_if(|write| write.job.thread().id() == id)
-        {
-            let result = write
-                .job
-                .join()
-                .unwrap_or_else(|_| Err(std::io::Error::other("settings writer stopped")));
-            if let Some(settings) = write.next {
-                return self.write_markup_settings(*settings);
-            }
-            if let Err(error) = result {
-                self.settings_error =
-                    Some(prev::fl!("settings-save-failed", error = error.to_string()));
-            }
-        }
         Task::none()
     }
 
@@ -539,20 +543,61 @@ impl Prev {
     }
 
     pub(super) fn save_settings(&mut self) {
-        // This save holds the newest settings, so it must be the last writer.
-        if let Some(write) = self.markup_write.take() {
-            let _ = write.job.join();
-        }
-        self.settings_error = match &self.settings_path {
-            Some(path) => self
-                .settings
-                .save_to(path)
-                .err()
-                .map(|error| prev::fl!("settings-save-failed", error = error.to_string())),
-            None => Some(prev::fl!("settings-no-location")),
-        };
-        if self.settings_error.is_none() {
+        if let Some(path) = self.settings_path.clone() {
+            self.settings_error = None;
             self.settings_unreadable = false;
+            self.settings_write
+                .queue(path, Arc::new(self.settings.clone()));
+        } else {
+            self.settings_error = Some(prev::fl!("settings-no-location"));
         }
+    }
+
+    /// These callers roll back the choice on failure before installing a
+    /// menu, configuring shortcuts or launching another application.
+    pub(super) fn save_checked_settings(&mut self) {
+        self.save_settings();
+        self.drain_settings();
+    }
+
+    fn drain_settings(&mut self) {
+        if let Err(error) = self.settings_write.drain() {
+            self.settings_failed(error);
+        }
+    }
+
+    fn settings_failed(&mut self, error: io::Error) {
+        self.settings_error = Some(prev::fl!("settings-save-failed", error = error.to_string()));
+    }
+
+    pub(super) fn write_preferences(&mut self) -> Task<Message> {
+        let settings = self.settings_write.start().unwrap_or_else(|error| {
+            self.settings_failed(error);
+            Task::none()
+        });
+        let folder = self.folder_write.start().unwrap_or_else(|error| {
+            self.folder_failed(error);
+            Task::none()
+        });
+        Task::batch([settings, folder])
+    }
+
+    pub(super) fn preferences_written(&mut self, id: ThreadId) -> Task<Message> {
+        if let Err(error) = self.settings_write.finish(Some(id)) {
+            self.settings_failed(error);
+        }
+        if let Err(error) = self.folder_write.finish(Some(id)) {
+            self.folder_failed(error);
+        }
+        Task::none()
+    }
+
+    /// Close, Quit and explicit rereads observe the last accepted choices.
+    pub fn drain_preferences(&mut self) {
+        self.submit_places();
+        let _ = self.places.drain();
+        prev::recents_macos::drain();
+        self.drain_settings();
+        self.drain_folder();
     }
 }

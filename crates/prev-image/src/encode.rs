@@ -86,6 +86,9 @@ type Pixels<'a> = ImageBuffer<Rgba<u8>, &'a [u8]>;
 fn flatten_onto(image: &Pixels<'_>, matte: [u8; 3]) -> image::RgbImage {
     image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
         let [red, green, blue, alpha] = image.get_pixel(x, y).0;
+        if alpha == 255 {
+            return image::Rgb([red, green, blue]);
+        }
         let blend = |channel: u8, bg: u8| {
             ((u16::from(channel) * u16::from(alpha)
                 + u16::from(bg) * (255 - u16::from(alpha))
@@ -344,6 +347,16 @@ mod tests {
                 .all(|channel| *channel > 240),
             "transparent becomes white"
         );
+    }
+
+    #[test]
+    fn jpeg_preserves_opaque_neighbors_of_translucent_pixels() {
+        let mut photo = frame();
+        photo.pixels[..8].copy_from_slice(&[255, 0, 0, 128, 50, 60, 70, 255]);
+        let format = SaveFormat::Jpeg { quality: 85 };
+        let actual = encode_with_matte(&photo, format, [0, 0, 255]).unwrap();
+        photo.pixels[..4].copy_from_slice(&[128, 0, 127, 255]);
+        assert_eq!(actual, encode(&photo, format).unwrap());
     }
 
     #[test]

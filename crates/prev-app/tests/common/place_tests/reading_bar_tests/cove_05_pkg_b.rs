@@ -248,6 +248,7 @@ fn cove_05_pkg_b_share_apps_settings_reject_duplicates_and_preserve_preferences(
         app.prev.settings.share_apps.as_slice(),
         std::slice::from_ref(&chosen)
     );
+    app.prev.drain_preferences();
     assert_eq!(
         prev_store::settings::Settings::load_from(&settings_file)
             .unwrap()
@@ -256,6 +257,7 @@ fn cove_05_pkg_b_share_apps_settings_reject_duplicates_and_preserve_preferences(
         std::slice::from_ref(&chosen)
     );
     app.deliver(vec![Message::RemoveShareApp(chosen)]);
+    app.prev.drain_preferences();
     assert!(
         prev_store::settings::Settings::load_from(&settings_file)
             .unwrap()

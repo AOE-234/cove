@@ -17,6 +17,18 @@ pub enum SaveState {
     Failed,
 }
 
+pub fn save_error(path: &Path, error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound
+        && path
+            .parent()
+            .is_some_and(|p| matches!(p.try_exists(), Ok(false)))
+    {
+        crate::fl!("save-missing-folder")
+    } else {
+        error.to_string()
+    }
+}
+
 /// Whether `a` and `b` name the same file, however spelt: through a
 /// link, another name for a folder, or a second name for the file.
 pub fn same_file(a: &Path, b: &Path) -> bool {
@@ -134,12 +146,25 @@ impl<T> SharedFile<T> {
     }
 }
 
+/// Tells the versions of `path` that Cove's own save replaced its file. One
+/// that cannot be told only stops being offered.
+pub fn follow_versions(
+    path: &Path,
+    before: &prev_store::atomic::FileIdentity,
+    after: &prev_store::atomic::FileIdentity,
+) {
+    if let Some(store) = prev_store::versions::VersionStore::default_location() {
+        let _ = store.wrote(path, before, after);
+    }
+}
+
 /// Guarded photo saves and picture exports, including rendered Markdown.
 pub mod picture {
     use crate::i18n::Describe;
     use prev_image::ImageFormat;
     use prev_image::decode::Frame;
     use prev_image::encode::{self, SaveFormat};
+    use prev_store::atomic::{ExportTarget, FileIdentity};
     use prev_store::versions::VersionStore;
     use std::path::Path;
     use std::sync::Arc;
@@ -163,23 +188,33 @@ pub mod picture {
                 .is_ok_and(|identity| identity.require_at(path).is_ok())
         }
 
+        /// Read metadata only from the file the pixels came from, even
+        /// when a sync client changes the name between lookup and open.
+        pub fn read(&self, path: &Path) -> Option<Vec<u8>> {
+            self.0.lock().ok()?.read_current(path).ok()
+        }
+
+        /// `chosen` is what the reader agreed to replace, when a picker asked.
         pub fn write(
             &self,
             path: &Path,
             keep_original: bool,
+            chosen: Option<&FileIdentity>,
             edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
         ) -> Result<(), String> {
             let mut identity = self.0.lock().map_err(|error| save_failed(path, error))?;
-            identity
-                .require_at(path)
-                .map_err(|error| save_failed(path, error))?;
-            let original = std::fs::read(path).map_err(|error| read_failed(path, error))?;
+            if chosen.is_some_and(|picked| *picked != *identity) {
+                return Err(crate::fl!("rename-changed"));
+            }
+            let original = identity
+                .read_current(path)
+                .map_err(|error| save_failed(path, super::save_error(path, error)))?;
             let bytes = edit(original)?;
             identity
                 .require_at(path)
-                .map_err(|error| save_failed(path, error))?;
+                .map_err(|error| save_failed(path, super::save_error(path, error)))?;
             keep_version(path, keep_original)?;
-            *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity))
+            let written = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity))
                 .map_err(|error| {
                     // A photo locked in Finder. The window tries
                     // again at the next save, so unlocking it is the way on.
@@ -190,9 +225,11 @@ pub mod picture {
                             name = name.to_string_lossy().into_owned()
                         )
                     } else {
-                        save_failed(path, error)
+                        save_failed(path, super::save_error(path, error))
                     }
                 })?;
+            crate::saving::follow_versions(path, &identity, &written);
+            *identity = written;
             Ok(())
         }
     }
@@ -218,7 +255,7 @@ pub mod picture {
         keep_original: bool,
     ) -> Result<(), String> {
         if format == SaveFormat::Heic {
-            return revision.write(path, keep_original, |original| {
+            return revision.write(path, keep_original, None, |original| {
                 let bytes = prev_image::apple::encode_heic(frame, Some(original))
                     .map_err(|error| error.describe())?;
                 check_picture(&bytes, format, frame)?;
@@ -226,7 +263,7 @@ pub mod picture {
             });
         }
         let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
-        revision.write(path, keep_original, |original| {
+        revision.write(path, keep_original, None, |original| {
             Ok(encode::carry_metadata(&original, encoded))
         })
     }
@@ -257,69 +294,51 @@ pub mod picture {
         Ok(())
     }
 
-    /// Writes `frame` to `target` in `format`, with the details (caption,
-    /// keywords, location) of the file at `original`. The copy is made whole
-    /// first and must read back as a picture of the same size; then it is
-    /// written beside `target`, read back, and only then put in its place, so
-    /// a copy that cannot be made leaves a file already at `target` as it was.
-    /// Writes `frame` to `target` in `format`, compositing onto `matte` if the
-    /// destination format does not store transparency (such as JPEG).
+    /// Writes a drawing, which has no photo details to copy, onto `matte`
+    /// if the format does not store transparency (such as JPEG).
     pub fn export_with_matte(
-        original: &Path,
         frame: &Frame,
-        target: &Path,
+        target: &ExportTarget,
         format: SaveFormat,
         matte: [u8; 3],
     ) -> Result<(), String> {
-        let same = crate::saving::same_file(target, original);
-        let encoded =
+        let bytes =
             encode::encode_with_matte(frame, format, matte).map_err(|error| error.describe())?;
-        let bytes = match std::fs::read(original) {
-            Ok(original) => encode::carry_metadata(&original, encoded),
-            Err(_) => encoded,
-        };
         check_picture(&bytes, format, frame)?;
-        if same {
-            keep_version(target, true)?;
-        }
-        prev_store::atomic::write_checked(target, &bytes)
+        target
+            .write(&bytes)
             .map_err(|error| crate::fl!("export-failed", error = error.to_string()))
     }
 
-    pub fn export(
-        original: &Path,
-        frame: &Frame,
-        target: &Path,
-        format: SaveFormat,
-    ) -> Result<(), String> {
-        export_revision(original, frame, target, format, None)
-    }
-
+    /// Writes a copy with the details (caption, keywords, location) of the
+    /// loaded photo, or without them once another file has its name.
     pub fn export_revision(
         original: &Path,
         frame: &Frame,
-        target: &Path,
+        target: &ExportTarget,
         format: SaveFormat,
         revision: Option<&Revision>,
     ) -> Result<(), String> {
-        let same = crate::saving::same_file(target, original);
         let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
-        if same && let Some(revision) = revision {
-            return revision.write(target, true, |original| {
+        if crate::saving::same_file(target, original) || &**target == original {
+            let revision = revision.ok_or_else(|| crate::fl!("rename-changed"))?;
+            let chosen = target
+                .expected()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| crate::fl!("rename-changed"))?;
+            return revision.write(target, true, Some(chosen), |original| {
                 let bytes = encode::carry_metadata(&original, encoded);
                 check_picture(&bytes, format, frame)?;
                 Ok(bytes)
             });
         }
-        let bytes = match std::fs::read(original) {
-            Ok(original) => encode::carry_metadata(&original, encoded),
-            Err(_) => encoded,
+        let bytes = match revision.and_then(|r| r.read(original)) {
+            Some(source) => encode::carry_metadata(&source, encoded),
+            None => encoded,
         };
         check_picture(&bytes, format, frame)?;
-        if same {
-            keep_version(target, true)?;
-        }
-        prev_store::atomic::write_checked(target, &bytes)
+        target
+            .write(&bytes)
             .map_err(|error| crate::fl!("export-failed", error = error.to_string()))
     }
 

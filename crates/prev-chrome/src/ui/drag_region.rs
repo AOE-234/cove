@@ -28,6 +28,7 @@ pub struct Plan {
 impl Plan {
     /// Returns true when `(x, y)` lies inside the integrated top bar and is NOT
     /// covered by any non-draggable control rectangle.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn point_drags_window(&self, x: f32, y: f32) -> bool {
         if !self.draggable || y < 0.0 || y >= self.bar_height {
             return false;
@@ -79,6 +80,7 @@ pub fn record_no_drag(bounds: Rectangle) {
 }
 
 /// Returns the most recently drawn window's drag plan (used by UI invariant tests).
+#[cfg(any(test, feature = "test-support"))]
 pub fn last_plan() -> Option<Plan> {
     LAST_PLAN.with(|slot| slot.borrow().clone())
 }

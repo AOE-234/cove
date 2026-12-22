@@ -13,13 +13,16 @@ use iced::mouse::{self, Cursor};
 use iced::widget::container;
 use iced::{Element, Event, Point, Rectangle, Size, Theme, Transformation, Vector, touch, window};
 use std::cell::Cell;
+use std::time::Instant;
 
 use super::motion::{self, Glide};
 
 pub struct Follow<'a, Message> {
     content: Element<'a, Message>,
     panels: u8,
+    of: u64,
     subject: Option<Rectangle>,
+    whole: bool,
     backdrop: Option<container::StyleFn<'a, Theme>>,
 }
 
@@ -32,7 +35,9 @@ pub fn follow<'a, Message: 'a>(
     Follow {
         content: content.into(),
         panels,
+        of: 0,
         subject: None,
+        whole: false,
         backdrop: None,
     }
 }
@@ -44,25 +49,46 @@ impl<'a, Message> Follow<'a, Message> {
         self
     }
 
+    /// The area as it is, stretched to the room it has.
+    pub fn whole(mut self) -> Self {
+        self.whole = true;
+        self
+    }
+
     /// What in the area the eye is on, within it: a photo, which changes
     /// size with its room. Otherwise the middle of the area is followed.
-    pub fn subject(mut self, subject: Option<Rectangle>) -> Self {
+    /// Another photo, by its number `of`, is there at once.
+    pub fn subject(mut self, of: u64, subject: Option<Rectangle>) -> Self {
+        self.of = of;
         self.subject = subject;
         self
     }
 }
 
+/// A part of the window, and what in it the eye is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Place {
-    pane: Rectangle,
-    subject: Rectangle,
+pub struct Place {
+    pub pane: Rectangle,
+    pub subject: Rectangle,
 }
 
-struct State {
-    panels: u8,
+impl From<Rectangle> for Place {
+    fn from(pane: Rectangle) -> Self {
+        Self {
+            pane,
+            subject: pane,
+        }
+    }
+}
+
+/// Where something shows while it moves over with the panels around it, on
+/// the clock they move by.
+#[derive(Default)]
+pub struct Moving {
+    /// What stands around it. Another number starts a move.
+    around: Option<u16>,
     progress: Glide,
     from: Option<Place>,
-    /// The area it is easing to.
     to: Rectangle,
     /// Where it was drawn last, if it were at rest.
     last: Cell<Option<Place>>,
@@ -78,7 +104,62 @@ fn mix(from: Rectangle, to: Rectangle, t: f32) -> Rectangle {
     }
 }
 
-impl State {
+impl Moving {
+    /// Goes on with `event`, bound for `to`, asking for the frames it needs.
+    pub fn update<Message>(
+        &mut self,
+        around: u16,
+        to: Place,
+        event: &Event,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.advance(around, to, *now)
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn advance(&mut self, around: u16, to: Place, now: Instant) -> bool {
+        if self.around != Some(around) {
+            self.around = Some(around);
+            self.from = self
+                .last
+                .get()
+                .filter(|_| !motion::reduced())
+                .map(|last| self.shown(last))
+                .filter(|from| *from != to);
+            self.to = to.pane;
+            self.progress = Glide::new(0.0);
+            self.progress.go_to(1.0, Glide::PANEL);
+        } else if self.to != to.pane {
+            // The window or a divider is being dragged.
+            self.from = None;
+        }
+        if self.from.is_some() && !self.progress.advance(now) {
+            self.from = None;
+        }
+        self.from.is_some()
+    }
+
+    /// Ends a move where it is going. Returns whether there was one.
+    pub fn land(&mut self) -> bool {
+        self.from.take().is_some()
+    }
+
+    /// Has the next frame start a move from `at`, where a hand let it go.
+    pub fn let_go(&mut self, at: Rectangle) {
+        self.around = None;
+        self.from = None;
+        self.last.set(Some(at.into()));
+    }
+
+    /// Where it is drawn now, on its way to `to`.
+    pub fn drawn(&self, to: Place) -> Place {
+        self.last.set(Some(to));
+        self.shown(to)
+    }
+
     fn shown(&self, to: Place) -> Place {
         match self.from {
             Some(from) => Place {
@@ -90,8 +171,16 @@ impl State {
     }
 }
 
+struct State {
+    of: u64,
+    moving: Moving,
+}
+
 impl<Message> Follow<'_, Message> {
     fn place(&self, pane: Rectangle) -> Place {
+        if self.whole {
+            return pane.into();
+        }
         Place {
             pane,
             subject: self.subject.map_or_else(
@@ -114,11 +203,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Follow<'a, Mess
 
     fn state(&self) -> tree::State {
         tree::State::new(State {
-            panels: self.panels,
-            progress: Glide::new(1.0),
-            from: None,
-            to: Rectangle::default(),
-            last: Cell::new(None),
+            of: self.of,
+            moving: Moving::default(),
         })
     }
 
@@ -135,38 +221,20 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Follow<'a, Mess
     ) {
         let state = tree.state.downcast_mut::<State>();
         match event {
-            Event::Window(window::Event::RedrawRequested(now)) => {
-                let to = self.place(layout.bounds());
-                if state.panels != self.panels {
-                    state.panels = self.panels;
-                    state.from = state
-                        .last
-                        .get()
-                        .filter(|_| !motion::reduced())
-                        .map(|last| state.shown(last));
-                    state.to = to.pane;
-                    state.progress = Glide::new(0.0);
-                    state.progress.go_to(1.0, Glide::PANEL);
-                } else if state.to != to.pane {
-                    // The window or a divider is being dragged.
-                    state.from = None;
-                }
-                if state.from.is_some() {
-                    if state.progress.advance(*now) {
-                        shell.request_redraw();
-                    } else {
-                        state.from = None;
-                    }
-                }
+            Event::Window(window::Event::RedrawRequested(_)) if state.of != self.of => {
+                state.of = self.of;
+                state.moving = Moving::default();
             }
             Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
             | Event::Touch(touch::Event::FingerPressed { .. })
-                if state.from.take().is_some() =>
+                if state.moving.land() =>
             {
                 shell.request_redraw();
             }
             _ => {}
         }
+        let to = self.place(layout.bounds());
+        state.moving.update(self.panels.into(), to, event, shell);
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -192,7 +260,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Follow<'a, Mess
         use iced::advanced::Renderer as _;
         let state = tree.state.downcast_ref::<State>();
         let to = self.place(layout.bounds());
-        state.last.set(Some(to));
+        let shown = state.moving.drawn(to);
         let draw = |renderer: &mut iced::Renderer| {
             self.content.as_widget().draw(
                 &tree.children[0],
@@ -204,11 +272,10 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Follow<'a, Mess
                 viewport,
             );
         };
-        if state.from.is_none() {
+        if shown == to {
             draw(renderer);
             return;
         }
-        let shown = state.shown(to);
         let scale = shown.subject.width / to.subject.width.max(0.01);
         // By whole pixels, so text and shapes move together.
         let at = Point::new(

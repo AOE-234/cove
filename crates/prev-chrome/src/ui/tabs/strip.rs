@@ -160,10 +160,9 @@ impl Strip {
         if ui::motion::reduced() {
             return 1.0;
         }
-        let progress = self.appeared.map_or(1.0, |start| {
-            (start.elapsed().as_secs_f32() / FADE_TIME.as_secs_f32()).clamp(0.0, 1.0)
-        });
-        1.0 - (1.0 - progress).powi(3)
+        self.appeared.map_or(1.0, |start| {
+            ui::motion::eased(start, Instant::now(), ui::motion::Glide::APPEAR)
+        })
     }
 
     pub fn contains(&self, at: Point) -> bool {

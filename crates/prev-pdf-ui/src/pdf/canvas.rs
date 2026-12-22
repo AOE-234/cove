@@ -3,6 +3,7 @@
 //! scrollable, and only draws what the scrollable shows.
 
 mod draw;
+mod fields;
 mod input;
 mod state;
 
@@ -37,7 +38,7 @@ use glide::Placed;
 use prev_pdf::annotation::{FieldKind, Kind, TextMarkup};
 
 mod glide;
-mod ink;
+pub(in crate::pdf) mod ink;
 
 use prev_chrome::page_area::{Gesture, Input, Mode};
 
@@ -103,8 +104,6 @@ fn visible_area(bounds: Rectangle, viewport: &Rectangle) -> Area {
         height: viewport.height,
     }
 }
-
-pub use prev_chrome::page_area::{wheel_steps, wheel_zoom_ready};
 
 pub use crate::ui::reading::left_mouse_button_down;
 

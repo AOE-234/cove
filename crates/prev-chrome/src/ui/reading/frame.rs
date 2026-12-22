@@ -4,7 +4,7 @@ use iced::widget::{Column, Row, Stack, container, space};
 use iced::{Element, Fill};
 
 use super::split;
-use crate::ui::{component, fade};
+use crate::ui::fade;
 
 pub fn full_layer<'a, M: 'a>() -> Element<'a, M> {
     space().width(Fill).height(Fill).into()
@@ -52,23 +52,12 @@ pub fn dialog_slot<'a, M: 'a>(dialog: Option<Element<'a, M>>) -> Element<'a, M> 
 pub fn with_companion<'a, M: Clone + 'a>(
     body: Element<'a, M>,
     companion: Option<split::Companion<'a>>,
+    panels: u8,
     send: fn(crate::ui::Outside) -> M,
 ) -> Element<'a, M> {
     match companion {
-        Some(pane) => pane.view(body, send),
+        Some(pane) => pane.view(body, panels, send),
         None => body,
-    }
-}
-
-pub fn with_notice<'a, M: Clone + 'a>(
-    page: Element<'a, M>,
-    notice: Option<&'a str>,
-    dismiss: M,
-    above_bar: bool,
-) -> Element<'a, M> {
-    match notice {
-        Some(text) => component::snackbar_above_bar(page, text, dismiss, above_bar),
-        None => page,
     }
 }
 
@@ -101,18 +90,15 @@ pub fn compose_window<'a, M: 'a>(
         .into()
 }
 
-/// Stack `base` underneath zero or more dialog fade slots and an optional trailing overlay.
-pub fn stack_dialogs<'a, M: 'a>(
+/// `base` under the one sheet in front, if any, and an optional trailing overlay.
+pub fn with_dialog<'a, M: 'a>(
     base: Element<'a, M>,
-    dialogs: impl IntoIterator<Item = Option<Element<'a, M>>>,
+    dialog: Option<Element<'a, M>>,
     tail: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
-    let mut stack = Stack::new().push(base);
-    for dialog in dialogs {
-        stack = stack.push(dialog_slot(dialog));
-    }
-    if let Some(tail) = tail {
-        stack = stack.push(tail);
-    }
-    stack.into()
+    Stack::new()
+        .push(base)
+        .push(dialog_slot(dialog))
+        .extend(tail)
+        .into()
 }

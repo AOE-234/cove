@@ -71,7 +71,8 @@ impl ImageWindow {
     pub fn edited_picture_paths(&self) -> impl Iterator<Item = &Path> {
         self.order.iter().filter_map(|&index| {
             let item = &self.items[index];
-            (self.pixel_edits_pending(index)
+            (self.turned_svg(index)
+                || self.pixel_edits_pending(index)
                 || item.markup.as_ref().is_some_and(Markup::has_content))
             .then_some(item.path.as_path())
         })

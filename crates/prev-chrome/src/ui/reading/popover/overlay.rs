@@ -210,7 +210,7 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
         if let Layer::Menu(menu) = &self.layer
             && let Some(presence) = &menu.state.presence
         {
-            presence.draw(renderer, &Look::MENU, bounds, bounds, draw);
+            presence.draw(renderer, &Look::MENU, bounds, draw);
         } else {
             draw(renderer);
         }

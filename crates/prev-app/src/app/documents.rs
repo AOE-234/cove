@@ -127,7 +127,7 @@ impl Prev {
         if let Some(id) = self.tab_showing(&path) {
             return self.focus_doc(id);
         }
-        let kind = filetype::detect_path(&path).map_err(|error| error.to_string());
+        let kind = tab_open::named::detect(&path);
         self.open_file_in(path, kind, None).1
     }
 
@@ -282,8 +282,6 @@ impl Prev {
             .map(|effect| match effect {
                 Effect::EnterFullscreen => self.set_fullscreen(window, Some(true)),
                 Effect::LeaveFullscreen => self.set_fullscreen(window, Some(false)),
-                Effect::Quit => self.quit_when_saved(),
-                Effect::Open(paths) => self.open_from(paths, OpenFrom::Window(window)),
                 Effect::ToSidebar(_) => Task::none(),
             })
             .collect();
@@ -370,7 +368,7 @@ impl Prev {
             | StripMessage::Carry { doc, .. } => *doc,
         };
         if self.locate(doc).is_none_or(|(owner, _)| owner != id)
-            || self.keyboard_layer(id, &self.windows[&id]) != KeyboardLayer::Reader
+            || !self.keyboard_layer(id, &self.windows[&id]).reading()
         {
             return Task::none();
         }
@@ -656,7 +654,6 @@ impl Prev {
                 _ => Task::none(),
             },
             WindowMenuTarget::Tab(doc) => {
-                // Only a tab still in this window.
                 if !window.tabs.iter().any(|tab| tab.id == doc) {
                     return Task::none();
                 }

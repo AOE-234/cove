@@ -14,6 +14,11 @@ fn caption(description: &str, keywords: &str) -> (Option<String>, Vec<String>) {
 impl ImageWindow {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.dispatch(message);
+        let task = if self.chrome.versions.is_some() {
+            Task::batch([task, self.list_versions()])
+        } else {
+            task
+        };
         if self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty() {
             Task::batch([task, self.refresh_search()])
         } else {
@@ -80,13 +85,8 @@ impl ImageWindow {
                 self.recognized((index, load, generation), result)
             }
             Message::OpenReadingAssistant
-            | Message::ToggleFloatingBars
             | Message::OpenSettings
             | Message::StartScreen
-            | Message::Open
-            | Message::ToggleFullscreen
-            | Message::CloseWindow
-            | Message::ToggleAssistant
             | Message::Side(_)
             | Message::AskTrash
             | Message::OpenFileRequest(_)
@@ -363,9 +363,6 @@ impl ImageWindow {
             }
             Message::ZoomTo(zoom) => self.zoom_to(zoom, None),
             Message::FitWidth => self.refit(Fit::Width, None),
-            Message::Exporting(path, format, choice, scale) => {
-                self.export_to(path, format, &choice, scale)
-            }
             Message::ToggleMarkup => {
                 self.chrome.context = None;
                 self.cancel_crop();
@@ -383,14 +380,8 @@ impl ImageWindow {
                 .unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
             }
             Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
-            Message::MarkupSlow(index) => {
-                if let Some(item) = self.items.get_mut(index)
-                    && markup::preparing(item)
-                {
-                    item.markup_slow = true;
-                }
-                Task::none()
-            }
+            Message::MarkupSlow(index) => self.markup_is_slow(index),
+            Message::MarkupShown(index) => self.show_markup(index),
             Message::Markup(index, message) => self.markup_message(index, message),
             Message::MarkupExported(index, edits, generation, result) => {
                 self.markup_exported(index, edits, generation, result)
@@ -702,9 +693,25 @@ impl ImageWindow {
                 }
                 self.refresh_inspector()
             }
+            Message::RevertTo => self.show_versions(),
+            Message::VersionsListed(load, versions) => {
+                use reading::versions::Sheet;
+                if self.chrome.versions == Some(Sheet::Listing)
+                    && self.items[self.current].load == load
+                {
+                    self.chrome.versions = Some(Sheet::Choosing(versions));
+                }
+                Task::none()
+            }
             Message::Revert(version) => {
                 self.chrome.revert = None;
-                self.revert_version(version)
+                let task = self.revert_version(version);
+                if let Some(sheet) = &mut self.chrome.versions
+                    && self.restoring.is_some()
+                {
+                    *sheet = reading::versions::Sheet::Reverting;
+                }
+                task
             }
             Message::VersionRestored(index, load, result) => {
                 self.on_version_restored(index, load, result)
@@ -730,10 +737,6 @@ impl ImageWindow {
                 self.open_menu.close();
                 Task::none()
             }
-            Message::ExportMenu(open) => {
-                self.export_menu = open;
-                Task::none()
-            }
             Message::Print => {
                 self.overflow = false;
                 self.chrome.context = None;
@@ -749,10 +752,6 @@ impl ImageWindow {
                 self.chrome.clear_more_tools();
                 self.overflow = false;
                 self.open_menu.close();
-                Task::none()
-            }
-            Message::SidebarResized(drag) => {
-                self.sidebar_width.drag(drag);
                 Task::none()
             }
             Message::PanelResized(drag) => {

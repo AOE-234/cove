@@ -27,13 +27,8 @@ impl MarkdownWindow {
             Message::OpenReadingAssistant
             | Message::Ask(..)
             | Message::BarPressed
-            | Message::ToggleFloatingBars
             | Message::OpenSettings
             | Message::StartScreen
-            | Message::Open
-            | Message::ToggleFullscreen
-            | Message::CloseWindow
-            | Message::ToggleAssistant
             | Message::Side(_)
             | Message::OpenFileRequest(_)
             | Message::SaveAsCopyChosen(Ok(None))
@@ -62,6 +57,7 @@ impl MarkdownWindow {
                 self.content_revision += 1;
                 self.items = markdown::parse(&inline_math::prepare(&source)).collect();
                 self.blocks.resize_with(self.items.len(), Id::unique);
+                self.index_paragraphs();
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
                 if !same {
@@ -109,20 +105,7 @@ impl MarkdownWindow {
                     self.edit.external_change = true;
                     return Task::none();
                 }
-                self.source = Arc::default();
-                self.items.clear();
-                self.blocks.clear();
-                self.images.clear();
-                self.images_requested.clear();
-                self.rich.clear();
-                self.rich_requested.clear();
-                self.rich_show_source.clear();
-                self.counts = (0, 0);
-                self.highlights.clear();
-                self.export = None;
-                self.edit.active = false;
-                self.edit.reset_from_disk(Arc::clone(&self.source), None);
-                self.error = Some(error);
+                self.fail(error);
                 Task::none()
             }
             Message::FileChanged => {
@@ -130,7 +113,7 @@ impl MarkdownWindow {
                     return Task::none();
                 }
                 if self.edit.is_dirty() {
-                    // Do not touch buffer; show banner under edit strip (design spec §4.5).
+                    // Do not touch buffer; show banner under edit strip.
                     if file_signature(&self.path) != self.edit.disk_identity {
                         self.edit.external_change = true;
                     }
@@ -382,6 +365,7 @@ impl MarkdownWindow {
                 )
             }
             Message::SaveAsCopyChosen(Ok(Some(target))) => {
+                let target = prev_store::atomic::ExportTarget::capture(target);
                 // Never allow a conflict-recovery copy to overwrite the original
                 // file or any alias/symlink pointing to it.
                 if crate::saving::same_file(&target, &self.path) {
@@ -396,8 +380,9 @@ impl MarkdownWindow {
                         if crate::saving::same_file(&target, &original) {
                             return edit::SaveCopyOutcome::Failed(SAME_FILE_COPY_ERROR.to_owned());
                         }
-                        prev_store::atomic::write_checked(&target, text.as_bytes())
-                            .map(|()| edit::SaveCopyOutcome::Saved(target))
+                        target
+                            .write(text.as_bytes())
+                            .map(|()| edit::SaveCopyOutcome::Saved(target.into_path()))
                             .unwrap_or_else(|e| edit::SaveCopyOutcome::Failed(e.to_string()))
                     }),
                     |res| {
@@ -607,6 +592,7 @@ impl MarkdownWindow {
             Message::SearchChanged(query) => {
                 let cleared = !self.query.trim().is_empty() && query.trim().is_empty();
                 self.query = query;
+                self.index_paragraphs();
                 if cleared {
                     self.results.open = false;
                 }
@@ -648,6 +634,7 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::Export => {
+                self.dismiss_sheets();
                 self.overflow = false;
                 let preview = self.prepare_output();
                 if !self.has_content() {
@@ -704,10 +691,6 @@ impl MarkdownWindow {
                     Ok(path) => crate::fl!("export-done", path = path.display().to_string()),
                     Err(error) => error,
                 });
-                Task::none()
-            }
-            Message::ExportMenu(open) => {
-                self.export_menu = open;
                 Task::none()
             }
             Message::Print => {

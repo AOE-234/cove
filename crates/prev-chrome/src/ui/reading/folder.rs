@@ -1,12 +1,15 @@
 //! Shared folder controls for the three readers. The app owns opening and saving.
 mod floating;
+mod page;
 use super::reading_scroll::{self, Kind};
-use super::{self as bar, SymbolTint};
+use super::{self as bar, SymbolTint, document::grouped_number};
 use crate::ui::{Icon, Outside, bound::Bound, key_button};
 use iced::widget::{
     button, column, container, image, opaque, pin, row, scrollable, space, stack, text,
 };
 use iced::{Center, Color, Element, Event, Fill, Theme, mouse};
+use page::DRAWER;
+pub use page::Trouble;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -16,6 +19,9 @@ use std::{
 #[derive(Debug, Clone)]
 pub enum Action {
     Go(PathBuf),
+    Step(bool),
+    Reveal,
+    Details,
     Drag(PathBuf),
     Tick(PathBuf),
     Options,
@@ -103,7 +109,7 @@ pub struct Preferences {
     pub checked: BTreeSet<PathBuf>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Folder {
     pub bounds: std::cell::Cell<iced::Rectangle>,
     pub scanned: Option<PathBuf>,
@@ -112,6 +118,7 @@ pub struct Folder {
     pub prefs: Arc<Preferences>,
     pub panel: bool,
     pub context: bool,
+    pub details: bool,
     pub choosing: Option<Choice>,
     pub peek: Option<iced::time::Instant>,
     /// Whether the bar was showing when last drawn. A step to another file
@@ -119,7 +126,9 @@ pub struct Folder {
     pub shown: std::cell::Cell<bool>,
     pub offset: f32,
     pub previews: BTreeMap<PathBuf, Option<image::Handle>>,
-    pub loading: Option<PathBuf>,
+    /// Keep the slot until the worker returns, even after a save or close
+    /// invalidates its answer.
+    pub loading: BTreeMap<PathBuf, bool>,
 }
 
 /// Preview cards sit side by side in a top or bottom drawer, stacked in a side one.
@@ -131,7 +140,14 @@ const SIDE_CHROME: f32 = 92.;
 /// The bar's inset from its window edge, and how thick it is: the pill's
 /// height on the top or bottom, the slim capsule's width on a side.
 const INSET: f32 = 10.;
-pub const BAR: f32 = 30.;
+pub const BAR: f32 = 38.;
+const SIDE: f32 = 30.;
+/// How tall the pill's controls are, and how long an arrow is where there is
+/// room for it.
+const CELL: f32 = BAR - 6.;
+const ARROW: f32 = 50.;
+/// The room the folder icon and "File" take before the numbers.
+const NAME: f32 = 50.;
 /// The bar, its inset and an 8 pt gap: where the page and the drawer stop.
 const REACH: f32 = INSET + BAR + 8.;
 /// The file list in the file name menu never shrinks for Folder Options.
@@ -142,14 +158,6 @@ type Item<'a> = Element<'a, Action>;
 impl Folder {
     pub fn peek(&mut self) {
         self.peek = (self.prefs.mode == Mode::AutoHide).then(iced::time::Instant::now);
-    }
-
-    pub fn clearance(&self) -> f32 {
-        if self.files.len() > 1 && self.prefs.mode != Mode::Off && self.prefs.edge == Edge::Bottom {
-            REACH
-        } else {
-            0.
-        }
     }
 
     pub fn neighbor(&self, forward: bool) -> Option<&PathBuf> {
@@ -192,23 +200,33 @@ impl Folder {
                 .min(first + (span / pitch).ceil() as usize + 1)
     }
 
+    /// The current file's place in the folder: "13 of 15".
+    fn count(&self) -> String {
+        let [at, total] = [self.current + 1, self.files.len()].map(grouped_number);
+        format!("{at} of {total}")
+    }
+
     fn header(&self, disclosure: bool) -> Item<'_> {
-        let name = self.files[self.current]
-            .parent()
+        let name = self
+            .files
+            .get(self.current)
+            .and_then(|path| path.parent())
             .and_then(|p| p.file_name())
             .unwrap_or_default();
-        let count = if self.prefs.checkmarks {
+        // One "of" count per line: the checked tally follows the position.
+        let mut count = if disclosure {
+            format!("File {}", self.count())
+        } else {
+            format!("{} files", grouped_number(self.files.len()))
+        };
+        if self.prefs.checkmarks {
             let checked = self
                 .files
                 .iter()
                 .filter(|p| self.prefs.checked.contains(*p))
                 .count();
-            format!("{checked} of {} checked", self.files.len())
-        } else if disclosure {
-            format!("{} of {}", self.current + 1, self.files.len())
-        } else {
-            format!("{} files", self.files.len())
-        };
+            count += &format!(" · {checked} checked");
+        }
         row![
             container(label(name.to_string_lossy().into_owned(), 12.5))
                 .width(Fill)
@@ -222,7 +240,9 @@ impl Folder {
     }
 
     fn file(&self, i: usize, preview: bool, side: bool) -> Item<'_> {
-        let path = &self.files[i];
+        let Some(path) = self.files.get(i) else {
+            return space().into();
+        };
         let selected = i == self.current;
         let checked = self.prefs.checkmarks && self.prefs.checked.contains(path);
         let ext = path
@@ -241,7 +261,7 @@ impl Folder {
         let room = if preview {
             99.
         } else {
-            (if side { 150. } else { 212. }) - if self.prefs.checkmarks { 26. } else { 0. }
+            (if side { 150. } else { 201. }) - if self.prefs.checkmarks { 26. } else { 0. }
         };
         let (name, shortened) =
             bar::file_label(&name, None, if preview { 11.5 } else { 12.5 }, room);
@@ -310,7 +330,8 @@ impl Folder {
             target
         };
         let target: Item<'_> = if !preview && self.prefs.checkmarks {
-            row![target, self.tick(i, 26.)].align_y(Center).into()
+            let row = |t: &Theme, s| bar::sidebar_row_style(t, s, false);
+            row![target, self.tick(i, 26., row)].align_y(Center).into()
         } else {
             target
         };
@@ -322,8 +343,8 @@ impl Folder {
             (0..self.files.len()).map(|i| self.file(i, false, side)),
         )
         .width(Fill);
-        let rows =
-            container(rows).padding(iced::Padding::default().right(if side { 11 } else { 0 }));
+        // The scroll bar's lane stays clear of the checkmarks.
+        let rows = container(rows).padding(iced::Padding::default().right(11));
         let scroll = reading_scroll::scroll(rows, Kind::Sidebar)
             .initial_offset(scrollable::AbsoluteOffset {
                 x: 0.,
@@ -342,7 +363,7 @@ impl Folder {
         send: fn(Outside) -> M,
     ) -> Element<'a, M> {
         let mut card = column![rename].height(iced::Shrink);
-        if self.files.len() > 1 {
+        if self.files.len() > 1 && self.current < self.files.len() {
             card = card.push(self.options().map(move |a| send(Outside::new(a))));
         }
         container(card)
@@ -485,15 +506,22 @@ impl Folder {
         bar::frame::sidebar(list, 196.)
     }
 
-    fn tick(&self, i: usize, side: f32) -> Item<'_> {
-        let path = &self.files[i];
+    fn tick(
+        &self,
+        i: usize,
+        side: f32,
+        style: fn(&Theme, button::Status) -> button::Style,
+    ) -> Item<'_> {
+        let Some(path) = self.files.get(i) else {
+            return space().into();
+        };
         let done = self.prefs.checked.contains(path);
         let tick = button(container(check(done)).center(Fill))
             .width(side)
             .height(side)
             .padding(0)
             .on_press(Action::Tick(path.clone()))
-            .style(|t, s| bar::sidebar_row_style(t, s, false));
+            .style(style);
         crate::ui::component::tip_above(
             key_button::button(tick, Action::Tick(path.clone())),
             if done {
@@ -506,7 +534,29 @@ impl Folder {
 
     /// The slim capsule's controls are 24 pt wide, more for a total past 999.
     fn side_width(&self) -> f32 {
-        BAR - 6. + self.files.len().ilog10().saturating_sub(2) as f32 * 7.
+        SIDE - 6. + self.files.len().ilog10().saturating_sub(2) as f32 * 7.
+    }
+
+    /// A thin rounded track, filled in coral as far through the folder as
+    /// the current file.
+    fn progress(&self, width: f32) -> Item<'_> {
+        let done = (self.current + 1) as f32 / self.files.len().max(1) as f32;
+        let round = iced::border::rounded(1);
+        let fill = container(space())
+            .width(width * done.clamp(0., 1.))
+            .height(2)
+            .style(move |t| container::Style {
+                border: round,
+                ..container::Style::default().background(coral(t))
+            });
+        container(fill)
+            .width(width)
+            .height(2)
+            .style(move |t| container::Style {
+                border: round,
+                ..container::Style::default().background(bar::ink(t).scale_alpha(0.22))
+            })
+            .into()
     }
 
     /// The preview strip's length in a window of `window` size.
@@ -531,10 +581,29 @@ impl Folder {
         }
     }
 
-    fn bar(&self, canvas: iced::Size) -> Item<'_> {
+    fn bar(&self, canvas: iced::Size, around: u16) -> Item<'_> {
         let edge = self.prefs.edge;
         let side = edge.side();
-        let compact = !side && canvas.width < 335.;
+        // The number's room fits its widest value, so stepping never moves an arrow.
+        let digits = self.files.len().ilog10() as f32;
+        let number = 34. + digits * 16. + if digits < 3. { 0. } else { 8. };
+        let tick = if self.prefs.checkmarks { CELL + 1. } else { 0. };
+        // What each arrow could have beside a count this long.
+        let share = |count: f32| (canvas.width - 2. * (INSET + 4.) - count - tick) / 2.;
+        // In a narrow pane the space around the words goes first, then the
+        // folder icon and "File"; the numbers always stay.
+        let (named, spare) = [(true, 16.), (true, 6.)]
+            .into_iter()
+            .find(|(_, spare)| share(number + NAME + spare) >= 22.)
+            .unwrap_or((false, 2.));
+        let group = number + if named { NAME } else { 0. };
+        let count = group + spare;
+        let tight = spare < 16.;
+        let length = if side {
+            36.
+        } else {
+            share(count).clamp(22., ARROW)
+        };
         let arrow = |forward| {
             let target = self.neighbor(forward);
             let face = container(symbol(
@@ -551,65 +620,66 @@ impl Folder {
                 },
             ));
             let face = if side {
-                face.center_x(Fill).center_y(24)
+                face.center_x(Fill).center_y(length)
             } else {
-                face.center_x(if compact { 22 } else { 26 }).center_y(24)
+                face.center_x(length).center_y(CELL)
             };
             let arrow = button(face)
                 .padding(0)
-                .on_press_maybe(target.cloned().map(Action::Go))
-                .style(|t, s| bar::sidebar_row_style(t, s, false));
+                .on_press_maybe(target.map(|_| Action::Step(forward)))
+                .style(cell);
             match target {
-                Some(path) => key_button::button(arrow, Action::Go(path.clone())),
+                Some(path) => crate::ui::component::tip_above(
+                    key_button::button(arrow, Action::Step(forward)),
+                    page::step_tip(forward, path),
+                ),
                 None => arrow.into(),
             }
         };
-        let (face, padding): (Item<'_>, _) = if side {
-            // The slim capsule stacks the count small: 43 over 57.
-            let count = column![
-                label((self.current + 1).to_string(), 11.5),
-                container(space().width(10).height(1))
-                    .style(|t| container::Style::default().background(bar::hairline(t))),
+        let face: Item<'_> = if side {
+            // The slim capsule stacks the count small: 43 over its progress over 57.
+            let stacked = column![
+                label((self.current + 1).to_string(), 11.5).font(bar::name_font()),
+                self.progress(18.),
                 text(self.files.len().to_string()).size(10).style(hint)
             ]
             .spacing(3)
             .align_x(Center);
-            (container(count).center_x(Fill).into(), [6, 0])
+            container(stacked).center_x(Fill).padding([6, 0]).into()
         } else {
-            // The chevron points where the drawer opens, and back once it is open.
-            let toward = symbol(
-                match (edge, self.panel) {
-                    (Edge::Bottom, false) | (Edge::Top, true) => "chevron.up",
-                    _ => "chevron.down",
-                },
-                SymbolTint::Ink,
-            );
-            // Reserve two full-width digits for each additional place in the total.
-            let digits = self.files.len().ilog10() as f32;
-            let count = row![]
-                .extend((canvas.width >= 240.).then(|| symbol("folder", SymbolTint::Active)))
-                .push(
-                    label(
-                        format!("File {} of {}", self.current + 1, self.files.len()),
-                        12.5,
-                    )
-                    .width(68. + digits * 15.)
-                    .center(),
-                )
-                .push(toward)
-                .spacing(if compact { 3 } else { 5 })
+            let line = row![]
+                .extend(named.then(|| {
+                    row![
+                        symbol("folder", SymbolTint::Active),
+                        space().width(6),
+                        label("File".to_owned(), 13.5),
+                        space().width(4)
+                    ]
+                    .align_y(Center)
+                    .into()
+                }))
+                .push(label(self.count(), 13.5))
                 .align_y(Center);
-            (
-                container(count).center_y(24).into(),
-                [0, if compact { 4 } else { 7 }],
-            )
+            // As much room above as the line takes below, so the icon and count
+            // stay on the arrows' centre line.
+            let stacked = column![space().height(2), line, self.progress(group)]
+                .spacing(2)
+                .align_x(Center);
+            container(stacked).center_x(count).center_y(CELL).into()
         };
         let toggle = button(face)
-            .padding(padding)
+            .padding(0)
             .on_press(Action::Panel)
-            .style(|t, s| bar::choice_style(t, s, self.panel));
+            .style(move |t, s| button::Style {
+                // Squarer where the coral line runs the fill's whole width.
+                border: iced::border::rounded(if side || tight { 8. } else { CELL / 2. }),
+                ..bar::choice_style(t, s, self.panel)
+            });
         let toggle = key_button::button(toggle, Action::Panel);
-        let tick = self.prefs.checkmarks.then(|| self.tick(self.current, 24.));
+        let tick = self
+            .prefs
+            .checkmarks
+            .then(|| self.tick(self.current, if side { 24. } else { CELL }, cell));
         let controls: Item<'_> = if side {
             column![arrow(false), toggle]
                 .extend(tick)
@@ -623,16 +693,19 @@ impl Folder {
                 .extend(tick)
                 .push(arrow(true))
                 .align_y(Center)
-                .spacing(if compact { 0 } else { 1 })
+                .spacing(1)
                 .into()
         };
-        let pill = container(controls).padding(3).style(|t| container::Style {
-            border: iced::border::rounded(BAR / 2.)
-                .width(1)
-                .color(bar::hairline(t)),
-            background: bar::paper(t).background,
-            ..bar::menu_surface(t)
-        });
+        let radius = if side { SIDE } else { BAR } / 2.;
+        let pill = container(controls)
+            .padding(3)
+            .style(move |t| container::Style {
+                border: iced::border::rounded(radius)
+                    .width(1)
+                    .color(bar::hairline(t)),
+                background: bar::paper(t).background,
+                ..bar::menu_surface(t)
+            });
         let context = self.context.then(|| {
             let modes = Mode::ALL.map(|m| choice(m == self.prefs.mode, m.label(), Action::Bar(m)));
             let edges = Edge::ALL.map(|e| choice(e == edge, e.label(), Action::Edge(e)));
@@ -660,7 +733,7 @@ impl Folder {
             .into()
         });
         let anchor = container(bar::popover::anchored_popover(
-            floating::pill(self, canvas, pill.into()),
+            floating::pill(self, canvas, around, pill.into()),
             context,
             bar::popover::Placement::AnchoredCenter { width: 180. },
             true,
@@ -732,24 +805,19 @@ impl Folder {
                 .align_y(Center)
                 .into()
         };
-        let panel = container(
-            column![
-                header,
-                container(body).height(if side {
-                    iced::Length::Fill
-                } else {
-                    iced::Length::Fixed(150.)
-                })
-            ]
-            .spacing(6),
-        )
-        .padding(8)
-        .width(if side {
-            iced::Length::Fixed(SIDE_DRAWER)
-        } else {
-            Fill
-        })
-        .style(bar::menu_surface);
+        let panel = container(column![header, container(body).height(Fill)].spacing(6))
+            .padding(8)
+            .height(if side {
+                Fill
+            } else {
+                iced::Length::Fixed(DRAWER)
+            })
+            .width(if side {
+                iced::Length::Fixed(SIDE_DRAWER)
+            } else {
+                Fill
+            })
+            .style(bar::menu_surface);
         // A click anywhere else in the window closes it; the pill takes its
         // own clicks first.
         let panel = Bound::new(self.prefs.list, panel).observe(move |event, cursor, bounds| {
@@ -775,8 +843,7 @@ impl Folder {
             }
             None
         });
-        // Leave the bar, its inset and an 8 pt gap between the drawer and its edge.
-        let beside = self.side_width() + 6. + INSET + 8.;
+        let beside = self.beside();
         let drawer = container(opaque(panel));
         match edge {
             Edge::Bottom => drawer
@@ -799,15 +866,18 @@ impl Folder {
         .into()
     }
 
-    /// Keep the reading surface in the same widget slot when the controls change.
+    /// Keep the reading surface in the same widget slot when the controls change,
+    /// and move the bar with it when `panels` do.
     pub fn frame<'a, M: Clone + 'a>(
         &'a self,
         body: Element<'a, M>,
+        panels: u8,
         send: fn(Outside) -> M,
     ) -> Element<'a, M> {
-        let shown = self.files.len() > 1;
+        let shown = self.steps();
         let map = move |a| send(Outside::new(a));
-        let side = (shown && self.prefs.sidebar).then(|| self.sidebar().map(map));
+        let side = self.sidebar_shown().then(|| self.sidebar().map(map));
+        let around = self.around(panels);
         let mut main = stack![body].width(Fill).height(Fill);
         if shown && self.prefs.mode != Mode::Off {
             main = main.push(if self.panel {
@@ -816,7 +886,7 @@ impl Folder {
                 space().into()
             });
             main = main.push(iced::widget::responsive(move |size| {
-                self.bar(size).map(map)
+                self.bar(size, around).map(map)
             }));
         }
         row![
@@ -831,6 +901,13 @@ impl Folder {
 
 fn symbol(name: &'static str, tint: SymbolTint) -> Item<'static> {
     bar::sf_symbol(name, Icon::FolderOpen, 12., 16, true, tint)
+}
+/// A control on the bar: its hover fill follows the bar's round ends.
+fn cell(t: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        border: iced::border::rounded(CELL / 2.),
+        ..bar::sidebar_row_style(t, status, false)
+    }
 }
 /// A row that opens or closes the rows beneath it.
 fn disclosure(content: Item<'_>, open: bool, action: Action) -> Item<'_> {

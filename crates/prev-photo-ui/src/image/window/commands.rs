@@ -120,7 +120,9 @@ impl ImageWindow {
     /// or unexported pixel, markup, or metadata edits, and still matches the
     /// exact on-disk file identity recorded when Cove decoded it.
     pub(in super::super) fn item_matches_clean_disk_file(&self, index: usize) -> bool {
-        !self.item_is_marked(index) && self.item_clean_under_markup(index)
+        !self.item_is_marked(index)
+            && !self.turned_svg(index)
+            && self.item_clean_under_markup(index)
     }
 
     /// As [`Self::item_matches_clean_disk_file`], leaving out any markup
@@ -194,7 +196,7 @@ impl ImageWindow {
             || index >= self.items.len()
             || self.chrome.name.is_some()
             || self.export_dialog_open()
-            || self.chrome.revert.is_some()
+            || self.reverting()
             || self.close_prompt
             || self.cropping
             || self.is_early_preview()
@@ -334,6 +336,15 @@ impl ImageWindow {
             && item.visited
     }
 
+    pub fn can_rotate(&self) -> bool {
+        self.can_rotate_or_flip() || (self.is_svg() && self.can_mark_up() && !self.marked())
+    }
+
+    pub(super) fn turned_svg(&self, index: usize) -> bool {
+        self.item_shown(index)
+            .is_some_and(|s| s.image.svg.is_some() && s.pending_turns != 0)
+    }
+
     pub fn can_rotate_or_flip(&self) -> bool {
         self.can_edit_without_markup() || self.can_queue_turn(self.current)
     }
@@ -418,6 +429,9 @@ impl ImageWindow {
         if action == Action::Save {
             return Some(self.update(Message::Save));
         }
+        if action == Action::RevertTo {
+            return Some(self.update(Message::RevertTo));
+        }
         if action == Action::Print {
             return Some(self.print());
         }
@@ -476,8 +490,8 @@ impl ImageWindow {
             Action::PreviousPage => self.step_photo(-1),
             Action::FirstPage => self.select(self.order[0]),
             Action::LastPage => self.select(self.order[self.order.len() - 1]),
-            Action::RotateLeft => self.edit(Edit::RotateLeft),
-            Action::RotateRight => self.edit(Edit::RotateRight),
+            Action::RotateLeft => self.update(Message::Edit(Edit::RotateLeft)),
+            Action::RotateRight => self.update(Message::Edit(Edit::RotateRight)),
             Action::Crop => self.update(Message::StartCrop),
             // Photos have the same backdrops as SVGs, so the same key.
             Action::CycleBackdrop(reverse) => {
@@ -517,7 +531,7 @@ impl ImageWindow {
             return Some(self.update(Message::ExportCancel));
         } else if self.overflow {
             self.overflow = false;
-        } else if self.chrome.revert.is_some() {
+        } else if self.reverting() {
             return Some(self.update(Message::CancelRevert));
         } else if self.tips {
             return Some(self.update(Message::Tips(false)));
@@ -539,7 +553,7 @@ impl ImageWindow {
     fn modal_blocks_key(&self) -> bool {
         self.export_dialog_open()
             || self.chrome.name.is_some()
-            || self.chrome.revert.is_some()
+            || self.reverting()
             || self.tips
             || self.overflow
             || self.reading.split_options

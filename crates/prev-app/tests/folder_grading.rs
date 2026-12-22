@@ -16,8 +16,19 @@ use prev_app::{
 use prev_test_kit::{reading, save::*};
 use std::{fs, path::Path, time::Duration};
 
-// Cargo’s single-process harness shares one isolated Application Support folder.
-static OPTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[path = "common/folder_run.rs"]
+mod folder_run;
+
+/// These tests share a settings folder. One runs at a time, and each starts
+/// without the Folder Bar settings the one before it saved.
+fn options() -> std::sync::MutexGuard<'static, ()> {
+    static OPTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = OPTIONS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let saved = prev_store::paths::state_dir().unwrap();
+    assert!(!saved.starts_with(prev_store::paths::home().unwrap()));
+    let _ = fs::remove_file(saved.join("folder-grading.json"));
+    guard
+}
 
 const LIMIT: Duration = Duration::from_secs(15);
 
@@ -55,7 +66,7 @@ fn choose(d: &mut Driver, w: window::Id, action: Action) {
 
 #[test]
 fn folder_step_flushes_a_live_grade_then_markdown_without_touching_the_neighbor() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let (dir, path) = form_in_folder();
     let next = dir.path().join("work.md");
     fs::write(&next, "# Work").unwrap();
@@ -96,8 +107,34 @@ fn folder_step_flushes_a_live_grade_then_markdown_without_touching_the_neighbor(
 }
 
 #[test]
+fn a_folder_step_remembers_the_page_just_left() {
+    let _guard = options();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let paths = ["a.pdf", "b.pdf"].map(|name| root.join(name));
+    for path in &paths {
+        prev_test_kit::save::blank_packet(path, 6);
+    }
+    let mut d = Driver::new();
+    d.prev.places = prev_store::places::Places::new(Some(root.join("places.toml")));
+    let (mut d, w) = d.with_file(&paths[0]);
+    wait_at(&mut d, w, &paths[0]);
+    let doc = d.prev.doc(w);
+    d.send_viewer(
+        doc,
+        prev_app::pdf::viewer::PdfMessage::GoTo {
+            page: 3,
+            point: None,
+        },
+    );
+    choose(&mut d, w, Action::Go(paths[1].clone()));
+    wait_at(&mut d, w, &paths[1]);
+    assert_eq!(d.prev.places.get(&paths[0]).map(|p| p.page), Some(3));
+}
+
+#[test]
 fn folder_step_waits_for_photo_rotation_before_opening_svg() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let (dir, path) = png_in_folder(120, 80);
     let next = dir.path().join("vector.svg");
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="20" height="10"/></svg>"#;
@@ -133,7 +170,7 @@ fn failed_grade_save_keeps_the_editor_and_both_disk_files() {
 
 #[test]
 fn open_directory_in_finder_order_skip_marked_but_still_pick_them() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let paths = [
@@ -213,7 +250,7 @@ fn open_directory_in_finder_order_skip_marked_but_still_pick_them() {
 
 #[test]
 fn folder_controls_open_from_the_filename_and_bar() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -238,9 +275,12 @@ fn folder_controls_open_from_the_filename_and_bar() {
         }
     }
     assert_eq!(on(&app), [false; 3]);
-    let count = label(&mut app, "File 1 of 2").unwrap();
-    assert!((count.center_x() - 450.).abs() < 1.);
-    assert!((count.center_y() - 675.).abs() < 2.);
+    let count = label(&mut app, "1 of 2").unwrap();
+    // The folder icon and its gap (22 pt), "File" and the count share the centre.
+    let file = label(&mut app, "File").unwrap();
+    assert!(((file.x - 22. + count.x + count.width) / 2. - 450.).abs() < 1.);
+    // Level with the arrows, which sit at the middle of the 38 pt bar.
+    assert!((count.center_y() - 671.).abs() <= 1., "{count:?}");
     app.send_pdf(Pdf::ToggleNamePopover);
     for hidden in [
         "Second.md",
@@ -249,11 +289,11 @@ fn folder_controls_open_from_the_filename_and_bar() {
         "Folder Options",
         "Show Checkmarks",
         "Skip Checked Files",
-        "0 of 2 checked",
+        "File 1 of 2 · 0 checked",
     ] {
         assert!(label(&mut app, hidden).is_none(), "{hidden}");
     }
-    click(&mut app, "1 of 2");
+    click(&mut app, "File 1 of 2");
     // Every folder setting starts tucked under Folder Options.
     let file = label(&mut app, "Second.md").unwrap();
     assert!(label(&mut app, "Folder Options").is_some());
@@ -309,7 +349,7 @@ fn folder_controls_open_from_the_filename_and_bar() {
     assert!(label(&mut app, "Skip Checked Files").is_none());
     click(&mut app, "Show Checkmarks");
     assert!(label(&mut app, "Skip Checked Files").is_some());
-    assert!(label(&mut app, "0 of 2 checked").is_some());
+    assert!(label(&mut app, "File 1 of 2 · 0 checked").is_some());
     assert_eq!(
         label(&mut app, "Second.md").map(|r| (r.x, r.y)),
         Some((file.x, file.y))
@@ -322,11 +362,11 @@ fn folder_controls_open_from_the_filename_and_bar() {
         "the menu stays open"
     );
     app.send_pdf(Pdf::CloseNamePopover);
-    let count = label(&mut app, "File 1 of 2").unwrap();
-    let tick = iced::Point::new(count.x + count.width + 41., count.center_y());
-    for progress in ["1 of 2 checked", "0 of 2 checked"] {
+    let count = label(&mut app, "1 of 2").unwrap();
+    let tick = iced::Point::new(count.x + count.width + 34., count.center_y());
+    for progress in ["File 1 of 2 · 1 checked", "File 1 of 2 · 0 checked"] {
         reading::toolbar_click(&mut app, tick);
-        assert_eq!(label(&mut app, "File 1 of 2"), Some(count));
+        assert_eq!(label(&mut app, "1 of 2"), Some(count));
         app.send_pdf(Pdf::ToggleNamePopover);
         assert!(label(&mut app, progress).is_some(), "{progress}");
         assert!(label(&mut app, "Skip Checked Files").is_some());
@@ -334,16 +374,16 @@ fn folder_controls_open_from_the_filename_and_bar() {
     }
     app.send_pdf(Pdf::Side(Outside::new(Action::Sidebar)));
     app.frame(54., iced::Size::new(420., 500.), false);
-    let narrow = label(&mut app, "File 1 of 2").unwrap();
-    let forward = iced::Point::new(370., narrow.center_y());
+    let narrow = label(&mut app, "1 of 2").unwrap();
+    let forward = iced::Point::new(narrow.x + narrow.width + 62., narrow.center_y());
     assert!(pill_active(&mut app, forward));
-    assert!(narrow.x > 196. && narrow.x + narrow.width < forward.x);
+    assert!(narrow.x > 196. && forward.x < 420.);
     app.frame(54., iced::Size::new(900., 700.), false);
     app.send_pdf(Pdf::Side(Outside::new(Action::Sidebar)));
     app.send_pdf(Pdf::ToggleNamePopover);
     click(&mut app, "Show Checkmarks");
     click(&mut app, "Folder Options");
-    click(&mut app, "1 of 2");
+    click(&mut app, "File 1 of 2");
     assert!(label(&mut app, "Folder Bar").is_none());
     app.send_pdf(Pdf::CloseNamePopover);
     reading::move_pointer(&mut app, count.center());
@@ -354,25 +394,25 @@ fn folder_controls_open_from_the_filename_and_bar() {
         app.mouse(event);
     }
     click(&mut app, "Off");
-    assert!(label(&mut app, "File 1 of 2").is_none());
+    assert!(label(&mut app, "1 of 2").is_none());
     assert_eq!(app.prev.menu_state().folder_bar, Some(Mode::Off));
     app.send(Message::External(prev_app::External::Menu(
         prev_app::shortcuts::Action::FolderBar(Mode::AutoHide),
     )));
-    click(&mut app, "File 1 of 2");
+    click(&mut app, "1 of 2");
     assert!(label(&mut app, "Previews").is_some());
     click(&mut app, "List");
     assert!(label(&mut app, "Second.md").is_some());
     click(&mut app, "Previews");
     reading::toolbar_click_label(&mut app, "Second");
     reading::finish(&mut app);
-    assert!(reading::label_bounds(&mut app, "File 2 of 2").is_some());
+    assert!(reading::label_bounds(&mut app, "2 of 2").is_some());
     assert!(reading::label_bounds(&mut app, "List").is_some());
 }
 
 #[test]
 fn folder_wheel_moves_previews_and_dragging_never_activates_the_file() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     use iced::{Event, Point, mouse};
     let mut app = reading::pdf_fixture_with(720., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -381,7 +421,7 @@ fn folder_wheel_moves_previews_and_dragging_never_activates_the_file() {
         }
     });
     let first = app.doc();
-    reading::toolbar_click_label(&mut app, "File 1 of 13");
+    reading::toolbar_click_label(&mut app, "1 of 13");
     let start = reading::label_bounds(&mut app, "Lab 2").unwrap();
     app.pointer = mouse::Cursor::Available(start.center());
     app.mouse(mouse::Event::WheelScrolled {
@@ -413,13 +453,13 @@ fn folder_wheel_moves_previews_and_dragging_never_activates_the_file() {
     let item = reading::label_bounds(&mut app, "Lab 2.md").unwrap();
     drag(&mut app, item.center());
     app.send_pdf(Pdf::ToggleNamePopover);
-    reading::toolbar_click_label(&mut app, "1 of 13");
+    reading::toolbar_click_label(&mut app, "File 1 of 13");
     let item = reading::label_bounds(&mut app, "Lab 2.md").unwrap();
     drag(&mut app, item.center());
     reading::toolbar_click_label(&mut app, "Folder Options");
     reading::toolbar_click_label(&mut app, "Show Folder Sidebar");
     reading::toolbar_click_label(&mut app, "Folder Options");
-    reading::toolbar_click_label(&mut app, "1 of 13");
+    reading::toolbar_click_label(&mut app, "File 1 of 13");
     app.send_pdf(Pdf::CloseNamePopover);
     let left = reading::laid_out_labels(&mut app)
         .into_iter()
@@ -431,7 +471,7 @@ fn folder_wheel_moves_previews_and_dragging_never_activates_the_file() {
     reading::finish(&mut app);
     app.send_markdown(Md::Side(Outside::new(Action::Sidebar)));
     app.send_markdown(Md::Side(Outside::new(Action::List(false))));
-    assert!(reading::label_bounds(&mut app, "File 3 of 13").is_some());
+    assert!(reading::label_bounds(&mut app, "3 of 13").is_some());
     assert!(reading::label_bounds(&mut app, "Previews").is_some());
 }
 
@@ -452,7 +492,7 @@ fn unexported_photo_markup_stays_in_the_reader() {
 #[test]
 fn selecting_another_tab_during_a_grade_save_cancels_the_pending_step() {
     use prev_app::app::tab_open::OpenFrom;
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let (dir, path) = form_in_folder();
     let next = dir.path().join("next.md");
     fs::write(&next, "# Next").unwrap();
@@ -487,7 +527,7 @@ fn selecting_another_tab_during_a_grade_save_cancels_the_pending_step() {
 
 #[test]
 fn reopening_remembers_folder_disclosure_view_and_modes() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let (dir, path) = form_in_folder();
     let other = dir.path().join("other.md");
     fs::write(&other, "# Another").unwrap();
@@ -511,6 +551,7 @@ fn reopening_remembers_folder_disclosure_view_and_modes() {
     if !folder(&d, w).prefs.skip {
         choose(&mut d, w, Action::Skip);
     }
+    d.prev.drain_preferences();
     let (mut d, w) = open();
     let p = &folder(&d, w).prefs;
     assert!(p.expanded && p.options && p.list && p.sidebar && p.checkmarks && p.skip);
@@ -526,6 +567,7 @@ fn reopening_remembers_folder_disclosure_view_and_modes() {
     ] {
         choose(&mut d, w, action);
     }
+    d.prev.drain_preferences();
     let (mut d, w) = open();
     let f = folder(&d, w);
     assert_eq!(f.prefs.mode, Mode::Off);
@@ -539,11 +581,13 @@ fn reopening_remembers_folder_disclosure_view_and_modes() {
     assert!(f.prefs.skip);
     assert!(f.neighbor(true).or_else(|| f.neighbor(false)) == Some(&other));
     choose(&mut d, w, Action::Bar(Mode::AutoHide));
+    drop(d); // Teardown also drains when no more completions are polled.
     let (mut d, mut w) = open();
     assert_eq!(folder(&d, w).prefs.mode, Mode::AutoHide);
     assert_eq!(folder(&d, w).prefs.edge, Edge::Bottom);
     for edge in [Edge::Top, Edge::Left, Edge::Right, Edge::Bottom] {
         choose(&mut d, w, Action::Edge(edge));
+        d.prev.drain_preferences();
         (d, w) = open();
         assert_eq!(folder(&d, w).prefs.edge, edge);
     }
@@ -570,14 +614,12 @@ fn after_peek(app: &mut prev_test_kit::place::App) {
 #[test]
 fn wheel_over_the_pill_scrolls_the_pdf_and_rearms_after_motion() {
     use iced::mouse;
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
         fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
     });
-    let point = reading::label_bounds(&mut app, "File 1 of 2")
-        .unwrap()
-        .center();
+    let point = reading::label_bounds(&mut app, "1 of 2").unwrap().center();
     let wheel = mouse::Event::WheelScrolled {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: -70. },
     };
@@ -615,20 +657,18 @@ fn wheel_over_the_pill_scrolls_the_pdf_and_rearms_after_motion() {
     });
     let page_bottom = app.viewer().layout.page_area(0).unwrap().bottom();
     let (viewport, _, offset) = app.scroller();
-    assert!(viewport.y + page_bottom - offset.y <= point.y - 19.);
+    assert!(viewport.y + page_bottom - offset.y <= point.y - 21.);
     app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
 #[test]
 fn tab_reveals_and_pins_the_pill_until_escape_and_option_arrows_peek() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         prev_test_kit::place::numbered_packet(p, &[(612, 792); 2]);
         fs::write(p.with_file_name("Second.pdf"), form_pdf()).unwrap();
     });
-    let point = reading::label_bounds(&mut app, "File 1 of 2")
-        .unwrap()
-        .center();
+    let point = reading::label_bounds(&mut app, "1 of 2").unwrap().center();
     after_peek(&mut app);
     assert!(!pill_active(&mut app, point));
     for _ in 0..45 {
@@ -659,7 +699,7 @@ fn tab_reveals_and_pins_the_pill_until_escape_and_option_arrows_peek() {
         Modifiers::ALT,
     ));
     reading::finish(&mut app);
-    assert!(reading::label_bounds(&mut app, "File 2 of 2").is_some());
+    assert!(reading::label_bounds(&mut app, "2 of 2").is_some());
     assert!(pill_active(&mut app, point));
     after_peek(&mut app);
     assert!(!pill_active(&mut app, point));
@@ -667,7 +707,7 @@ fn tab_reveals_and_pins_the_pill_until_escape_and_option_arrows_peek() {
 
 #[test]
 fn clicking_a_file_in_the_top_popover_switches_to_it_including_open_images() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "01 First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -686,21 +726,22 @@ fn clicking_a_file_in_the_top_popover_switches_to_it_including_open_images() {
     });
     // Case 1: click an image in the top filename popover from a PDF.
     app.send_pdf(Pdf::ToggleNamePopover);
-    reading::toolbar_click_label(&mut app, "1 of 3");
+    reading::toolbar_click_label(&mut app, "File 1 of 3");
     assert!(reading::label_bounds(&mut app, "02 Picture.png").is_some());
     reading::toolbar_click_label(&mut app, "02 Picture.png");
     reading::finish(&mut app);
     assert!(
-        reading::label_bounds(&mut app, "File 2 of 3").is_some(),
+        reading::label_bounds(&mut app, "2 of 3").is_some(),
         "Case 1: clicking 02 Picture.png in top PDF popover should switch to it"
     );
+    assert!(reading::label_bounds(&mut app, "200 × 150 · PNG").is_some());
     // Case 2: from an open image, click another image in the top filename popover.
     app.send_image(prev_app::image::window::Message::Named(true));
     assert!(reading::label_bounds(&mut app, "03 Other.png").is_some());
     reading::toolbar_click_label(&mut app, "03 Other.png");
     reading::finish(&mut app);
     assert!(
-        reading::label_bounds(&mut app, "File 3 of 3").is_some(),
+        reading::label_bounds(&mut app, "3 of 3").is_some(),
         "Case 2: clicking 03 Other.png in top Image popover should switch to it"
     );
     // An already open image should be selected, keeping both tabs.
@@ -736,13 +777,13 @@ fn clicking_a_file_in_the_top_popover_switches_to_it_including_open_images() {
 
 #[test]
 fn clicking_the_document_closes_the_bottom_folder_panel() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
         fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
     });
-    reading::toolbar_click_label(&mut app, "File 1 of 2");
+    reading::toolbar_click_label(&mut app, "1 of 2");
     assert!(reading::label_bounds(&mut app, "Previews").is_some());
     // Clicking inside the panel (switching to List) keeps it open.
     reading::toolbar_click_label(&mut app, "List");
@@ -755,7 +796,7 @@ fn clicking_the_document_closes_the_bottom_folder_panel() {
     );
     // Re-open via the bottom pill, then click the bottom strip left and right of the pill.
     for side_x in [120., 780.] {
-        reading::toolbar_click_label(&mut app, "File 1 of 2");
+        reading::toolbar_click_label(&mut app, "1 of 2");
         assert!(reading::label_bounds(&mut app, "Previews").is_some());
         reading::toolbar_click(&mut app, iced::Point::new(side_x, 667.));
         assert!(
@@ -764,14 +805,12 @@ fn clicking_the_document_closes_the_bottom_folder_panel() {
         );
     }
     // Re-open via the bottom pill, switch back to Previews, then close via the bottom pill (no double-toggle).
-    reading::toolbar_click_label(&mut app, "File 1 of 2");
+    reading::toolbar_click_label(&mut app, "1 of 2");
     assert!(reading::label_bounds(&mut app, "Previews").is_some());
     reading::toolbar_click_label(&mut app, "Previews");
     // After the initial Auto-Hide peek expires, repeated pill clicks under a still pointer
     // must keep the pill visible and toggle the panel cleanly every round.
-    let pill = reading::label_bounds(&mut app, "File 1 of 2")
-        .unwrap()
-        .center();
+    let pill = reading::label_bounds(&mut app, "1 of 2").unwrap().center();
     reading::move_pointer(&mut app, pill);
     after_peek(&mut app);
     reading::toolbar_click(&mut app, pill);
@@ -809,7 +848,7 @@ fn clicking_the_document_closes_the_bottom_folder_panel() {
 #[test]
 fn scrolled_filename_list_selects_the_photo_in_another_windows_filmstrip() {
     use iced::mouse;
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
         for i in 1..=10 {
@@ -831,7 +870,7 @@ fn scrolled_filename_list_selects_the_photo_in_another_windows_filmstrip() {
     app.absorb(open);
     reading::finish(&mut app);
     app.send_pdf(Pdf::ToggleNamePopover);
-    reading::toolbar_click_label(&mut app, "1 of 11");
+    reading::toolbar_click_label(&mut app, "File 1 of 11");
     let at = reading::label_bounds(&mut app, "Lab 2.jpg")
         .unwrap()
         .center();
@@ -851,7 +890,7 @@ fn scrolled_filename_list_selects_the_photo_in_another_windows_filmstrip() {
 fn folder_steps_keep_hand_and_pen_across_readers() {
     use prev_app::shortcuts::{Action as KeyAction, ToolKey};
     use prev_test_kit::ImageFixture;
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let paths = ["1.pdf", "2.pdf", "3.png", "4.png", "5.svg", "6.md"].map(|n| root.join(n));
@@ -936,7 +975,7 @@ fn folder_bar_drags_to_each_edge_and_its_drawer_opens_away_from_it() {
     use iced::mouse::{Button, Event as Mouse};
     use iced::{Point, Vector};
     use reading::{label_bounds as label, move_pointer, toolbar_click as click};
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -944,9 +983,7 @@ fn folder_bar_drags_to_each_edge_and_its_drawer_opens_away_from_it() {
     });
     // A side bar stacks the count: 1 over 2.
     let pill = |app: &mut prev_test_kit::place::App| {
-        label(app, "File 1 of 2")
-            .or_else(|| label(app, "1"))
-            .unwrap()
+        label(app, "1 of 2").or_else(|| label(app, "1")).unwrap()
     };
     // A press that wobbles under the drag threshold still opens the drawer.
     let start = pill(&mut app).center();
@@ -1013,9 +1050,9 @@ fn folder_bar_drags_to_each_edge_and_its_drawer_opens_away_from_it() {
 }
 
 #[test]
-fn side_bar_is_a_slim_capsule_and_auto_hide_rests_as_a_handle_on_every_edge() {
+fn the_bar_is_slimmer_on_a_side_and_auto_hide_rests_as_a_handle_on_every_edge() {
     use iced::{Point, Vector};
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
         fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
@@ -1031,10 +1068,10 @@ fn side_bar_is_a_slim_capsule_and_auto_hide_rests_as_a_handle_on_every_edge() {
         reading::render_app_rgba(app, reading::cove_theme(false));
         let r = app_folder(app).bounds.get();
         let c = r.center();
-        // Where the bar's middle sits: 10 pt in, half its 30 pt thickness.
+        // Where the bar's middle sits: 10 pt in, half its thickness: 38 pt, 30 on a side.
         let at = match edge {
-            Edge::Bottom => Point::new(c.x, r.y + r.height - 25.),
-            Edge::Top => Point::new(c.x, r.y + 25.),
+            Edge::Bottom => Point::new(c.x, r.y + r.height - 29.),
+            Edge::Top => Point::new(c.x, r.y + 29.),
             Edge::Left => Point::new(r.x + 25., c.y),
             Edge::Right => Point::new(r.x + r.width - 25., c.y),
         };
@@ -1054,8 +1091,8 @@ fn side_bar_is_a_slim_capsule_and_auto_hide_rests_as_a_handle_on_every_edge() {
         // The line runs 6–10 pt in from the edge (14–18 on the right, clear of
         // the scroll bar); file 1's mark is at its start.
         let toward = match side {
-            Edge::Bottom => Vector::new(0., 17.),
-            Edge::Top => Vector::new(0., -17.),
+            Edge::Bottom => Vector::new(0., 21.),
+            Edge::Top => Vector::new(0., -21.),
             Edge::Left => Vector::new(-17., 0.),
             Edge::Right => Vector::new(9., 0.),
         };
@@ -1075,18 +1112,14 @@ fn side_bar_is_a_slim_capsule_and_auto_hide_rests_as_a_handle_on_every_edge() {
         reading::move_pointer(&mut app, middle);
     }
     app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::Always))));
-    let (at, _) = edge(&mut app, Edge::Left);
-    assert!(pill_active(&mut app, at));
-    assert!(
-        !pill_active(&mut app, at + Vector::new(17., 0.)),
-        "the side capsule is about 30 pt wide"
-    );
-    let (at, _) = edge(&mut app, Edge::Bottom);
-    assert!(pill_active(&mut app, at + Vector::new(0., 10.)));
-    assert!(
-        !pill_active(&mut app, at + Vector::new(0., 13.)),
-        "the bottom pill is about 30 pt tall"
-    );
+    for (side, rim) in [
+        (Edge::Left, Vector::new(15., 0.)),
+        (Edge::Bottom, Vector::new(0., 19.)),
+    ] {
+        let (at, _) = edge(&mut app, side);
+        assert!(pill_active(&mut app, at + rim * 0.7), "{side:?}");
+        assert!(!pill_active(&mut app, at + rim * 1.1), "{side:?}");
+    }
     app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
@@ -1095,26 +1128,26 @@ fn next_arrow(app: &mut prev_test_kit::place::App, edge: Edge, total: usize) -> 
     let labels = reading::laid_out_labels(app);
     let width = app.size.width;
     if edge.side() {
-        // The slim capsule: previous, the count (n over total), next.
+        // On a side the count stacks: previous, n over total, next.
         let (_, total) = labels
             .iter()
             .rev()
             .find(|(t, r)| *t == total.to_string() && (r.x < 60. || r.x > width - 60.))
             .unwrap();
-        iced::Point::new(total.center_x(), total.y + total.height + 19.)
+        iced::Point::new(total.center_x(), total.y + total.height + 25.)
     } else {
         let (_, count) = labels
             .iter()
             .rev()
-            .find(|(t, _)| t.starts_with("File ") && t.ends_with(&format!(" of {total}")))
+            .find(|(t, _)| !t.starts_with("File ") && t.ends_with(&format!(" of {total}")))
             .unwrap();
-        iced::Point::new(count.x + count.width + 36., count.center_y())
+        iced::Point::new(count.x + count.width + 44., count.center_y())
     }
 }
 
 #[test]
 fn clicking_next_file_on_every_edge_never_flashes_an_opening_reader() {
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "01 First.pdf", |p| {
         prev_test_kit::place::numbered_packet(p, &[(612, 792); 2]);
@@ -1184,7 +1217,7 @@ fn clicking_next_file_on_every_edge_never_flashes_an_opening_reader() {
                 let bottom = bounds.y + image.y + image.height - offset.y;
                 let floor = bounds.y + bounds.height;
                 if edge == Edge::Bottom {
-                    assert!(bottom <= floor - 48., "{bottom} under the bar ({floor})");
+                    assert!(bottom <= floor - 52., "{bottom} under the bar ({floor})");
                 } else {
                     assert!(
                         bottom > floor - 30.,
@@ -1204,7 +1237,7 @@ fn clicking_next_file_on_every_edge_never_flashes_an_opening_reader() {
 fn a_pdf_only_tool_shows_cursor_on_a_photo() {
     use prev_app::shortcuts::{Action as KeyAction, ToolKey};
     use prev_test_kit::ImageFixture;
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let paths = ["1.pdf", "2.png"].map(|n| root.join(n));
@@ -1237,7 +1270,7 @@ fn a_pdf_only_tool_shows_cursor_on_a_photo() {
 fn folder_bar_right_click_menu_stays_open_with_shared_checks_until_off() {
     use iced::mouse::{Button, Event as Mouse};
     use reading::{label_bounds as label, toolbar_click_label as click};
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -1251,7 +1284,7 @@ fn folder_bar_right_click_menu_stays_open_with_shared_checks_until_off() {
             .map(|(_, r)| r.center_y())
             .collect::<Vec<_>>()
     };
-    let count = label(&mut app, "File 1 of 2").unwrap();
+    let count = label(&mut app, "1 of 2").unwrap();
     reading::move_pointer(&mut app, count.center());
     app.mouse(Mouse::ButtonPressed(Button::Right));
     app.mouse(Mouse::ButtonReleased(Button::Right));
@@ -1285,14 +1318,14 @@ fn folder_bar_right_click_menu_stays_open_with_shared_checks_until_off() {
     }
     click(&mut app, "Off");
     assert!(!app_folder(&app).context);
-    assert!(label(&mut app, "File 1 of 2").is_none());
+    assert!(label(&mut app, "1 of 2").is_none());
     app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
 #[test]
 fn folder_drawer_closes_on_a_click_anywhere_else_and_popups_do_not_reopen() {
     use reading::{label_bounds as label, toolbar_click_label as click};
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -1301,7 +1334,7 @@ fn folder_drawer_closes_on_a_click_anywhere_else_and_popups_do_not_reopen() {
     // With the Folder Sidebar showing, a click on its header, beside the
     // reading area, still closes the drawer.
     app.send_pdf(Pdf::Side(Outside::new(Action::Sidebar)));
-    click(&mut app, "File 1 of 2");
+    click(&mut app, "1 of 2");
     assert!(label(&mut app, "Previews").is_some());
     let header = reading::laid_out_labels(&mut app)
         .into_iter()
@@ -1318,7 +1351,7 @@ fn folder_drawer_closes_on_a_click_anywhere_else_and_popups_do_not_reopen() {
     app.send_pdf(Pdf::ToggleNamePopover);
     let expand = label(&mut app, "Folder Options").is_none();
     if expand {
-        click(&mut app, "1 of 2");
+        click(&mut app, "File 1 of 2");
     }
     let options = label(&mut app, "Folder Bar").is_none();
     if options {
@@ -1346,7 +1379,7 @@ fn folder_drawer_closes_on_a_click_anywhere_else_and_popups_do_not_reopen() {
 fn folder_switches_are_in_the_bars_right_click_menu_and_view_folder_bar() {
     use prev_app::shortcuts::Action::{FolderCheckmarks, FolderSidebar, FolderSkip};
     use reading::{label_bounds as label, toolbar_click_label as click};
-    let _guard = OPTIONS.lock().unwrap();
+    let _guard = options();
     reading::load_toolbar_picture_fonts();
     let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
         fs::write(p, form_pdf()).unwrap();
@@ -1369,7 +1402,7 @@ fn folder_switches_are_in_the_bars_right_click_menu_and_view_folder_bar() {
         }
     }
     assert_eq!(on(&app), [false; 3]);
-    let count = label(&mut app, "File 1 of 2").unwrap();
+    let count = label(&mut app, "1 of 2").unwrap();
     reading::move_pointer(&mut app, count.center());
     for event in [
         iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right),
@@ -1393,4 +1426,379 @@ fn folder_switches_are_in_the_bars_right_click_menu_and_view_folder_bar() {
         menu(&mut app, action);
     }
     assert_eq!(on(&app), [false; 3]);
+}
+
+#[test]
+fn folder_bar_can_leave_the_window_and_drop_or_cancel() {
+    use iced::mouse::{Button, Cursor, Event as Mouse, Interaction};
+    use iced::{Event, Point};
+    use reading::{label_bounds, move_pointer, reading_cursor};
+    let _guard = options();
+    reading::load_toolbar_picture_fonts();
+    let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
+        fs::write(p, form_pdf()).unwrap();
+        fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
+    });
+    let start = label_bounds(&mut app, "1 of 2").unwrap().center();
+    let original = app_folder(&app).prefs.edge;
+    for cancel in [
+        Some(reading::named_key(Named::Escape)),
+        Some(Event::Window(window::Event::Unfocused)),
+        None,
+    ] {
+        move_pointer(&mut app, start);
+        app.mouse(Mouse::ButtonPressed(Button::Left));
+        move_pointer(&mut app, Point::new(12., 320.));
+        assert_eq!(reading_cursor(&mut app), Interaction::Grabbing);
+        app.pointer = Cursor::Unavailable;
+        app.mouse(Mouse::CursorLeft);
+        assert_ne!(reading_cursor(&mut app), Interaction::Grabbing);
+        let outside = Point::new(app.size.width + 80., 320.);
+        move_pointer(&mut app, outside);
+        if let Some(event) = cancel.clone() {
+            move_pointer(&mut app, start);
+            assert_eq!(reading_cursor(&mut app), Interaction::Grabbing);
+            app.settle(vec![event]);
+            assert_ne!(reading_cursor(&mut app), Interaction::Grabbing);
+        }
+        app.mouse(Mouse::ButtonReleased(Button::Left));
+        assert!(!matches!(
+            reading_cursor(&mut app),
+            Interaction::Grab | Interaction::Grabbing
+        ));
+        assert_eq!(
+            app_folder(&app).prefs.edge,
+            if cancel.is_some() {
+                original
+            } else {
+                Edge::Right
+            }
+        );
+        assert!(!app_folder(&app).panel);
+        app.settle(vec![Event::Window(window::Event::Focused)]);
+    }
+    app.send_pdf(Pdf::Side(Outside::new(Action::Edge(original))));
+}
+
+#[test]
+fn stepping_refreshes_the_folder_after_a_file_arrives() {
+    let _guard = options();
+    let (dir, path) = form_in_folder();
+    let next = dir.path().join("Second.md");
+    fs::write(&next, "# Next").unwrap();
+    let (mut d, w) = Driver::new().with_file(&path);
+    wait_at(&mut d, w, &path);
+    let added = dir.path().join("Another.md");
+    choose(&mut d, w, Action::Go(next.clone()));
+    fs::write(&added, "# Added").unwrap();
+    wait_at(&mut d, w, &next);
+    assert!(d.run_until(Duration::from_secs(2), |d| {
+        let f = folder(d, w);
+        f.files.contains(&added) && f.files.get(f.current) == Some(&next)
+    }));
+}
+
+#[test]
+fn shrinking_folder_hides_stale_controls() {
+    let _guard = options();
+    let mut app = reading::pdf_fixture_with(900., "Third.pdf", |p| {
+        fs::write(p, form_pdf()).unwrap();
+        for name in ["First.md", "Second.md"] {
+            fs::write(p.with_file_name(name), "# Work").unwrap();
+        }
+    });
+    let folder = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
+    folder.files = folder.files[..2].into();
+    folder.panel = true;
+    assert!(reading::label_bounds(&mut app, "3 of 2").is_none());
+}
+
+#[test]
+fn folder_count_fits_its_digits_and_stays_centered() {
+    let _guard = options();
+    reading::load_toolbar_picture_fonts();
+    let mut app =
+        reading::pdf_fixture_with(900., "Work.pdf", |p| fs::write(p, form_pdf()).unwrap());
+    let mut positions = Vec::new();
+    for (n, total) in [(4, 15), (15, 15), (104, 135)] {
+        let f = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
+        f.files = (1..=total)
+            .map(|i| std::path::PathBuf::from(format!("Work {i}.pdf")))
+            .collect();
+        f.current = n - 1;
+        let prefs = std::sync::Arc::make_mut(&mut f.prefs);
+        prefs.edge = Edge::Bottom;
+        prefs.mode = Mode::Always;
+        prefs.checkmarks = false;
+        let count = reading::label_bounds(&mut app, &format!("{n} of {total}")).unwrap();
+        positions.push(count);
+        if let Some(out) = std::env::var_os("COVE_FOLDER_RENDERS") {
+            let (w, h, rgba) = reading::render_app_rgba(&mut app, reading::cove_theme(false));
+            image::save_buffer(
+                Path::new(&out).join(format!("{n}-of-{total}.png")),
+                &rgba,
+                w,
+                h,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
+    assert!(
+        positions[0].width + 4. < positions[1].width,
+        "{positions:?}"
+    );
+    assert!((positions[0].center_x() - positions[1].center_x()).abs() <= 1.);
+}
+
+/// The folder icon and "File 13 of 15" share a line above the
+/// coral line, and a narrow pane never clips or crowds them.
+#[test]
+fn folder_bar_names_the_file_above_its_coral_line_and_fits_every_pane() {
+    let _guard = options();
+    reading::load_toolbar_picture_fonts();
+    let mut app =
+        reading::pdf_fixture_with(900., "Work.pdf", |p| fs::write(p, form_pdf()).unwrap());
+    for (width, n, total, ticks, named) in [
+        (900., 13, 15, false, true),
+        (900., 1350, 1350, true, true),
+        (240., 1350, 1350, false, true),
+        (180., 13, 15, false, true),
+        (180., 1350, 1350, false, false),
+        (180., 135, 135, true, false),
+    ] {
+        app.frame(28., iced::Size::new(width, 320.), false);
+        reading::finish(&mut app);
+        for edge in Edge::ALL {
+            let f = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
+            f.files = (1..=total)
+                .map(|i| std::path::PathBuf::from(format!("Work {i}.pdf")))
+                .collect();
+            f.current = n - 1;
+            let prefs = std::sync::Arc::make_mut(&mut f.prefs);
+            (prefs.edge, prefs.mode) = (edge, Mode::Always);
+            (prefs.checkmarks, prefs.skip, prefs.sidebar) = (ticks, false, false);
+            let case = format!("{edge:?}, {n} of {total} at {width}");
+            let dark = edge == Edge::Top;
+            let (w, h, rgba) = reading::render_app_rgba(&mut app, reading::cove_theme(dark));
+            if let Some(out) = std::env::var_os("COVE_FOLDER_RENDERS") {
+                let name = format!("{edge:?}-{n}-of-{total}-at-{width}.png");
+                let kind = image::ColorType::Rgba8;
+                image::save_buffer(Path::new(&out).join(name), &rgba, w, h, kind).unwrap();
+            }
+            let file = reading::label_bounds(&mut app, "File");
+            if edge.side() {
+                assert!(file.is_none(), "{case}");
+                assert!(
+                    reading::label_bounds(&mut app, &total.to_string()).is_some(),
+                    "{case}"
+                );
+                continue;
+            }
+            assert_eq!(file.is_some(), named, "{case}");
+            let spelled = if n > 999 {
+                "1,350 of 1,350".into()
+            } else {
+                format!("{n} of {total}")
+            };
+            let count = reading::label_bounds(&mut app, &spelled).expect(&case);
+            // Every coral pixel in the bar: the icon, then the line below it.
+            let area = app_folder(&app).bounds.get();
+            let top = match edge {
+                Edge::Bottom => area.y + area.height - 48.,
+                _ => area.y + 10.,
+            };
+            let coral = |x: u32, y: u32| {
+                let i = ((y * w + x) * 4) as usize;
+                let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+                r > 140 && r.saturating_sub(g) > 60 && r.saturating_sub(b) > 60
+            };
+            // Clear of the page's own coral scroll bar.
+            let near = ((count.x - 64.) * 2.) as u32..((count.x + count.width + 16.) * 2.) as u32;
+            let across = |from: f32, to: f32| {
+                let ys = (from * 2.) as u32..(to * 2.) as u32;
+                let xs: Vec<u32> = near
+                    .clone()
+                    .filter(|x| ys.clone().any(|y| coral(*x, y)))
+                    .collect();
+                Some((*xs.first()? as f32 / 2., *xs.last()? as f32 / 2. + 0.5))
+            };
+            let words = count.y + count.height;
+            let filled = across(words, top + 38.).expect(&case);
+            let whole = (filled.1 - filled.0) * total as f32 / n as f32;
+            let line = (filled.0, filled.0 + whole);
+            let left = file.map_or(count.x, |file| {
+                assert!((file.center_y() - count.center_y()).abs() < 0.6, "{case}");
+                assert!(file.x + file.width + 2. <= count.x, "{case}");
+                let icon = across(count.y, words - 1.).expect(&case);
+                assert!(icon.1 + 2. <= file.x, "{case}: {icon:?} {file:?}");
+                icon.0
+            });
+            // The words stay over the line, and the line inside the count's button.
+            assert!(line.0 <= left + 1., "{case}: {line:?} {left}");
+            assert!(
+                count.x + count.width <= line.1 + 1.,
+                "{case}: {line:?} {count:?}"
+            );
+            let targets = bar_targets(&mut app);
+            let (from, to) = targets[1].expect(&case);
+            assert!(
+                from <= line.0 - area.x + 2. && line.1 - area.x <= to + 2.,
+                "{case}"
+            );
+            for arrow in [targets[0], targets[3]].into_iter().flatten() {
+                assert!(arrow.1 - arrow.0 + 2. >= 22., "{case}: {targets:?}");
+            }
+        }
+    }
+}
+
+/// Clicks along the bar's middle, 2 pt apart, and where each control answered
+/// from and to: Previous, the count, the checkmark, Next.
+fn bar_targets(app: &mut prev_test_kit::place::App) -> [Option<(f32, f32)>; 4] {
+    use iced::mouse::{Button, Event as Mouse};
+    reading::render_app_rgba(app, reading::cove_theme(false));
+    let (area, edge) = (app_folder(app).bounds.get(), app_folder(app).prefs.edge);
+    let length = if edge.side() { area.height } else { area.width };
+    let mut found = [None::<(f32, f32)>; 4];
+    for along in (0..length as i32).step_by(2).map(|at| at as f32) {
+        let at = match edge {
+            Edge::Bottom => iced::Point::new(area.x + along, area.y + area.height - 29.),
+            Edge::Top => iced::Point::new(area.x + along, area.y + 29.),
+            Edge::Left => iced::Point::new(area.x + 25., area.y + along),
+            Edge::Right => iced::Point::new(area.x + area.width - 25., area.y + along),
+        };
+        reading::move_pointer(app, at);
+        let click = [
+            iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+            iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+        ];
+        // Read the answer without acting on it.
+        for message in app.pass(&click) {
+            let Message::Pdf(_, Pdf::Side(pick)) = message else {
+                continue;
+            };
+            let i = match pick.take::<Action>().unwrap() {
+                Action::Step(false) => 0,
+                Action::Panel => 1,
+                Action::Tick(_) => 2,
+                Action::Step(true) => 3,
+                _ => continue,
+            };
+            let from = found[i].map_or(along, |(from, _)| from);
+            found[i] = Some((from, along));
+        }
+    }
+    found
+}
+
+#[test]
+fn next_and_previous_are_wide_stay_put_and_give_way_only_in_a_narrow_pane() {
+    let _guard = options();
+    let mut app =
+        reading::pdf_fixture_with(900., "Work.pdf", |p| fs::write(p, form_pdf()).unwrap());
+    let set = |app: &mut prev_test_kit::place::App, n: usize, total: usize, edge, ticks: bool| {
+        let f = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
+        f.files = (1..=total)
+            .map(|i| std::path::PathBuf::from(format!("Work {i}.pdf")))
+            .collect();
+        f.current = n - 1;
+        let prefs = std::sync::Arc::make_mut(&mut f.prefs);
+        (prefs.edge, prefs.mode) = (edge, Mode::Always);
+        (prefs.checkmarks, prefs.skip, prefs.sidebar) = (ticks, false, false);
+    };
+    let size = |target: Option<(f32, f32)>| target.map_or(0., |(from, to)| to - from + 2.);
+    for edge in Edge::ALL {
+        for (first, last, total) in [(2, 8, 9), (2, 14, 15), (2, 134, 135)] {
+            set(&mut app, first, total, edge, false);
+            let before = bar_targets(&mut app);
+            for arrow in [before[0], before[3]] {
+                let least = if edge.side() { 34. } else { 48. };
+                assert!(size(arrow) >= least, "{edge:?} of {total}: {before:?}");
+            }
+            set(&mut app, last, total, edge, false);
+            assert_eq!(before, bar_targets(&mut app), "{edge:?} of {total}");
+        }
+    }
+    // The smallest window, with the folder's sidebar and checkmarks as well,
+    // then the narrowest Split View pane.
+    for (width, sidebar) in [(420., true), (180., false)] {
+        app.frame(28., iced::Size::new(width, 320.), false);
+        reading::finish(&mut app);
+        for edge in Edge::ALL {
+            set(&mut app, 104, 135, edge, true);
+            let folder = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
+            std::sync::Arc::make_mut(&mut folder.prefs).sidebar = sidebar;
+            let targets = bar_targets(&mut app);
+            for target in targets {
+                assert!(size(target) >= 22., "{edge:?} at {width}: {targets:?}");
+            }
+        }
+    }
+    set(&mut app, 1, 2, Edge::Bottom, false);
+}
+
+#[test]
+fn folder_reuses_only_unchanged_pictures_when_reopened() {
+    let _guard = options();
+    let (dir, path) = form_in_folder();
+    let other = dir.path().join("other.svg");
+    let svg = |colour: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="{colour}"/></svg>"#
+        )
+    };
+    fs::write(&other, svg("red")).unwrap();
+    let (mut d, w) = Driver::new().with_file(&path);
+    wait_at(&mut d, w, &path);
+    choose(&mut d, w, Action::List(false));
+    let reopen = |d: &mut Driver| {
+        choose(d, w, Action::Panel);
+        assert!(d.run_until(LIMIT, |d| folder(d, w).previews.len() == 2));
+        let handle = folder(d, w).previews[&other].clone().unwrap();
+        choose(d, w, Action::ClosePanel);
+        handle
+    };
+    let first = reopen(&mut d);
+    assert_eq!(first.id(), reopen(&mut d).id());
+    let replacement = dir.path().join("new.svg");
+    fs::write(&replacement, svg("tan")).unwrap();
+    fs::rename(replacement, &other).unwrap();
+    let iced::widget::image::Handle::Rgba { pixels, .. } = reopen(&mut d) else {
+        panic!()
+    };
+    assert_eq!(&pixels[..4], &[210, 180, 140, 255]);
+}
+
+#[test]
+fn folder_disclosure_does_not_sync_before_a_checkmark() {
+    let _guard = options();
+    let (_dir, path) = form_in_folder();
+    let (mut d, w) = Driver::new().with_file(&path);
+    wait_at(&mut d, w, &path);
+    let file = prev_store::paths::state_dir()
+        .unwrap()
+        .join("folder-grading.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let lock = fs::File::create(file.with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    let old = fs::read(&file).ok();
+    choose(&mut d, w, Action::Options);
+    assert_eq!(fs::read(&file).ok(), old);
+    lock.unlock().unwrap();
+    choose(&mut d, w, Action::Options);
+    if !folder(&d, w).prefs.checkmarks {
+        choose(&mut d, w, Action::Checkmarks);
+    }
+    choose(&mut d, w, Action::Tick(path.clone()));
+    let disk: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert!(
+        disk["checked"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(path))
+    );
+    choose(&mut d, w, Action::Tick(path));
+    choose(&mut d, w, Action::Checkmarks);
+    d.prev.drain_preferences();
 }

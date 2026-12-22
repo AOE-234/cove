@@ -89,7 +89,7 @@ impl ImageWindow {
 
     /// Whether a drop at `x` lands on the sidebar.
     pub fn drops_on_sidebar(&self, x: f32) -> bool {
-        self.sidebar && self.order.len() > 1 && x <= self.sidebar_width.value
+        self.sidebar && self.order.len() > 1 && x <= super::SIDEBAR_WIDTH
     }
 
     pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
@@ -184,6 +184,14 @@ fn image_source(path: &std::path::Path) -> Option<Source> {
 }
 
 impl Item {
+    pub(super) fn failed(&self, error: String) -> ItemState {
+        ItemState::Failed(crate::ui::reading::folder::Trouble::new(
+            &self.path,
+            crate::fl!("image-open-failed"),
+            error,
+        ))
+    }
+
     pub(super) fn new(path: PathBuf, source: Source) -> Self {
         Self::with_visited(path, source, true)
     }

@@ -219,14 +219,10 @@ mod mac {
     // Tests exercise actual NSPasteboard writes and reads, without touching
     // the person's clipboard or sharing a board across parallel test readers.
     //
-    // Each test thread has a board of its own, but AppKit keeps state shared
-    // by all of them (its type cache and the pasteboard server connection).
-    // Parallel test threads using or releasing their boards at the same
-    // moment crashed inside it (EXC_BAD_ACCESS in
-    // -[NSPasteboard _updateTypeCacheIfNeeded], or an Objective-C exception
-    // that aborted the whole test program). So test threads take turns: a
-    // board is used, and released, by one thread at a time. A thread may
-    // take its turn again while it holds it.
+    // Each test thread has a board of its own, but they share AppKit state
+    // that crashes under parallel use, so one thread at a time uses and
+    // releases its board. A thread may take its turn again while it holds
+    // it. See docs/decisions/0005-nspasteboard-test-serialization.md.
     static TURN_TAKEN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
     static TURN_FREED: std::sync::Condvar = std::sync::Condvar::new();
     thread_local! {

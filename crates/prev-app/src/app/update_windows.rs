@@ -121,7 +121,7 @@ impl Prev {
             self.arrived(id),
             self.focus_start(id, false),
             window::run(id, |window| {
-                let surface = wayland_surface(window);
+                let surface = native_view(window);
                 if let Some(handle) = surface {
                     prev::dnd::register(handle);
                 }
@@ -209,9 +209,8 @@ impl Prev {
     }
 
     pub(super) fn on_system_theme(&mut self, mode: iced::theme::Mode) -> Task<Message> {
-        // iced reports no preference when the portal is slow to
-        // answer at startup, which can come after the portal's own
-        // light or dark: keep that.
+        // iced can report no preference at startup, after the system's
+        // own light or dark is already known: keep that.
         if mode == iced::theme::Mode::None && self.system_mode != iced::theme::Mode::None {
             return Task::none();
         }
@@ -227,18 +226,18 @@ impl Prev {
             .values()
             .map(|window| window.active_tab().id)
             .collect();
-        for &id in &ids {
+        for id in ids {
             if let Some(md) = self.markdown_mut(id) {
                 md.prune_laser(now);
             }
             if let Some(images) = self.images_mut(id) {
                 images.prune_laser(now);
             }
+            if let Some(pdf) = self.pdf_mut(id) {
+                pdf.prune_laser(now);
+            }
         }
-        Task::batch(
-            ids.into_iter()
-                .map(|id| self.with_pdf(id, |pdf| pdf.bench_frame(now))),
-        )
+        Task::none()
     }
 
     pub(super) fn on_surface_known(
@@ -289,11 +288,9 @@ impl Prev {
             {
                 if let Some(place) = pdf.take_pending_sidebar_place() {
                     self.dirty_places.remove(&tab.id);
-                    if let Err(error) = self.places.remember(pdf.path(), place) {
-                        eprintln!("Could not save PDF reading place: {error}");
-                    }
+                    self.closing_places.push((pdf.path().to_owned(), place));
                 } else {
-                    self.flush_place(tab.id, pdf.path());
+                    self.stage_place(tab.id, pdf.path());
                 }
                 let Some(flush) = pdf.flush() else {
                     continue;
@@ -303,6 +300,7 @@ impl Prev {
                 saves.push(flush.map(|_| Message::FinalSaveDone));
             }
         }
+        self.drain_preferences();
         Task::batch(saves.into_iter().chain([self.exit_if_done()]))
     }
 
@@ -496,12 +494,15 @@ impl Prev {
         key: Key,
         modifiers: Modifiers,
     ) -> Task<Message> {
-        let Some(window) = self.windows.get(&id) else {
-            return Task::none();
-        };
         if shortcuts::typing_key(&key, modifiers) && self.blocks_shortcut_input(id) {
             return Task::none();
         }
+        if let Some(task) = self.folder_key(id, &key, modifiers) {
+            return task;
+        }
+        let Some(window) = self.windows.get(&id) else {
+            return Task::none();
+        };
         match self.keyboard_layer(id, window) {
             KeyboardLayer::Reader => {}
             KeyboardLayer::Settings => return self.settings_key(id, &key, modifiers),
@@ -510,9 +511,6 @@ impl Prev {
                 return shortcuts::lookup(&key, modifiers)
                     .map_or_else(Task::none, |action| self.shortcut(doc, action));
             }
-        }
-        if let Some(task) = self.folder_key(id, &key, modifiers) {
-            return task;
         }
         if let Some(task) = self.start_key(id, &key, modifiers) {
             return task;

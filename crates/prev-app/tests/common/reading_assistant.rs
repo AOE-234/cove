@@ -51,6 +51,10 @@ mod preference_tests {
         );
         let work = app.reading_app_chosen(doc, false, None);
         assert!(iced_runtime::task::into_stream(work).is_none());
+        assert_eq!(app.settings.reading_assistant_app, Some(chosen.clone()));
+        app.settings_path = Some(prefs.join("not-a-folder"));
+        let _ = app.update(Message::ClearReadingApp);
+        assert!(app.settings_error.is_some());
         assert_eq!(app.settings.reading_assistant_app, Some(chosen));
     }
 }

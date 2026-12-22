@@ -167,6 +167,7 @@ pub(super) enum Creation {
 
 /// A finished mark until MuPDF supplies its pixels.
 pub(in crate::pdf) struct PendingOverlay {
+    pub geometry: crate::pdf::canvas::ink::PendingGeometry,
     pub page: usize,
     pub order: u64,
     pub min_generation: Option<u32>,

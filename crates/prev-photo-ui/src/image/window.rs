@@ -23,7 +23,7 @@ use prev_image::edit::{ColorAdjust, Operation};
 use prev_image::encode::SaveFormat;
 use prev_image::metadata::{self, Details};
 use prev_image::svg::Svg;
-use prev_store::versions::{self, Version, VersionStore};
+use prev_store::versions::{Version, VersionStore};
 
 use super::canvas::{CanvasEvent, ImageCanvas, Selection, SvgTileDraw};
 use super::editor::{self, Editor};
@@ -46,6 +46,7 @@ mod dnd;
 mod early;
 mod folder;
 mod half;
+mod marked;
 mod markup;
 mod siblings;
 
@@ -75,7 +76,7 @@ pub use types::{CloseChoice, Edit, Message, Panel, Pixels, ShownImage, Source};
 use window_view::{meta_label, meta_value};
 
 const THUMBNAIL_SIZE: u32 = 480;
-const SIDEBAR_WIDTH: Width = Width::new(132., 132., 132.);
+const SIDEBAR_WIDTH: f32 = 132.;
 /// Keep small full decodes near the current image. For a large still, an
 /// uploaded fitted copy is enough until the reader actually selects it.
 const KEEP_AROUND: usize = 1;
@@ -121,10 +122,27 @@ pub struct LoadedImage {
     /// A downscaled copy made from `full` with the decode, and its level.
     reduced: Option<(u32, Handle)>,
     transparent: bool,
+    copy_only: Option<prev_image::decode::CopyOnly>,
     revision: Option<editor::Revision>,
 }
 
 impl LoadedImage {
+    fn copy_warning(&self) -> Option<String> {
+        use prev_image::decode::CopyOnly;
+        Some(match self.copy_only? {
+            CopyOnly::MultiPage => crate::fl!("image-tiff-page-only"),
+            CopyOnly::DeepColour => crate::fl!("image-depth-copy"),
+        })
+    }
+
+    /// The format that can replace the file without losing any of it.
+    fn saves_as(&self, format: prev_image::ImageFormat) -> Option<SaveFormat> {
+        match self.copy_only {
+            Some(_) => None,
+            None => SaveFormat::for_saving(format, false),
+        }
+    }
+
     pub fn session_identity(&self) -> Option<prev_store::atomic::FileIdentity> {
         self.revision.as_ref()?.snapshot()
     }
@@ -134,7 +152,7 @@ enum ItemState {
     Waiting,
     Loading,
     Loaded(Box<Shown>),
-    Failed(String),
+    Failed(ui::reading::folder::Trouble),
 }
 
 /// A viewport-cropped Retina SVG tile held on the GPU.
@@ -170,6 +188,8 @@ struct Shown {
     editor: Option<Editor>,
     /// Quarter turns to draw on the resident image until its replacement is ready.
     pending_turns: u8,
+    /// Signed total for the canvases. Replacing resident pixels never starts a new turn.
+    turns: i32,
     /// Latest quick preview of the edits and its generation.
     preview: Option<(u64, Allocation)>,
     /// Keeps the edited full image on the GPU while it is shown.
@@ -199,6 +219,15 @@ struct Shown {
 }
 
 impl Shown {
+    fn turn_by(&mut self, quarters: u8) {
+        self.pending_turns = (self.pending_turns + quarters) % 4;
+        self.turns = self.turns.wrapping_add(if quarters == 3 {
+            -1
+        } else {
+            i32::from(quarters)
+        });
+    }
+
     fn discard_svg_tile(&mut self, slot: usize) {
         self.svg_tile[slot] = None;
         if self.svg_tile_pending[slot].take().is_some() {
@@ -219,6 +248,7 @@ impl Shown {
             svg_tile_pending: [None, None],
             editor: None,
             pending_turns: 0,
+            turns: 0,
             preview: None,
             full_allocation: None,
             preview_running: false,
@@ -385,7 +415,7 @@ fn next_load() -> u64 {
     LOADS.fetch_add(1, Ordering::Relaxed)
 }
 
-// Messages are cloneable. Only one delivery takes ownership of the temporary file.
+// Messages are cloneable. Only one delivery takes the temporary file.
 type PendingMarkupFile = Arc<std::sync::Mutex<Option<tempfile::TempPath>>>;
 
 /// Markup over an image: the PDF tools on a page made of it. Markup lives
@@ -399,21 +429,14 @@ struct Markup {
     /// The markup's edit count when it was last exported.
     exported: u64,
     discarded_for_quit: Option<(u64, bool)>,
-    /// Number of marked-up exports currently in flight to disk.
+    /// Marked-up exports in flight to disk.
     exporting: usize,
+    shown: bool,
 }
 
 impl Markup {
     fn may_have_notes(&self) -> bool {
-        self.window.editing_note()
-            || self.window.has_unsaved_in_flight_edits()
-            || self.window.viewer().is_some_and(|v| {
-                v.markup.values().any(|page| {
-                    page.annotations
-                        .iter()
-                        .any(|a| a.kind == prev_pdf::annotation::Kind::Note)
-                })
-            })
+        self.window.editing_note() || self.window.viewer().is_some_and(|v| v.has_note_markup())
     }
 
     fn has_content(&self) -> bool {
@@ -471,7 +494,7 @@ struct ExportChoice {
 }
 
 struct PendingExport {
-    path: PathBuf,
+    path: prev_store::atomic::ExportTarget,
     format: SaveFormat,
     format_choice: String,
     /// For SVG drawings: how many pixels per point of the drawing.
@@ -502,8 +525,6 @@ pub struct ImageWindow {
     order: Vec<usize>,
     current: usize,
     sidebar: bool,
-    sidebar_width: Width,
-    export_menu: bool,
     /// Whether the pointer is over the window, for floating toolbars.
     pointer_inside: bool,
     fit: Fit,
@@ -580,6 +601,7 @@ pub struct ImageWindow {
     /// Pending programmatic `scroll_to` from a zoom step `(from, to)` so stale
     /// pre-scroll viewport reports never rewind `self.view` during rapid ticks.
     pending_scroll_to: Option<((f32, f32), (f32, f32))>,
+    forgotten_view_size: Option<(f32, f32)>,
     /// Locked image fraction under the pointer `(screen_anchor, fraction)` so
     /// multi-tick zooming across fit bounds never drifts away from the cursor.
     zoom_anchor: Option<((f32, f32), (f32, f32))>,
@@ -602,10 +624,9 @@ pub struct ImageWindow {
 
 crate::ui::reading::shell::reader_shell!(ImageWindow, bool, split_view_active);
 
-/// Why a photo with markup open stays where it is when asked to move to
-/// the Trash.
+/// Why a photo with markup open is not moved to the Trash.
 const MARKUP_BEFORE_TRASH: &str =
-    "Export or discard this photo’s markup before moving it to the Trash.";
+    "Export or discard this file’s markup before moving it to the Trash.";
 
 /// Moves `path` to the system Trash safely (never permanently unlinking),
 /// through prev-store's one Trash step. Returns the resulting

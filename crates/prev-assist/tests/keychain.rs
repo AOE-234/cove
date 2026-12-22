@@ -1,5 +1,5 @@
 //! Keeps, reads and removes a key in the system's keychain. Ignored by
-//! default, as it needs a keychain (the Secret Service on Linux) and may
+//! default, as it needs the Mac's Keychain and may
 //! ask the user to unlock it:
 //!
 //!     cargo test -p prev-assist --test keychain -- --ignored

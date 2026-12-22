@@ -129,6 +129,8 @@ impl RunLoop {
                 context,
             )
         };
+        // These observers drain user events and redraws in AppKit's modal
+        // panel mode as well as the ordinary event loop.
         unsafe { CFRunLoopAddObserver(self.0, observer, kCFRunLoopCommonModes) };
     }
 
@@ -166,6 +168,10 @@ impl RunLoop {
     /// put the event at the very front of the queue, to be handled as soon as possible after
     /// handling whatever event it's currently handling.
     pub fn queue_closure(&self, closure: impl FnOnce() + 'static) {
+        self.queue_in_mode(false, closure);
+    }
+
+    pub fn queue_in_mode(&self, allow_modal: bool, closure: impl FnOnce() + 'static) {
         extern "C" {
             fn CFRunLoopPerformBlock(rl: CFRunLoopRef, mode: CFTypeRef, block: &Block<dyn Fn()>);
         }
@@ -180,26 +186,24 @@ impl RunLoop {
             }
         });
 
-        // There are a few common modes (`kCFRunLoopCommonModes`) defined by Cocoa:
-        // - `NSDefaultRunLoopMode`, alias of `kCFRunLoopDefaultMode`.
-        // - `NSEventTrackingRunLoopMode`, used when mouse-dragging and live-resizing a window.
-        // - `NSModalPanelRunLoopMode`, used when running a modal inside the Winit event loop.
-        // - `NSConnectionReplyMode`: TODO.
-        //
-        // We only want to run event handlers in the default mode, as we support running a blocking
-        // modal inside a Winit event handler (see [#1779]) which outrules the modal panel mode, and
-        // resizing such panel window enters the event tracking run loop mode, so we can't directly
-        // trigger events inside that mode either.
-        //
-        // Any events that are queued while running a modal or when live-resizing will instead wait,
-        // and be delivered to the application afterwards.
-        //
-        // [#1779]: https://github.com/rust-windowing/winit/issues/1779
-        let mode = unsafe { kCFRunLoopDefaultMode as CFTypeRef };
-
-        // SAFETY: The runloop is valid, the mode is a `CFStringRef`, and the block is `'static`.
-        unsafe { CFRunLoopPerformBlock(self.0, mode, &block) }
+        // Ordinary deferred events wait for default mode so they do not
+        // re-enter an event handler running a blocking native modal (#1779).
+        // AppKit waits in modal-panel mode after NSTerminateLater. Work for
+        // that request must be eligible there too, like the event proxy,
+        // timers and observers already registered in the common modes.
+        let mode = unsafe {
+            if allow_modal { kCFRunLoopCommonModes } else { kCFRunLoopDefaultMode }
+        };
+        // SAFETY: The run loop is valid, the mode is a CFStringRef, and the block is 'static.
+        unsafe { CFRunLoopPerformBlock(self.0, mode as CFTypeRef, &block) };
+        if allow_modal {
+            self.wakeup();
+        }
     }
+}
+
+pub(crate) fn queue_termination_reply(mtm: MainThreadMarker, reply: impl FnOnce() + 'static) {
+    RunLoop::main(mtm).queue_in_mode(true, reply);
 }
 
 pub fn setup_control_flow_observers(mtm: MainThreadMarker, panic_info: Weak<PanicInfo>) {
@@ -253,6 +257,10 @@ impl Drop for EventLoopWaker {
 
 impl EventLoopWaker {
     pub(crate) fn new() -> Self {
+        Self::for_run_loop(unsafe { CFRunLoopGetMain() })
+    }
+
+    fn for_run_loop(run_loop: CFRunLoopRef) -> Self {
         extern "C" fn wakeup_main_loop(_timer: CFRunLoopTimerRef, _info: *mut c_void) {}
         unsafe {
             // Create a timer with a 0.1µs interval (1ns does not work) to mimic polling.
@@ -267,7 +275,7 @@ impl EventLoopWaker {
                 wakeup_main_loop,
                 ptr::null_mut(),
             );
-            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+            CFRunLoopAddTimer(run_loop, timer, kCFRunLoopCommonModes);
             Self { timer, start_instant: Instant::now(), next_fire_date: None }
         }
     }
@@ -308,5 +316,47 @@ impl EventLoopWaker {
                 self.stop();
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_foundation::base::TCFType;
+    use core_foundation::runloop::{
+        CFRunLoopAddCommonMode, CFRunLoopContainsTimer, CFRunLoopGetCurrent, CFRunLoopRunInMode,
+        CFRunLoopStop,
+    };
+    use core_foundation::string::CFString;
+    use std::rc::Rc;
+
+    #[test]
+    fn termination_work_runs_in_modal_panel_mode() {
+        let run_loop = RunLoop(unsafe { CFRunLoopGetCurrent() });
+        let modal = CFString::new("NSModalPanelRunLoopMode");
+        let modal = modal.as_concrete_TypeRef();
+        // AppKit makes modal-panel mode common on its main run loop. This
+        // test uses its own Core Foundation run loop and never starts AppKit.
+        unsafe { CFRunLoopAddCommonMode(run_loop.0, modal) };
+        let waker = EventLoopWaker::for_run_loop(run_loop.0);
+        assert_ne!(unsafe { CFRunLoopContainsTimer(run_loop.0, waker.timer, modal) }, 0);
+
+        let normal = Rc::new(Cell::new(false));
+        let normal_block = normal.clone();
+        run_loop.queue_closure(move || normal_block.set(true));
+
+        let termination = Rc::new(Cell::new(false));
+        let termination_block = termination.clone();
+        let raw_loop = run_loop.0;
+        run_loop.queue_in_mode(true, move || {
+            termination_block.set(true);
+            unsafe { CFRunLoopStop(raw_loop) };
+        });
+        unsafe { CFRunLoopRunInMode(modal, 0.2, 0) };
+        assert!(termination.get());
+        assert!(!normal.get());
+
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0) };
+        assert!(normal.get());
     }
 }

@@ -347,11 +347,17 @@ impl DocumentHandle {
 
     /// Saves as in [`Self::save`], with the expected revision for the writer.
     pub fn save_guarded(&self, write: GuardedWriter) -> oneshot::Receiver<Result<()>> {
-        self.request(|sender| Request::Save(write, true, sender))
+        self.request(|sender| Request::Save(write, true, None, sender))
     }
 
-    pub fn save_markup(&self, write: GuardedWriter) -> oneshot::Receiver<Result<()>> {
-        self.request(|sender| Request::Save(write, false, sender))
+    /// Saves without sharpened pictures. `typing` reaches the file while its
+    /// editor stays open, but not the document's undo history.
+    pub fn save_markup(
+        &self,
+        write: GuardedWriter,
+        typing: Option<(usize, Edit)>,
+    ) -> oneshot::Receiver<Result<()>> {
+        self.request(|sender| Request::Save(write, false, typing.map(Box::new), sender))
     }
 
     pub fn set_figures(&self, images: Enhancements) {
@@ -515,6 +521,8 @@ struct DocumentThread {
     edited: bool,
     /// Set for good once the document must not write its file again.
     stopped: Option<WriteStop>,
+    /// A cancelled or undone draft still has to come off disk.
+    typing_on_disk: bool,
 }
 
 /// Maps a failed or cancelled future result into the engine error type.

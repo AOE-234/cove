@@ -93,6 +93,8 @@ catalog! {
         Action::PreviousPage, "previous-page", "Previous Page";
         Action::FirstPage, "first-page", "First Page";
         Action::LastPage, "last-page", "Last Page";
+        Action::NextFile, "next-file", "Next File";
+        Action::PreviousFile, "previous-file", "Previous File";
         Action::Back, "back", "Back";
         Action::Forward, "forward", "Forward";
         Action::GoToPage, "go-to-page", "Go to Page";
@@ -152,6 +154,7 @@ catalog! {
         Action::SelectTab(8), "select-tab-8", "Select Tab 8";
         Action::Rename, "rename", "Rename";
         Action::RevealInFinder, "reveal-in-finder", "Show in Finder";
+        Action::RevertTo, "revert-to", "Revert To";
         Action::Print, "print", "Print";
         Action::Export, "export", "Export";
         Action::RotateLeft, "rotate-left", "Rotate Left";
@@ -193,17 +196,11 @@ fn protected(action: Action) -> bool {
 }
 
 pub fn typing_key(key: &Key, modifiers: Modifiers) -> bool {
-    matches!(key, Key::Character(_))
-        && !modifiers.command()
-        && !modifiers.control()
-        && !modifiers.logo()
+    let held = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::LOGO;
+    matches!(key, Key::Character(_)) && !modifiers.intersects(held)
 }
 
 impl Binding {
-    pub fn label(&self) -> String {
-        platform_label(&self.written())
-    }
-
     pub fn record(key: &Key, modifiers: Modifiers) -> Result<Self, String> {
         let invalid = "Press a letter or a key with a modifier.";
         let bits = modifier_bits(modifiers).ok_or(invalid)?;
@@ -445,8 +442,8 @@ pub fn propose(
             return Err(title(*other));
         }
         conflicts.push((b.clone(), *other));
-        // Persist explicit unbinding, so moving the winner again cannot
-        // silently reactivate the displaced key. Keep any other aliases.
+        // Save the unbinding, so moving the winner again
+        // cannot revive it. Keep the others.
         let keep: Vec<_> = existing
             .iter()
             .filter(|(k, a)| a == other && !desired.contains(k))

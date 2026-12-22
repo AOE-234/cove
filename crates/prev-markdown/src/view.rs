@@ -91,15 +91,11 @@ impl MarkdownWindow {
         let paper_theme = (self.paper != PaperMode::Original).then(|| self.paper_theme(theme));
         let page_theme = paper_theme.as_ref().unwrap_or(theme);
         let reading_body: Element<'_, Message> = match &self.error {
-            Some(error) => container(component::empty_state(
-                Icon::Error,
-                crate::fl!("markdown-read-failed"),
-                error.as_str(),
-            ))
-            .width(Fill)
-            .height(Fill)
-            .style(bar::paper)
-            .into(),
+            Some(trouble) => container(self.folder.trouble(&self.path, trouble, Message::Side))
+                .width(Fill)
+                .height(Fill)
+                .style(bar::paper)
+                .into(),
             None if self.split_active => {
                 let width = self.reading_page_width(body_width);
                 let (primary, secondary) =
@@ -176,7 +172,11 @@ impl MarkdownWindow {
         } else {
             reading_body
         };
-        let reading_body = bar::frame::with_companion(canvas, companion, Message::Side);
+        let reading_body = bar::frame::with_companion(canvas, companion, 0, Message::Side);
+        let paper = self.paper;
+        let reading_body = ui::follow::follow(reading_body, u8::from(self.folder.sidebar_shown()))
+            .backdrop(move |theme| crate::paper_style(paper, theme));
+        let reading_body = self.folder.frame(reading_body.into(), 0, Message::Side);
         let around = u8::from(self.inspector) << 1 | u8::from(side.is_some()) << 2;
         let mut top_bars = vec![self.toolbar(width, strip.is_some())];
         if let Some(strip) = strip {
@@ -189,18 +189,13 @@ impl MarkdownWindow {
             top_bars.push(self.external_change_banner());
         }
         let body: Element<'_, Message> = if self.edit.active {
-            let editor = self.folder.frame(reading_body, Message::Side);
             if self.results.open {
-                self.with_outline(editor, body_width, around)
+                self.with_outline(reading_body, body_width, around)
             } else {
-                editor
+                reading_body
             }
         } else {
-            self.with_outline(
-                self.folder.frame(reading_body, Message::Side),
-                body_width,
-                around,
-            )
+            self.with_outline(reading_body, body_width, around)
         };
         let inspector = self.inspector.then(|| {
             chrome_style::sheet(
@@ -212,8 +207,8 @@ impl MarkdownWindow {
             )
         });
         let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
-        let page =
-            bar::frame::with_notice(page, self.notice.as_deref(), Message::DismissNotice, false);
+        let notice = self.notice.as_deref();
+        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, false);
         let page = self.with_edit_sheets(page);
         let tips = self.tips.then(|| self.with_tips(bar::frame::full_layer()));
         let export = self
@@ -221,7 +216,8 @@ impl MarkdownWindow {
             .as_ref()
             .filter(|choice| choice.open)
             .map(|choice| self.export_dialog(bar::frame::full_layer(), choice));
-        bar::frame::stack_dialogs(page, [tips, export], None)
+        let sheet = export.or(tips).filter(|_| self.edit_sheet_id().is_none());
+        bar::frame::with_dialog(page, sheet, None)
     }
 
     fn paper_theme(&self, theme: &Theme) -> Theme {
@@ -298,8 +294,8 @@ impl MarkdownWindow {
         if self.edit.active {
             return self.edit_body(theme, width);
         }
-        if let Some(error) = &self.error {
-            return container(text(error.as_str())).center(Fill).into();
+        if let Some(trouble) = &self.error {
+            return self.folder.trouble(&self.path, trouble, Message::Side);
         }
         if self.paper == PaperMode::Original {
             return self.document(theme, width);

@@ -275,7 +275,8 @@ fn update_markup_geometry(
         .dict_put("M", PdfObject::new_string(&date).map_err(engine_error)?)
         .map_err(engine_error)?;
     if restored {
-        // Settle MuPDF's dirty appearance before reinstating the source.
+        // Settle MuPDF's dirty appearance before reinstating the source: see
+        // docs/decisions/0003-mupdf-appearance-preservation.md.
         annot.update().map_err(engine_error)?;
         object
             .dict_put("QuadPoints", cap_reference)
@@ -819,8 +820,6 @@ pub(crate) fn restore_annotation(
     }
     Ok(())
 }
-
-// Form fields.
 
 pub(crate) fn set_field(
     document: &mut PdfDocument,

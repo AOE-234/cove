@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const VERSION: &str = env!("COVE_VERSION");
+use crate::VERSION;
 const BUILD: &str = env!("COVE_BUILD");
 const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cove-update"));
 const KEYS: &str = match option_env!("COVE_UPDATE_KEYS") {
@@ -372,7 +372,7 @@ impl Updates {
 }
 
 impl Prev {
-    pub(super) fn sync_updates(&mut self, dialog_open: bool) {
+    pub fn sync_updates(&mut self, dialog_open: bool) {
         let u = &mut self.updates;
         if u.opening && self.session.opening.is_empty() && !self.session.checking() {
             u.opening = false;

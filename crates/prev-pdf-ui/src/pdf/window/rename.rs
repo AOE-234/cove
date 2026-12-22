@@ -24,6 +24,7 @@ impl PdfWindow {
         self.name_popover.as_ref().map(|p| &p.phase)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn name_popover_error(&self) -> Option<&str> {
         self.name_popover.as_ref().and_then(|p| p.error.as_deref())
     }

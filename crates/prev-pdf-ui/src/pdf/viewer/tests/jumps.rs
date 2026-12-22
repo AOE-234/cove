@@ -184,20 +184,29 @@ fn rotation_draws_the_visible_tiles_before_the_new_page_arrives() {
         );
         v.tile_bytes += bytes;
     }
-    let task = v.rotate_pages_at(1, Some(0));
-    let mut stream = iced_runtime::task::into_stream(task).unwrap();
-    while let Some(action) = block_on(stream.next()) {
-        if let iced_runtime::Action::Output(reply) = action {
-            let _ = v.update(reply);
-        }
-    }
     let mut renderer = block_on(iced::Renderer::new(
         crate::ui::font::TEXT,
         iced::Pixels(14.),
         Some("tiny-skia"),
     ))
     .unwrap();
-    let pixels = frame(&v, &mut renderer);
-    let sample = |y: usize| pixels[(y * 1800 + 900) * 4];
-    assert_eq!((sample(420), sample(980)), (30, 190));
+    // No replacement tiles between presses. The dark half follows each
+    // command, even a second quick turn and a reversal.
+    for (quarters, dark, light) in [
+        (1, (900, 420), (900, 980)),
+        (1, (1180, 700), (620, 700)),
+        (-1, (900, 420), (900, 980)),
+        (-1, (620, 700), (1180, 700)),
+    ] {
+        let task = v.rotate_pages_at(quarters, Some(0));
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(reply) = action {
+                let _ = v.update(reply);
+            }
+        }
+        let pixels = frame(&v, &mut renderer);
+        let sample = |(x, y): (usize, usize)| pixels[(y * 1800 + x) * 4];
+        assert_eq!((sample(dark), sample(light)), (30, 190));
+    }
 }

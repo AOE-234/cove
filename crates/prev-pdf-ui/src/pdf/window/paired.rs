@@ -37,6 +37,7 @@ impl<'a> Comparison<'a> {
         self,
         front: &'a PdfWindow,
         primary: Element<'a, Message>,
+        panels: u8,
     ) -> Element<'a, Message> {
         let Some(viewer) = self.peer.viewer() else {
             return primary;
@@ -49,7 +50,7 @@ impl<'a> Comparison<'a> {
         // Capture ordinary presses before an armed pen can mark the answer key.
         let peer = self
             .peer
-            .canvas_with_peer(viewer, None, Some(front), front.laser_on_page())
+            .canvas_beside(viewer, None, Some(front), front.laser_on_page(), panels)
             .map(move |message| Message::Side(send(PaneAction::Peer(Box::new(message)))));
         let focus = activate.clone();
         let peer = Bound::new(self.peer.canvas_id.clone(), peer)
@@ -68,7 +69,7 @@ impl<'a> Comparison<'a> {
                     ))
                 .then(|| (focus.clone(), true))
             });
-        let primary = reading::split::primary(primary);
+        let primary = reading::split::primary(primary, panels);
         let secondary = peer.into();
         let (left, right) = if self.left_active {
             (primary, secondary)
@@ -80,6 +81,7 @@ impl<'a> Comparison<'a> {
             right,
             self.orientation,
             self.ratio,
+            panels,
             None,
             move |drag| Message::Side(resize(PaneAction::Resize(drag))),
         )
@@ -90,7 +92,7 @@ impl PdfWindow {
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
         self.viewer().map_or_else(
             || container(text("Opening…")).center(Fill).into(),
-            |v| self.canvas_with_peer(v, None, None, false),
+            |v| self.canvas_beside(v, None, None, false, 0),
         )
     }
 }

@@ -23,7 +23,7 @@ fn pdf_find_marks_colours_geometry_contrast_and_focus() {
     assert_eq!(GLOW.into_rgba8(), [224, 79, 46, 97]);
     assert_eq!(
         (find_marks::RING_WIDTH, GLOW_BLUR, FOCUS_REACH, FOCUS_TIME),
-        (1.5, 10.0, 6.0, Duration::from_millis(320))
+        (1.5, 10.0, 6.0, Duration::from_millis(200))
     );
 
     // 2. Snug horizontal cushions & corner rounding (normal, skinny single-letter, high zoom).

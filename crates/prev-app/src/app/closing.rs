@@ -163,7 +163,7 @@ impl Prev {
             pdf.cancel_name_popover_if_not_renaming();
         }
         if let Some(path) = self.place_path(doc) {
-            self.flush_place(doc, &path);
+            self.stage_place(doc, &path);
         }
         let saving = self.start_saving(doc);
         self.close_waits += 1;
@@ -181,10 +181,10 @@ impl Prev {
         if confirm_system_quit {
             self.system_quit_check_queued = false;
         }
-        // A pending settings write reruns this check when it finishes.
-        if self.markup_write.is_some() || (self.closing.is_empty() && !self.quit_in_progress()) {
+        if self.closing.is_empty() && !self.quit_in_progress() {
             return Task::none();
         }
+        self.drain_preferences();
         let mut tasks = Vec::new();
         let mut ready_windows = std::collections::BTreeSet::new();
         let mut ready_tabs = Vec::new();
@@ -297,6 +297,7 @@ impl Prev {
                     return Task::batch(tasks);
                 }
                 tasks.push(self.trash_before_quit());
+                prev::recents_macos::drain();
                 self.quitting = false;
                 tasks.push(quit());
             }
@@ -447,6 +448,13 @@ impl Prev {
     }
 
     fn finish_quit(&mut self) -> bool {
+        // A tab may have moved while another document finished saving.
+        for doc in self.dirty_places.keys().copied().collect::<Vec<_>>() {
+            if let Some(path) = self.place_path(doc) {
+                self.stage_place(doc, &path);
+            }
+        }
+        self.drain_preferences();
         let result = self.finish_session();
         #[cfg(feature = "public-updates")]
         let result = result.and_then(|()| self.updates.accepted());
@@ -591,7 +599,8 @@ impl Prev {
             && !self.session.checking()
             && !trashing
         {
-            if !self.combining() && self.markup_write.is_none() && prev::drag::clean_up() {
+            self.drain_preferences();
+            if !self.combining() && prev::drag::clean_up() {
                 quit()
             } else {
                 // No windows remain. Use the same bounded retry as Quit.

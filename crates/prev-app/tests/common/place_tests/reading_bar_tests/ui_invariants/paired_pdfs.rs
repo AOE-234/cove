@@ -273,6 +273,7 @@ fn ui_invariant_margin_choices_fit_width_and_horizontal_pan_single_and_paired() 
     for (margin, share) in all {
         app.deliver(vec![Message::WidthMargins(margin)]);
         app.shortcut(Action::FitWidth);
+        app.prev.drain_preferences();
         assert_eq!(Settings::load_from(&path).unwrap().width_margins, margin);
         let fitted = viewer(&app, doc).layout.zoom;
         let v = viewer(&app, doc);
@@ -1232,76 +1233,6 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
         .unwrap();
     assert_eq!(page.len(), 2);
     assert!(page.iter().any(|a| a.kind == Kind::Square));
-}
-
-/// Pictures: Fit Width at every margin, windowed and full screen,
-/// with and without the sidebar, and each gap measured on the 2× pixels.
-/// Run by hand with `PREV_WISH_SHOTS_OUT` set.
-#[test]
-#[ignore = "writes pictures when PREV_WISH_SHOTS_OUT is set"]
-fn margin_pictures_and_pixel_gaps() {
-    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").expect("PREV_WISH_SHOTS_OUT"));
-    std::fs::create_dir_all(&out).unwrap();
-    ui::motion::set_reduced(true);
-    load_ui_fonts();
-    let theme = cove_theme(false);
-    let mut table =
-        String::from("picture\tmargin\tpane pt\tleft gap px\tgap to scroll bar rail px\n");
-    for (screen, title_bar, size, full) in [
-        ("windowed", TITLE_BAR, Size::new(1100., 720.), false),
-        ("fullscreen", 0., Size::new(1512., 982.), true),
-    ] {
-        for sidebar in [None, Some(pdf_window::Sidebar::Thumbnails)] {
-            for choice in [
-                WidthMargins::Edge,
-                WidthMargins::Small,
-                WidthMargins::Medium,
-                WidthMargins::Wide,
-                WidthMargins::ExtraWide,
-            ] {
-                let mut app = fixture(size.width);
-                app.frame(title_bar, size, full);
-                app.send_pdf(P::ShowSidebar(sidebar));
-                app.deliver(vec![Message::WidthMargins(choice)]);
-                app.shortcut(Action::FitWidth);
-                finish(&mut app);
-                app.pointer = mouse::Cursor::Unavailable;
-                let name = format!(
-                    "313-{screen}-{}-{choice:?}.png",
-                    if sidebar.is_some() {
-                        "sidebar"
-                    } else {
-                        "nosidebar"
-                    }
-                );
-                let (pw, ph, rgba) = render_app_rgba(&mut app, theme.clone());
-                let pane = viewer(&app, app.doc()).view.width;
-                let row = ((size.height - 60.) * 2.) as usize;
-                let paper = |x: usize| {
-                    let i = (row * pw as usize + x) * 4;
-                    rgba[i..i + 3].iter().all(|&c| c >= 250)
-                };
-                let start = ((size.width - pane) * 2.).round() as usize;
-                let end = pw as usize;
-                let left = (start..end).find(|&x| paper(x)).unwrap() - start;
-                // Measured to the scroll bar's resting rail (BAR_RESERVE from
-                // the edge, checked in the layout tests); Edge to Edge has none.
-                let rail = if choice == WidthMargins::Edge {
-                    0
-                } else {
-                    (prev::pdf::layout::BAR_RESERVE * 2.) as usize
-                };
-                let right = end - 1 - (start..end).rev().find(|&x| paper(x)).unwrap() - rail;
-                assert!(left.abs_diff(right) <= 1, "{name}: {left} vs {right}");
-                table.push_str(&format!("{name}\t{choice:?}\t{pane}\t{left}\t{right}\n"));
-                ::image::RgbaImage::from_raw(pw, ph, rgba)
-                    .unwrap()
-                    .save(out.join(&name))
-                    .unwrap();
-            }
-        }
-    }
-    std::fs::write(out.join("313-gaps.tsv"), table).unwrap();
 }
 
 /// The Split View chooser's + menu is a panel like the rest: a

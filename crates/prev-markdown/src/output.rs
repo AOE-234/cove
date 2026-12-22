@@ -2,6 +2,15 @@
 use super::*;
 
 impl MarkdownWindow {
+    /// One sheet at a time: Export and Cove Tips make way for the next.
+    pub fn dismiss_sheets(&mut self) {
+        self.tips = false;
+        self.tips_more = false;
+        if let Some(choice) = &mut self.export {
+            choice.open = false;
+        }
+    }
+
     pub fn export_open(&self) -> bool {
         self.export.as_ref().is_some_and(|choice| choice.open)
     }
@@ -257,6 +266,7 @@ impl MarkdownWindow {
 
     /// Draws the document into a picture and saves it at `target`.
     pub(super) fn export_to(&mut self, target: PathBuf) -> Task<Message> {
+        let target = prev_store::atomic::ExportTarget::capture(target);
         // Never allow a raster image export to overwrite the editable Markdown source.
         let same_path =
             prev_store::paths::canonical(&target) == prev_store::paths::canonical(&self.path);
@@ -290,7 +300,8 @@ impl MarkdownWindow {
         let original = self.path.clone();
         let exporting = Task::perform(
             crate::bg::spawn(move || {
-                crate::saving::picture::export(&original, &frame, &target, format).map(|()| target)
+                crate::saving::picture::export_revision(&original, &frame, &target, format, None)
+                    .map(|()| target.into_path())
             }),
             |result| {
                 Message::Exported(result.unwrap_or_else(|_| Err(crate::fl!("export-stopped"))))

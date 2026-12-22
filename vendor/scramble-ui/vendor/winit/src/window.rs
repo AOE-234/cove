@@ -1412,6 +1412,44 @@ impl Window {
     }
 }
 
+/// The cursor prev shows for the one a widget asks for: the standard arrow
+/// where a widget asks for a pointing hand; the open and closed hands are
+/// for panning. Links in a PDF ask for the alias cursor, which no widget
+/// uses, to get the hand.
+fn shown_cursor(cursor: Cursor) -> Cursor {
+    match cursor {
+        Cursor::Icon(CursorIcon::Pointer) => Cursor::Icon(CursorIcon::Default),
+        Cursor::Icon(CursorIcon::Alias) => Cursor::Icon(CursorIcon::Pointer),
+        cursor => cursor,
+    }
+}
+
+#[cfg(test)]
+mod shown_cursor_tests {
+    use super::{shown_cursor, Cursor, CursorIcon};
+
+    fn shown(icon: CursorIcon) -> Cursor {
+        shown_cursor(Cursor::Icon(icon))
+    }
+
+    #[test]
+    fn links_get_the_pointing_hand() {
+        assert_eq!(shown(CursorIcon::Alias), Cursor::Icon(CursorIcon::Pointer));
+    }
+
+    #[test]
+    fn widgets_keep_the_arrow() {
+        assert_eq!(shown(CursorIcon::Pointer), Cursor::Icon(CursorIcon::Default));
+    }
+
+    #[test]
+    fn other_cursors_show_as_they_are() {
+        for icon in [CursorIcon::Text, CursorIcon::Grab, CursorIcon::Grabbing, CursorIcon::Default] {
+            assert_eq!(shown(icon), Cursor::Icon(icon));
+        }
+    }
+}
+
 /// Cursor functions.
 impl Window {
     /// Modifies the cursor icon of the window.
@@ -1423,13 +1461,7 @@ impl Window {
     ///   cursor is shown.
     #[inline]
     pub fn set_cursor(&self, cursor: impl Into<Cursor>) {
-        // prev shows the standard arrow where a widget asks for a hand.
-        let cursor = match cursor.into() {
-            Cursor::Icon(CursorIcon::Pointer | CursorIcon::Grab | CursorIcon::Grabbing) => {
-                Cursor::Icon(CursorIcon::Default)
-            },
-            cursor => cursor,
-        };
+        let cursor = shown_cursor(cursor.into());
         let _span = tracing::debug_span!("winit::Window::set_cursor",).entered();
         self.window.maybe_queue_on_main(move |w| w.set_cursor(cursor))
     }

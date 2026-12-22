@@ -23,7 +23,7 @@ struct Catalog {
 }
 
 /// Persistent mirror of recently opened file paths.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Recents {
     path: Option<PathBuf>,
 }
@@ -77,38 +77,33 @@ impl Recents {
 
     /// Records `file` at the top of the recent list, deduplicating earlier occurrences.
     pub fn note(&self, file: &Path) -> io::Result<()> {
-        self.note_replacing(file, None)
+        self.note_batch(vec![file.to_owned()], None)
     }
 
-    /// A successful rename changes two names in a single locked write.
-    /// A different file can occupy the former path immediately afterwards.
-    pub fn note_replacing(&self, file: &Path, previous: Option<&Path>) -> io::Result<()> {
-        if self.path.is_none() || file.as_os_str().is_empty() {
+    /// In opening order, so the last file becomes the first row. A rename
+    /// replaces its `previous` name in the same locked write, because a
+    /// different file can occupy that name immediately afterwards.
+    fn note_batch(&self, paths: Vec<PathBuf>, previous: Option<&Path>) -> io::Result<()> {
+        let Some(path) = &self.path else {
             return Ok(());
-        }
-        let _lock = crate::catalog_lock(self.path.as_deref())?;
-        let mut merged = Vec::with_capacity(LIMIT);
-        merged.push(file.to_path_buf());
-        if let Some(existing) = self.path.as_deref().and_then(Self::read_disk) {
-            for entry in existing.paths {
-                if merged.len() >= LIMIT {
-                    break;
-                }
-                if entry != file && previous != Some(entry.as_path()) {
-                    merged.push(entry);
-                }
-            }
-        }
-        self.write(&Catalog { paths: merged })
+        };
+        let _lock = crate::catalog_lock(path)?;
+        let paths = Self::noted(self.list(), paths, previous);
+        self.write(&Catalog { paths })
+    }
+
+    fn noted(old: Vec<PathBuf>, paths: Vec<PathBuf>, previous: Option<&Path>) -> Vec<PathBuf> {
+        let old = old.into_iter().filter(|p| Some(p.as_path()) != previous);
+        Self::merge_with_live(paths.into_iter().rev(), old).0
     }
 
     /// Removes `file` from the stored recent list.
     pub fn remove(&self, file: &Path) -> io::Result<()> {
-        if self.path.is_none() {
+        let Some(path) = &self.path else {
             return Ok(());
-        }
-        let _lock = crate::catalog_lock(self.path.as_deref())?;
-        let Some(mut catalog) = self.path.as_deref().and_then(Self::read_disk) else {
+        };
+        let _lock = crate::catalog_lock(path)?;
+        let Some(mut catalog) = Self::read_disk(path) else {
             return Ok(());
         };
         catalog.paths.retain(|entry| entry != file);
@@ -117,10 +112,10 @@ impl Recents {
 
     /// Empties the stored recent list (called when the user confirms Clear Recents).
     pub fn clear(&self) -> io::Result<()> {
-        if self.path.is_none() {
+        let Some(path) = &self.path else {
             return Ok(());
-        }
-        let _lock = crate::catalog_lock(self.path.as_deref())?;
+        };
+        let _lock = crate::catalog_lock(path)?;
         self.write(&Catalog::default())
     }
 
@@ -155,6 +150,56 @@ impl Recents {
     }
 }
 
+/// The immediate Mac-menu view and its ordered disk deltas. Never write the
+/// whole cached view over changes made by a second instance.
+pub struct Mirror {
+    paths: Vec<PathBuf>,
+    store: Recents,
+    writer: crate::catalog::Writer,
+}
+
+impl Mirror {
+    pub fn new(store: Recents) -> Self {
+        Self {
+            paths: store.list(),
+            store,
+            writer: Default::default(),
+        }
+    }
+
+    pub fn list(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    fn send(&mut self, change: impl FnOnce(Recents) -> io::Result<()> + Send + 'static) {
+        let store = self.store.clone();
+        if let Err(error) = self.writer.push(move || change(store)) {
+            eprintln!("Cannot save Recents: {error}");
+        }
+    }
+
+    pub fn note(&mut self, paths: Vec<PathBuf>, previous: Option<PathBuf>) {
+        let old = std::mem::take(&mut self.paths);
+        self.paths = Recents::noted(old, paths.clone(), previous.as_deref());
+        self.send(move |store| store.note_batch(paths, previous.as_deref()));
+    }
+
+    pub fn remove(&mut self, path: PathBuf) {
+        self.paths.retain(|p| p != &path);
+        self.send(move |store| store.remove(&path));
+    }
+
+    pub fn clear(&mut self) {
+        self.paths.clear();
+        self.send(|store| store.clear());
+    }
+
+    /// The writer has already reported any change it could not save.
+    pub fn drain(&mut self) {
+        let _ = self.writer.drain();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +219,7 @@ mod tests {
         for name in [&old, &keep, &new, &other] {
             store.note(name).unwrap();
         }
-        store.note_replacing(&new, Some(&old)).unwrap();
+        store.note_batch(vec![new.clone()], Some(&old)).unwrap();
         let reopened = Recents::new(Some(path)).list();
         assert_eq!(reopened, vec![new, other, keep]);
     }
@@ -204,4 +249,40 @@ mod tests {
         store.clear().unwrap();
         assert!(store.list().is_empty());
     }
+}
+
+#[test]
+fn one_write_per_open_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recents.toml");
+    let store = Recents::new(Some(path.clone()));
+    let mut mirror = Mirror::new(Recents::new(Some(path.clone())));
+    mirror.note(["a", "b", "a", "c"].map(PathBuf::from).into(), None);
+    mirror.drain();
+    assert_eq!(store.list(), ["c", "a", "b"].map(PathBuf::from));
+    assert_eq!(crate::writes(&path), 1);
+}
+
+#[test]
+fn queued_open_rename_remove_and_clear_never_resurrect_an_old_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recent.toml");
+    let store = || Recents::new(Some(path.clone()));
+    let mut a = Mirror::new(store());
+    let mut b = Mirror::new(store());
+    a.note(vec!["old".into(), "keep".into()], None);
+    a.note(vec!["new".into()], Some("old".into()));
+    a.remove("keep".into());
+    assert_eq!(a.list(), [PathBuf::from("new")]);
+    b.note(vec!["peer".into()], None);
+    a.drain();
+    b.drain();
+    let mut current = store().list();
+    current.sort();
+    assert_eq!(current, ["new", "peer"].map(PathBuf::from));
+    a.note(vec!["before".into()], None);
+    a.clear();
+    a.note(vec!["after".into()], None);
+    a.drain();
+    assert_eq!(store().list(), [PathBuf::from("after")]);
 }

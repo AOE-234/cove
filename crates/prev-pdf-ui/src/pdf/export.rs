@@ -121,7 +121,11 @@ fn rgb(bitmap: &Bitmap) -> Vec<u8> {
 }
 
 /// One TIFF with a page per image, LZW compressed.
-fn write_tiff(target: &Path, pages: &[Arc<dyn PageDisplay>], dpi: f32) -> Result<(), String> {
+fn write_tiff(
+    target: &prev_store::atomic::ExportTarget,
+    pages: &[Arc<dyn PageDisplay>],
+    dpi: f32,
+) -> Result<(), String> {
     use tiff::encoder::{Compression, Rational, TiffEncoder, colortype};
     use tiff::tags::ResolutionUnit;
     let error = |error: tiff::TiffError| error.to_string();
@@ -145,13 +149,15 @@ fn write_tiff(target: &Path, pages: &[Arc<dyn PageDisplay>], dpi: f32) -> Result
             image.write_data(&rgb(&bitmap)).map_err(error)?;
         }
     }
-    prev_store::atomic::write_checked(target, bytes.get_ref()).map_err(|error| error.to_string())
+    target
+        .write(bytes.get_ref())
+        .map_err(|error| error.to_string())
 }
 
 /// Renders `pages` at `dpi` and writes them to `target`: one TIFF, or a
 /// file per page for other formats. Returns the files written.
 pub fn write_images(
-    target: &Path,
+    target: &prev_store::atomic::ExportTarget,
     pages: &[Arc<dyn PageDisplay>],
     format: Format,
     dpi: f32,
@@ -159,7 +165,7 @@ pub fn write_images(
 ) -> Result<Vec<PathBuf>, String> {
     if format == Format::Tiff {
         write_tiff(target, pages, dpi)?;
-        return Ok(vec![target.to_owned()]);
+        return Ok(vec![target.to_path_buf()]);
     }
     let paths: Vec<_> = (0..pages.len())
         .map(|i| page_path(target, i, pages.len()))
@@ -192,7 +198,7 @@ pub fn write_images(
             prev_store::atomic::write_create_new(path, &bytes)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         } else {
-            prev_store::atomic::write_checked(path, &bytes).map_err(|error| error.to_string())?;
+            target.write(&bytes).map_err(|error| error.to_string())?;
         }
     }
     Ok(paths)

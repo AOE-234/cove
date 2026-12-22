@@ -4,6 +4,7 @@ fn main() {
 }
 
 mod macos {
+    mod steps;
     use muda::{MenuItemKind, Submenu};
     use objc2_app_kit::NSEventModifierFlags as Flags;
     use prev::image::window::CanvasBackdrop;
@@ -310,7 +311,7 @@ mod macos {
         sync_menu_state(MenuState { hand: true, ..md });
         assert!(has_check(&tools, "Hand  M", true, Some(true)));
 
-        // 1. Bookmark title & enabled state flip cleanly while preserving its shortcut.
+        // 1. The bookmark item flips.
         let add = MenuState {
             bookmark: true,
             ..pdf
@@ -319,6 +320,7 @@ mod macos {
             bookmarked: true,
             ..add
         };
+        steps::check(&go, pdf);
         let shortcut = equivalent(&go, "Add Bookmark");
         for (state, title) in [
             (add, "Add Bookmark"),
@@ -400,10 +402,9 @@ mod macos {
                 assert!(has_item(&view, "Zoom In", None) && has_item(&view, "Zoom Out", None));
             }
             if state == photo {
-                children(
-                    &group(view.items(), "Image Display"),
-                    &["Zoom to Fit", "Actual Size"],
-                );
+                let display = group(view.items(), "Image Display");
+                children(&display, &["Fit Width", "Zoom to Fit", "Actual Size"]);
+                assert!(has_item(&display, "Fit Width", Some(true)));
                 children(
                     &group(view.items(), "Canvas Backdrop"),
                     &["Warm", "White", "Dark", "Checkerboard"],

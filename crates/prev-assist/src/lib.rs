@@ -118,9 +118,8 @@ impl ModelChoice {
         }
     }
 }
-/// API keys, kept in the system's keychain: the Keychain on macOS, the
-/// Credential Manager on Windows, and the Secret Service on Linux. Each
-/// model's key is under its id, in `service`.
+/// API keys, kept in the Mac's Keychain. Each model's key is under its id,
+/// in `service`.
 pub mod keys {
     fn entry(service: &str, id: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(service, id).map_err(|error| error.to_string())

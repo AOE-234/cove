@@ -107,10 +107,7 @@ fn saved(driver: &Driver, id: window::Id) -> bool {
 /// the folder becomes writable again.
 #[test]
 fn a_failed_write_is_never_tried_again() {
-    let mut triggers = vec!["close", "autosave"];
-    if cfg!(target_os = "macos") {
-        triggers.push("share");
-    }
+    let triggers = ["close", "autosave", "share"];
     for trigger in triggers {
         let (_dir, path) = form_fixture_in_folder();
         let before = std::fs::read(&path).unwrap();
@@ -606,8 +603,8 @@ fn print_uses_live_window_edits_keeps_hidden_layers_and_never_corrupts_saves() {
 }
 
 #[test]
-fn a_repaired_file_still_saves() {
-    let (_dir, path) = form_fixture_in_folder();
+fn a_repaired_file_saves_a_clean_copy_and_keeps_the_original() {
+    let (dir, path) = form_fixture_in_folder();
     let mut bytes = std::fs::read(&path).unwrap();
     let at = bytes
         .windows(10)
@@ -618,22 +615,29 @@ fn a_repaired_file_still_saves() {
     std::fs::write(&path, &bytes).unwrap();
     assert!(MupdfEngine.open(&path).unwrap().was_repaired());
     let (mut driver, id) = Driver::new().with_file(&path);
+    assert!(driver.pdf(id).unwrap().notice().unwrap().contains("repair"));
     driver.edit(id, note("Repaired grade"));
-    driver.close_and_wait(id, AMPLE);
-    assert_eq!(notes_on_disk(&path), ["Repaired grade"]);
-    assert!(!MupdfEngine.open(&path).unwrap().was_repaired());
+    driver.send(Message::CloseRequested(id));
+    assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().save_failed()));
+    let copy = dir.path().join("recovered.pdf");
+    let doc = driver.prev.doc(id);
+    driver.unsaved_choice(doc, pdf_window::UnsavedChoice::Export);
+    driver.send_pdf(
+        doc,
+        pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(copy.clone())))),
+    );
+    assert!(driver.run_until(AMPLE, |d| !d.pdf(id).unwrap().has_exports_running()));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    qpdf_check(&copy);
+    assert_eq!(notes_on_disk(&copy), ["Repaired grade"]);
+    assert!(!MupdfEngine.open(&copy).unwrap().was_repaired());
 }
 
 #[test]
 fn every_kind_of_edit_is_written_by_close_quit_share_and_export() {
     use prev_pdf::annotation::TextMarkup;
     use prev_pdf::geometry::Quad;
-    let acts: &[&str] = if cfg!(target_os = "macos") {
-        &["close", "quit", "share", "export"]
-    } else {
-        &["close", "quit", "export"]
-    };
-    for act in acts {
+    for act in &["close", "quit", "share", "export"] {
         for tab in [false, true] {
             let (dir, path) = form_fixture_in_folder();
             let copy = dir.path().join("copy.pdf");
@@ -1184,11 +1188,7 @@ fn step5_quit_keeps_an_edit_in_an_already_settled_window() {
 /// clears thumbnail selection so stray keys never delete pages.
 #[test]
 fn thumbnail_and_annotation_backspace_targeting() {
-    let page_cmd = if cfg!(target_os = "macos") {
-        Modifiers::LOGO
-    } else {
-        Modifiers::CTRL
-    };
+    let page_cmd = Modifiers::LOGO;
     let select_second = |d: &mut Driver, id: window::Id| {
         let open = d.prev.shortcut(d.prev.doc(id), Action::Thumbnails);
         d.add(open);

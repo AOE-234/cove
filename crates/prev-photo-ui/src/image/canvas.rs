@@ -22,6 +22,7 @@ use crate::pdf::markup;
 use crate::pdf::{canvas::handle_interaction, overlay};
 
 use prev_chrome::page_area::{Gesture, Input, Mode};
+use prev_chrome::rotation::{self, Pose};
 /// How far from a crop corner's centre a press takes it, on screen. The
 /// corner draws 9 pt square, so this reaches 5 pt past its edge, as
 /// `markup::HANDLE_PIXELS` does past a selection's 7 pt handles.
@@ -66,7 +67,9 @@ pub struct SvgTileDraw<'a> {
 
 pub struct ImageCanvas<'a, Message> {
     handle: Option<&'a Handle>,
-    turns: u8,
+    load: u64,
+    turns: i32,
+    pending: u8,
     svg_tile: Option<SvgTileDraw<'a>>,
     hits: &'a [prev_pdf::text::Hit],
     current: usize,
@@ -96,7 +99,9 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     ) -> Self {
         Self {
             handle,
+            load: 0,
             turns: 0,
+            pending: 0,
             svg_tile: None,
             hits: &[],
             current: 0,
@@ -115,7 +120,9 @@ impl<'a, Message> ImageCanvas<'a, Message> {
         }
     }
 
-    pub(super) fn turns(mut self, turns: u8) -> Self {
+    pub(super) fn turns(mut self, load: u64, turns: i32, pending: u8) -> Self {
+        self.load = load;
+        self.pending = pending;
         self.turns = turns;
         self
     }
@@ -247,6 +254,11 @@ fn uncovered(view: Rectangle, sharp: Rectangle) -> [Rectangle; 4] {
 
 #[derive(Default)]
 struct State {
+    /// Last painted frame in pane coordinates, independent of scroll offset.
+    last: Option<(u64, i32, Pose)>,
+    turning: Option<(Pose, crate::ui::motion::Glide)>,
+    /// Keep the last still and its orientation together while replacement pixels arrive.
+    still: Option<(Handle, u8)>,
     input: Input,
     /// Image pixel where a selection drag started.
     select_from: Option<(f32, f32)>,
@@ -313,6 +325,46 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 width,
                 height,
             }));
+        }
+
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let image = self.placement.image;
+            let target = Rectangle {
+                x: image.x - view.0,
+                y: image.y - view.1,
+                width: image.width,
+                height: image.height,
+            };
+            if let Some((load, turns, pose)) = state.last {
+                if load != self.load {
+                    state.turning = None;
+                } else if self.turns != turns {
+                    let delta = self.turns.wrapping_sub(turns);
+                    if let Some((_, pending)) = &mut state.still {
+                        *pending = (*pending + delta.rem_euclid(4) as u8) % 4;
+                    }
+                    state.turning = Some((pose.retarget(delta), rotation::progress()));
+                }
+            }
+            let pose = if let Some((from, glide)) = &mut state.turning
+                && glide.advance(*now)
+            {
+                shell.request_redraw();
+                from.toward(target, glide.value())
+            } else {
+                state.turning = None;
+                state.still = self.handle.map(|h| (h.clone(), self.pending));
+                Pose::settled(target)
+            };
+            state.last = Some((self.load, self.turns, pose));
+        } else if cursor.is_over(*viewport)
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+            )
+            && state.turning.take().is_some()
+        {
+            shell.request_redraw();
         }
 
         if let Some(due) = self.next_frame {
@@ -446,19 +498,38 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
     ) {
         use iced::advanced::Renderer as _;
         use iced::advanced::image::Renderer as _;
-        let Some(handle) = self.handle else { return };
-        let bounds = layout.bounds();
+        let state = tree.state.downcast_ref::<State>();
         let image = self.placement.image;
-        let rect = Rectangle::new(
-            iced::Point::new(bounds.x + image.x, bounds.y + image.y),
-            Size::new(image.width, image.height),
-        );
+        let bounds = layout.bounds();
+        let (rect, angle, handle, pending) = if state.turning.is_some()
+            && let Some((load, turns, pose)) = state.last
+            && (load, turns) == (self.load, self.turns)
+            && let Some((handle, pending)) = &state.still
+        {
+            (
+                pose.rect + Vector::new(viewport.x, viewport.y),
+                pose.angle,
+                handle,
+                *pending,
+            )
+        } else {
+            let Some(handle) = self.handle else { return };
+            (
+                Rectangle::new(
+                    iced::Point::new(bounds.x + image.x, bounds.y + image.y),
+                    Size::new(image.width, image.height),
+                ),
+                0.,
+                handle,
+                self.pending,
+            )
+        };
         let filter = if !self.is_svg && self.placement.zoom >= PIXEL_ZOOM {
             FilterMethod::Nearest
         } else {
             FilterMethod::Linear
         };
-        if self.shadow {
+        if self.shadow && angle == 0. {
             let dark = theme.extended_palette().is_dark;
             renderer.fill_quad(
                 renderer::Quad {
@@ -477,8 +548,25 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 Color::WHITE,
             );
         }
+        let base = Image::new(handle.clone())
+            .filter_method(filter)
+            .rotation(iced::Radians(
+                angle + f32::from(pending) * std::f32::consts::FRAC_PI_2,
+            ));
+        let bounds = if pending % 2 == 1 {
+            Rectangle::new(
+                iced::Point::new(
+                    rect.center_x() - rect.height / 2.,
+                    rect.center_y() - rect.width / 2.,
+                ),
+                Size::new(rect.height, rect.width),
+            )
+        } else {
+            rect
+        };
         let mut drew_svg_tile = false;
-        if let Some(tile) = self.svg_tile
+        if angle == 0.
+            && let Some(tile) = self.svg_tile
             && tile.tile_scale > 0.0
             && let Some(visible_artboard) = rect.intersection(viewport)
         {
@@ -495,11 +583,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 // exposed strips use the base while the next tile renders.
                 for clip in uncovered(visible_artboard, sharp) {
                     if clip.width > 0. && clip.height > 0. {
-                        renderer.draw_image(
-                            Image::new(handle.clone()).filter_method(filter),
-                            rect,
-                            clip,
-                        );
+                        renderer.draw_image(base.clone(), bounds, clip);
                     }
                 }
                 renderer.draw_image(
@@ -511,27 +595,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             }
         }
         if !drew_svg_tile {
-            // The renderer rotates around the centre of the unturned bounds.
-            let bounds = if self.turns % 2 == 1 {
-                Rectangle::new(
-                    iced::Point::new(
-                        rect.center_x() - rect.height / 2.,
-                        rect.center_y() - rect.width / 2.,
-                    ),
-                    Size::new(rect.height, rect.width),
-                )
-            } else {
-                rect
-            };
-            renderer.draw_image(
-                Image::new(handle.clone())
-                    .filter_method(filter)
-                    .rotation(iced::Radians(
-                        f32::from(self.turns) * std::f32::consts::FRAC_PI_2,
-                    )),
-                bounds,
-                *viewport,
-            );
+            renderer.draw_image(base, bounds, *viewport);
+        }
+        if angle != 0. {
+            return;
         }
         if !self.hits.is_empty() {
             use crate::ui::reading::find_marks as marks;
@@ -905,6 +972,61 @@ mod tests {
             select.handle_at(bounds, iced::Point::new(107.0, 99.0)),
             Some(markup::Handle::Edge { x: 0, y: -1 })
         );
+    }
+
+    #[test]
+    fn rotation_keeps_one_picture_until_landing_even_if_a_replacement_arrives() {
+        use iced::advanced::renderer::Headless;
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let start = Instant::now();
+        // Different colours make a swap visible even at the pivot.
+        let original = Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+        let replacement = Handle::from_rgba(1, 1, vec![0, 0, 255, 255]);
+        for svg in [false, true] {
+            let mut cache = Cache::default();
+            for frame in 0..=30 {
+                let turns = match frame {
+                    0 | 7.. => 0,
+                    _ => 1,
+                };
+                let handle = if frame < 4 { &original } else { &replacement };
+                let placement = canvas(1., (0., 0., 1., 1.), false).placement;
+                let picture = ImageCanvas::new(Some(handle), placement, None, |_| ())
+                    .svg(svg)
+                    .turns(1, turns, if svg || frame < 4 { turns as u8 } else { 0 });
+                let mut ui =
+                    UserInterface::build(picture, Size::new(400., 300.), cache, &mut renderer);
+                let now = start + std::time::Duration::from_nanos(frame * 8_333_333);
+                let _ = ui.update(
+                    &[Event::Window(window::Event::RedrawRequested(now))],
+                    Cursor::Unavailable,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut vec![],
+                );
+                ui.draw(
+                    &mut renderer,
+                    &Theme::Light,
+                    &renderer::Style::default(),
+                    Cursor::Unavailable,
+                );
+                cache = ui.into_cache();
+                let rgba = renderer.screenshot(Size::new(400, 300), 1., Color::BLACK);
+                let center = (150 * 400 + 200) * 4;
+                let expected = if frame < 27 { [255, 0, 0] } else { [0, 0, 255] };
+                assert_eq!(
+                    rgba[center..center + 3],
+                    expected,
+                    "frame {frame}, svg={svg}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -376,17 +376,18 @@ fn ui_invariant_share_settings_rows_and_arrows() {
     click(&mut app, "AirDrop", up);
     click(&mut app, "Messages", down);
     assert!(!prefs.exists());
-    let saved = || {
+    let saved = |app: &mut App| {
+        app.prev.drain_preferences();
         prev_store::settings::Settings::load_from(&prefs)
             .unwrap()
             .share_order
     };
     click(&mut app, "AirDrop", down);
-    assert_eq!(saved(), ["mail", "airdrop", "messages"]);
+    assert_eq!(saved(&mut app), ["mail", "airdrop", "messages"]);
     click(&mut app, "AirDrop", up);
-    assert_eq!(saved(), ["airdrop", "mail", "messages"]);
+    assert_eq!(saved(&mut app), ["airdrop", "mail", "messages"]);
     app.prev.share_customizer_entries.clear();
     app.settle(vec![]);
     click(&mut app, "Mail", up);
-    assert_eq!(saved(), ["mail", "airdrop", "messages"]);
+    assert_eq!(saved(&mut app), ["mail", "airdrop", "messages"]);
 }

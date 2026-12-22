@@ -12,6 +12,7 @@ impl DocumentThread {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = expected_stamp;
         Self {
+            stopped: document.was_repaired().then_some(WriteStop::Repaired),
             document,
             figures: Default::default(),
             engine,
@@ -23,7 +24,7 @@ impl DocumentThread {
             recent: VecDeque::new(),
             searches: VecDeque::new(),
             edited: false,
-            stopped: None,
+            typing_on_disk: false,
         }
     }
 
@@ -35,6 +36,7 @@ impl DocumentThread {
         let count = self.document.page_count()?;
         let page_sizes = self.document.page_sizes()?;
         Ok(DocumentInfo {
+            repaired: self.stopped == Some(WriteStop::Repaired),
             has_form: self.document.has_form(),
             page_sizes,
             page_labels: (0..count)
@@ -302,8 +304,8 @@ impl DocumentThread {
                 self.figures.revision = revision;
                 self.figures.active = map;
             }
-            Request::Save(write, explicit, reply) => {
-                let _ = reply.send(self.save(write, explicit));
+            Request::Save(write, explicit, typing, reply) => {
+                let _ = reply.send(self.save(write, explicit, typing));
             }
             Request::Rename(move_file, reply) => {
                 let _ = reply.send(self.rename(move_file));

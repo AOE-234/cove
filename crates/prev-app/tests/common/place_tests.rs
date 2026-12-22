@@ -1070,7 +1070,7 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
         x: 180.0,
         y: top + height + 80.0,
     });
-    for _ in 0..8 {
+    for _ in 0..16 {
         app.tell_pdf(PdfMessage::EdgeScroll);
     }
     let end = app.offset().y;
@@ -1081,7 +1081,7 @@ fn round_three_keyboard_edge_scroll_and_resizes() {
     });
     assert_eq!(copied(&mut app), [3]);
 
-    // FitPage resizes & cosmetic resize
+    // FitPage & cosmetic resizes
     let mut app = actual_size_at_two(&MIXED_HEIGHTS);
     app.wheel(-4.0);
     zoom(&mut app, Zoom::FitPage);

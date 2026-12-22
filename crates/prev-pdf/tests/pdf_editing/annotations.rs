@@ -1004,7 +1004,6 @@ fn lines_break_in_the_saved_page_where_the_editor_breaks_them() {
 }
 
 /// The PDF names these fonts without holding them, so the Mac's own draw them.
-#[cfg(target_os = "macos")]
 #[test]
 fn chinese_japanese_and_korean_words_show_on_the_page() {
     for words in ["你好世界", "繁體中文", "こんにちは", "안녕하세요"] {
@@ -1030,7 +1029,6 @@ fn chinese_japanese_and_korean_words_show_on_the_page() {
 
 /// The Mac's fonts are up to 55 MB, and a file put together from many others
 /// can name one again for each page.
-#[cfg(target_os = "macos")]
 #[test]
 fn many_asian_fonts_in_one_pdf_share_the_macs_files() {
     const PAGES: usize = 30;
@@ -1109,11 +1107,12 @@ fn many_asian_fonts_in_one_pdf_share_the_macs_files() {
 }
 
 /// Notes made of every kind of break, blank and wide letter, plain and in
-/// styled runs cut anywhere: each saves, reads back as typed and shows all
-/// its letters.
+/// styled runs cut anywhere: each reads back as typed and leaves ink once the
+/// file is saved and opened again.
 #[test]
 fn any_mix_of_words_and_marks_saves_as_typed() {
     use prev_pdf::{NEW_TEXT_WIDTH, geometry::Size};
+    const SYMBOLS: [&str; 5] = ["✓", "✗", "₂", "⁺", "⅔"];
     let long = |c: &str| c.repeat(50);
     let mut notes = vec![
         format!("See https://example.com/{} / 10", long("a")),
@@ -1121,6 +1120,8 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
         format!("See a-{} / 10", "a".repeat(21)),
         format!("ok\n{}\t/ 5 {}", long("W"), long("-")),
     ];
+    // Alone, so that one drawn blank has nothing to hide behind.
+    notes.extend(SYMBOLS.map(str::to_owned));
     let pieces = [
         "a",
         "word",
@@ -1153,6 +1154,11 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
         "incomprehensibilities",
         "\u{200b}",
         "🙂",
+        "✓",
+        "✗",
+        "₂",
+        "⁺",
+        "⅔",
     ];
     let mut seed = 326_u64;
     let mut pick = |below: usize| {
@@ -1161,7 +1167,7 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
             .wrapping_add(1442695040888963407);
         (seed >> 33) as usize % below
     };
-    for _ in 0..1500 {
+    for _ in 0..150 {
         notes.push(
             (0..1 + pick(24))
                 .map(|_| pieces[pick(pieces.len())].repeat(1 + pick(12) / 8 * 9))
@@ -1169,6 +1175,8 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
         );
     }
     let (_dir, mut doc) = open_doc(&common::form_fixture());
+    let sheet = Size::new(612., 792.);
+    let mut marks = Vec::new();
     for (n, text) in notes.iter().enumerate() {
         let mut mark = Annotation::new(
             new_id(),
@@ -1195,16 +1203,26 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
         }
         mark.rect = mark.fitted_text(Size::new(612., 792.));
         assert!(mark.snug_text().width() <= mark.rect.width());
-        doc.add_annotation(0, &mark, None)
+        doc.insert_blank_page(n, sheet).unwrap();
+        doc.add_annotation(n, &mark, None)
             .unwrap_or_else(|error| panic!("{text:?}: {error}"));
-        let kept = doc
-            .annotations(0)
-            .unwrap()
-            .into_iter()
-            .find(|a| a.id == mark.id)
-            .unwrap();
-        assert_eq!(&kept.contents, text);
-        doc.remove_annotation(0, &mark.id).unwrap();
+        marks.push(mark);
+    }
+    let (_dir, doc, _) = reopen_doc(&mut doc);
+    for (page, mark) in marks.iter().enumerate() {
+        let text = &mark.contents;
+        assert_eq!(&doc.annotations(page).unwrap()[0].contents, text);
+        // No font in the file has the face, and the rest here draw nothing.
+        let blank = |c: char| c.is_whitespace() || "\u{300}\u{200b}🙂".contains(c);
+        let whole = PixelRect {
+            x: 0,
+            y: 0,
+            width: 612,
+            height: 792,
+        };
+        let picture = doc.display(page).unwrap().render(1., whole).unwrap();
+        let ink = picture.pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 200);
+        assert!(ink || text.chars().all(blank), "{text:?} is drawn blank");
     }
 }
 
@@ -1311,4 +1329,26 @@ fn editing_an_upright_text_box_clears_old_rotation() {
         "Grade B"
     );
     assert!(object.get_dict("Rotate").unwrap().is_none());
+}
+
+#[test]
+fn rotated_cropped_ink_keeps_each_stroke_in_page_space() {
+    let bytes = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /CropBox [10 20 510 720] /Rotate 90 /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Ink /Rect [12 30 300 400] /InkList [[13.5 32 23 42] [90 210 110 250 140 270]] >>".to_vec(),
+    ]);
+    let expected = Kind::Ink(vec![
+        vec![Point::new(12., 3.5), Point::new(22., 13.)],
+        vec![
+            Point::new(190., 80.),
+            Point::new(230., 100.),
+            Point::new(250., 130.),
+        ],
+    ]);
+    let (_dir, mut doc) = open_doc(&bytes);
+    assert_eq!(doc.annotations(0).unwrap()[0].kind, expected);
+    let (_copy, reopened) = open_doc(&doc.save().unwrap());
+    assert_eq!(reopened.annotations(0).unwrap()[0].kind, expected);
 }

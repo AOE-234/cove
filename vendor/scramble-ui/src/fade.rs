@@ -77,6 +77,11 @@ impl Look {
         slide: (Vector::ZERO, Vector::new(0.0, -5.0)),
         ..Look::DIALOG
     };
+    /// A notice above the bottom of the page.
+    pub const NOTICE: Look = Look {
+        slide: (Vector::ZERO, Vector::new(0.0, 5.0)),
+        ..Look::DIALOG
+    };
     pub const FROM_LEFT: Look = Look::panel(-1.0, 0.0);
     pub const FROM_RIGHT: Look = Look::panel(1.0, 0.0);
     pub const FROM_ABOVE: Look = Look::panel(0.0, -1.0);
@@ -106,6 +111,7 @@ pub struct Presence {
     shown: bool,
     picture: RefCell<Picture>,
     bounds: Cell<Rectangle>,
+    away: Cell<Vector>,
 }
 
 impl Presence {
@@ -121,6 +127,7 @@ impl Presence {
             shown,
             picture: RefCell::default(),
             bounds: Cell::default(),
+            away: Cell::default(),
         }
     }
 
@@ -171,18 +178,14 @@ impl Presence {
         !self.shown && self.progress.moving() && !self.picture.borrow().is_empty()
     }
 
-    /// Where the part last was.
-    pub fn bounds(&self) -> Rectangle {
-        self.bounds.get()
-    }
-
-    /// Draws the part, which takes `bounds`, with `draw`.
+    /// Draws the part, which takes `bounds`, with `draw`. A panel slides out
+    /// from under the edge of its place. What fades keeps its shadow, which
+    /// falls outside.
     pub fn draw(
         &self,
         renderer: &mut iced::Renderer,
         look: &Look,
         bounds: Rectangle,
-        clip: Rectangle,
         draw: impl FnOnce(&mut iced::Renderer),
     ) {
         if motion::reduced() {
@@ -190,12 +193,11 @@ impl Presence {
             return;
         }
         self.bounds.set(bounds);
-        let shown = self.progress.value();
+        let away = look.offset(bounds.size(), self.progress.value());
+        self.away.set(away);
         if self.progress.moving() {
-            let offset = look.offset(bounds.size(), shown);
-            let alpha = if look.fade { shown } else { 1.0 };
             let mut noted = Picture::default();
-            placed(renderer, clip, offset, alpha, |renderer| {
+            self.placed(renderer, look, away, |renderer| {
                 noted = afterimage::record(|| draw(renderer));
             });
             self.picture.replace(noted);
@@ -205,38 +207,41 @@ impl Presence {
     }
 
     /// Draws what is left of a part that is gone.
-    pub fn draw_leaving(&self, renderer: &mut iced::Renderer, look: &Look, clip: Rectangle) {
+    pub fn draw_leaving(&self, renderer: &mut iced::Renderer, look: &Look) {
         if !self.leaving() {
             return;
         }
-        let shown = self.progress.value();
-        let alpha = if look.fade { shown } else { 1.0 };
         // Menus go where they stand; only panels slide back.
-        let offset = Look {
-            slide: (look.slide.0, Vector::ZERO),
-            ..*look
-        }
-        .offset(self.bounds.get().size(), shown);
+        let away = if look.fade {
+            self.away.get()
+        } else {
+            look.offset(self.bounds.get().size(), self.progress.value())
+        };
         let picture = self.picture.borrow();
-        placed(renderer, clip, offset, alpha, |renderer| {
+        self.placed(renderer, look, away, |renderer| {
             replay(&picture, renderer);
         });
     }
-}
 
-fn placed(
-    renderer: &mut iced::Renderer,
-    clip: Rectangle,
-    offset: Vector,
-    alpha: f32,
-    draw: impl FnOnce(&mut iced::Renderer),
-) {
-    use iced::advanced::Renderer as _;
-    renderer.with_layer(clip, |renderer| {
-        renderer.with_translation(offset, |renderer| {
-            afterimage::with_alpha(alpha, || draw(renderer));
+    fn placed(
+        &self,
+        renderer: &mut iced::Renderer,
+        look: &Look,
+        away: Vector,
+        draw: impl FnOnce(&mut iced::Renderer),
+    ) {
+        use iced::advanced::Renderer as _;
+        let (clip, alpha) = if look.fade {
+            (Rectangle::with_size(Size::INFINITE), self.progress.value())
+        } else {
+            (self.bounds.get(), 1.0)
+        };
+        renderer.with_layer(clip, |renderer| {
+            renderer.with_translation(away, |renderer| {
+                afterimage::with_alpha(alpha, || draw(renderer));
+            });
         });
-    });
+    }
 }
 
 /// An overlay showing only what is left of a closed menu. It has no place
@@ -261,8 +266,7 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for Leaving<'_> {
         _: Layout<'_>,
         _: Cursor,
     ) {
-        self.presence
-            .draw_leaving(renderer, &self.look, self.presence.bounds());
+        self.presence.draw_leaving(renderer, &self.look);
     }
 }
 
@@ -424,13 +428,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Slot<'a, Messag
             // of a panel shows in `overlay`; a dialog's is drawn here, in
             // its place among the layers of its stack.
             if self.look.fade {
-                presence.draw_leaving(renderer, &self.look, presence.bounds());
+                presence.draw_leaving(renderer, &self.look);
             }
             return;
         };
-        let bounds = layout.bounds();
-        let clip = if self.look.fade { *viewport } else { bounds };
-        presence.draw(renderer, &self.look, bounds, clip, |renderer| {
+        presence.draw(renderer, &self.look, layout.bounds(), |renderer| {
             content.as_widget().draw(
                 &tree.children[0],
                 renderer,

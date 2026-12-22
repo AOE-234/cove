@@ -63,7 +63,6 @@ fn sheet_flow_keeps_every_tool_and_setting_inside_bounds_and_hittable() {
                 );
             }
         }
-        // No two cards overlap
         for i in 0..sheet.cards.len() {
             for j in (i + 1)..sheet.cards.len() {
                 let a = sheet.cards[i].rect;

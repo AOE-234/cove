@@ -24,7 +24,7 @@ flate2 = "1"
 [dependencies]
 prev-frame-timing = { path = "../prev-frame-timing" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced = { workspace = true, features = ["markdown"] }
 scramble-ui.workspace = true
 i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"

@@ -11,6 +11,45 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageReader};
 
 use crate::ImageFormat;
 
+/// Cases where writing our single eight-bit frame would discard source data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOnly {
+    MultiPage,
+    DeepColour,
+}
+
+pub fn copy_only(bytes: &[u8], format: ImageFormat) -> Option<CopyOnly> {
+    match format {
+        ImageFormat::Tiff => {
+            let Ok(mut decoder) = tiff::decoder::Decoder::new(Cursor::new(bytes)) else {
+                return Some(CopyOnly::MultiPage);
+            };
+            if decoder.more_images() {
+                return Some(CopyOnly::MultiPage);
+            }
+            if decoder
+                .get_tag_u16_vec(tiff::tags::Tag::BitsPerSample)
+                .is_ok_and(|bits| bits.iter().any(|&n| n > 8))
+            {
+                return Some(CopyOnly::DeepColour);
+            }
+        }
+        ImageFormat::Png if bytes.get(24) == Some(&16) => return Some(CopyOnly::DeepColour),
+        _ => {}
+    }
+    None
+}
+
+pub fn tiff_page_count(file: std::fs::File) -> Option<usize> {
+    let mut decoder = tiff::decoder::Decoder::new(std::io::BufReader::new(file)).ok()?;
+    let mut count = 1;
+    while decoder.more_images() {
+        decoder.next_image().ok()?;
+        count += 1;
+    }
+    Some(count)
+}
+
 /// Frames shorter than this are shown for this long, as browsers do.
 const MIN_FRAME_DELAY: Duration = Duration::from_millis(20);
 const DEFAULT_FRAME_DELAY: Duration = Duration::from_millis(100);
@@ -145,19 +184,37 @@ pub fn first_frame(bytes: &[u8], format: ImageFormat) -> Result<Frame> {
 pub fn decode(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     use ImageFormat::*;
     match format {
-        Gif => animation(GifDecoder::new(Cursor::new(bytes))?),
-        Png if is_animated_png(bytes)? => animation(PngDecoder::new(Cursor::new(bytes))?.apng()?),
-        WebP if WebPDecoder::new(Cursor::new(bytes))?.has_animation() => {
-            animation(WebPDecoder::new(Cursor::new(bytes))?)
+        Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(image::Limits::default())?;
+            animation(decoder.dimensions(), decoder)
         }
-        Png | Jpeg | WebP | Bmp | Ico | Tiff => still(bytes, format),
+        Png => {
+            let decoder = PngDecoder::with_limits(Cursor::new(bytes), image::Limits::default())?;
+            if decoder.is_apng()? {
+                animation(decoder.dimensions(), decoder.apng()?)
+            } else {
+                still(bytes, format)
+            }
+        }
+        WebP => {
+            let decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            if decoder.has_animation() {
+                animation(decoder.dimensions(), decoder)
+            } else {
+                still(bytes, format)
+            }
+        }
+        Jpeg | Bmp | Ico | Tiff => still(bytes, format),
         Jpeg2000 => crate::mupdf_image::decode(bytes),
         Avif | Heif | Raw => crate::apple::decode(&std::sync::Arc::new(bytes.to_vec()), format),
     }
 }
 
-fn is_animated_png(bytes: &[u8]) -> Result<bool> {
-    Ok(PngDecoder::new(Cursor::new(bytes))?.is_apng()?)
+pub(crate) fn check_image_size(width: u32, height: u32, native_bytes: u64) -> Result<()> {
+    let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
+    image::Limits::default().reserve(native_bytes.max(rgba))?;
+    Ok(())
 }
 
 fn image_crate_format(format: ImageFormat) -> Option<image::ImageFormat> {
@@ -182,10 +239,7 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     // check in ImageReader::decode. Check both the native and RGBA buffers
     // before DynamicImage allocates from untrusted header dimensions.
     let (width, height) = decoder.dimensions();
-    let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
-    image::Limits::default()
-        .reserve(decoder.total_bytes().max(rgba))
-        .map_err(|_| DecodeError::TooLarge(None))?;
+    check_image_size(width, height, decoder.total_bytes())?;
     let display_profile = match format {
         ImageFormat::Bmp => crate::encode::bmp_profile(bytes).map(<[u8]>::to_vec),
         ImageFormat::Tiff => crate::tiff_meta::profile(bytes),
@@ -245,7 +299,19 @@ fn tone_map(linear: Vec<f32>) -> Vec<u8> {
         .collect()
 }
 
-fn animation<'a>(decoder: impl AnimationDecoder<'a>) -> Result<Decoded> {
+fn animation<'a>(
+    (width, height): (u32, u32),
+    decoder: impl AnimationDecoder<'a>,
+) -> Result<Decoded> {
+    // Check the canvas before asking for a frame, then budget all retained frames together.
+    check_image_size(width, height, 0)?;
+    collect_frames(decoder, image::Limits::default())
+}
+
+fn collect_frames<'a>(
+    decoder: impl AnimationDecoder<'a>,
+    mut budget: image::Limits,
+) -> Result<Decoded> {
     let frames = decoder
         .into_frames()
         .map(|frame| {
@@ -258,6 +324,8 @@ fn animation<'a>(decoder: impl AnimationDecoder<'a>) -> Result<Decoded> {
                     .max(MIN_FRAME_DELAY)
             };
             let buffer = frame.into_buffer();
+            // Tiny animations can spend more on frame records than pixels.
+            budget.reserve((buffer.as_raw().len() + size_of::<Frame>()) as u64)?;
             Ok(Frame {
                 width: buffer.width(),
                 height: buffer.height(),
@@ -298,6 +366,11 @@ mod tests {
         assert_eq!(
             PngDecoder::new(Cursor::new(&png)).unwrap().dimensions(),
             (16384, 16384)
+        );
+        // MuPDF accepts PNG through the same header/pixmap path as JPEG 2000.
+        assert_eq!(
+            crate::mupdf_image::decode(&png),
+            Err(DecodeError::TooLarge(None))
         );
         let error = decode(&png, ImageFormat::Png).unwrap_err();
         assert_eq!(error, DecodeError::TooLarge(None));
@@ -366,6 +439,13 @@ mod tests {
         }
         let decoded = decode(&bytes, ImageFormat::Gif).unwrap();
         assert!(decoded.is_animated());
+        let mut budget = image::Limits::default();
+        budget.max_alloc = Some((4 * 4 * 4 + size_of::<Frame>()) as u64);
+        let decoder = GifDecoder::new(Cursor::new(&bytes)).unwrap();
+        assert_eq!(
+            collect_frames(decoder, budget),
+            Err(DecodeError::TooLarge(None))
+        );
         let thumbnail = first_frame(&bytes, ImageFormat::Gif).unwrap();
         assert_eq!(thumbnail.pixels, decoded.frames[0].pixels);
         assert_eq!(decoded.frames[0].delay, Duration::from_millis(300));
@@ -374,6 +454,13 @@ mod tests {
             MIN_FRAME_DELAY.max(Duration::from_millis(50))
         );
         assert_eq!(&decoded.frames[1].pixels[..4], &[0, 0, 0, 255]);
+
+        // A tiny frame on a 16,384-square logical screen still needs a 1 GiB canvas.
+        bytes[6..10].copy_from_slice(&[0, 64, 0, 64]);
+        assert_eq!(
+            decode(&bytes, ImageFormat::Gif),
+            Err(DecodeError::TooLarge(None))
+        );
     }
 
     #[test]

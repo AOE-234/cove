@@ -66,7 +66,9 @@ pub fn finish(app: &mut App) {
         if pump(app) {
             quiet = Instant::now();
         }
+        // A new tab ignores what it is told until its page is drawn.
         let ready = app.prev.share_wait.is_none()
+            && app.prev.folder_hold(app.id).is_none()
             && match &app.window().active_tab().content {
                 Content::Document(doc) => {
                     doc.pdf.as_ref().is_some_and(|p| {

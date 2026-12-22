@@ -107,6 +107,13 @@ impl PdfWindow {
                 _ => Some(Task::none()),
             };
         }
+        if self.revert.is_some() {
+            return match action {
+                Action::Escape => Some(self.update(Message::Revert(RevertMessage::Cancel))),
+                _ if is_window_action(action) => None,
+                _ => Some(Task::none()),
+            };
+        }
         self.dispatch_shortcut(action)
     }
 
@@ -159,6 +166,7 @@ impl PdfWindow {
             Action::Save => self.save_everything(),
             Action::Rename => self.update(Message::ToggleNamePopover),
             Action::RevealInFinder => self.update(Message::RevealInFinder),
+            Action::RevertTo => self.update(Message::Revert(RevertMessage::Open)),
             Action::CustomizeToolbar if can_customize => {
                 self.update(Message::Customize(Customize::Open))
             }
@@ -358,6 +366,7 @@ impl PdfWindow {
             && self.signature_dialog.is_none()
             && self.export_dialog.is_none()
             && self.redact_confirm.is_none()
+            && self.revert.is_none()
             && !self.unsaved_prompt
             && self.slideshow.is_none()
             && self.name_popover.is_none()
@@ -576,13 +585,13 @@ impl PdfWindow {
         }
     }
 
-    /// The app checks this before dispatching any printable key, even if
-    /// it was rebound to a window command such as New Tab.
+    /// The app checks this before sending on any printable key, even one
+    /// rebound to a window command like New Tab.
     pub fn blocks_shortcut_input(&self) -> bool {
-        self.is_typing_pdf_edit() || self.field_keys_blocked()
+        self.blocks_folder_keys() || self.viewer().is_none()
     }
 
-    fn field_keys_blocked(&self) -> bool {
+    pub(super) fn menu_or_sheet_open(&self) -> bool {
         self.is_customizing()
             || self.tips
             || self.name_popover.is_some()
@@ -594,6 +603,7 @@ impl PdfWindow {
             || self.signature_dialog.is_some()
             || self.export_dialog.is_some()
             || self.redact_confirm.is_some()
+            || self.revert.is_some()
             || self.unsaved_prompt
             || self.color_picker.is_some()
             || self.note_custom_picker.is_some()
@@ -601,14 +611,14 @@ impl PdfWindow {
             || self.overflow.is_some()
             || self.laser.options_open
             || self.reading.split_options
-            || self.viewer().is_none_or(|v| v.edit.open.colors_open)
+            || self.viewer().is_some_and(|v| v.edit.open.colors_open)
     }
 
     pub fn field_key(&self, key: &Key, modifiers: Modifiers) -> Option<Message> {
         use prev_pdf::annotation::FieldKind;
         let viewer = self.viewer()?;
         if !matches!(key, Key::Named(_))
-            || self.field_keys_blocked()
+            || self.menu_or_sheet_open()
             || self.image_mode
             || self.slideshow.is_some()
             || viewer.edit.text.is_some()

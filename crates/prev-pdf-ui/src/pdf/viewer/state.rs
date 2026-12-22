@@ -11,6 +11,20 @@ impl PdfViewer {
         self.edits_in_flight > 0
     }
 
+    /// A pen stroke waiting for the writer is safe to flatten. A just-placed
+    /// note can still be waiting for its first page snapshot.
+    pub fn has_note_markup(&self) -> bool {
+        use prev_pdf::annotation::Kind;
+        self.edit
+            .pending_overlays
+            .iter()
+            .any(|o| o.annotation.kind == Kind::Note)
+            || self
+                .markup
+                .values()
+                .any(|page| page.annotations.iter().any(|a| a.kind == Kind::Note))
+    }
+
     pub(in crate::pdf) fn pending_edit_count(&self) -> u64 {
         self.edits_in_flight as u64
     }
@@ -236,6 +250,7 @@ impl PdfViewer {
             pointed: None,
             read_only: false,
             page_moves: 0,
+            page_turns: HashMap::new(),
             page_move: PageMove::Still,
         }
     }

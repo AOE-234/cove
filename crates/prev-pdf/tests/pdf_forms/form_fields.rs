@@ -337,7 +337,6 @@ fn windows_line_breaks_count_once() {
 
 /// The form names no font that has these letters, so the Mac's own draw them
 /// and stay out of the file.
-#[cfg(target_os = "macos")]
 #[test]
 fn chinese_japanese_and_korean_entries_show_on_the_page() {
     use prev_pdf::geometry::PixelRect;

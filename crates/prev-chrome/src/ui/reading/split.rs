@@ -1,7 +1,7 @@
 //! Window-owned split below the reading bar. A vacant side has neither
 //! a document identifier nor a keyboard or save destination.
 use super::*;
-use crate::ui::{Outside, resize};
+use crate::ui::{Outside, follow::follow, resize};
 use iced::Fill;
 use iced::widget::{column, row, space, stack};
 use prev_store::settings::SplitOrientation;
@@ -90,6 +90,7 @@ impl Bounds {
             crate::ui::probe::probe(second, &self.second),
             orientation,
             ratio,
+            0,
             link,
             resize,
         )
@@ -98,12 +99,15 @@ impl Bounds {
 
 /// Active document cue for two different files. This overlays only the
 /// seam below the toolbar and never takes height away from the page.
-pub fn primary<'a, M: Clone + 'a>(body: Element<'a, M>) -> Element<'a, M> {
+pub fn primary<'a, M: Clone + 'a>(body: Element<'a, M>, panels: u8) -> Element<'a, M> {
     let cue = container(space())
         .height(1.5)
         .width(Fill)
         .style(|t| container::Style::default().background(accent(t)));
-    stack![body, cue].width(Fill).height(Fill).into()
+    stack![body, follow(cue, panels).whole()]
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
 /// Photo and mixed document pairs have continuous surfaces. PDF pairs
@@ -141,26 +145,38 @@ impl<'a> Companion<'a> {
     pub fn view<M: Clone + 'a>(
         self,
         primary: Element<'a, M>,
+        panels: u8,
         send: fn(Outside) -> M,
     ) -> Element<'a, M> {
         let other = crate::ui::probe::probe(self.body.map(send), self.bounds);
-        let primary = self::primary(primary);
+        let other = follow(other, panels).into();
+        let primary = self::primary(primary, panels);
         let (a, b) = if self.first {
             (other, primary)
         } else {
             (primary, other)
         };
-        panes(a, b, self.orientation, self.ratio, self.link, move |drag| {
-            send((self.resize)(drag))
-        })
+        panes(
+            a,
+            b,
+            self.orientation,
+            self.ratio,
+            panels,
+            self.link,
+            move |drag| send((self.resize)(drag)),
+        )
     }
 }
 
+/// Two panes and their divider. The divider moves over with the pages when
+/// `panels`, which says what stands around them, changes; it is 0 where the
+/// whole split does.
 pub fn panes<'a, M: Clone + 'a>(
     a: Element<'a, M>,
     b: Element<'a, M>,
     orientation: SplitOrientation,
     ratio: f32,
+    panels: u8,
     link: Option<ScrollLink>,
     on_resize: impl Fn(resize::Drag) -> M + 'a,
 ) -> Element<'a, M> {
@@ -190,6 +206,7 @@ pub fn panes<'a, M: Clone + 'a>(
         link,
         child,
         orientation,
+        panels,
         resize: Box::new(on_resize),
     })
 }

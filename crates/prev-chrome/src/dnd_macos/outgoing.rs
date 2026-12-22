@@ -1,7 +1,5 @@
 use super::*;
 
-// --- Drags out of prev -------------------------------------------------
-
 pub(super) fn source_mask(
     context: NSDraggingContext,
     allow_move: bool,

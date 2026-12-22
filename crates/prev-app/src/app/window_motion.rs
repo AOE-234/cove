@@ -44,9 +44,7 @@ impl Motion {
         if self.seconds <= 0.0 || self.instant {
             return 1.0;
         }
-        let t = (now.saturating_duration_since(self.start).as_secs_f64() / self.seconds)
-            .clamp(0.0, 1.0);
-        1.0 - (1.0 - t).powi(3)
+        prev::ui::motion::eased(self.start, now, self.seconds as f32).into()
     }
 
     fn alpha_at(&self, now: Instant) -> f64 {

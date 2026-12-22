@@ -249,20 +249,13 @@ where
         }
     }
 
-    pub fn update_mouse(&mut self, interaction: mouse::Interaction) {
-        if interaction != self.mouse_interaction {
-            if let Some(icon) = conversion::mouse_interaction(interaction) {
-                self.raw.set_cursor(icon);
-
-                if self.mouse_interaction == mouse::Interaction::Hidden {
-                    self.raw.set_cursor_visible(true);
-                }
-            } else {
-                self.raw.set_cursor_visible(false);
-            }
-
-            self.mouse_interaction = interaction;
-        }
+    pub fn update_mouse(&mut self, interaction: mouse::Interaction, input: &crate::input::Batch) {
+        input.dispatch_cursor(
+            &mut self.mouse_interaction,
+            interaction,
+            |icon| self.raw.set_cursor(icon),
+            |visible| self.raw.set_cursor_visible(visible),
+        );
     }
 
     pub fn draw_preedit(&mut self) {

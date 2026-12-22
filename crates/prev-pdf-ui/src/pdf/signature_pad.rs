@@ -257,7 +257,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for SignaturePad<'_, Messag
             Background::Color(Color::WHITE),
         );
         let mut frame = Frame::new(renderer, bounds.size());
-        // The line to sign on.
         let baseline = bounds.height * 0.72;
         frame.stroke(
             &Path::line(

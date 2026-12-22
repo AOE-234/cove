@@ -118,7 +118,8 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
     app.prev.settings_path = Some(path.clone());
     let mut form =
         reading_pointer_app(|p| std::fs::write(p, pdf_fixtures::form_fixture()).unwrap());
-    let assert_saved = |app: &App| {
+    let assert_saved = |app: &mut App| {
+        app.prev.drain_preferences();
         assert_eq!(
             Settings::load_from(&path).unwrap().keys,
             app.prev.settings.keys
@@ -136,7 +137,7 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
     letter(&mut app, "e");
     toolbar_click_label(&mut app, "⇧E");
     assert_eq!(shortcuts::label(ERASER).as_deref(), Some("⇧E"));
-    assert_saved(&app);
+    assert_saved(&mut app);
 
     for a in [PEN, ERASER] {
         edit(&mut app, Edit::Reset(a));
@@ -159,7 +160,7 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
         shortcuts::binding(ERASER),
         Some(shortcuts::Binding::parse("⇧⌘J").unwrap())
     );
-    assert_saved(&app);
+    assert_saved(&mut app);
 
     for a in [PEN, ERASER] {
         edit(&mut app, Edit::Reset(a));
@@ -175,7 +176,7 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
         shortcuts::label(Action::LaserPointer).as_deref(),
         Some("⌘J")
     );
-    assert_saved(&app);
+    assert_saved(&mut app);
 
     // Live dispatch across PDF, Photo, Markdown, form field, note editor, and modal inputs.
     app.deliver(vec![Message::CloseSettings(app.id)]);
@@ -253,6 +254,7 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
     edit(&mut app, Edit::Reset(PEN));
     assert_eq!(shortcuts::label(PEN).as_deref(), Some("P"));
     edit(&mut app, Edit::Restore);
+    app.prev.drain_preferences();
     assert!(Settings::load_from(&path).unwrap().keys.is_empty());
     assert_eq!(shortcuts::label(Action::LaserPointer).as_deref(), Some("L"));
 }

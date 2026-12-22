@@ -360,7 +360,9 @@ impl ImageWindow {
                 shown.svg_req = shown.svg_req.wrapping_add(1).max(1);
                 let req = shown.svg_req;
                 shown.render_pending = Some(base_wanted);
-                let svg = svg.clone();
+                // Keep the base and thumbnail in source orientation across turns.
+                // Detail tiles, like exports, render directly in the new axes.
+                let svg = svg.with_turns(0);
                 tasks.push(Task::perform(
                     spawn(move || svg.render(base_wanted)),
                     move |result| {
@@ -681,8 +683,9 @@ impl ImageWindow {
                         && !full_on_gpu
                         && (early::in_play(item.source)
                             || (large && shown.levels_pending.contains(&level))))
-                    .then_some(ready.or(item.thumbnail.as_ref()))
-                    .flatten()
+                    // The filmstrip can already show the next edit. Use the
+                    // thumbnail in the same axes as the resident pixels.
+                    .then_some(ready.unwrap_or(&shown.image.thumbnail))
                 })
             })
             .or_else(|| shown.image.frames.first().map(|(handle, _)| handle))

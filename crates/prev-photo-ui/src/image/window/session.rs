@@ -49,6 +49,28 @@ impl ImageWindow {
         self.current
     }
 
+    pub fn forget_reading_place(&mut self) {
+        self.forgotten_view_size = Some((self.view.2, self.view.3));
+    }
+
+    pub fn changed_reading_place(&mut self, before: Option<Place>) -> Option<Place> {
+        // A resize can clamp the scroll offset. After Clear Recents, wait for
+        // new navigation before letting a layout change recreate the entry.
+        if let Some(size) = &mut self.forgotten_view_size {
+            let next = (self.view.2, self.view.3);
+            if *size != next {
+                *size = next;
+                return None;
+            }
+        }
+        let place = self.reading_place()?;
+        if before? == place {
+            return None;
+        }
+        self.forgotten_view_size = None;
+        Some(place)
+    }
+
     pub fn reading_place(&self) -> Option<Place> {
         let item = self.items.get(self.current)?;
         if item.awaiting_restore || item.size.is_none() || self.marked() {
@@ -109,6 +131,7 @@ impl ImageWindow {
     }
 
     /// Has the filmstrip accepted a thumbnail for this item?
+    #[cfg(test)]
     pub fn has_thumbnail(&self, index: usize) -> bool {
         self.items
             .get(index)

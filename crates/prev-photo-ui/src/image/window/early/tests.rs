@@ -43,6 +43,7 @@ fn photos(dir: &Path, count: usize) -> Vec<(PathBuf, Source)> {
 }
 
 fn small_screen(files: Vec<(PathBuf, Source)>) -> (ImageWindow, iced::Task<Message>) {
+    // Exercise the large-photo preview path with small fixtures.
     SCREEN.set(Some((1000.0, 700.0)));
     let (mut window, task) = ImageWindow::open(files);
     let _ = window.set_device_scale(1.0);
@@ -306,7 +307,7 @@ fn memory_release_fitted_gate_pressure_and_thumbnail_queue() {
             prev_store::atomic::FileIdentity::of_path(&path).ok(),
         ));
         if i == 8 || i == 9 {
-            item.state = ItemState::Failed("unavailable".into());
+            item.state = ItemState::Failed(Default::default());
         }
         window.items.push(item);
     }
@@ -368,7 +369,12 @@ fn early_decode_pixel_ownership_stale_drops_and_reduced_views() {
 
     // 1. Far photos get early thumbnails without full decode; failed open clears thumbnail.
     let (mut window, task) = ImageWindow::open(files.clone());
-    run(&mut window, task);
+    let seen = run(&mut window, task);
+    assert!(
+        !seen
+            .iter()
+            .any(|m| matches!(m, Message::Early(0, _, false, _)))
+    );
     let ItemState::Loaded(shown) = &window.items[0].state else {
         panic!("first shown")
     };
@@ -507,7 +513,7 @@ fn early_decode_pixel_ownership_stale_drops_and_reduced_views() {
         false,
         (1000., 700.),
     );
-    w2.items[0].state = ItemState::Failed("cannot open".into());
+    w2.items[0].state = ItemState::Failed(Default::default());
     w2.items[0].thumbnail = None;
     w2.items[0].size = None;
     let _ = w2.early_arrived(0, load2, false, made2);
@@ -554,8 +560,7 @@ fn one_read_feeds_both_decoders_and_protects_reverted_or_replaced_files() {
             .unwrap();
     };
     solid(&path, [220, 30, 30]);
-    let (mut window, task) =
-        ImageWindow::open(vec![(path.clone(), Source::Raster(ImageFormat::Jpeg))]);
+    let (mut window, task) = small_screen(vec![(path.clone(), Source::Raster(ImageFormat::Jpeg))]);
     let mut stream = iced_runtime::task::into_stream(task).unwrap();
     let first = loop {
         match block_on(stream.next()) {
@@ -1023,8 +1028,14 @@ fn sharpened_export_keeps_paper_clean_and_increases_edge_contrast() {
             .frames[0],
     );
     let target = dir.path().join("sharpened.png");
-    crate::image::editor::export(&path, &frame, &target, prev_image::encode::SaveFormat::Png)
-        .unwrap();
+    crate::image::editor::export_revision(
+        &path,
+        &frame,
+        &prev_store::atomic::ExportTarget::capture(target.clone()),
+        prev_image::encode::SaveFormat::Png,
+        None,
+    )
+    .unwrap();
     let out = image::open(target).unwrap().into_rgba8();
     assert!(out[(20, 8)][0] - out[(19, 8)][0] > 44);
     for (x, y, p) in out.enumerate_pixels() {
@@ -1056,6 +1067,32 @@ fn rotation_keeps_zoomed_photo_point_centered_before_render_finishes() {
         (x - 0.4).abs() < 0.001 && (y - 0.35).abs() < 0.001,
         "{x},{y}"
     );
+}
+
+#[test]
+fn a_finished_jpeg_thumbnail_does_not_turn_twice_while_the_upload_is_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.jpg");
+    photo(&path, 1800, 900, 100);
+    let (mut window, opening) = small_screen(vec![(path, Source::Raster(ImageFormat::Jpeg))]);
+    run(&mut window, opening);
+    let shown = window.shown_mut(0).unwrap();
+    shown.reduced = None;
+    shown.levels.clear();
+    let task = window.update(Message::Edit(Edit::RotateRight));
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(msg @ Message::FullRendered(..)) = action {
+            let _upload = window.update(msg);
+            let Handle::Rgba { width, height, .. } = window.display_handle().unwrap() else {
+                panic!()
+            };
+            // The canvas is still applying a quarter turn, so its source must be landscape.
+            assert!(width > height, "{width} by {height}");
+            return;
+        }
+    }
+    panic!("no full render");
 }
 
 #[test]

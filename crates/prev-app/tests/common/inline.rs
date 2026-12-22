@@ -367,6 +367,7 @@ mod tests {
         let mut prev = launch();
         assert!(prev.previews_on());
         let _ = prev.update(Message::RecentPreviewsToggled(false));
+        prev.drain_preferences();
         assert!(!prev.previews_on() && !switch.exists());
         assert!(
             !Settings::load_from(&settings_path)
@@ -381,6 +382,7 @@ mod tests {
         assert_eq!(looks(), before);
         assert!(prev.previews.is_empty());
         let _ = prev.update(Message::RecentPreviewsToggled(true));
+        prev.drain_preferences();
         assert!(
             prev.previews_on()
                 && prev.recheck_running.is_some()

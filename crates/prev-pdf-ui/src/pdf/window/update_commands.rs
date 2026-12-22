@@ -4,6 +4,11 @@ impl PdfWindow {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let reference = self.reference_input(&message);
         let task = self.handle(message);
+        let task = if self.revert.is_some() {
+            Task::batch([task, self.list_versions()])
+        } else {
+            task
+        };
         let task = match reference {
             Some(input) => Task::batch([task, self.follow_reference(input)]),
             None => task,
@@ -78,21 +83,15 @@ impl PdfWindow {
             | Message::ReadingBarPressed
             | Message::ToolbarChanged(_)
             | Message::ReadingBarChanged(_)
-            | Message::FullScreenBarChanged(_)
             | Message::RenameSubmitted
             | Message::Renamed(_)
-            | Message::MarkupBarChanged(_)
             | Message::LaserPrefsChanged(_, _, _, _, _)
             | Message::OpenFileRequest(_)
             | Message::WindowAction(_)
             | Message::WidthMarginsChosen(_)
-            | Message::ToggleFloatingBars
             | Message::OpenSettings
             | Message::StartScreen
-            | Message::Open
-            | Message::ToggleFullscreen
             | Message::CloseWindow
-            | Message::ToggleAssistant
             | Message::Side(_) => Task::none(),
 
             Message::Reading(control) => {
@@ -283,7 +282,7 @@ impl PdfWindow {
                 Task::none()
             }
             Message::Opened(Err(error)) | Message::Unlocked(Err(error)) => {
-                self.state = State::Failed(error);
+                self.fail(error);
                 Task::none()
             }
             Message::PasswordChanged(value) => {
@@ -536,13 +535,6 @@ impl PdfWindow {
             }
             Message::ModeSelected(ModeChoice(mode)) => {
                 self.viewer_update(PdfMessage::SetMode(mode))
-            }
-            Message::BenchIdleDone => {
-                let Some(bench) = &mut self.bench else {
-                    return Task::none();
-                };
-                bench.idle_finished();
-                self.viewer_update(PdfMessage::ScrollBy { dx: 0.0, dy: 1.0 })
             }
             Message::ToggleOutline(path) => {
                 if !self.collapsed_outline.remove(&path) {
@@ -811,7 +803,8 @@ impl PdfWindow {
             Message::Edit(_)
                 if self.rename_in_progress()
                     || self.redact_confirm.is_some()
-                    || self.redact_confirm_pending.is_some() =>
+                    || self.redact_confirm_pending.is_some()
+                    || self.revert.is_some() =>
             {
                 Task::none()
             }
@@ -924,6 +917,7 @@ impl PdfWindow {
             }
             Message::ApplyRedactions => self.apply_redactions(),
             Message::ApplyConfirmedRedactions(ticket) => self.apply_confirmed_redactions(ticket),
+            Message::Revert(message) => self.revert_update(message),
             Message::Unsaved(choice) => self.unsaved_choice(choice),
             Message::AnnotationRendered(result, gap, page, id, moving) => {
                 self.annotation_rendered(result, gap, page, id, moving)

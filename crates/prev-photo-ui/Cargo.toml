@@ -12,10 +12,8 @@ workspace = true
 
 [dependencies]
 prev-chrome.workspace = true
-prev-frame-timing = { path = "../prev-frame-timing" }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced.workspace = true
 iced_runtime = "0.14"
-scramble-ui.workspace = true
 i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }

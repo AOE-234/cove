@@ -1,8 +1,7 @@
-//! Drag and drop on macOS, in the types the Wayland side uses: drags over
-//! a window reach prev through the vendored winit's hook and are reported
-//! as `DragEvent`s with the data in the MIME types prev reads, and drags
-//! prev starts put their data on the drag pasteboard in the types other
-//! Mac apps read.
+//! Drag and drop: drags over a window reach prev through the vendored
+//! winit's hook and are reported as `DragEvent`s with the data in the MIME
+//! types prev reads, and drags prev starts put their data on the drag
+//! pasteboard in the types other Mac apps read.
 
 #![allow(
     unsafe_code,

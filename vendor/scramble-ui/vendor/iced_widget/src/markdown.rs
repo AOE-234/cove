@@ -276,6 +276,18 @@ impl Text {
         }
     }
 
+    /// The displayed text, without link destinations or formatting delimiters.
+    pub fn plain_text(&self) -> String {
+        self.spans
+            .iter()
+            .map(|span| match span {
+                Span::Standard { text, .. } | Span::Math { text, .. } => text.as_str(),
+                #[cfg(feature = "highlighter")]
+                Span::Highlight { text, .. } => text.as_str(),
+            })
+            .collect()
+    }
+
     /// Returns the [`rich_text()`] spans ready to be used for the given style.
     ///
     /// This method performs caching for you. It will only reallocate if the [`Style`]

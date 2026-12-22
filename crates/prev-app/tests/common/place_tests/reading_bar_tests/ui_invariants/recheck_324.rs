@@ -353,114 +353,30 @@ fn same_as_at_rest(slug: &str, tool: Tool, act: Act, pulls: &[Pull]) -> Vec<Stri
     rest.changes
 }
 
-macro_rules! case {
-    ($name:ident, $slug:literal, $tool:expr, $pull:expr, $act:expr) => {
-        #[test]
-        fn $name() {
-            load_ui_fonts();
-            same_as_at_rest($slug, $tool, $act, &[$pull]);
-        }
-    };
-}
-
-// The reviewer's nine cases.
-#[test]
-fn recheck_324_eraser_rest() {
-    load_ui_fonts();
-    assert_eq!(
-        run("eraser-rest", Tool::Eraser, Pull::None, Act::Click(false)).changes,
-        ["deleted Grade 3"]
-    );
-}
-case!(
-    recheck_324_eraser_springing,
-    "eraser",
-    Tool::Eraser,
-    Pull::Lift,
-    Act::Click(false)
-);
-case!(
-    recheck_324_eraser_held,
-    "eraser",
-    Tool::Eraser,
-    Pull::Held,
-    Act::Click(false)
-);
-#[test]
-fn recheck_324_select_rest() {
-    load_ui_fonts();
-    assert!(
-        run(
-            "select-wobble-rest",
-            Tool::Select,
-            Pull::None,
-            Act::Click(true)
-        )
-        .changes
-        .is_empty()
-    );
-}
-case!(
-    recheck_324_select_springing,
-    "select-wobble",
-    Tool::Select,
-    Pull::Lift,
-    Act::Click(true)
-);
-case!(
-    recheck_324_select_springing_still,
-    "select-still",
-    Tool::Select,
-    Pull::Lift,
-    Act::Click(false)
-);
-case!(
-    recheck_324_select_held,
-    "select-wobble",
-    Tool::Select,
-    Pull::Held,
-    Act::Click(true)
-);
-#[test]
-fn recheck_324_pen_rest() {
-    load_ui_fonts();
-    let got = run("pen-rest", Tool::Draw, Pull::None, Act::Click(false)).changes;
-    assert!(
-        matches!(got.as_slice(), [one] if one.starts_with("added /Ink")),
-        "{got:?}"
-    );
-}
-case!(
-    recheck_324_pen_springing,
-    "pen",
-    Tool::Draw,
-    Pull::Lift,
-    Act::Click(false)
-);
-
 // Every tool that acts between press and release, pressed during the
 // spring back, a resting stretch and a bounce.
 #[test]
 fn recheck_324_eraser_click_and_drag_during_every_stretch() {
     load_ui_fonts();
-    same_as_at_rest(
-        "eraser-click",
-        Tool::Eraser,
-        Act::Click(false),
-        &[Pull::Bounce],
-    );
-    let erased = same_as_at_rest("eraser-drag", Tool::Eraser, Act::Drag, &PULLS);
-    assert_eq!(erased, ["deleted Grade 3"]);
+    for (slug, act) in [
+        ("eraser-click", Act::Click(false)),
+        ("eraser-drag", Act::Drag),
+    ] {
+        let erased = same_as_at_rest(slug, Tool::Eraser, act, &PULLS);
+        assert_eq!(erased, ["deleted Grade 3"], "{slug}");
+    }
 }
 
 #[test]
 fn recheck_324_select_and_move_during_every_stretch() {
     load_ui_fonts();
+    let wobbled = same_as_at_rest("select-wobble", Tool::Select, Act::Click(true), &PULLS);
+    assert!(wobbled.is_empty(), "{wobbled:?}");
     same_as_at_rest(
-        "select-wobble",
+        "select-still",
         Tool::Select,
-        Act::Click(true),
-        &[Pull::Bounce],
+        Act::Click(false),
+        &[Pull::Lift],
     );
     let moved = same_as_at_rest("select-move", Tool::Select, Act::Drag, &PULLS);
     assert!(
@@ -472,11 +388,10 @@ fn recheck_324_select_and_move_during_every_stretch() {
 #[test]
 fn recheck_324_pen_dot_and_stroke_during_every_stretch() {
     load_ui_fonts();
-    same_as_at_rest(
-        "pen-dot",
-        Tool::Draw,
-        Act::Click(false),
-        &[Pull::Held, Pull::Bounce],
+    let dot = same_as_at_rest("pen-dot", Tool::Draw, Act::Click(false), &PULLS);
+    assert!(
+        matches!(dot.as_slice(), [one] if one.starts_with("added /Ink")),
+        "{dot:?}"
     );
     same_as_at_rest("pen-stroke", Tool::Draw, Act::Drag, &PULLS);
 }

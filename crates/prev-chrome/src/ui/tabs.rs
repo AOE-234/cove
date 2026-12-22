@@ -10,7 +10,7 @@ pub use strip::*;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::ui::{self, reading as bar};
 use iced::advanced::graphics::geometry::Renderer as _;
@@ -36,7 +36,6 @@ const SEPARATION: f32 = 4.0;
 const MIN_WIDTH: f32 = 112.0;
 const PILL_HEIGHT: f32 = 24.0;
 const FADE: f32 = 20.0;
-const FADE_TIME: Duration = Duration::from_millis(150);
 /// How far a pressed tab moves before it counts as dragged rather than
 /// clicked.
 const LIFT: f32 = 4.0;

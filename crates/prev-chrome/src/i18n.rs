@@ -106,8 +106,6 @@ pub fn set_language(tag: Option<&str>) {
     crate::ui::labels::set(crate::ui::labels::Labels {
         close: crate::fl!("common-close"),
         more: crate::fl!("app-toolbar-more"),
-        keep_toolbar_shown: crate::fl!("app-toolbar-keep-shown"),
-        auto_hide_toolbar: crate::fl!("app-toolbar-auto-hide"),
     });
 }
 
@@ -219,6 +217,9 @@ impl Describe for prev_pdf::engine::Error {
             Error::Closed => crate::fl!("error-pdf-closed"),
             Error::SavedUnreadable => crate::fl!("error-pdf-saved-unreadable"),
             Error::SavedLostNotes => crate::fl!("error-pdf-saved-lost-notes"),
+            Error::WritesStopped(prev_pdf::engine::WriteStop::Repaired) => {
+                crate::fl!("pdf-repaired-copy")
+            }
             Error::WritesStopped(prev_pdf::engine::WriteStop::Failed) => {
                 crate::fl!("error-pdf-writes-stopped-failed")
             }

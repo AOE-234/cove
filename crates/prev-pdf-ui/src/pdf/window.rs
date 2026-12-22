@@ -4,11 +4,13 @@
 mod context;
 mod lifecycle;
 mod rename;
+mod revert;
 mod saving;
 mod shortcuts;
 mod sidebar;
 mod split_view;
 mod state;
+mod trouble;
 mod update_commands;
 mod update_viewer;
 mod view;
@@ -37,7 +39,6 @@ use prev_store::atomic::{self, FileIdentity};
 use prev_store::bookmarks::{self, Bookmark, BookmarkStore};
 
 use super::PaperMode;
-use super::bench::{self, Bench, Step};
 use super::canvas::PageCanvas;
 use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
@@ -106,8 +107,8 @@ const SIDEBAR_WIDTH: Width = Width::new(232.0, 216.0, 480.0);
 const THUMBNAIL_MARGIN: f32 = 16.0;
 /// Sidebar width not taken by a thumbnail: the divider, the list's margins
 /// and the selection ring's frame. The scroll bar floats over the list and
-/// takes none. Any less, and each thumbnail is squeezed narrower than the
-/// height it was given, leaving bands above and below the page inside it.
+/// takes none. Any less squeezes a thumbnail narrower than its height,
+/// with bands above and below its page.
 const THUMBNAIL_INSET: f32 = SIDEBAR_DIVIDER + 2.0 * THUMBNAIL_MARGIN + 2.0 * style::THUMBNAIL_RING;
 const THUMBNAIL_SPACING: f32 = 41.0;
 /// Space before the actual paper in each thumbnail row.
@@ -181,7 +182,18 @@ enum State {
         wrong: bool,
     },
     Ready(Box<PdfViewer>),
-    Failed(String),
+    Failed(ui::reading::folder::Trouble),
+}
+
+#[derive(Debug, Clone)]
+pub enum RevertMessage {
+    Open,
+    Listed(Vec<prev_store::versions::Version>),
+    Ask(prev_store::versions::Version),
+    /// Back out of the question, then of the list.
+    Cancel,
+    Confirm,
+    Done(Result<(), String>),
 }
 
 #[derive(Debug, Clone)]
@@ -297,6 +309,8 @@ pub enum Message {
     },
     CopyNoteText(String),
     RevealInFinder,
+    /// File ▸ Revert To.
+    Revert(RevertMessage),
     ShowShareMenu,
     PastedOnPage(
         usize,
@@ -315,13 +329,11 @@ pub enum Message {
     MainMarkupOption(prev_store::settings::MarkupItem, Menu, bool),
     ToolbarMenu(Bar, Option<Menu>, bool),
     ReadingBarChanged(ReadingBarLayout),
-    FullScreenBarChanged(FullScreenBarLayout),
     ColorPrefsChanged(ColorPrefs),
     OpenColorPicker(ColorPalette, prev_pdf::annotation::Rgb),
     ColorPickerAction(crate::ui::color_picker::Action),
     ColorEyedropperPicked(Option<[u8; 3]>),
     MarkupSwatchClicked(ColorPalette, usize, prev_pdf::annotation::Rgb),
-    MarkupBarChanged(prev_store::settings::MarkupBar),
     ArrangeMarkup(markup_ui::arranging::Change),
     MarkupOption(prev_store::settings::MarkupItem, Menu, bool),
     MarkupExtras(crate::ui::reading::cascade::Event<Menu>),
@@ -390,7 +402,6 @@ pub enum Message {
     BookmarkTitleLoaded(usize, prev_pdf::worker::Ticket, String),
     OutlineLoaded(u64, u64, Vec<OutlineItem>),
     ToggleOutline(Vec<usize>),
-    BenchIdleDone,
     Print,
     /// A copy of the document as shown, edits included, written to a
     /// private file for printing; the file goes when the message does.
@@ -500,20 +511,12 @@ pub enum Message {
     ),
     ApplyRedactions,
     ApplyConfirmedRedactions(u64),
-    /// Turns floating, auto-hiding toolbars on or off; the app handles it.
-    ToggleFloatingBars,
     /// Opens the settings window; the app handles it.
     OpenSettings,
     /// The More menu's Start Screen row; the app shows Start.
     StartScreen,
-    /// The toolbar's open button; the app shows the file dialog.
-    Open,
-    /// The toolbar's full screen and close buttons, where the window
-    /// manager draws no title bar; the app handles them.
-    ToggleFullscreen,
+    /// Closing after a save; the app handles it.
     CloseWindow,
-    /// Open or close the assistant panel, which the app keeps.
-    ToggleAssistant,
     /// A message from the app's panel in this window's side, which the
     /// app takes back.
     Side(crate::ui::Outside),
@@ -575,8 +578,6 @@ pub struct Pairing {
 pub enum Effect {
     EnterFullscreen,
     LeaveFullscreen,
-    Quit,
-    Open(Vec<PathBuf>),
     ToSidebar(prev_pdf::engine::Bitmap),
 }
 
@@ -749,7 +750,6 @@ pub struct PdfWindow {
     outline_loaded: bool,
     outline_revision: u64,
     collapsed_outline: std::collections::HashSet<Vec<usize>>,
-    bench: Option<Bench>,
     effects: Vec<Effect>,
     save_generation: u64,
     saved_generation: u64,
@@ -757,6 +757,9 @@ pub struct PdfWindow {
     /// queued behind those edits on the document thread.
     edits_covered_by_save: u64,
     original_kept: bool,
+    /// File ▸ Revert To's sheet, and the version it asks about.
+    revert: Option<ui::reading::versions::Sheet>,
+    revert_to: Option<prev_store::versions::Version>,
     /// Previous file paths whose version history could not be relocated on
     /// rename, kept so redaction still forgets them once storage recovers.
     unrelocated_version_paths: Vec<PathBuf>,
@@ -786,6 +789,7 @@ pub struct PdfWindow {
     /// A notice that stays until dismissed: a save failed, so nothing
     /// more is written to the file.
     lasting_notice: Option<String>,
+    warned_missing_symbol: bool,
     markup_bar: bool,
     /// Whether the window's tab row shows under the reading bar
     /// as drawn last, so Search keeps its match count off that row.
@@ -815,7 +819,8 @@ pub struct PdfWindow {
     /// Print requested while unloaded-page note color changes were pending.
     pending_print_after_note_colors: bool,
     /// Exports requested while unloaded-page note color changes were pending.
-    pending_exports_after_note_colors: Vec<(pages_ui::ExportDialog, PathBuf)>,
+    pending_exports_after_note_colors:
+        Vec<(pages_ui::ExportDialog, prev_store::atomic::ExportTarget)>,
     text_editor_id: Id,
     note_title_id: Id,
     field_input_id: Id,
@@ -940,6 +945,8 @@ struct LiveReloadPlace {
     fit: Fit,
     page: usize,
     view: Area,
+    /// Cove itself put the new file there, for Revert To.
+    reverted: bool,
 }
 
 fn file_stamp_on_disk(path: &Path) -> Option<FileStamp> {

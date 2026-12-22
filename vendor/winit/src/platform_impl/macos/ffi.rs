@@ -3,6 +3,7 @@
 #![allow(dead_code, non_snake_case, non_upper_case_globals)]
 
 use std::ffi::c_void;
+use std::sync::OnceLock;
 
 use core_foundation::array::CFArrayRef;
 use core_foundation::dictionary::CFDictionaryRef;
@@ -11,7 +12,6 @@ use core_foundation::uuid::CFUUIDRef;
 use core_graphics::base::CGError;
 use core_graphics::display::{CGDirectDisplayID, CGDisplayConfigRef};
 use objc2::ffi::NSInteger;
-use objc2::runtime::AnyObject;
 
 pub type CGDisplayFadeInterval = f32;
 pub type CGDisplayReservationInterval = f32;
@@ -118,12 +118,48 @@ extern "C" {
     pub fn CGDisplayModeRelease(mode: CGDisplayModeRef);
 
     // Wildly used private APIs; Apple uses them for their Terminal.app.
-    pub fn CGSMainConnectionID() -> *mut AnyObject;
     pub fn CGSSetWindowBackgroundBlurRadius(
-        connection_id: *mut AnyObject,
+        connection_id: i32,
         window_id: NSInteger,
         radius: i64,
     ) -> i32;
+}
+
+// These WindowServer entry points are private. Look them up in the already
+// loaded frameworks so losing either symbol cannot prevent launch.
+pub(super) fn main_connection() -> Option<i32> {
+    type MainConnection = unsafe extern "C" fn() -> i32;
+    static MAIN: OnceLock<Option<MainConnection>> = OnceLock::new();
+    // SAFETY: dlsym returns null (None) or the named C function.
+    unsafe {
+        let main = MAIN.get_or_init(|| {
+            std::mem::transmute::<*mut c_void, Option<MainConnection>>(libc::dlsym(
+                libc::RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr(),
+            ))
+        });
+        main.map(|get| get()).filter(|id| *id != 0)
+    }
+}
+
+pub(super) fn allow_background_cursor(allow: bool) -> bool {
+    use core_foundation::boolean::{kCFBooleanFalse, kCFBooleanTrue, CFBooleanRef};
+    use objc2_foundation::{ns_string, NSString};
+
+    type SetProperty = unsafe extern "C" fn(i32, i32, CFStringRef, CFBooleanRef) -> i32;
+    static SET: OnceLock<Option<SetProperty>> = OnceLock::new();
+    // SAFETY: same lookup as above. NSString is toll-free bridged to CFString.
+    // The caller supplies no connection ID. Only modify this process.
+    unsafe {
+        let set = SET.get_or_init(|| {
+            std::mem::transmute::<*mut c_void, Option<SetProperty>>(libc::dlsym(
+                libc::RTLD_DEFAULT, c"CGSSetConnectionProperty".as_ptr(),
+            ))
+        });
+        let (Some(set), Some(id)) = (set, main_connection()) else { return false };
+        let key = (ns_string!("SetsCursorInBackground") as *const NSString).cast();
+        let value = if allow { kCFBooleanTrue } else { kCFBooleanFalse };
+        set(id, id, key, value) == kCGErrorSuccess
+    }
 }
 
 mod core_video {

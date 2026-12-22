@@ -80,9 +80,8 @@ thread_local! {
 /// When window `id` is being redrawn by a drag's ticks, the time
 /// by which the next tick should have redrawn it. A widget in it that asks
 /// for the next frame (the tab row's gap opening, waiting tabs firming up)
-/// waits for that tick instead of drawing the window again in between:
-/// each extra draw holds the Mac's main thread for up to a whole frame and
-/// pushed the drag's steps from 8.3 ms apart to 17–25 ms. If no tick comes
+/// waits for that tick instead of drawing the window again in between (see
+/// docs/decisions/0008-scoped-redraw-and-drag-pacing.md). If no tick comes
 /// by then, the window draws on its own.
 pub fn driven_until(id: Id) -> Option<Instant> {
     DRIVEN.with_borrow(|driven| {

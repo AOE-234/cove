@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::dir::{column, row};
+use crate::dir::row;
 use crate::{column, row};
 use iced::widget::{Space, container, opaque, rule, space, stack, text, text_input, tooltip};
 use iced::{Center, Element, Fill, Length, Padding, Theme};
@@ -10,10 +10,8 @@ use iced::{Center, Element, Fill, Length, Padding, Theme};
 use super::button::{self, Button, Kind, Position, Shape};
 use super::font::{self, Type};
 use super::icon::{self, Icon};
-use super::{Scheme, enter, shape, style};
+use super::{Scheme, fade, shape, style};
 
-/// Height of the docked toolbar at desktop density.
-const TOOLBAR_HEIGHT: f32 = 56.0;
 const SIDE_SHEET_WIDTH: f32 = 320.0;
 /// A resizable side sheet's width: the default, and the narrowest and
 /// widest its edge can be dragged to.
@@ -21,70 +19,11 @@ pub const SIDE_SHEET_RESIZE: super::resize::Width =
     super::resize::Width::new(SIDE_SHEET_WIDTH, 280.0, 560.0);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
-/// The docked toolbar along the top of a window, or the floating one
-/// when bars float.
-pub fn toolbar<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    bar(content, TOOLBAR_HEIGHT, style::chrome)
-}
-
-/// A second toolbar under the first, such as the markup bar.
-pub fn secondary_toolbar<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-    height: f32,
-) -> Element<'a, Message> {
-    bar(content, height, style::chrome)
-}
-
 /// M3 floating toolbar: a pill in the container color at elevation 3.
 const FLOATING_TOOLBAR_HEIGHT: f32 = 64.0;
 /// Floating bars' inset from the window edges, and the gap between them.
 pub const FLOATING_MARGIN: f32 = 16.0;
 const FLOATING_GAP: f32 = 8.0;
-
-fn bar<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-    height: f32,
-    docked: fn(&Theme) -> container::Style,
-) -> Element<'a, Message> {
-    if !floating_bars_enabled() {
-        return container(content)
-            .padding([0, 8])
-            .height(height)
-            .width(Fill)
-            .align_y(Center)
-            .style(docked)
-            .into();
-    }
-    container(content)
-        .padding([0, 12])
-        .height(FLOATING_TOOLBAR_HEIGHT)
-        .width(Fill)
-        .align_y(Center)
-        .style(|theme: &Theme| {
-            let scheme = Scheme::of(theme);
-            // Only the bar shows the page through it; its buttons stay
-            // solid.
-            let opacity = 1.0 - floating_transparency();
-            let mut shadow = super::elevation::shadow(&scheme, 3);
-            shadow.color.a *= opacity;
-            container::Style {
-                background: Some(
-                    iced::Color {
-                        a: opacity,
-                        ..scheme.chrome
-                    }
-                    .into(),
-                ),
-                text_color: Some(scheme.on_surface),
-                // A pill at the most, since the radius is at most half the
-                // bar's height.
-                border: iced::border::rounded(shape::surface()),
-                shadow,
-                ..container::Style::default()
-            }
-        })
-        .into()
-}
 
 static FLOATING_BARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -126,65 +65,6 @@ pub fn floating_bars_enabled() -> bool {
         .unwrap_or_else(|| FLOATING_BARS.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// How see-through floating bars are, 0 (opaque) to 0.9, from the
-/// settings' percent.
-static FLOATING_TRANSPARENCY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-pub fn set_floating_transparency(percent: f32) {
-    let fraction = (percent / 100.0).clamp(0.0, 0.9);
-    FLOATING_TRANSPARENCY.store(fraction.to_bits(), std::sync::atomic::Ordering::Relaxed);
-}
-
-fn floating_transparency() -> f32 {
-    f32::from_bits(FLOATING_TRANSPARENCY.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-/// A window's bars around its content. Docked, the top bar and then the
-/// bottom one sit above `content` and push it down. Floating, they are M3
-/// floating toolbars over the content, inset from the window edges: the
-/// top bar at the top and the bottom bar at the bottom, shown only while
-/// `shown` and sliding in from their edge as they appear.
-pub fn window_bars<'a, Message: 'a>(
-    top: Element<'a, Message>,
-    bottom: Option<Element<'a, Message>>,
-    content: Element<'a, Message>,
-    shown: bool,
-) -> Element<'a, Message> {
-    // One tree in both modes, the content always the third child of the
-    // first layer, so turning floating on or off, or hiding the bars,
-    // keeps the content's state, such as the scroll position.
-    let space = || -> Element<'a, Message> { iced::widget::space().into() };
-    if !floating_bars_enabled() {
-        return stack![
-            column![top, bottom.unwrap_or_else(space), content],
-            column![space(), space(), space()]
-        ]
-        .into();
-    }
-    let slide = |bar: Element<'a, Message>, from: f32| -> Element<'a, Message> {
-        super::enter::enter(
-            container(bar).padding(FLOATING_MARGIN).width(Fill),
-            super::enter::From::Offset(0.0, from),
-        )
-        .into()
-    };
-    let (top, bottom) = if shown {
-        (
-            slide(top, -1.0),
-            bottom.map_or_else(space, |bottom| slide(bottom, 1.0)),
-        )
-    } else {
-        (space(), space())
-    };
-    stack![
-        column![space(), space(), content],
-        column![top, iced::widget::space::vertical(), bottom]
-            .width(Fill)
-            .height(Fill)
-    ]
-    .into()
-}
-
 /// Room floating bars take at an edge: the bar and its margins.
 pub fn floating_room(bar: bool) -> f32 {
     if bar && floating_bars_enabled() {
@@ -194,117 +74,8 @@ pub fn floating_room(bar: bool) -> f32 {
     }
 }
 
-/// The toolbar button that turns floating, auto-hiding bars on and off.
-pub fn floating_bars_toggle<'a, Message: Clone + 'a>(message: Message) -> Element<'a, Message> {
-    let floating = floating_bars_enabled();
-    toggle_tool(
-        if floating {
-            Icon::TopPanelOpen
-        } else {
-            Icon::TopPanelClose
-        },
-        if floating {
-            crate::labels::get().keep_toolbar_shown
-        } else {
-            crate::labels::get().auto_hide_toolbar
-        },
-        floating,
-        message,
-    )
-}
-
-/// Leaves room above and below `element` for floating bars, for
-/// sidebars and panels the bars must not cover. The room takes the
-/// sidebar color, so it reads as part of the sidebar while the bars hide.
-pub fn between_bars<'a, Message: 'a>(
-    element: Element<'a, Message>,
-    top: f32,
-    bottom: f32,
-) -> Element<'a, Message> {
-    if floating_bars_enabled() {
-        container(column![
-            iced::widget::space().height(top),
-            element,
-            iced::widget::space().height(bottom)
-        ])
-        .style(style::chrome)
-        .into()
-    } else {
-        element
-    }
-}
-
-/// Width of an icon button in a toolbar, the gap between items, and a
-/// divider with its padding.
+/// Width of an icon button in a toolbar.
 pub const TOOL_WIDTH: f32 = 40.0;
-pub const TOOLBAR_GAP: f32 = 8.0;
-pub const DIVIDER_WIDTH: f32 = 9.0;
-
-/// Which toolbar slots fit in `available` pixels. Each slot is its width
-/// and, for slots that may move into the overflow menu, its place in the
-/// order they go, lowest first. Once anything goes, room is kept for the
-/// "More" button.
-pub fn fitting_slots(available: f32, slots: &[(f32, Option<u8>)]) -> Vec<bool> {
-    let mut shown = vec![true; slots.len()];
-    let used = |shown: &[bool]| -> f32 {
-        slots
-            .iter()
-            .zip(shown)
-            .filter(|(_, shown)| **shown)
-            .map(|((width, _), _)| width + TOOLBAR_GAP)
-            .sum()
-    };
-    let mut order: Vec<(u8, usize)> = slots
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (_, order))| order.map(|order| (order, index)))
-        .collect();
-    order.sort();
-    let mut dropped = false;
-    for (_, index) in order {
-        let more = if dropped {
-            TOOL_WIDTH + TOOLBAR_GAP
-        } else {
-            0.0
-        };
-        if used(&shown) + more <= available {
-            break;
-        }
-        shown[index] = false;
-        dropped = true;
-    }
-    shown
-}
-
-/// The "More" button at the end of a toolbar, with the groups that did not
-/// fit in a menu below it.
-pub fn overflow<'a, Message: Clone + 'a>(
-    hidden: Vec<Element<'a, Message>>,
-    open: bool,
-    on_toggle: Message,
-    on_close: Message,
-) -> Element<'a, Message> {
-    let anchor = tip(
-        button::icon_button(Icon::MoreVert)
-            .selected(open)
-            .on_press(on_toggle),
-        crate::labels::get().more,
-    );
-    let content = open.then(|| {
-        super::popover::surface(
-            column(
-                hidden
-                    .into_iter()
-                    .map(|group| container(group).padding([4, 12]).into()),
-            )
-            .spacing(4),
-        )
-    });
-    super::popover::popover(anchor, content, on_close)
-        .close_on_choice()
-        .into()
-}
-
 /// A standard button group: related buttons with a small gap.
 pub fn group<'a, Message: Clone + 'a>(
     buttons: impl IntoIterator<Item = Element<'a, Message>>,
@@ -435,14 +206,6 @@ pub fn toggle_tool<'a, Message: Clone + 'a>(
     )
 }
 
-/// A vertical divider between toolbar groups.
-pub fn toolbar_divider<'a, Message: 'a>() -> Element<'a, Message> {
-    container(rule::vertical(1).style(style::divider))
-        .height(24)
-        .padding([0, 4])
-        .into()
-}
-
 pub struct Tab<'a, Message> {
     pub label: &'a str,
     /// Shows the icon instead of the label, which becomes a tooltip.
@@ -509,6 +272,19 @@ pub fn dialog<'a, Message: Clone + 'a>(
     supporting: impl text::IntoFragment<'a>,
     actions: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    let supporting =
+        font::aligned(font::styled(supporting, Type::BodyMedium).style(style::on_surface_variant));
+    dialog_with(base, glyph, headline, supporting, actions)
+}
+
+/// [`dialog`] around any content.
+pub fn dialog_with<'a, Message: Clone + 'a>(
+    base: impl Into<Element<'a, Message>>,
+    glyph: Option<Icon>,
+    headline: impl text::IntoFragment<'a>,
+    content: Element<'a, Message>,
+    actions: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let mut body = column![].spacing(16).width(Fill);
     if let Some(glyph) = glyph {
         body = body.push(
@@ -524,18 +300,14 @@ pub fn dialog<'a, Message: Clone + 'a>(
     } else {
         headline.into()
     });
-    body = body
-        .push(font::aligned(
-            font::styled(supporting, Type::BodyMedium).style(style::on_surface_variant),
-        ))
-        .push(
-            container(row(actions).spacing(8))
-                .align_right(Fill)
-                .padding(Padding {
-                    top: 8.0,
-                    ..Padding::ZERO
-                }),
-        );
+    body = body.push(content).push(
+        container(row(actions).spacing(8))
+            .align_right(Fill)
+            .padding(Padding {
+                top: 8.0,
+                ..Padding::ZERO
+            }),
+    );
     // As wide as the dialog frame: its text lines up on the reading
     // side, so it fills the width rather than giving the card one.
     let card = container(body).padding(24).width(Fill).style(style::dialog);
@@ -552,53 +324,35 @@ pub fn dialog<'a, Message: Clone + 'a>(
 
 const DIALOG_WIDTH: f32 = 420.0;
 
-/// A snackbar along the bottom of `base`.
+/// The `message`, if any, at the bottom of `base`, clear of the `room` bars take.
 pub fn snackbar<'a, Message: Clone + 'a>(
     base: impl Into<Element<'a, Message>>,
-    message: &'a str,
+    message: Option<&'a str>,
     on_dismiss: Message,
+    room: iced::Padding,
 ) -> Element<'a, Message> {
-    snackbar_above_bar(base, message, on_dismiss, false)
-}
-
-/// A snackbar along the bottom of `base`, above the bottom bar when it
-/// floats over the content (`bottom_bar`), as the markup bar does.
-pub fn snackbar_above_bar<'a, Message: Clone + 'a>(
-    base: impl Into<Element<'a, Message>>,
-    message: &'a str,
-    on_dismiss: Message,
-    bottom_bar: bool,
-) -> Element<'a, Message> {
-    // The bar's room ends a gap above it, the space floating bars keep
-    // between them.
-    let bottom = match floating_room(bottom_bar) {
-        0.0 => 16.0,
-        room => room,
-    };
-    let bar = container(
-        row![
-            font::aligned(font::styled(message, Type::BodyMedium)),
-            button::icon_button(Icon::Close)
-                .size(button::Size::ExtraSmall)
-                .kind(Kind::Standard)
-                .on_press(on_dismiss),
-        ]
-        .spacing(8)
-        .align_y(Center),
-    )
-    .padding(super::dir::padding(6.0, 8.0, 6.0, 16.0))
-    .max_width(600)
-    .style(style::snackbar);
+    let bar = message.map(|message| {
+        let text = font::aligned(font::styled(message, Type::BodyMedium));
+        let close = button::icon_button(Icon::Close)
+            .size(button::Size::ExtraSmall)
+            .kind(Kind::Standard)
+            .on_press(on_dismiss);
+        container(row![text, close].spacing(8).align_y(Center))
+            .padding(super::dir::padding(6.0, 8.0, 6.0, 16.0))
+            .max_width(600)
+            .style(style::snackbar)
+            .into()
+    });
     stack![
         base.into(),
-        container(enter::from_below(bar))
+        container(fade::slot(bar, fade::Look::NOTICE))
             .align_bottom(Fill)
             .center_x(Fill)
             .padding(iced::Padding {
                 top: 16.0,
-                right: 16.0,
-                bottom,
-                left: 16.0,
+                right: room.right.max(16.0),
+                bottom: room.bottom.max(16.0),
+                left: room.left.max(16.0),
             })
     ]
     .into()
@@ -731,7 +485,6 @@ pub fn prompt_bar<'a, Message: Clone + 'a>(
         .into()
 }
 
-/// The width of a [`swatch`].
 pub const SWATCH_WIDTH: f32 = 32.0;
 
 /// A round color button, as in a color menu: `color`, ringed when
@@ -931,14 +684,25 @@ pub fn empty_state<'a, Message: 'a>(
     headline: impl text::IntoFragment<'a>,
     supporting: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    empty_state_with(glyph, headline, supporting, [])
+}
+
+/// An empty state with what the reader can do about it beneath.
+pub fn empty_state_with<'a, Message: 'a>(
+    glyph: Icon,
+    headline: impl text::IntoFragment<'a>,
+    supporting: impl text::IntoFragment<'a>,
+    actions: impl IntoIterator<Item = Element<'a, Message>>,
+) -> Element<'a, Message> {
     container(
         column![
             icon::icon(glyph, 48).style(style::on_surface_variant),
-            font::styled(headline, Type::TitleLarge),
+            font::styled(headline, Type::TitleLarge).center(),
             font::styled(supporting, Type::BodyMedium)
                 .style(style::on_surface_variant)
                 .center(),
         ]
+        .extend(actions)
         .spacing(12)
         .align_x(Center)
         .max_width(420),
@@ -950,21 +714,6 @@ pub fn empty_state<'a, Message: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slots_go_in_order_and_leave_room_for_more() {
-        let slots = [
-            (100.0, None),
-            (100.0, Some(1)),
-            (100.0, Some(0)),
-            (100.0, None),
-        ];
-        assert_eq!(fitting_slots(1000.0, &slots), [true, true, true, true]);
-        // 4 x 108 = 432 does not fit in 400; slot 2 goes, and the rest plus
-        // "More" (48) take 372.
-        assert_eq!(fitting_slots(400.0, &slots), [true, true, false, true]);
-        assert_eq!(fitting_slots(300.0, &slots), [true, false, false, true]);
-    }
 
     /// Content that zooms with Ctrl and the wheel, as a document view
     /// does: it takes the wheel only with Ctrl held, and leaves it to the

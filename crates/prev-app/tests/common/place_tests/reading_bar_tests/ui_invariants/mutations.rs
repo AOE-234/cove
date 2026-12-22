@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::corpus_tests;
 use iced::futures::executor::block_on;
-use prev::image::{editor, window::Pixels};
+use prev::{image::window::Pixels, saving::picture};
 use prev_image::{ImageFormat, decode, encode::SaveFormat, svg::Svg};
 use prev_pdf::{
     annotation::{Annotation, Kind},
@@ -11,7 +11,7 @@ use prev_pdf::{
     mupdf_engine::MupdfEngine,
     worker::{DocumentHandle, Edit, Opened},
 };
-use prev_store::atomic::{self, FileIdentity};
+use prev_store::atomic::{self, ExportTarget, FileIdentity};
 use std::{fs, sync::Arc};
 
 // An error reply is a valid rejection. A dropped reply, unreadable
@@ -113,7 +113,9 @@ fn image(path: &Path, target: &Path, ext: &str) -> bool {
     let Ok(frame) = pixels.draw(Some(96)) else {
         return false;
     };
-    if editor::export(path, &frame, target, SaveFormat::Png).is_err() {
+    let revision = picture::Revision::new(FileIdentity::of_path(path).unwrap());
+    let chosen = ExportTarget::capture(target.to_owned());
+    if picture::export_revision(path, &frame, &chosen, SaveFormat::Png, Some(&revision)).is_err() {
         assert!(!target.exists());
         return false;
     }

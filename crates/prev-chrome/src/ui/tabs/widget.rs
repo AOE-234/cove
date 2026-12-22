@@ -17,6 +17,25 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
         tree.diff_children(&self.children);
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        for ((child, state), layout) in self
+            .children
+            .iter_mut()
+            .zip(&mut tree.children)
+            .zip(layout.children())
+        {
+            child
+                .as_widget_mut()
+                .operate(state, layout, renderer, operation);
+        }
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Fill, HEIGHT.into())
     }

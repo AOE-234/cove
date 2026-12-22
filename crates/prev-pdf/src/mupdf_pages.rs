@@ -477,19 +477,9 @@ pub fn image_document(image: &crate::engine::Bitmap, size: Size) -> Result<Vec<u
 /// A PDF of one page of `size` points with `image` as large as fits,
 /// centered, for adding an image to a document as a page.
 pub fn image_page_document(image: &crate::engine::Bitmap, size: Size) -> Result<Vec<u8>> {
-    let (width, height) = (image.width.max(1) as f32, image.height.max(1) as f32);
-    let scale = (size.width / width).min(size.height / height);
-    let (fitted_width, fitted_height) = (width * scale, height * scale);
-    image_page(
-        image,
-        size,
-        (
-            (size.width - fitted_width) / 2.0,
-            (size.height - fitted_height) / 2.0,
-            fitted_width,
-            fitted_height,
-        ),
-    )
+    let mut pdf = PictureDocument::new();
+    pdf.add_fitted(image, size)?;
+    pdf.finish()
 }
 
 /// A PDF of one page of `size` points with `image` drawn at `place`: its
@@ -527,6 +517,19 @@ impl PictureDocument {
             document: PdfDocument::new(),
             pages: 0,
         }
+    }
+
+    pub fn add_fitted(&mut self, image: &crate::engine::Bitmap, size: Size) -> Result<()> {
+        let (width, height) = (image.width.max(1) as f32, image.height.max(1) as f32);
+        let scale = (size.width / width).min(size.height / height);
+        let (fitted_width, fitted_height) = (width * scale, height * scale);
+        let x = (size.width - fitted_width) / 2.;
+        let y = (size.height - fitted_height) / 2.;
+        self.add(
+            image,
+            size,
+            Rect::new(x, y, x + fitted_width, y + fitted_height),
+        )
     }
 
     /// Adds a page of `size` points with `image` drawn in `place`, in

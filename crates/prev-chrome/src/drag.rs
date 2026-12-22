@@ -169,30 +169,11 @@ fn web_name(uri: &str) -> String {
         .unwrap_or_else(|| "Dropped image".to_owned())
 }
 
-/// The user's Downloads folder, as `user-dirs.dirs` names it, or
 /// `~/Downloads`, or the home folder.
 fn downloads_dir() -> PathBuf {
     let home = prev_store::paths::home().unwrap_or_else(std::env::temp_dir);
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let named = std::fs::read_to_string(config.join("user-dirs.dirs"))
-        .ok()
-        .and_then(|dirs| {
-            dirs.lines().find_map(|line| {
-                let value = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=")?;
-                let value = value.trim_matches('"');
-                Some(match value.strip_prefix("$HOME") {
-                    Some(rest) => home.join(rest.trim_start_matches('/')),
-                    None => PathBuf::from(value),
-                })
-            })
-        });
-    [named, Some(home.join("Downloads"))]
-        .into_iter()
-        .flatten()
-        .find(|folder| folder.is_dir())
-        .unwrap_or(home)
+    let downloads = home.join("Downloads");
+    if downloads.is_dir() { downloads } else { home }
 }
 
 /// Saves `bitmap` as a PNG named `name` in the Downloads folder, for a
@@ -270,7 +251,8 @@ fn web_image(uri: &str) -> Option<Vec<u8>> {
 
 /// Fetches `url` with curl, if it is installed, within a time and size.
 fn download(url: &str) -> Option<Vec<u8>> {
-    let output = std::process::Command::new("curl")
+    let output = std::process::Command::new("/usr/bin/curl")
+        .args(["--disable", "--proto", "=http,https"])
         .args(["--silent", "--fail", "--location", "--max-time", "20"])
         .args(["--max-filesize", &MAX_DOWNLOAD.to_string(), "--", url])
         .stdin(std::process::Stdio::null())
@@ -414,9 +396,8 @@ pub fn page_card_icon(
     }
 }
 
-/// Where files for drags are written: the cache folder, which other apps
-/// can read even when prev runs in a sandbox (a Flatpak's own temporary
-/// folder is private), else the temporary folder.
+/// Where files for drags are written: the cache folder, else the temporary
+/// folder.
 pub fn drag_folder() -> PathBuf {
     let process = format!("prev-drag-{}", std::process::id());
     #[cfg(test)]

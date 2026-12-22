@@ -1,34 +1,37 @@
 use super::*;
 
-fn write_document(
-    path: &Path,
-    bytes: &[u8],
-    keep_original: bool,
-    figures: bool,
-    expected: Option<&FileStamp>,
-) -> Result<FileStamp, String> {
-    let expected = expected.map(|stamp| FileIdentity {
+pub(super) fn file_identity(stamp: &FileStamp) -> FileIdentity {
+    FileIdentity {
         len: stamp.len,
         dev: stamp.dev,
         ino: stamp.ino,
         mtime_sec: stamp.mtime_sec,
         mtime_nsec: stamp.mtime_nsec,
-    });
+    }
+}
+
+fn write_document(
+    path: &Path,
+    bytes: &[u8],
+    keep_original: bool,
+    expected: Option<&FileStamp>,
+) -> Result<FileStamp, String> {
+    let expected = expected.map(file_identity);
     if let Some(expected) = &expected {
         expected
             .require_at(path)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| crate::saving::save_error(path, error))?;
     }
     if keep_original && let Some(store) = prev_store::versions::VersionStore::default_location() {
         store
             .keep(path)
             .map_err(|error| crate::fl!("pdf-keep-original-failed", error = error.to_string()))?;
     }
-    let saved = match expected.as_ref() {
-        Some(stamp) if figures => atomic::write_pdf_revision(path, bytes, stamp),
-        _ => atomic::write_if_unchanged(path, bytes, expected.as_ref()),
+    let saved = atomic::write_if_unchanged(path, bytes, expected.as_ref())
+        .map_err(|error| crate::saving::save_error(path, error))?;
+    if let Some(expected) = &expected {
+        crate::saving::follow_versions(path, expected, &saved);
     }
-    .map_err(|error| error.to_string())?;
     Ok(FileStamp {
         len: saved.len,
         dev: saved.dev,
@@ -245,6 +248,9 @@ impl PdfWindow {
     pub(super) fn unsaved_choice(&mut self, choice: UnsavedChoice) -> Task<Message> {
         self.unsaved_prompt = false;
         match choice {
+            UnsavedChoice::Cancel if self.insert_failed && !self.save_failed => {
+                self.handle(Message::DismissNotice)
+            }
             UnsavedChoice::Cancel => Task::none(),
             UnsavedChoice::Discard => {
                 self.discarded = true;
@@ -262,6 +268,19 @@ impl PdfWindow {
     }
 
     pub(super) fn unsaved_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
+        if self.insert_failed && !self.save_failed {
+            return component::dialog(
+                base,
+                None,
+                "Pages couldn’t be inserted",
+                "Cove couldn’t read the file you chose. Check the file and try again.",
+                vec![
+                    ui::button(Kind::Filled, "OK")
+                        .on_press(Message::Unsaved(UnsavedChoice::Cancel))
+                        .into(),
+                ],
+            );
+        }
         component::unsaved_dialog(
             base,
             crate::fl!("pdf-unsaved-failed"),
@@ -304,16 +323,15 @@ impl PdfWindow {
         self.remember_bookmark_order();
         let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let written = Arc::clone(&wrote);
-        let figures = viewer.figures_dirty() || !viewer.enhancements.is_empty();
         let writer: prev_pdf::worker::GuardedWriter = Box::new(move |bytes, expected| {
-            let saved = write_document(&path, bytes, keep_original, figures, expected)?;
+            let saved = write_document(&path, bytes, keep_original, expected)?;
             written.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(Some(saved))
         });
         let receiver = if explicit {
             viewer.handle.save_guarded(writer)
         } else {
-            viewer.handle.save_markup(writer)
+            viewer.handle.save_markup(writer, viewer.typing_snapshot())
         };
         self.saves_running += 1;
         Task::perform(

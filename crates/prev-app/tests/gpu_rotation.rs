@@ -48,6 +48,29 @@ fn metal_matches_software_at_each_quarter_turn() {
             Point::new(90. - w as f32 / 2., 80. - h as f32 / 2.),
             Size::new(w as f32, h as f32),
         );
+        if w == 120 {
+            // Halfway round, a corner can reach a pane that the unturned
+            // bounds miss, or stick out even if those bounds fit.
+            for (top, height, yellow) in [(35., 90., false), (130., 30., true)] {
+                let pane = Rectangle::new(Point::new(0., top), Size::new(180., height));
+                for renderer in [&mut software, &mut metal] {
+                    renderer.reset(frame);
+                    renderer.with_layer(pane, |renderer| {
+                        let image = Image::new(handle.clone())
+                            .rotation(Radians(std::f32::consts::FRAC_PI_4));
+                        renderer.draw_image(image, bounds, pane);
+                    });
+                    let actual = renderer.screenshot(Size::new(180, 160), 1., Color::BLACK);
+                    let i = 4 * (135 * 180 + 110);
+                    assert_eq!(
+                        &actual[i..i + 3],
+                        if yellow { &[255, 255, 0] } else { &[0, 0, 0] },
+                        "{} at {scale}×, pane {pane:?}",
+                        renderer.name()
+                    );
+                }
+            }
+        }
         for turn in 0..4 {
             // Independently turn the pixels, including the swap of width and height.
             let mut expected = RgbaImage::from_pixel(180, 160, Rgba([0, 0, 0, 255]));

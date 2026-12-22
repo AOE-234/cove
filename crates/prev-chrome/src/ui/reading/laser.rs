@@ -61,6 +61,7 @@ pub const PRESETS: [([u8; 3], &str); 7] = [
 pub const DEFAULT_COLOR: [u8; 3] = PRESETS[0].0;
 const MAX_TRAIL_POINTS: usize = 768;
 const MIN_STEP: f32 = 1.25;
+#[cfg(test)]
 pub const DOT_RADIUS: f32 = 6.0;
 const WAKE_LIFETIME: Duration = Duration::from_millis(160);
 const WAKE_MAX_POINTS: usize = 48;

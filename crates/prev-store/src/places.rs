@@ -69,13 +69,13 @@ impl Place {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
     path: PathBuf,
     place: Place,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Entries {
     #[serde(default, rename = "document")]
     documents: Vec<Entry>,
@@ -85,6 +85,7 @@ struct Entries {
 pub struct Places {
     path: Option<PathBuf>,
     cached: Option<Entries>,
+    writer: crate::catalog::Writer,
 }
 
 impl Places {
@@ -93,7 +94,10 @@ impl Places {
     }
 
     pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path, cached: None }
+        Self {
+            path,
+            ..Self::default()
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -180,51 +184,72 @@ impl Places {
     }
 
     pub fn remember(&mut self, path: &Path, place: Place) -> io::Result<()> {
-        if !place.valid() || self.path.as_deref() == Some(path) {
+        self.queue(vec![(path.to_owned(), place)])?;
+        self.drain()
+    }
+
+    pub fn queue(&mut self, mut batch: Vec<(PathBuf, Place)>) -> io::Result<()> {
+        batch.retain(|(path, place)| place.valid() && Some(path) != self.path.as_ref());
+        if batch.is_empty() {
             return Ok(());
         }
-        let _lock = crate::catalog_lock(self.path.as_deref())?;
-        // Merge against the locked on-disk catalog when it is valid (including
-        // an empty catalog after clear()), falling back to the local cache only
-        // when no valid catalog exists on disk yet.
-        let disk = self
-            .path
-            .as_deref()
-            .and_then(Self::read_disk)
-            .map(|entries| entries.documents);
-        let base = disk.unwrap_or_else(|| std::mem::take(&mut self.entries().documents));
-        let mut merged = Vec::with_capacity(LIMIT);
-        merged.push(Entry {
-            path: path.to_path_buf(),
-            place,
-        });
-        for entry in base {
-            if merged.len() >= LIMIT {
-                break;
-            }
-            if merged.iter().all(|existing| existing.path != entry.path) {
-                merged.push(entry);
-            }
+        let path = self.path.clone();
+        if let Some(path) = &path {
+            paths::refuse_real_folder_in_tests(path);
         }
-        self.cached = Some(Entries { documents: merged });
-        self.write()
+        let cached = self.entries();
+        cached.merge(&batch);
+        let Some(path) = path else { return Ok(()) };
+        let fallback = cached.clone();
+        self.writer.push(move || {
+            let _lock = crate::catalog_lock(&path)?;
+            // An empty file written by Clear is authoritative, even for a
+            // second instance still showing older entries.
+            let Some(mut entries) = Self::read_disk(&path) else {
+                return fallback.write(&path);
+            };
+            entries.merge(&batch);
+            entries.write(&path)
+        })
+    }
+
+    pub fn drain(&mut self) -> io::Result<()> {
+        self.writer.drain()
     }
 
     pub fn clear(&mut self) -> io::Result<()> {
-        let _lock = crate::catalog_lock(self.path.as_deref())?;
+        if let Some(path) = self.path.clone() {
+            paths::refuse_real_folder_in_tests(&path);
+            self.writer.push(move || {
+                let _lock = crate::catalog_lock(&path)?;
+                Entries::default().write(&path)
+            })?;
+        }
         self.cached = Some(Entries::default());
-        self.write()
+        self.drain()
+    }
+}
+
+impl Entries {
+    fn merge(&mut self, batch: &[(PathBuf, Place)]) {
+        let mut seen = std::collections::HashSet::new();
+        let new = batch.iter().rev().map(|(path, place)| Entry {
+            path: path.clone(),
+            place: *place,
+        });
+        self.documents = new
+            .chain(self.documents.drain(..))
+            .filter(|e| seen.insert(e.path.clone()))
+            .take(LIMIT)
+            .collect();
     }
 
-    fn write(&self) -> io::Result<()> {
-        let (Some(path), Some(entries)) = (&self.path, &self.cached) else {
-            return Ok(());
-        };
+    fn write(&self, path: &Path) -> io::Result<()> {
         paths::refuse_real_folder_in_tests(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = toml::to_string(entries).map_err(io::Error::other)?;
+        let text = toml::to_string(self).map_err(io::Error::other)?;
         atomic::write(path, text.as_bytes())
     }
 }
@@ -233,6 +258,44 @@ impl Places {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_write_per_close_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut store = Places::new(Some(path.clone()));
+        store
+            .queue(vec![
+                ("a".into(), place(1)),
+                ("b".into(), place(2)),
+                ("a".into(), place(3)),
+            ])
+            .unwrap();
+        assert_eq!(store.get(Path::new("a")), Some(place(3)));
+        store.drain().unwrap();
+        assert_eq!(crate::writes(&path), 1);
+        let mut reopened = Places::new(Some(path));
+        assert_eq!(reopened.get(Path::new("b")), Some(place(2)));
+        assert_eq!(reopened.get(Path::new("a")), Some(place(3)));
+    }
+    #[test]
+    fn busy_places_stay_current_until_the_other_writer_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+        lock.try_lock().unwrap();
+        let mut store = Places::new(Some(path.clone()));
+        let a = Path::new("a");
+        store.queue(vec![(a.into(), place(1))]).unwrap();
+        assert_eq!(store.get(a), Some(place(1)));
+        assert!(!path.exists());
+        lock.unlock().unwrap();
+        store.clear().unwrap();
+        store.queue(vec![("b".into(), place(2))]).unwrap();
+        store.drain().unwrap();
+        let mut reopened = Places::new(Some(path));
+        assert_eq!(reopened.get(a), None);
+        assert_eq!(reopened.get(Path::new("b")), Some(place(2)));
+    }
     fn place(page: usize) -> Place {
         Place {
             page,

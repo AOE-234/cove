@@ -2,6 +2,9 @@
 //! through the real app and real document threads, headless: what each
 //! leaves in the file is checked by opening the file again.
 
+mod grading;
+mod outputs;
+mod revert;
 mod system_quit;
 
 use super::*;
@@ -169,10 +172,14 @@ fn has_grade(path: &Path) -> bool {
 /// but before the window heard back: the grade reaches the file, copy, or printout.
 #[test]
 fn a_grade_the_window_has_not_heard_about_yet_is_kept() {
-    let mut commands = vec!["close", "close, never heard", "quit", "export", "print"];
-    if cfg!(target_os = "macos") {
-        commands.push("share");
-    }
+    let commands = [
+        "close",
+        "close, never heard",
+        "quit",
+        "export",
+        "print",
+        "share",
+    ];
     for command in commands {
         let (dir, path) = form_in_folder();
         let copy = dir.path().join("copy.pdf");
@@ -926,4 +933,27 @@ fn cancel_quit_dismisses_sibling_markdown_and_photo_questions() {
     assert!(d.prev.close_prompts.is_empty());
     assert!(d.prev.markdown_mut(md).unwrap().edit_sheet_id().is_none());
     assert!(d.prev.markdown_mut(md).unwrap().has_unsaved_edits());
+}
+
+#[test]
+fn failed_insert_holds_close_until_acknowledged_without_claiming_a_failed_save() {
+    use prev_app::pdf::window::Message as Pdf;
+    use prev_test_kit::reading;
+    let mut app = reading::pdf_fixture_with(900., "Grade.pdf", |p| {
+        std::fs::write(p, prev_test_kit::save::form_pdf()).unwrap();
+    });
+    let path = app.pdf().path().to_owned();
+    let original = std::fs::read(&path).unwrap();
+    app.send_pdf(Pdf::InsertChosen(Ok(vec![
+        path.with_file_name("missing.pdf"),
+    ])));
+    reading::finish(&mut app);
+    app.send(Message::CloseRequested(app.id));
+    reading::finish(&mut app);
+    assert_eq!(app.pdf().save_state(), SaveState::Failed);
+    assert!(reading::label_bounds(&mut app, "Pages couldn’t be inserted").is_some());
+    assert!(reading::label_bounds(&mut app, "Close Without Saving").is_none());
+    reading::toolbar_click_label(&mut app, "OK");
+    assert_eq!(app.pdf().save_state(), SaveState::Saved);
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }

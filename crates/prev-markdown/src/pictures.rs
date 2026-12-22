@@ -321,11 +321,11 @@ mod tests {
         assert_eq!(ids.len(), 2);
         window.release(&ids);
         write([0, 0, 255]);
-        assert_eq!(window.cache_memory_breakdown().total_picture_bytes(), 0);
+        assert_eq!(window.picture_bytes(), 0);
         let after = window.draw_picture(1.).unwrap();
         assert_eq!((before.width, before.height), (after.width, after.height));
         assert!(before.pixels == after.pixels);
-        assert_eq!(window.cache_memory_breakdown().total_picture_bytes(), 0);
+        assert_eq!(window.picture_bytes(), 0);
     }
 
     #[test]

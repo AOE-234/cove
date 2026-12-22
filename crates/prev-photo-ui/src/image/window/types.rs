@@ -133,20 +133,10 @@ pub enum Message {
         Result<Arc<prev_pdf::text::TextLayout>, String>,
     ),
     Reading(crate::ui::reading::controls::Control),
-    /// Turns floating, auto-hiding toolbars on or off; the app handles it.
-    ToggleFloatingBars,
     /// Opens the settings window; the app handles it.
     OpenSettings,
     /// The More menu's Start Screen row; the app shows Start.
     StartScreen,
-    /// The toolbar's open button; the app shows the file dialog.
-    Open,
-    /// The toolbar's full screen and close buttons, where the window
-    /// manager draws no title bar; the app handles them.
-    ToggleFullscreen,
-    CloseWindow,
-    /// Open or close the assistant panel, which the app keeps.
-    ToggleAssistant,
     OpenReadingAssistant,
     /// A message from the app's panel in this window's side, which the
     /// app takes back.
@@ -212,9 +202,6 @@ pub enum Message {
     FitWidth,
     /// A zoom, where 1.0 is actual size.
     ZoomTo(f32),
-    /// Export the current image to a file, as an agent asks: the path,
-    /// format, format choice and, for SVG drawings, scale.
-    Exporting(PathBuf, SaveFormat, String, Option<f32>),
     Edit(Edit),
     PreviewRendered(usize, u64, u64, Option<Handle>),
     PreviewAllocated(usize, u64, u64, Option<Allocation>),
@@ -262,6 +249,9 @@ pub enum Message {
     FilmstripReveal(usize),
     FilmstripCopyImage(usize),
     FilmstripEdit(usize, Edit),
+    /// File ▸ Revert To.
+    RevertTo,
+    VersionsListed(u64, Vec<Version>),
     AskRevert(Version),
     CancelRevert,
     SizeWidth(String),
@@ -288,13 +278,10 @@ pub enum Message {
     ExportTarget(Result<Option<dialog::SavedWithMenus>, String>),
     ExportTargetFor(usize, u64, Result<Option<dialog::SavedWithMenus>, String>),
     Exported(usize, Option<u64>, Result<PathBuf, String>),
-    /// Opens or closes the export button's menu.
-    ExportMenu(bool),
     /// Prints the image shown, as export would write it, and the result.
     Print,
     PrintFinished(Result<(), String>),
     DismissNotice,
-    SidebarResized(Drag),
     PanelResized(Drag),
     ToggleOverflow,
     CloseOverflow,
@@ -306,6 +293,7 @@ pub enum Message {
     /// [`markup::SLOW`] after Markup was turned on for the image at this
     /// index: if it is still being prepared, the bar says so.
     MarkupSlow(usize),
+    MarkupShown(usize),
     Markup(usize, pdf_window::Message),
     MarkupExported(usize, u64, Option<u64>, Result<PathBuf, String>),
     Close(CloseChoice),

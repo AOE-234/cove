@@ -100,15 +100,6 @@ pub async fn send(path: PathBuf, title: String, printer: Option<String>) -> Resu
     })
 }
 
-/// The system's printers and its default one.
-pub async fn printers() -> Result<Printers, String> {
-    let (sender, receiver) = iced::futures::channel::oneshot::channel();
-    crate::print_macos::on_main(move |mtm| {
-        let _ = sender.send(crate::print_macos::printers_on_main(mtm));
-    });
-    receiver.await.map_err(|_| crate::fl!("print-unavailable"))
-}
-
 #[cfg(test)]
 mod web_search_tests {
     use super::web_search_url;

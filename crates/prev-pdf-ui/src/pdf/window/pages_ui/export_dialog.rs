@@ -1,8 +1,6 @@
 use super::{column, *};
 
 impl PdfWindow {
-    // Export.
-
     pub(in crate::pdf::window) fn export_update(
         &mut self,
         message: ExportMessage,
@@ -81,6 +79,7 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();
         }
+        let target = prev_store::atomic::ExportTarget::capture(target);
         if self.pending_note_colors > 0 {
             self.pending_exports_after_note_colors
                 .push((export, target));
@@ -92,9 +91,9 @@ impl PdfWindow {
     pub(in crate::pdf::window) fn run_export_with(
         &mut self,
         export: ExportDialog,
-        target: PathBuf,
+        target: prev_store::atomic::ExportTarget,
     ) -> Task<Message> {
-        if target == self.path {
+        if *target == self.path {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();
         }
@@ -126,7 +125,7 @@ impl PdfWindow {
                 pages: export.selected_only.then_some(pages),
                 flatten: export.flatten,
             };
-            let destination = target.clone();
+            let destination = target;
             let export_guard = self.start_export();
             let receiver = viewer.handle.export(
                 options,
@@ -136,8 +135,7 @@ impl PdfWindow {
                     if crate::saving::same_file(&destination, &original) {
                         return Err(crate::fl!("pages-export-same-file"));
                     }
-                    prev_store::atomic::write_checked(&destination, bytes)
-                        .map_err(|error| error.to_string())
+                    destination.write(bytes).map_err(|error| error.to_string())
                 }),
             );
             let exported = Task::perform(
@@ -268,6 +266,21 @@ impl PdfWindow {
             ]
             .spacing(inner_gap)
             .width(Fill);
+            if (export.flatten || export.format != Format::Pdf)
+                && (self.editing_note()
+                    || self.notes_current_at != Some(viewer.edits_sent())
+                    || viewer.has_note_markup()
+                    || self.notes.iter().any(|(_, marks)| {
+                        marks
+                            .iter()
+                            .any(|a| a.kind == prev_pdf::annotation::Kind::Note)
+                    }))
+            {
+                options = options.push(ui::aligned(
+                    ui::styled(crate::fl!("pages-export-note-icons"), Type::BodySmall)
+                        .style(style::on_surface_variant),
+                ));
+            }
             if export.format == Format::Pdf {
                 options = options.push(check(
                     crate::fl!("pages-export-reduce"),

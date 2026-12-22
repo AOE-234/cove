@@ -148,6 +148,12 @@ impl Previews {
             .as_ref()
     }
 
+    /// A worker must compare the revision again before displaying this.
+    pub(in crate::app) fn candidate(&self, path: &Path) -> Option<(Key, Picture)> {
+        let entry = self.entries.iter().rev().find(|e| e.key.path == path)?;
+        Some((entry.key.clone(), entry.picture.clone()?))
+    }
+
     pub fn switch_off(&mut self) {
         self.entries.clear();
         let _ = self.want([]);

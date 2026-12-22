@@ -40,7 +40,7 @@ pub fn launch_command(app: &Path) -> Command {
 }
 fn launch(id: DocId, app: PathBuf) -> Task<Message> {
     Task::perform(
-        async move {
+        prev::bg::spawn(move || {
             let result = launch_command(&app)
                 .output()
                 .map_err(|err| err.to_string())?;
@@ -49,8 +49,11 @@ fn launch(id: DocId, app: PathBuf) -> Task<Message> {
             } else {
                 Err(String::from_utf8_lossy(&result.stderr).trim().to_string())
             }
+        }),
+        move |result| {
+            let stopped = |_| Err("Could not launch the reading app.".to_owned());
+            Message::ReadingAppOpened(id, result.unwrap_or_else(stopped))
         },
-        move |result| Message::ReadingAppOpened(id, result),
     )
 }
 impl Prev {
@@ -104,7 +107,7 @@ impl Prev {
             return Task::none();
         }
         let previous = self.settings.reading_assistant_app.replace(path.clone());
-        self.save_settings();
+        self.save_checked_settings();
         if let Some(error) = self.settings_error.clone() {
             self.settings.reading_assistant_app = previous;
             if let Some(window) = self.tab_mut(id) {

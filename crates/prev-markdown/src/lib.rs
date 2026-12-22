@@ -20,6 +20,7 @@ mod output;
 mod pictures;
 mod position;
 pub mod rich;
+mod trouble;
 mod update;
 mod view;
 mod viewer_blocks;
@@ -190,19 +191,9 @@ pub enum Message {
     Reveal(u64, find::Target),
     ToggleInspector,
     InspectorResized(Drag),
-    /// Handled by the app, as in the other windows.
-    ToggleFloatingBars,
     OpenSettings,
     /// The More menu's Start Screen row; the app shows Start.
     StartScreen,
-    /// The toolbar's open button; the app shows the file dialog.
-    Open,
-    /// The toolbar's full screen and close buttons, where the window
-    /// manager draws no title bar; the app handles them.
-    ToggleFullscreen,
-    CloseWindow,
-    /// Open or close the assistant panel, which the app keeps.
-    ToggleAssistant,
     OpenReadingAssistant,
     Ask(crate::ask::Destination, u64),
     /// A message from the app's panel in this window's side, which the
@@ -218,8 +209,6 @@ pub enum Message {
     ExportChoose,
     ExportTarget(Result<Option<PathBuf>, String>),
     Exported(Result<PathBuf, String>),
-    /// Opens or closes the export button's menu.
-    ExportMenu(bool),
     /// Prints the document, and the result.
     Print,
     PrintFinished(Result<(), String>),
@@ -294,12 +283,13 @@ pub struct MarkdownWindow {
     file_edits: crate::saving::SharedFile<(String, prev_store::atomic::FileIdentity)>,
     load_generation: u64,
     content_revision: u64,
+    unmatched: Vec<bool>,
     paper_theme: RefCell<Option<(iced::Color, Theme)>>,
     path: PathBuf,
     items: Vec<markdown::Item>,
     /// Words and lines in the file, for the inspector.
     counts: (usize, usize),
-    error: Option<String>,
+    error: Option<ui::reading::folder::Trouble>,
     images: HashMap<String, Picture>,
     images_requested: std::collections::HashSet<String>,
     rich: HashMap<rich::RichKey, rich::RichOutput>,
@@ -328,7 +318,6 @@ pub struct MarkdownWindow {
     scroll_id: Id,
     search_id: Id,
     export: Option<ExportChoice>,
-    export_menu: bool,
     /// The document's height at the normal text size, measured when the
     /// export dialog opens, for the size it shows.
     export_height: f32,
@@ -514,50 +503,18 @@ fn load_image(path: PathBuf) -> Option<Picture> {
     Some(Picture::new(source, frame, width))
 }
 
-/// Read-only snapshot of decoded picture and text memory kept by one `MarkdownWindow`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MarkdownCacheMemory {
-    pub images_count: usize,
-    pub images_bytes: usize,
-    pub rich_count: usize,
-    pub rich_bytes: usize,
-    pub source_bytes: usize,
-    pub saved_text_bytes: usize,
-}
-
-impl MarkdownCacheMemory {
-    pub fn total_picture_bytes(&self) -> usize {
-        self.images_bytes + self.rich_bytes
-    }
-}
-
 impl MarkdownWindow {
-    /// Read-only breakdown of decoded picture and text buffers held by this window.
-    pub fn cache_memory_breakdown(&self) -> MarkdownCacheMemory {
-        let images_bytes = self.images.values().map(Picture::bytes).sum();
-        let mut rich_count = 0;
-        let mut rich_bytes = 0;
-        for output in self.rich.values() {
-            if let rich::RichOutput::Ready { picture, .. } = output {
-                rich_count += usize::from(picture.bytes() > 0);
-                rich_bytes += picture.bytes();
-            }
-        }
-        MarkdownCacheMemory {
-            images_count: self.images.values().filter(|p| p.bytes() > 0).count(),
-            images_bytes,
-            rich_count,
-            rich_bytes,
-            source_bytes: self.source.len(),
-            saved_text_bytes: if Arc::ptr_eq(&self.source, &self.edit.saved_text) {
-                0
-            } else {
-                self.edit.saved_text.len()
-            },
-        }
+    /// Bytes of decoded pictures held by this window.
+    #[cfg(test)]
+    fn picture_bytes(&self) -> usize {
+        let images: usize = self.images.values().map(Picture::bytes).sum();
+        let rich = self.rich.values().map(|output| match output {
+            rich::RichOutput::Ready { picture, .. } => picture.bytes(),
+            _ => 0,
+        });
+        images + rich.sum::<usize>()
     }
 
-    /// Shows the assistant button pressed, or not.
     /// Whether the window shows a panel of its own on the right, which the
     /// app's assistant would otherwise share the side with.
     pub fn has_side_panel(&self) -> bool {
@@ -599,6 +556,7 @@ impl MarkdownWindow {
             images: HashMap::new(),
             load_generation: 0,
             content_revision: 0,
+            unmatched: Vec::new(),
             paper_theme: RefCell::new(None),
             images_requested: Default::default(),
             rich: HashMap::new(),
@@ -624,7 +582,6 @@ impl MarkdownWindow {
             scroll_id: Id::unique(),
             search_id: Id::unique(),
             export: None,
-            export_menu: false,
             export_height: 0.0,
             theme: RefCell::new(None),
             picture_found: Cell::new(0),
@@ -865,12 +822,12 @@ impl MarkdownWindow {
         self.edit.discarded_for_close = false;
     }
 
-    /// Called by `app.rs` on Close/Quit: returns `true` if the document can
-    /// close immediately, or `false` after opening the 3-button Save sheet.
+    /// Whether the document can close now. If not, the Save sheet asks.
     pub fn request_close(&mut self) -> bool {
         if !self.has_unsaved_edits() {
             return true;
         }
+        self.dismiss_sheets();
         self.edit.pending_leave = Some(edit::PendingLeave::Close);
         false
     }

@@ -204,7 +204,7 @@ drag-file-image = Image
 ## PDF window
 
 pdf-opening = Opening…
-pdf-open-failed = Cove can't open this document
+pdf-open-failed = This file is damaged or isn't a real PDF.
 pdf-no-pages = The document has no pages.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = the document closed
@@ -427,6 +427,16 @@ app-share-still-saving = This file is still being saved, so it was not shared. T
 app-viewer-missing = { $kind }: this viewer is not built yet.
 app-cannot-open = Cove can't open this kind of file.
 app-cannot-read = Cove can't read this file: { $error }
+file-empty = This file is empty (0 bytes).
+file-gone = This file is no longer in the folder.
+file-no-access = Cove isn't allowed to read this file.
+file-details = Details
+folder-next-file = Next File
+folder-previous-file = Previous File
+folder-next-tip = Next File: { $name }
+folder-previous-tip = Previous File: { $name }
+folder-marked-photo = Export the marked-up photo before moving to another file.
+folder-marked-svg = Save or export the marked-up SVG drawing before moving to another file.
 app-kind-pdf = PDF document
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format } image
@@ -635,12 +645,13 @@ image-no-version-store = No place to keep versions
 image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
+image-revert-markup = Export or discard this photo’s markup before you revert it.
 image-save-failed = Could not save { $path }: { $error }
 # A photo's save failed because the file is locked in Finder; the next save tries again.
 image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
-image-cannot-mark-up = Animations and SVG drawings can't be marked up.
+image-cannot-mark-up = Animations can't be marked up.
 image-mark-up-wait = Wait for the edit to finish, then mark up.
 # Shown in the markup bar's place while a large photo is made ready for Markup.
 image-markup-preparing = Preparing photo…
@@ -654,7 +665,7 @@ image-cannot-export-animation = Animations can't be exported yet.
 image-drop-pages = Pages can be dropped on a document.
 image-drag-failed = Could not start dragging.
 image-picture-save-failed = Could not save the picture in your Downloads folder.
-image-open-failed = Cove can't open this image
+image-open-failed = This file is damaged or isn't a real picture.
 image-opening = Opening…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = The name doesn't match the format
@@ -718,6 +729,8 @@ image-keywords-unsupported = Keywords can be saved in JPEG, PNG and WebP files.
 image-revert-to = Revert To
 image-no-versions = No earlier versions.
 image-revert = Revert
+revert-saving = Saving your changes…
+revert-running = Reverting…
 # A version's file size; $size is a number such as 512 or 1.5.
 image-size-kb = { $size } KB
 image-size-mb = { $size } MB
@@ -735,7 +748,7 @@ image-close-anyway = Close Anyway
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = reading stopped
-markdown-read-failed = Cove can't read this file
+markdown-read-failed = This file is damaged or isn't plain text.
 markdown-draw-failed = Could not draw the document
 # A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
@@ -1204,6 +1217,8 @@ tips-delete-pages = Delete pages safely
 tips-delete-pages-line = Select their thumbnails first.
 tips-drag-pages = Save pages as a new PDF
 tips-drag-pages-line = Drag thumbnails to Finder or the Desktop.
+tips-step-files = Go through a folder
+tips-step-files-line = Or use the arrows on the Folder Bar.
 tips-combine = Combine PDFs
 tips-combine-line = Drop a PDF on a page, then Add to This PDF.
 tips-toolbar = Make the toolbar yours
@@ -1459,6 +1474,7 @@ reading-rename-confirm = Rename
 menu-save = Save
 menu-rename = Rename…
 menu-reveal = Show in Finder
+menu-revert-to = Revert To…
 menu-first-page = First Page
 menu-last-page = Last Page
 menu-customize-toolbar = Customize Toolbar…
@@ -1584,6 +1600,7 @@ laser-short = Short
 laser-medium = Medium
 laser-long = Long
 laser-turn-off = Turn Off Laser
+pdf-revert-unsaved = This PDF still has changes that aren’t saved. Finish them, then revert.
 pdf-live-reload-dirty = This PDF changed on disk. Your edits are kept — Export a copy or reopen to see the updated file.
 laser-trail = Trail
 laser-trail-hint = Fades behind the pointer
@@ -1742,3 +1759,14 @@ undo-edit-redaction = Undo Edit Redaction
 redo-edit-redaction = Redo Edit Redaction
 undo-delete-redaction = Undo Delete Redaction
 redo-delete-redaction = Redo Delete Redaction
+
+image-tiff-read = Cove couldn’t read every page in this TIFF.
+image-tiff-page-only = This TIFF has several pages. Export a copy of this page only. The original will stay unchanged.
+image-depth-copy = This scan has more than 8 bits per channel. Export an 8-bit copy to keep the original detail.
+image-export-no-details = The original photo is unavailable or has changed. The copy won’t include its details.
+save-missing-folder = The folder is missing. Reconnect the drive or save a copy in another folder.
+pdf-repaired-copy = Cove repaired this PDF to open it. Some pages may be incomplete. Export a recovery copy to keep the original intact.
+pages-export-note-icons = Sticky notes will show only their icons. To keep the words, export a PDF without flattening it.
+markup-missing-symbol = Some characters won’t appear in the saved copy. Replace them before sharing.
+image-svg-save-title = Save a marked-up copy?
+image-svg-save-body = Save a PNG beside the SVG. The original drawing stays unchanged. Closing without saving discards all unsaved markup.

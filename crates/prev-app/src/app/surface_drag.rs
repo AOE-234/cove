@@ -154,12 +154,7 @@ impl Prev {
                 prev::dnd::clear_surface_drag(surface);
             }
             // The receiver may have closed after the last hover.
-            if matches!(event, DragEvent::Dropped { .. })
-                && let Some(origin) = self.drag_origin
-                && let Some(src) = self.pdf_mut(origin)
-            {
-                src.cancel_outgoing_move();
-            }
+            self.cancel_page_move(matches!(event, DragEvent::Dropped { .. }));
             return Task::none();
         };
         let to_panel = sidebar_held(self.control);
@@ -194,12 +189,7 @@ impl Prev {
             {
                 dialog.drag_hover = false;
             }
-            if matches!(event, DragEvent::Dropped { .. })
-                && let Some(origin) = self.drag_origin
-                && let Some(src) = self.pdf_mut(origin)
-            {
-                src.cancel_outgoing_move();
-            }
+            self.cancel_page_move(matches!(event, DragEvent::Dropped { .. }));
             return Task::none();
         }
         let indicated = window.file_split.take();
@@ -247,12 +237,7 @@ impl Prev {
                     if let Some(dialog) = self.combine_dialog.as_mut() {
                         dialog.drag_hover = false;
                     }
-                    if action == prev::drag::Action::Move
-                        && let Some(origin) = self.drag_origin
-                        && let Some(src) = self.pdf_mut(origin)
-                    {
-                        src.cancel_outgoing_move();
-                    }
+                    self.cancel_page_move(action == prev::drag::Action::Move);
                     if !busy {
                         if mime == prev::dnd::URI_LIST_MIME {
                             let files: Vec<PathBuf> =
@@ -493,12 +478,7 @@ impl Prev {
                 };
                 prev::dnd::clear_surface_drag(surface);
                 if drop_target == DropTarget::Cancel {
-                    if action == prev::drag::Action::Move
-                        && let Some(origin) = self.drag_origin
-                        && let Some(src) = self.pdf_mut(origin)
-                    {
-                        src.cancel_outgoing_move();
-                    }
+                    self.cancel_page_move(action == prev::drag::Action::Move);
                     if stale_file || on_strip || outside_window || outside_start {
                         return Task::none();
                     }
@@ -640,6 +620,7 @@ impl Prev {
         )
     }
 
+    /// A page that has not shown yet takes nothing. Files open beside it.
     pub fn drop_in_targeted(
         &mut self,
         doc: DocId,
@@ -652,22 +633,19 @@ impl Prev {
         let is_page_move =
             action == prev::drag::Action::Move && matches!(dropped, prev::drag::Dropped::Pages(_));
         let Some((id, _)) = self.locate(doc) else {
-            if is_page_move
-                && let Some(origin) = self.drag_origin
-                && let Some(src) = self.pdf_mut(origin)
-            {
-                src.cancel_outgoing_move();
-            }
+            self.cancel_page_move(is_page_move);
             return Task::none();
         };
-        if target == pdf_window::DropTarget::Cancel || self.windows[&id].settings_open {
-            if is_page_move
-                && let Some(origin) = self.drag_origin
-                && let Some(src) = self.pdf_mut(origin)
-            {
-                src.cancel_outgoing_move();
-            }
+        let held = self.folder_hold(id).is_some();
+        if target == pdf_window::DropTarget::Cancel
+            || self.windows[&id].settings_open
+            || (held && !matches!(dropped, prev::drag::Dropped::Files(_)))
+        {
+            self.cancel_page_move(is_page_move);
             return Task::none();
+        }
+        if held && let prev::drag::Dropped::Files(paths) = dropped {
+            return self.open_from(paths, OpenFrom::Strip(id));
         }
         let from_here = self.drag_origin == Some(doc);
         // A file already in a filmstrip would otherwise be silently skipped
@@ -735,17 +713,20 @@ impl Prev {
                 _ => (Task::none(), Vec::new(), false),
             },
         };
-        if is_page_move
-            && !accepted
+        self.cancel_page_move(is_page_move && !accepted);
+        // Updates that start drags or change windows run as usual.
+        let after = self.with_pdf(doc, |_| Task::none());
+        duplicates.extend(files);
+        Task::batch([task, after, self.open_from(duplicates, OpenFrom::Strip(id))])
+    }
+
+    fn cancel_page_move(&mut self, moving: bool) {
+        if moving
             && let Some(origin) = self.drag_origin
             && let Some(src) = self.pdf_mut(origin)
         {
             src.cancel_outgoing_move();
         }
-        // Updates that start drags or change windows run as usual.
-        let after = self.with_pdf(doc, |_| Task::none());
-        duplicates.extend(files);
-        Task::batch([task, after, self.open_from(duplicates, OpenFrom::Strip(id))])
     }
 
     /// Answers a call on the control channel. The tools come in later;

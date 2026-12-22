@@ -6,7 +6,8 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
+    NSRunningApplication,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSURL,
@@ -18,6 +19,7 @@ use super::observer::{EventLoopWaker, RunLoop};
 use super::{menu, WindowId, DEVICE_ID};
 use crate::event::{DeviceEvent, Event, StartCause, WindowEvent};
 use crate::event_loop::{ActiveEventLoop as RootActiveEventLoop, ControlFlow};
+use crate::platform::termination;
 use crate::window::WindowId as RootWindowId;
 
 #[derive(Debug)]
@@ -66,6 +68,27 @@ declare_class!(
         #[method(applicationDidFinishLaunching:)]
         fn app_did_finish_launching(&self, notification: &NSNotification) {
             self.did_finish_launching(notification)
+        }
+
+        #[method(applicationDidResignActive:)]
+        fn app_did_resign_active(&self, _: &NSNotification) {
+            super::view::stop_document_scroll();
+        }
+
+        #[method(applicationShouldTerminate:)]
+        fn app_should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
+            let already_pending = termination::is_pending();
+            let reply = termination::requested();
+            if !already_pending && reply == NSApplicationTerminateReply::NSTerminateLater {
+                self.clear_exit();
+                if self.ivars().event_handler.in_use() {
+                    // AppKit can ask while a synchronous native menu is
+                    // still on the stack. Iced cannot re-enter that handler
+                    // to drain saves. Veto so macOS need not time out.
+                    termination::reply(false);
+                }
+            }
+            reply
         }
 
         #[method(applicationWillTerminate:)]
@@ -279,11 +302,26 @@ impl ApplicationDelegate {
         self.ivars().control_flow.get()
     }
 
+    pub(super) fn can_deliver_tick(&self) -> bool {
+        self.ivars().event_handler.ready()
+            && !self.ivars().event_handler.in_use()
+            && self.is_running()
+    }
+
     pub fn maybe_queue_window_event(&self, window_id: WindowId, event: WindowEvent) {
+        if !matches!(
+            event,
+            WindowEvent::MacScrollBatch { .. }
+                | WindowEvent::MacScrollReceived { .. }
+                | WindowEvent::RedrawRequested
+        ) {
+            super::view::flush_document_scroll();
+        }
         self.maybe_queue_event(Event::WindowEvent { window_id: RootWindowId(window_id), event });
     }
 
     pub fn handle_window_event(&self, window_id: WindowId, event: WindowEvent) {
+        super::view::flush_document_scroll();
         self.handle_event(Event::WindowEvent { window_id: RootWindowId(window_id), event });
     }
 
@@ -331,9 +369,21 @@ impl ApplicationDelegate {
             self.handle_event(event);
         } else {
             tracing::debug!(?event, "had to queue event since another is currently being handled");
-            let this = self.retain();
-            self.ivars().run_loop.queue_closure(move || this.handle_event(event));
+            self.queue_event(event, termination::is_pending());
         }
+    }
+
+    fn queue_event(&self, event: Event<HandlePendingUserEvents>, allow_modal: bool) {
+        let this = self.retain();
+        self.ivars().run_loop.queue_in_mode(allow_modal, move || {
+            if allow_modal && this.ivars().event_handler.in_use() {
+                // A blocking native modal can spin inside an event handler.
+                // Keep that event deferred until the outer handler returns.
+                this.queue_event(event, false);
+            } else {
+                this.handle_event(event);
+            }
+        });
     }
 
     #[track_caller]
@@ -460,4 +510,16 @@ fn window_activation_hack(app: &NSApplication) {
             tracing::trace!("Skipping activating invisible window");
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delegate_registers_the_appkit_termination_selector() {
+        assert!(ApplicationDelegate::class()
+            .instance_method(objc2::sel!(applicationShouldTerminate:))
+            .is_some());
+    }
 }

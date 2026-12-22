@@ -91,8 +91,62 @@ use crate::event_loop::{ActiveEventLoop, EventLoopBuilder};
 use crate::monitor::MonitorHandle;
 use crate::window::{Window, WindowAttributes};
 
-/// Additional methods on [`Window`] that are specific to MacOS.
+/// Flush prior gestures synchronously before a native menu forwards a command.
+pub fn flush_document_scroll() {
+    crate::platform_impl::flush_document_scroll();
+}
+
+/// Take pending input at dispatch of an out-of-band command on the main thread.
+pub fn take_document_scroll(
+) -> Option<(crate::window::WindowId, Vec<crate::event::MacScrollSample>)> {
+    crate::platform_impl::take_document_scroll()
+}
+
+/// Native macOS title-bar drag regions reported by the application after drawing a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TitleBarDragPlan {
+    /// True when empty space inside the integrated top bar should drag the window natively.
+    pub draggable: bool,
+    /// Height of the integrated top bar in logical points.
+    pub bar_height: f32,
+    /// Interactive control rectangles `[x, y, width, height]` inside the top bar that must NOT
+    /// initiate a window drag.
+    pub no_drag_rects: Vec<[f32; 4]>,
+}
+
+/// Record the active window's native title-bar drag plan for `iced_winit` to apply after drawing.
+pub fn set_title_bar_drag_plan(plan: TitleBarDragPlan) {
+    crate::platform_impl::set_title_bar_drag_plan(plan);
+}
+
+/// Take the title-bar drag plan published during the most recent draw pass on the main thread.
+pub fn take_title_bar_drag_plan() -> Option<TitleBarDragPlan> {
+    crate::platform_impl::take_title_bar_drag_plan()
+}
+
+/// Return `(window_number, press_seq, click_count)` from the latest left-button press seen by
+/// any `WinitView` on the main thread, where `press_seq` increments on every press.
+pub fn last_left_press() -> Option<(isize, u64, isize)> {
+    crate::platform_impl::last_left_press()
+}
+
+pub mod pacing;
+
+/// Additional window operations on macOS.
 pub trait WindowExtMacOS {
+    /// Enable display-paced wheel and pinch handling for this document.
+    fn set_document_pacing(&self, enabled: bool);
+    /// Keep presenting during a widget animation and for its one-second tail.
+    fn animate_document(&self);
+    /// Whether the window currently has a running display link.
+    fn document_link_running(&self) -> bool;
+    /// Configure native AppKit title-bar dragging and non-draggable control punch-outs.
+    fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    );
     /// Returns whether or not the window is in simple fullscreen mode.
     fn simple_fullscreen(&self) -> bool;
 
@@ -173,6 +227,27 @@ pub trait WindowExtMacOS {
 }
 
 impl WindowExtMacOS for Window {
+    fn set_document_pacing(&self, enabled: bool) {
+        self.window
+            .maybe_wait_on_main(|w| w.set_document_pacing(enabled));
+    }
+    fn animate_document(&self) {
+        self.window.maybe_wait_on_main(|w| w.animate_document());
+    }
+    fn document_link_running(&self) -> bool {
+        self.window
+            .maybe_wait_on_main(|w| w.document_link_running())
+    }
+    fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    ) {
+        self.window
+            .maybe_wait_on_main(|w| w.set_title_bar_drag_regions(draggable, bar_height, no_drag_rects));
+    }
+
     #[inline]
     fn simple_fullscreen(&self) -> bool {
         self.window.maybe_wait_on_main(|w| w.simple_fullscreen())

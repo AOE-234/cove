@@ -1,5 +1,7 @@
 #![allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 extern crate prev_app as prev;
+#[path = "../../test_rng.rs"]
+mod random;
 use prev::External;
 
 #[path = "common"]

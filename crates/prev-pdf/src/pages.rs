@@ -82,7 +82,6 @@ mod tests {
         let moved: Vec<usize> = order.iter().map(|page| pages[*page]).collect();
         let back: Vec<usize> = inverse(&order).iter().map(|page| moved[*page]).collect();
         assert_eq!(back, pages);
-        // Where each page went.
         let went = inverse(&order);
         for (old, new) in went.iter().enumerate() {
             assert_eq!(order[*new], old);

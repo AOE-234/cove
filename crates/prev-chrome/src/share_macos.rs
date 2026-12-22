@@ -61,6 +61,7 @@ thread_local! {
 
 /// How the app last settled a Share waiting for its file's edits, since
 /// asked last: handed over or dropped. For tests.
+#[cfg(any(test, feature = "test-support"))]
 pub fn take_settled() -> Option<bool> {
     SETTLED.take()
 }

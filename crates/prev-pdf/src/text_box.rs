@@ -17,6 +17,24 @@ thread_local! {
     static KNOWN: RefCell<HashMap<(Font, bool, bool, char), f32>> = RefCell::default();
 }
 
+/// Query the same fonts that generate the portable drawing, not the Mac
+/// text editor, which may draw colour emoji that are missing from the PDF.
+pub fn missing_symbol(value: &str) -> bool {
+    thread_local! {
+        static FONT: Option<mupdf::Font> = mupdf::Font::new("Helvetica").ok();
+    }
+    FONT.with(|font| {
+        font.as_ref().is_some_and(|font| {
+            value.chars().any(|c| {
+                !c.is_ascii()
+                    && !c.is_whitespace()
+                    && !matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+                    && matches!(font.has_drawing(c), Ok(false))
+            })
+        })
+    })
+}
+
 impl Advances {
     pub(super) fn new(font: Font, bold: bool, italic: bool) -> Self {
         Self {

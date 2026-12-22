@@ -83,6 +83,7 @@ fn main() -> iced::Result {
         paths.push(PathBuf::from(argument));
     }
     let sender = prev_app::event_channel();
+    let _pressure = memory_pressure();
 
     if let Some(socket) =
         prev_store::paths::runtime_dir().map(|dir| dir.join(instance::SOCKET_NAME))
@@ -99,6 +100,7 @@ fn main() -> iced::Result {
     }
 
     if let Some(directory) = prev_store::paths::data_dir() {
+        prev::crash_note::start(&directory);
         prev_frame_timing::start(directory, prev_app::COMMIT);
     }
 
@@ -217,4 +219,31 @@ fn serve_control(sender: &UnboundedSender<External>) {
     if let Err(error) = opened {
         eprintln!("prev: running without the control channel: {error}");
     }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "Subscribe to the macOS warning and critical memory-pressure levels"
+)]
+fn memory_pressure() -> dispatch2::DispatchRetained<dispatch2::DispatchSource> {
+    use dispatch2::{
+        DispatchObject, DispatchSource, dispatch_source_memorypressure_flags_t as Level,
+    };
+    extern "C" fn notify(_: *mut std::ffi::c_void) {
+        post(External::MemoryPressure);
+    }
+    let levels = Level::DISPATCH_MEMORYPRESSURE_WARN.0 | Level::DISPATCH_MEMORYPRESSURE_CRITICAL.0;
+    // SAFETY: libdispatch's process-lifetime source type, zero handle for
+    // memory pressure, default queue. The callback only posts a message.
+    let source = unsafe {
+        DispatchSource::new(
+            std::ptr::addr_of!(dispatch2::_dispatch_source_type_memorypressure).cast_mut(),
+            0,
+            levels as usize,
+            None,
+        )
+    };
+    source.set_event_handler_f(notify);
+    source.activate();
+    source
 }

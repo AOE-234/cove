@@ -1,5 +1,12 @@
 use super::*;
 
+fn autosave_after_idle(generation: u64) -> Task<Message> {
+    Task::perform(
+        crate::bg::delay(crate::autosave_delay(AUTOSAVE_DELAY)),
+        move |_| Message::AutosaveDue(generation),
+    )
+}
+
 impl PdfWindow {
     pub fn sync_locks(&mut self) {
         let locks = self.reading.locks;
@@ -118,7 +125,42 @@ impl PdfWindow {
             }
             _ => None,
         };
+        // IME preedit stays in the widget. Only an accepted input action
+        // schedules a write, and the delayed message carries no draft text.
+        let typing = match &message {
+            PdfMessage::Editing(
+                EditMessage::TextAction(a)
+                | EditMessage::FieldAction(a)
+                | EditMessage::NoteTitleAction(a),
+            ) => a.is_edit(),
+            PdfMessage::Editing(
+                EditMessage::FieldInput(_)
+                | EditMessage::NoteTitle(_)
+                | EditMessage::Undo
+                | EditMessage::Redo,
+            ) => true,
+            _ => false,
+        };
+        let pasted_missing = match &message {
+            PdfMessage::Editing(EditMessage::PasteText(text, _)) => prev_pdf::missing_symbol(text),
+            PdfMessage::Editing(EditMessage::PasteOnPage { clip, .. }) => matches!(&**clip,
+                crate::paste::Clip::Text(text) if prev_pdf::missing_symbol(text)),
+            _ => false,
+        };
         let task = viewer.update(message).map(Message::Viewer);
+        if !self.warned_missing_symbol && (pasted_missing || typing && viewer.missing_symbol()) {
+            self.warned_missing_symbol = true;
+            self.shell.notice = Some(crate::fl!("markup-missing-symbol"));
+        }
+        let task = if typing
+            && !self.image_mode
+            && (viewer.edit.text.is_some() || viewer.edit.typing_field())
+        {
+            self.save_generation += 1;
+            Task::batch([task, autosave_after_idle(self.save_generation)])
+        } else {
+            task
+        };
         // The viewer advances the generation only for an accepted snapshot.
         let changed_page = patch
             .and_then(|(page, previous)| (viewer.generation(page) == previous + 1).then_some(page));
@@ -300,15 +342,7 @@ impl PdfWindow {
                 }
                 let split_sync = self.sync_split_viewer();
                 self.save_generation += 1;
-                let generation = self.save_generation;
-                let delay = crate::autosave_delay(AUTOSAVE_DELAY);
-                Task::batch([
-                    notes,
-                    split_sync,
-                    Task::perform(crate::bg::delay(delay), move |()| {
-                        Message::AutosaveDue(generation)
-                    }),
-                ])
+                Task::batch([notes, split_sync, autosave_after_idle(self.save_generation)])
             }
             Request::Notice(notice) => {
                 self.notice = Some(notice);

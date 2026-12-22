@@ -330,7 +330,7 @@ fn layout_with(width: f32, bar: Bar, stepper: bool, pan_allowed: bool) -> Layout
         laser_active,
         fullscreen,
     } = bar;
-    // Follows design spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
+    // Tools leave the bar one by one as it narrows, down to 420 pt.
     let pan_inline = pan_allowed && width >= 700.;
     // Laser stays in the `…` menu by default and only appears on the bar while active.
     let laser_inline = laser_active && !editing;
@@ -911,8 +911,8 @@ impl MarkdownWindow {
                 iced::clipboard::write(url)
             }
             Message::Tips(open) => {
+                self.dismiss_sheets();
                 self.tips = open;
-                self.tips_more = false;
                 self.overflow = false;
                 Task::none()
             }

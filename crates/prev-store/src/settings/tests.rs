@@ -304,7 +304,6 @@ fn settings_round_trips_paths_languages_and_errors() {
         "[ask-before]",
         "signing = true",
         "allowed-agents = [\"sample-tool\"]",
-        "overlay-transparency = 25",
         "signatures = \"/srv/signatures\"",
         "versions = ",
         "bookmarks = ",
@@ -313,6 +312,12 @@ fn settings_round_trips_paths_languages_and_errors() {
     }
     assert!(!text.contains("system-accent =") && !text.contains("[[assistant-models]]"));
     assert_eq!(Settings::load_from(&path).unwrap(), settings);
+
+    assert!(!text.contains("overlay-transparency"));
+    let legacy = format!("overlay-transparency = 44.0\n{text}");
+    std::fs::write(&path, &legacy).unwrap();
+    assert_eq!(Settings::load_or_create(&path, None).unwrap(), settings);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
 
     let keys_path = dir.path().join("keys.toml");
     std::fs::write(&keys_path, "animations = false\n\n[keys]\nexport = \"Ctrl+E\"\nfind-next = [\"Ctrl+G\", \"F3\"]\n\n[keys.macos]\nexport = \"Cmd+Shift+E\"\n").unwrap();

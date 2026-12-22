@@ -145,6 +145,7 @@ impl ImageWindow {
             return Task::none();
         }
         self.restoring = None;
+        self.chrome.versions = None;
         self.metadata_running = self.metadata_running.saturating_sub(1);
         if let Err(error) = result {
             self.notice = Some(error);
@@ -165,8 +166,6 @@ impl ImageWindow {
         Task::batch([self.load_next(), self.refresh_inspector()])
     }
 
-    // Editing.
-
     pub(super) fn edit(&mut self, edit: Edit) -> Task<Message> {
         self.edit_at(self.current, edit)
     }
@@ -182,6 +181,36 @@ impl ImageWindow {
 
     pub(in super::super) fn edit_at(&mut self, index: usize, edit: Edit) -> Task<Message> {
         let is_current = index == self.current;
+        if is_current
+            && self.item_is_svg(index)
+            && matches!(edit, Edit::RotateLeft | Edit::RotateRight)
+        {
+            if !self.can_rotate() {
+                return Task::none();
+            }
+            let center = self.zoomed_center();
+            let turns = if matches!(edit, Edit::RotateRight) {
+                1
+            } else {
+                3
+            };
+            let Some(shown) = self.shown_mut(index) else {
+                return Task::none();
+            };
+            shown.turn_by(turns);
+            shown.image.svg = shown
+                .image
+                .svg
+                .as_ref()
+                .map(|svg| svg.with_turns(shown.pending_turns));
+            std::mem::swap(&mut shown.image.width, &mut shown.image.height);
+            shown.shown_generation += 1;
+            for slot in 0..2 {
+                shown.discard_svg_tile(slot);
+            }
+            self.items[index].size = Some((shown.image.width, shown.image.height));
+            return self.after_turn(turns, center);
+        }
         if index >= self.items.len() || !self.take_edit_access(index) {
             return Task::none();
         }
@@ -352,8 +381,8 @@ impl ImageWindow {
             ) => *n % 4,
             _ => 0,
         };
-        shown.pending_turns = (shown.pending_turns + turns) % 4;
         let output = editor.output_size();
+        shown.turn_by(turns);
         self.items[index].size = Some(output);
         if is_current
             && matches!(
@@ -382,7 +411,20 @@ impl ImageWindow {
         }
         let view = if !is_current {
             Task::none()
-        } else if turns != 0
+        } else {
+            self.after_turn(turns, center)
+        };
+        // A turn can draw the resident pixels directly, without a smaller preview.
+        let preview = if turns == 0 {
+            self.render_preview(index)
+        } else {
+            Task::none()
+        };
+        Task::batch([preview, self.render_full(index), view])
+    }
+
+    fn after_turn(&mut self, turns: u8, center: Option<(f32, (f32, f32))>) -> Task<Message> {
+        if turns != 0
             && let Some((_, (x, y))) = center
         {
             self.zoom_anchor = None;
@@ -395,14 +437,7 @@ impl ImageWindow {
             self.center_photo(fraction)
         } else {
             self.schedule()
-        };
-        // A turn can draw the resident pixels directly, without a smaller preview.
-        let preview = if turns == 0 {
-            self.render_preview(index)
-        } else {
-            Task::none()
-        };
-        Task::batch([preview, self.render_full(index), view])
+        }
     }
 
     pub(super) fn render_preview(&mut self, index: usize) -> Task<Message> {
@@ -518,12 +553,16 @@ impl ImageWindow {
         handle: Handle,
         allocation: Option<Allocation>,
     ) -> Task<Message> {
-        let Some(shown) = self.shown_mut(index) else {
+        let item = &mut self.items[index];
+        let ItemState::Loaded(shown) = &mut item.state else {
             return Task::none();
         };
         let latest = shown.editor.as_ref().map_or(0, |editor| editor.generation);
         if generation != latest {
             return Task::none();
+        }
+        if let Some(thumbnail) = &item.thumbnail {
+            shown.image.thumbnail = thumbnail.clone();
         }
         let pixels = Bytes::from_owner(SharedPixels(frame.clone()));
         let handle = allocation
@@ -563,6 +602,10 @@ impl ImageWindow {
                 .iter()
                 .any(|(running, ..)| *running == index)
         {
+            return Task::none();
+        }
+        if let Some(warning) = shown.image.copy_warning() {
+            self.notice = Some(warning);
             return Task::none();
         }
         let Some(save_format) = SaveFormat::for_saving(format, false) else {
@@ -633,7 +676,7 @@ impl ImageWindow {
         // Closing and quitting wait for it.
         self.metadata_running += 1;
         Task::perform(
-            spawn(move || revision.write(&path, keep_original, edit)),
+            spawn(move || revision.write(&path, keep_original, None, edit)),
             move |result| {
                 Message::MetadataSaved(
                     load,
@@ -660,10 +703,10 @@ impl ImageWindow {
             spawn(move || {
                 let store = VersionStore::default_location()
                     .ok_or_else(|| crate::fl!("image-no-version-store"))?;
-                let bytes = store.contents(&path, &version).map_err(|error| {
+                let bytes = store.offered_contents(&path, &version).map_err(|error| {
                     crate::fl!("image-revert-failed", error = error.to_string())
                 })?;
-                revision.write(&path, true, |_| Ok(bytes))
+                revision.write(&path, true, None, |_| Ok(bytes))
             }),
             move |result| {
                 Message::VersionRestored(
@@ -681,11 +724,12 @@ impl ImageWindow {
         }
         let index = self.current;
         let path = self.items[index].path.clone();
+        let revision = self.shown().and_then(|s| s.image.revision.clone());
         Task::perform(
             spawn(move || {
-                let bytes = std::fs::read(&path).unwrap_or_default();
+                let bytes = revision.and_then(|r| r.read(&path)).unwrap_or_default();
                 let versions = VersionStore::default_location()
-                    .map(|store| store.list(&path))
+                    .map(|store| store.offered(&path))
                     .unwrap_or_default();
                 (
                     metadata::read(&bytes),

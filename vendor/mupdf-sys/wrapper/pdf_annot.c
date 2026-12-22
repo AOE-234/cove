@@ -274,6 +274,37 @@ fz_point mupdf_pdf_annot_ink_list_stroke_vertex(fz_context *ctx, pdf_annot *anno
     TRY_CATCH(fz_point, fz_make_point(0, 0), pdf_annot_ink_list_stroke_vertex(ctx, annot, i, k));
 }
 
+/* Same coordinates as pdf_annot_ink_list_stroke_vertex, with one page
+ * transform per stroke. The caller already obtained the checked count. */
+static void read_ink_stroke(fz_context *ctx, pdf_annot *annot, int i, int count, fz_point *out)
+{
+    pdf_annot_push_local_xref(ctx, annot);
+    fz_try(ctx)
+    {
+        pdf_obj *list = pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(InkList));
+        pdf_obj *stroke = pdf_array_get(ctx, list, i);
+        fz_matrix ctm;
+        if (pdf_array_len(ctx, stroke) / 2 != count)
+            fz_throw(ctx, FZ_ERROR_FORMAT, "ink stroke length changed");
+        pdf_page_transform(ctx, pdf_annot_page(ctx, annot), NULL, &ctm);
+        for (int k = 0; k < count; ++k)
+        {
+            fz_point point = {pdf_array_get_real(ctx, stroke, 2*k),
+                              pdf_array_get_real(ctx, stroke, 2*k+1)};
+            out[k] = fz_transform_point(point, ctm);
+        }
+    }
+    fz_always(ctx)
+        pdf_annot_pop_local_xref(ctx, annot);
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
+void mupdf_pdf_read_ink_stroke(fz_context *ctx, pdf_annot *annot, int i, int count, fz_point *out, mupdf_error_t **errptr)
+{
+    TRY_CATCH_VOID(read_ink_stroke(ctx, annot, i, count, out));
+}
+
 void mupdf_pdf_set_annot_color(fz_context *ctx, pdf_annot *annot, int n, const float *color, mupdf_error_t **errptr)
 {
     TRY_CATCH_VOID(pdf_set_annot_color(ctx, annot, n, color));

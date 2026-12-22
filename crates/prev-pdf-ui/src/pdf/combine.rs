@@ -102,6 +102,16 @@ pub fn probe_entry(path: PathBuf) -> CombineEntry {
             },
             Err(err) => EntryKind::Unreadable(err.to_string()),
         },
+        Ok(Some(FileKind::Image(prev_image::ImageFormat::Tiff))) => {
+            match std::fs::File::open(&path)
+                .ok()
+                .and_then(prev_image::decode::tiff_page_count)
+            {
+                Some(1) => EntryKind::Image,
+                Some(pages) => EntryKind::Pdf { pages },
+                None => EntryKind::Unreadable(crate::fl!("image-tiff-read")),
+            }
+        }
         Ok(Some(FileKind::Image(_))) => EntryKind::Image,
         Ok(Some(FileKind::Svg)) => EntryKind::Svg,
         Ok(Some(_)) => EntryKind::Unreadable("Not a PDF or image".to_owned()),
@@ -210,6 +220,28 @@ fn source_to_pdf_bytes(
                         return Err(failed("PDF has no pages".to_owned()));
                     }
                     Ok(Some((bytes, pages)))
+                }
+                FileKind::Image(format @ prev_image::ImageFormat::Tiff)
+                    if prev_image::decode::copy_only(&bytes, format)
+                        == Some(prev_image::decode::CopyOnly::MultiPage) =>
+                {
+                    let mut pdf = prev_pdf::PictureDocument::new();
+                    let count = prev_image::apple::tiff_pages(bytes, |frame| {
+                        pdf.add_fitted(
+                            &prev_pdf::engine::Bitmap {
+                                width: frame.width,
+                                height: frame.height,
+                                pixels: frame.pixels,
+                            },
+                            image_page_size,
+                        )
+                        .map_err(|e| e.to_string())
+                    })
+                    .map_err(&failed)?;
+                    Ok(Some((
+                        pdf.finish().map_err(|e| failed(e.to_string()))?,
+                        count,
+                    )))
                 }
                 FileKind::Image(format) => {
                     let bitmap = crate::paste::decode(&bytes, format)
@@ -349,12 +381,8 @@ pub fn combine_sources_to_file(
         );
     }
     let combined = combine_sources(sources, DEFAULT_PAGE_SIZE)?;
-    let write_res = match expected_target {
-        None => prev_store::atomic::write_create_new(target, &combined.bytes),
-        Some(expected) => {
-            prev_store::atomic::write_if_unchanged(target, &combined.bytes, Some(&expected))
-        }
-    };
+    let write_res =
+        prev_store::atomic::write_if_unchanged(target, &combined.bytes, expected_target.as_ref());
     write_res.map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             "Another program created or changed a file at that name while combining — choose a new file name.".to_owned()
@@ -367,6 +395,7 @@ pub fn combine_sources_to_file(
 
 /// Combines `paths` into a brand-new validated PDF at `target`, refusing to
 /// overwrite any of the source files or any existing file at `target`.
+#[cfg(test)]
 pub fn combine_to_file(paths: &[PathBuf], target: &Path) -> Result<CombinedPdf, String> {
     let sources: Vec<CombineSource> = paths
         .iter()

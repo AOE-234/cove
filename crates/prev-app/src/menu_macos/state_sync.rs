@@ -16,6 +16,7 @@ pub struct MenuState {
     pub folder_edge: Option<FolderEdge>,
     /// Folder Options' switches while a folder is open.
     pub folder_switches: Option<FolderSwitches>,
+    pub folder_steps: [bool; 2],
     pub multiple_tabs: bool,
     pub reopen_closed: bool,
     /// Two Cove windows or more whose tabs could share one.
@@ -26,6 +27,7 @@ pub struct MenuState {
     pub save: bool,
     pub rename: bool,
     pub reveal: bool,
+    pub revert_to: bool,
     /// File > Move to Trash has a file to move: the open one, or files
     /// picked on the Start screen.
     pub trash: bool,
@@ -176,6 +178,7 @@ impl MenuState {
             "save" => self.save,
             "rename" => self.rename,
             "reveal" => self.reveal,
+            "revert-to" => self.revert_to,
             "move-to-trash" => self.trash,
             "export" => self.export,
             "export-flattened" => self.export && self.two_pages.is_some(),
@@ -231,6 +234,8 @@ impl MenuState {
             "back" | "forward" => self.history,
             "first-page" | "previous-page" | "next-page" | "last-page" => self.pages,
             "go-to-page" => self.go_to_page,
+            "previous-file" => self.folder_steps[0],
+            "next-file" => self.folder_steps[1],
             "bookmark" => self.bookmark,
             "markup" => self.markup,
             "rotate-left" | "rotate-right" => self.rotate,

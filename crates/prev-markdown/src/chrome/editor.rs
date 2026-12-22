@@ -509,7 +509,7 @@ impl MarkdownWindow {
     }
 }
 
-/// Markdown's tips: four everyday ones first, the rest behind More Tips.
+/// Everyday tips, then More Tips.
 pub fn tips_sheet() -> bar::modal::TipSheet {
     use crate::shortcuts::Action;
     use bar::Glyph;
@@ -555,6 +555,7 @@ pub fn tips_sheet() -> bar::modal::TipSheet {
                 vec![
                     tip!(glyph(Glyph::Back), "tips-back", "tips-back-line")
                         .keys(&[Action::Back, Action::Forward]),
+                    Tip::step_files(),
                     tip!(glyph(Glyph::Split), "tips-split", "tips-split-line")
                         .keys(&[Action::ToggleSplitView]),
                 ],

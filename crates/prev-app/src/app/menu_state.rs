@@ -27,7 +27,7 @@ impl Prev {
         };
         let multiple_tabs = window.tabs.len() > 1;
         let layer = self.keyboard_layer(id, window);
-        if layer != KeyboardLayer::Reader {
+        if !layer.reading() {
             return MenuState {
                 has_window: true,
                 multiple_tabs,
@@ -51,6 +51,8 @@ impl Prev {
                     checkmarks: f.prefs.checkmarks,
                     skip: f.prefs.skip,
                 });
+                let folder_steps = [false, true]
+                    .map(|on| document.folder().is_some_and(|f| f.neighbor(on).is_some()));
                 if let Some(pdf) = &document.pdf {
                     let ready = pdf.has_document();
                     MenuState {
@@ -58,6 +60,7 @@ impl Prev {
                         folder_bar,
                         folder_edge,
                         folder_switches,
+                        folder_steps,
                         multiple_tabs,
                         merge_windows: false,
                         reopen_closed: false,
@@ -66,6 +69,7 @@ impl Prev {
                         save: ready,
                         rename: ready,
                         reveal: true,
+                        revert_to: pdf.can_revert(),
                         // Set for every window by `menu_state`.
                         trash: false,
                         export: ready,
@@ -135,6 +139,7 @@ impl Prev {
                         folder_bar,
                         folder_edge,
                         folder_switches,
+                        folder_steps,
                         multiple_tabs,
                         // Save writes typing that isn't saved yet, and
                         // nothing otherwise.
@@ -176,12 +181,14 @@ impl Prev {
                         folder_bar,
                         folder_edge,
                         folder_switches,
+                        folder_steps,
                         multiple_tabs,
                         find: ready,
                         find_steps: ready,
                         save: images.can_save_current(),
                         rename: images.current_file_available(),
                         reveal: images.current_file_available(),
+                        revert_to: ready && !svg,
                         export: ready,
                         export_image: svg,
                         print: ready,
@@ -198,7 +205,7 @@ impl Prev {
                             .agent_markup()
                             .and_then(|(_, viewer, _)| viewer?.active_markup_tool()),
                         markup: images.can_mark_up(),
-                        rotate: turn,
+                        rotate: images.can_rotate(),
                         flip: turn,
                         crop: !svg && edit,
                         adjust_color: !svg && edit,
@@ -216,6 +223,7 @@ impl Prev {
                         folder_bar,
                         folder_edge,
                         folder_switches,
+                        folder_steps,
                         multiple_tabs,
                         ..Default::default()
                     }
@@ -295,7 +303,7 @@ impl Prev {
     pub(super) fn save_share_apps(&mut self, apps: Vec<PathBuf>) {
         if apps != self.settings.share_apps {
             let previous = std::mem::replace(&mut self.settings.share_apps, apps);
-            self.save_settings();
+            self.save_checked_settings();
             if self.settings_error.is_some() {
                 self.settings.share_apps = previous;
             }

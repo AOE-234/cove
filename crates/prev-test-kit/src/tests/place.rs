@@ -159,11 +159,7 @@ impl AppHarness {
             ..Settings::default()
         };
         let mut prev = Prev::with_settings(settings, None, None);
-        let opening = match filetype::detect_path(&path).unwrap() {
-            Some(FileKind::Image(fmt)) => prev.open_images(vec![(path, Source::Raster(fmt))]),
-            Some(FileKind::Svg) => prev.open_images(vec![(path, Source::Svg)]),
-            _ => prev.open_document(path),
-        };
+        let opening = super::formats::open(&mut prev, &path);
         let id = *prev.windows.keys().next().expect("a window");
         prev.windows.get_mut(&id).unwrap().title_bar = TITLE_BAR;
         let mut app = Self::from_window(dir, prev, id, WINDOW);

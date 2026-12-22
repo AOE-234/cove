@@ -161,7 +161,6 @@ pub fn with_icon<'a, Message: Clone + 'a>(
     Button::new(Content::Label(Some(icon), label.into()), kind, Size::Small)
 }
 
-/// An icon button.
 pub fn icon_button<'a, Message: Clone + 'a>(icon: Icon) -> Button<'a, Message> {
     Button::new(Content::Icon(icon), Kind::Standard, Size::Small)
 }

@@ -199,6 +199,7 @@ fn tall_reader(ext: &str) -> App {
         &format!("Tall.{ext}"),
         |path| match ext {
             "pdf" => pages_of(path, &[(400., 1200.)]),
+            "jpg" => ImageFixture::rgb(path, 400, 1200, [100, 120, 90]),
             "png" => {
                 ImageFixture::rgba(path, 400, 1200, [100, 120, 90, 255]);
             }
@@ -227,7 +228,10 @@ fn ui_invariant_fit_width_fills_the_reader_and_space_pages_both_ways() {
             app.shortcut(Action::FitWidth);
             finish(&mut app);
             let [left, right, ..] = gaps(&mut app, ext);
-            assert!(left < 30. && right < 30., "{ext} {left} {right}");
+            assert!(
+                (left - right).abs() <= 1. && left < 30. && right < 30.,
+                "{ext} {left} {right}"
+            );
         }
         let space = |a: &mut App, keys| {
             a.send(Message::Key(
@@ -247,7 +251,7 @@ fn ui_invariant_fit_width_fills_the_reader_and_space_pages_both_ways() {
 
 #[test]
 fn ui_invariant_command_wheel_and_hand_work_in_all_readers() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in ["pdf", "jpg", "png", "svg", "md"] {
         let mut app = tall_reader(ext);
         let id = app.doc();
         let zoom = |a: &mut App| match ext {
@@ -279,6 +283,7 @@ fn ui_invariant_command_wheel_and_hand_work_in_all_readers() {
             "{ext} coasting scroll must not zoom"
         );
         assert_eq!(reading_cursor(&mut app), mouse::Interaction::Grab, "{ext}");
+        let start_y = app.offset().y;
         app.settle(vec![Event::Mouse(mouse::Event::ButtonPressed(
             mouse::Button::Left,
         ))]);
@@ -286,6 +291,11 @@ fn ui_invariant_command_wheel_and_hand_work_in_all_readers() {
             reading_cursor(&mut app),
             mouse::Interaction::Grabbing,
             "{ext}"
+        );
+        move_pointer(&mut app, at - Vector::new(0., 35.));
+        assert!(
+            (app.offset().y - start_y - 35.).abs() < 1.,
+            "{ext}: first drag after blur"
         );
         app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
             delta: mouse::ScrollDelta::Lines { x: 0., y: 1. },
@@ -301,6 +311,7 @@ fn ui_invariant_command_wheel_and_hand_work_in_all_readers() {
 #[test]
 fn ui_invariant_zoom_crosses_fit_as_if_it_stopped_at_the_edge() {
     use prev::image::canvas::CanvasEvent;
+    let mut rng = crate::random::Rng::new(0x0003_7600_0167);
     for ext in ["pdf", "png", "svg"] {
         let mut app = tall_reader(ext);
         let id = app.doc();
@@ -310,9 +321,8 @@ fn ui_invariant_zoom_crosses_fit_as_if_it_stopped_at_the_edge() {
         } else {
             app.prev.images_mut(id).unwrap().zoom()
         };
-        let mut cross = |start: f32| {
+        let mut cross = |start: f32, anchor: (f32, f32)| {
             let factor = 1.25 / start;
-            let anchor = (620., 200.);
             if ext == "pdf" {
                 app.tell_pdf(PdfMessage::Zoom(Zoom::To(fit * start)));
                 app.tell_pdf(PdfMessage::Zoom(Zoom::By { factor, anchor }));
@@ -323,12 +333,30 @@ fn ui_invariant_zoom_crosses_fit_as_if_it_stopped_at_the_edge() {
                 app.prev.images_mut(id).unwrap().view_rect().0
             }
         };
-        let direct = cross(0.6);
-        let via_fit = cross(1.);
-        assert!(
-            via_fit > 100. && (via_fit - direct).abs() < 1.,
-            "{ext}: {direct} vs {via_fit}"
-        );
+        for (start, anchor) in std::iter::once((0.6, (620., 200.))).chain((0..8).map(|_| {
+            (
+                0.3 + rng.usize(60) as f32 / 100.,
+                (500. + rng.usize(220) as f32, 100. + rng.usize(300) as f32),
+            )
+        })) {
+            let direct = cross(start, anchor);
+            let via_fit = cross(1., anchor);
+            // PDF leaves half a pixel of room at Fit Width.
+            if ext == "pdf" {
+                assert!(
+                    via_fit > 100. && (via_fit - direct).abs() < 1.,
+                    "{start} at {anchor:?}: {direct} vs {via_fit}"
+                );
+                continue;
+            }
+            // At 125% the point under the pointer moves by a quarter of
+            // its x coordinate. Iced rounds the scroll position to points.
+            let expected = anchor.0 / 4.;
+            assert!(
+                (direct - expected).abs() <= 0.501 && (via_fit - expected).abs() <= 0.501,
+                "{ext}: {start} at {anchor:?}, {direct} vs {via_fit}, expected {expected}"
+            );
+        }
     }
 }
 
@@ -373,7 +401,7 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         finish(&mut app);
         let offset = app.offset();
         assert!(offset.y > 100. && offset.x > 10.);
-        let _ = app.prev.begin_close(app.id, None);
+        let _ = app.prev.update(Message::CloseRequested(app.id));
         let mut prev = Prev::with_settings(app.prev.settings.clone(), None, None);
         prev.places = Places::new(Some(disk.clone()));
         assert!(
@@ -407,7 +435,7 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         );
         reopened.shortcut(Action::Thumbnails);
         let _ = reopened.prev.clear_start_recents(None);
-        let _ = reopened.prev.begin_close(reopened.id, None);
+        let _ = reopened.prev.update(Message::CloseRequested(reopened.id));
         assert!(Places::new(Some(disk)).get(&path).is_none());
     }
 }
@@ -455,6 +483,7 @@ fn ui_invariant_filmstrip_step_saves_the_outgoing_picture_only() {
     let image = app.prev.images_mut(id).unwrap();
     assert_eq!(image.current_path(), next);
     assert_eq!(image.scroll_place(), None);
+    app.prev.drain_preferences();
     let mut saved = Places::new(Some(disk));
     let place = saved.get(&first).unwrap();
     assert_eq!((place.zoom, place.filmstrip), (3., false));
@@ -504,6 +533,14 @@ fn ui_invariant_375_dropdown_follows_actual_tabs_in_all_readers() {
         let tabs = tab_row(&mut app).unwrap();
         let field = search_box(&mut app).unwrap();
         assert!(field.y >= tabs.y + tabs.height, "{field:?} {tabs:?}");
+        type_text_in_app(&mut app, "glycogenesis");
+        finish(&mut app);
+        let field = search_box(&mut app).unwrap();
+        assert!(
+            field.width >= search_text::measure("glycogenesis", 12.),
+            "{field:?}"
+        );
+        assert!(field.y >= tabs.y + tabs.height && field.x + field.width <= app.size.width);
     }
 }
 
@@ -631,6 +668,10 @@ fn ui_invariant_385_markdown_editor_and_compact_find() {
 // Deliver deterministic lines in place of the Mac's recognition output. The
 // request itself supplies the file and revision, including for SVG labels.
 fn recognized_tides(app: &mut App) {
+    recognized_lines(app, &[0.08, 0.55, 0.68]);
+}
+
+fn recognized_lines(app: &mut App, positions: &[f32]) {
     use iced::futures::{StreamExt, executor::block_on};
     use prev_pdf::{
         geometry::Rect,
@@ -641,8 +682,9 @@ fn recognized_tides(app: &mut App) {
     let mut stream = iced_runtime::task::into_stream(task).unwrap();
     while let Some(action) = block_on(stream.next()) {
         if let iced_runtime::Action::Output(I::Recognized(index, load, generation, _)) = action {
-            let lines = [0.08, 0.55, 0.68]
-                .into_iter()
+            let lines = positions
+                .iter()
+                .copied()
                 .map(|y| TextLine {
                     bounds: Rect::new(0.4, y, 0.48, y + 0.02),
                     chars: "tide"
@@ -905,7 +947,7 @@ fn open_folder_options(app: &mut App) {
         .1;
     toolbar_click(app, name.center());
     if label_bounds(app, "Folder Options").is_none() {
-        toolbar_click_label(app, "1 of 2");
+        toolbar_click_label(app, "File 1 of 2");
     }
     if label_bounds(app, "Folder Bar").is_none() {
         toolbar_click_label(app, "Folder Options");
@@ -913,7 +955,7 @@ fn open_folder_options(app: &mut App) {
 }
 
 fn folder_context(app: &mut App) {
-    let count = label_bounds(app, "File 1 of 2").unwrap();
+    let count = label_bounds(app, "1 of 2").unwrap();
     context_menus::right_click(app, count.center());
 }
 
@@ -929,6 +971,8 @@ fn words(app: &mut App) -> Vec<String> {
 fn ui_invariant_folder_options_match_right_click_and_view_folder_bar() {
     for ext in ["pdf", "png", "svg", "md"] {
         let mut app = folder_reader(ext);
+        let [file, count] = ["File", "1 of 2"].map(|s| label_bounds(&mut app, s).unwrap());
+        assert!((file.center_y() - count.center_y()).abs() < 0.6, "{ext}");
         open_folder_options(&mut app);
         if label_bounds(&mut app, "Skip Checked Files").is_none() {
             toolbar_click_label(&mut app, "Show Checkmarks");
@@ -992,9 +1036,7 @@ fn ui_invariant_bar_and_pill_panels_in_every_reader() {
         if label_bounds(&mut app, "Show in Finder").is_some() {
             dispatch_real_escape(&mut app);
         }
-        panel(&mut app, "Previews", |a| {
-            toolbar_click_label(a, "File 1 of 2")
-        });
+        panel(&mut app, "Previews", |a| toolbar_click_label(a, "1 of 2"));
         panel(&mut app, "Reading Locks", |a| {
             toolbar_click(a, iced::Point::new(a.size.width - 21., 27.))
         });
@@ -1009,7 +1051,8 @@ fn ui_invariant_bar_and_pill_panels_in_every_reader() {
         finish(&mut app);
         panel(&mut app, "Recent Files", |a| toolbar_click_label(a, "+"));
         panel(&mut app, "Swap Panes", |a| {
-            toolbar_click(a, iced::Point::new(105., 27.))
+            toolbar_click(a, iced::Point::new(105., 27.));
+            assert!(label_bounds(a, "Link Scrolling").is_some(), "{ext}");
         });
         app.shortcut(Action::ToggleSplitView);
         app.frame(TITLE_BAR, Size::new(420., 700.), false);
@@ -1146,5 +1189,390 @@ fn ui_invariant_bar_and_pill_more_flyouts() {
                 }
             });
         }
+    }
+}
+
+#[test]
+fn cleared_photo_and_svg_places_stay_forgotten_on_resize_and_close() {
+    use prev_store::places::Places;
+    for ext in ["png", "svg"] {
+        let mut app = tall_reader(ext);
+        let id = app.doc();
+        let path = app.prev.images_mut(id).unwrap().current_path().to_owned();
+        let disk = app._dir.path().join("places.toml");
+        app.prev.places = Places::new(Some(disk.clone()));
+        app.send_image(I::ZoomTo(3.));
+        app.send_image(I::Canvas(prev::image::canvas::CanvasEvent::Pan {
+            dx: 280.,
+            dy: 160.,
+        }));
+        app.prev.flush_place(id, &path);
+        assert!(Places::new(Some(disk.clone())).get(&path).unwrap().x > 0.);
+        let _ = app.prev.clear_start_recents(None);
+        // The wider window clamps the old horizontal offset without user navigation.
+        app.frame(TITLE_BAR, Size::new(1500., 600.), false);
+        app.prev.flush_place(id, &path);
+        assert_eq!(Places::new(Some(disk.clone())).get(&path), None, "{ext}");
+
+        app.send_image(I::ZoomTo(2.));
+        app.prev.flush_place(id, &path);
+        assert_eq!(Places::new(Some(disk.clone())).get(&path).unwrap().zoom, 2.);
+        let _ = app.prev.clear_start_recents(None);
+        app.frame(TITLE_BAR, Size::new(808., 600.), false);
+        let _ = app.prev.update(Message::CloseRequested(app.id));
+        assert_eq!(Places::new(Some(disk)).get(&path), None, "{ext}");
+    }
+}
+
+#[test]
+fn command_hand_reaches_the_window_on_the_input_that_changed_it() {
+    use iced_runtime::user_interface::State;
+    use iced_winit::input::Batch;
+    use mouse::{Button, Event as Mouse, Interaction};
+    use winit::window::CursorIcon;
+    for ext in ["pdf", "jpg", "png", "svg", "md"] {
+        let mut app = tall_reader(ext);
+        app.shortcut(Action::Pointer(false));
+        let at = app.scroller().0.center();
+        move_pointer(&mut app, at);
+        let mut previous = Interaction::None;
+        let mut icon = CursorIcon::Default;
+        let mut deliver = |event: Event, lost_cursor: bool| {
+            if lost_cursor {
+                // AppKit switched back to the arrow during a drag.
+                icon = CursorIcon::Default;
+            }
+            if let Event::Mouse(Mouse::CursorMoved { position }) = event {
+                app.pointer = mouse::Cursor::Available(position);
+            } else if event == Event::Mouse(Mouse::CursorLeft) {
+                app.pointer = mouse::Cursor::Unavailable;
+            }
+            let mut batch = Batch::default();
+            batch.push(event.clone(), app.pointer);
+            let mut messages = vec![];
+            iced_winit::input::note_button_events(std::slice::from_ref(&event));
+            let State::Updated {
+                mouse_interaction, ..
+            } = app.probe(|p| p.update(&[event], &mut messages).0)
+            else {
+                panic!("no cursor for {ext}")
+            };
+            batch.dispatch_cursor(
+                &mut previous,
+                mouse_interaction,
+                |next| icon = next,
+                |_| panic!(),
+            );
+            app.deliver(messages);
+            icon
+        };
+        let cmd = || Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::COMMAND));
+        let press = || Event::Mouse(Mouse::ButtonPressed(Button::Left));
+        let moved = || {
+            Event::Mouse(Mouse::CursorMoved {
+                position: at + Vector::new(1., 5.),
+            })
+        };
+        let normal = |icon| {
+            assert!(
+                !matches!(icon, CursorIcon::Grab | CursorIcon::Grabbing),
+                "{ext}: {icon:?}"
+            )
+        };
+        normal(deliver(Event::Window(window::Event::Unfocused), false));
+        assert_eq!(deliver(cmd(), false), CursorIcon::Grab, "{ext}");
+        assert_eq!(deliver(press(), false), CursorIcon::Grabbing, "{ext}");
+        assert_eq!(deliver(moved(), true), CursorIcon::Grabbing, "{ext}");
+        assert_eq!(
+            deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false),
+            CursorIcon::Grab,
+            "{ext}"
+        );
+        deliver(press(), false);
+        normal(deliver(
+            Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::empty())),
+            false,
+        ));
+        deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false);
+        deliver(cmd(), false);
+        deliver(press(), false);
+        normal(deliver(Event::Mouse(Mouse::CursorLeft), false));
+        deliver(moved(), false);
+        deliver(cmd(), false);
+        assert_eq!(deliver(press(), false), CursorIcon::Grabbing, "{ext}");
+        normal(deliver(Event::Window(window::Event::Unfocused), false));
+        normal(deliver(moved(), false));
+        normal(deliver(press(), false));
+        normal(deliver(moved(), false));
+        normal(deliver(
+            Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+            false,
+        ));
+    }
+}
+
+#[test]
+fn reading_locks_show_the_same_filled_icon_as_the_active_choice() {
+    let theme = cove_theme(false);
+    let tint = rgb(ui::reading::active_ink(&theme));
+    for ext in ["pdf", "png", "svg", "md"] {
+        let mut app = folder_reader(ext);
+        toolbar_click(&mut app, iced::Point::new(1259., 27.));
+        toolbar_click_label(&mut app, "Reading Locks");
+        for locked in [false, true] {
+            let image = image_of(&mut app, &theme);
+            let ink = |row: Rectangle| {
+                let x = ((row.x - 22.) * 2.).round() as u32;
+                let y = (row.center_y() * 2.).round() as u32 - 15;
+                (0..900)
+                    .filter(|i| {
+                        let [r, g, b, _] = image.get_pixel(x + i % 30, y + i / 30).0;
+                        rgb_near([r, g, b], tint, 18)
+                    })
+                    .count()
+            };
+            let [parent, child] = ["Reading Locks", "Lock Zoom"]
+                .map(|label| ink(label_bounds(&mut app, label).unwrap()));
+            assert_eq!(child > 200, locked, "{ext}: {child}");
+            assert!(parent.abs_diff(child) < 10, "{ext}: {parent} vs {child}");
+            toolbar_click_label(&mut app, "Lock Zoom");
+        }
+    }
+}
+
+#[test]
+fn filename_popover_steps_to_the_selected_file_in_each_reader() {
+    for ext in ["pdf", "png", "svg", "md"] {
+        let mut app = folder_reader(ext);
+        open_folder_options(&mut app);
+        toolbar_click_label(&mut app, "Second.md");
+        finish(&mut app);
+        assert!(
+            app.prev
+                .shown_path(app.doc())
+                .unwrap()
+                .ends_with("Second.md"),
+            "{ext}"
+        );
+        assert!(label_bounds(&mut app, "Folder Options").is_none());
+        assert!(label_bounds(&mut app, "2 of 2").is_some());
+    }
+}
+
+#[test]
+fn generated_pointer_sequences_end_on_release_or_focus_loss() {
+    use mouse::{Button, Event as Mouse, Interaction};
+    use prev_chrome::page_area::{Gesture, Input, Mode};
+    let mut rng = crate::random::Rng::new(0x3453_5135_3364);
+    let view = Rectangle::with_size(Size::new(500., 360.));
+    let cursor = mouse::Cursor::Available(view.center());
+    for text in [false, true] {
+        let mut input = Input::default();
+        let mut hand = false;
+        let mut command = false;
+        let mut dragging = false;
+        for _ in 0..2048 {
+            let event = match rng.usize(8) {
+                0 => {
+                    command = !command;
+                    Event::Keyboard(keyboard::Event::ModifiersChanged(if command {
+                        Modifiers::COMMAND
+                    } else {
+                        Modifiers::empty()
+                    }))
+                }
+                1 => Event::Mouse(Mouse::ButtonPressed(Button::Left)),
+                2 => Event::Mouse(Mouse::CursorMoved {
+                    position: view.center(),
+                }),
+                3 => Event::Mouse(Mouse::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0., y: 1. },
+                }),
+                4 => Event::Mouse(Mouse::CursorLeft),
+                5 => {
+                    command = false;
+                    Event::Window(window::Event::Unfocused)
+                }
+                6 if !dragging => {
+                    hand = !hand;
+                    Event::Mouse(Mouse::CursorMoved {
+                        position: view.center(),
+                    })
+                }
+                _ => Event::Mouse(Mouse::ButtonReleased(Button::Left)),
+            };
+            let mode = if text {
+                Mode::Text
+            } else {
+                Mode::Scale { locked: false }
+            };
+            let result = input.handle(&event, cursor, view, hand, mode);
+            match event {
+                Event::Mouse(Mouse::ButtonPressed(_)) => dragging = hand || command,
+                Event::Mouse(Mouse::ButtonReleased(_) | Mouse::CursorLeft) | Event::Window(_) => {
+                    dragging = false
+                }
+                Event::Keyboard(_) if !hand && !command => dragging = false,
+                Event::Mouse(Mouse::WheelScrolled { .. }) if dragging => {
+                    assert!(matches!(result, Gesture::Zoom { .. } | Gesture::Capture))
+                }
+                _ => {}
+            }
+            let expected = if dragging {
+                Some(Interaction::Grabbing)
+            } else {
+                (hand || command).then_some(Interaction::Grab)
+            };
+            assert_eq!(input.cursor(hand, true), expected, "{event:?}");
+        }
+    }
+}
+
+#[test]
+fn generated_page_areas_center_fit_and_scale_margins() {
+    let mut rng = crate::random::Rng::new(0x0001_6734_3376);
+    for ext in ["pdf", "png", "svg", "md"] {
+        for turn in 0..4 {
+            let (w, h) = (300 + rng.usize(350), 260 + rng.usize(360));
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}"/></svg>"#
+            );
+            let mut app = App::open_with(
+                &format!("Fit.{ext}"),
+                |path| match ext {
+                    "pdf" => pages_of(path, &[(w as f32, h as f32)]),
+                    "png" => ImageFixture::rgb(path, w as u32, h as u32, [100, 120, 90]),
+                    "svg" => std::fs::write(path, &svg).unwrap(),
+                    _ => std::fs::write(path, "a line  \n".repeat(1 + rng.usize(8))).unwrap(),
+                },
+                held,
+            );
+            app.frame(
+                TITLE_BAR,
+                Size::new(800. + rng.usize(300) as f32, 850. + rng.usize(200) as f32),
+                false,
+            );
+            finish(&mut app);
+            app.shortcut(Action::FolderBar(ui::reading::folder::Mode::Off));
+            if ext != "md" {
+                for _ in 0..turn {
+                    app.shortcut(Action::RotateRight);
+                }
+                finish(&mut app);
+                app.shortcut(Action::ZoomToFit);
+            }
+            let [l, r, t, b] = gaps(&mut app, ext);
+            assert!(
+                l >= -0.1
+                    && r >= -0.1
+                    && t >= -0.1
+                    && b >= -0.1
+                    && (l - r).abs() <= 1.
+                    && (t - b).abs() <= 4.1,
+                "{ext} {l} {r} {t} {b}"
+            );
+            let (view, content, _) = app.scroller();
+            assert!(
+                content.width <= view.width + 1. && content.height <= view.height + 1.,
+                "{ext}: {content:?} in {view:?}"
+            );
+            if ext == "md" {
+                let size = [18, 20, 24, 28, 32][rng.usize(5)];
+                app.send_markdown(M::ContextTextSize(size));
+                let [left, right, ..] = gaps(&mut app, ext);
+                let scale = f32::from(size) / 16.;
+                let expected = (40. * scale).max((content.width - 680. * scale) / 2.);
+                assert!(
+                    (left - expected).abs() < 1. && (left - right).abs() < 1.,
+                    "Markdown {size}: {left} {right}, expected {expected}"
+                );
+            } else {
+                app.shortcut(Action::FitWidth);
+                let [base, ..] = gaps(&mut app, ext);
+                let steps = 1 + rng.usize(4);
+                for _ in 0..steps {
+                    app.shortcut(Action::ZoomIn);
+                }
+                let [left, right, ..] = gaps(&mut app, ext);
+                assert!(
+                    (left - base * 1.25_f32.powi(steps as i32)).abs() < 1.
+                        && (left - right).abs() < 1.,
+                    "{ext} {base} {steps} {left} {right}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_recognized_lines_start_at_the_view_and_wrap_in_order() {
+    let mut rng = crate::random::Rng::new(0x0001_8519_3375);
+    for mut app in [photo_app(1100.), svg_app(1100.)] {
+        app.send_image(I::ZoomTo(12.));
+        finish(&mut app);
+        let lines: Vec<_> = (0..9)
+            .map(|i| (10 * i + 3 + rng.usize(5)) as f32 / 100.)
+            .collect();
+        recognized_lines(&mut app, &lines);
+        for _ in 0..12 {
+            let (view, content, _) = app.scroller();
+            wheel_at(&mut app, view.center(), 100_000.);
+            wheel_at(
+                &mut app,
+                view.center(),
+                -(rng.usize(100) as f32 / 100.) * content.height,
+            );
+            let id = app.doc();
+            let image = app.prev.images_mut(id).unwrap().placement().unwrap().image;
+            let top = app.offset().y;
+            let first = lines
+                .iter()
+                .position(|y| image.y + (y + 0.02) * image.height > top)
+                .unwrap_or(lines.len() - 1);
+            app.send_image(I::SearchChanged("tide".into()));
+            for i in 0..=2 {
+                let index = (first + i) % lines.len();
+                let count = format!("{} / {}", index + 1, lines.len());
+                assert!(
+                    label_bounds(&mut app, &count).is_some(),
+                    "{count}, top {top}"
+                );
+                let y = image.y + (lines[index] + 0.01) * image.height - app.offset().y;
+                assert!((0.0..=view.height).contains(&y), "{count}: {y}");
+                app.send_image(I::StepMatch { previous: false });
+            }
+            app.send_image(I::SearchChanged(String::new()));
+        }
+    }
+}
+
+#[test]
+fn a_wheel_notch_moves_each_reader_fifteen_points_and_split_keeps_the_place() {
+    for ext in ["pdf", "png", "svg", "md"] {
+        let mut app = tall_reader(ext);
+        if ext != "md" {
+            app.shortcut(Action::FitWidth);
+        }
+        app.wheel_to(420.);
+        let start = app.offset().y;
+        app.pointer = mouse::Cursor::Available(app.scroller().0.center());
+        app.mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0., y: -1. },
+        });
+        let after = app.offset().y;
+        assert!(
+            (after - start - 15.).abs() < 1.,
+            "{ext}: {start} to {after}"
+        );
+        show_again(&mut app);
+        finish(&mut app);
+        let (pane, _, offset) = laser_bar_drag::scroller_at(&mut app, 0.);
+        assert!(offset.y > 0., "{ext}: split jumped to the start");
+        app.pointer = mouse::Cursor::Available(pane.center());
+        app.mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0., y: -1. },
+        });
+        let delta = laser_bar_drag::scroller_at(&mut app, 0.).2.y - offset.y;
+        assert!((delta - 15.).abs() < 1., "{ext}: split wheel moved {delta}");
     }
 }

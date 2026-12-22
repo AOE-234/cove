@@ -390,8 +390,6 @@ fn markup_circle_eraser_split_full_erase_close_quit_and_focus_loss() {
 
     let unfocus = |d: &mut Driver| {
         d.send(Message::WindowUnfocused(id));
-        #[cfg(not(target_os = "macos"))]
-        view(d, id, PdfMessage::CancelPress);
     };
     sweep(&mut driver, id, (60., 110.), (60., 175.), false);
     assert!(driver.viewer(id).eraser_active());

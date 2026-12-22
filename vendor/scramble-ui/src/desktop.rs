@@ -1,19 +1,6 @@
 //! Opening links and reading macOS desktop settings. Errors are the
 //! system's own text, for the app to put in its own words.
 
-use std::sync::OnceLock;
-
-/// Whether the system draws a title bar above the app's windows. macOS
-/// does by default; `SCRAMBLE_UI_TITLE_BARS=0` overrides it.
-pub fn draws_title_bars() -> bool {
-    static DRAWS: OnceLock<bool> = OnceLock::new();
-    *DRAWS.get_or_init(|| title_bars_from(|name| std::env::var(name).ok()))
-}
-
-fn title_bars_from(var: impl Fn(&str) -> Option<String>) -> bool {
-    var("SCRAMBLE_UI_TITLE_BARS").is_none_or(|choice| choice.trim() != "0")
-}
-
 fn link_command(uri: &str) -> Result<std::process::Command, String> {
     let scheme = uri.split_once(':').map(|(scheme, _)| scheme).unwrap_or("");
     if !["http", "https", "mailto"]
@@ -78,8 +65,6 @@ pub fn accent_changes() -> impl iced::futures::Stream<Item = Option<(u8, u8, u8)
 
 #[cfg(test)]
 mod tests {
-    use super::title_bars_from;
-
     #[test]
     fn document_links_only_open_web_and_mail() {
         for uri in [
@@ -100,20 +85,5 @@ mod tests {
             assert_eq!(command.get_program(), "/usr/bin/open");
             assert!(command.get_args().eq(["--", uri]));
         }
-    }
-
-    fn with(vars: &[(&str, &str)]) -> bool {
-        title_bars_from(|name| {
-            vars.iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
-        })
-    }
-
-    #[test]
-    fn the_variable_decides_first() {
-        assert!(with(&[]));
-        assert!(with(&[("SCRAMBLE_UI_TITLE_BARS", "1")]));
-        assert!(!with(&[("SCRAMBLE_UI_TITLE_BARS", "0")]));
     }
 }

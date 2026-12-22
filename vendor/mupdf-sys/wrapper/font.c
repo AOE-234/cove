@@ -55,3 +55,9 @@ fz_path *mupdf_outline_glyph(fz_context *ctx, fz_font *font, int glyph, fz_matri
 {
     TRY_CATCH(fz_path*, NULL, fz_outline_glyph(ctx, font, glyph, ctm));
 }
+
+int mupdf_has_drawing(fz_context *ctx, fz_font *font, int unicode, mupdf_error_t **errptr)
+{
+    fz_font *fallback;
+    TRY_CATCH(int, 0, fz_encode_character_with_fallback(ctx, font, unicode, 0, FZ_LANG_UNSET, &fallback));
+}

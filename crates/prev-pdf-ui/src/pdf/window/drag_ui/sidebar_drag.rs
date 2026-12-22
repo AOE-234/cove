@@ -502,6 +502,7 @@ impl PdfWindow {
 
     /// Records pages currently being dragged out of this window, for headless
     /// drag-and-drop tests where AppKit does not run the drag session.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_outgoing_pages(&mut self, pages: Vec<usize>) {
         self.outgoing_pages = Some(OutgoingPages {
             pages,

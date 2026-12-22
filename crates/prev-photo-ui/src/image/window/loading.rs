@@ -54,8 +54,6 @@ impl ImageWindow {
             order,
             current: 0,
             sidebar,
-            sidebar_width: SIDEBAR_WIDTH,
-            export_menu: false,
             pointer_inside: true,
             fit: Fit::Fit,
             view: (0.0, 0.0, 900.0, 700.0),
@@ -102,6 +100,7 @@ impl ImageWindow {
             color_prefs: pdf_window::ColorPrefs::default(),
             markup_tools: prev_store::settings::MarkupTools::default(),
             pending_scroll_to: None,
+            forgotten_view_size: None,
             zoom_anchor: None,
             #[cfg(test)]
             last_trashed_path: None,
@@ -168,14 +167,13 @@ impl ImageWindow {
             || self.export_dialog_open()
             || self.pending_export.is_some()
             || self.export_picker_open > 0
-            || self.export_menu
             || (self.overflow
                 && !(from_split
                     && self.reading.open_panel()
                         == Some(crate::ui::reading::controls::Panel::Split)))
             || self.laser.options_open
             || self.chrome.name.is_some()
-            || self.chrome.revert.is_some()
+            || self.reverting()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()
             || self
@@ -213,7 +211,7 @@ impl ImageWindow {
             || self.exports_running > 0
             || self.pending_export.is_some()
             || self.chrome.name.is_some()
-            || self.chrome.revert.is_some()
+            || self.reverting()
             || self.close_prompt
             || self.unsaved_prompt
         {
@@ -229,6 +227,11 @@ impl ImageWindow {
             return false;
         }
         true
+    }
+
+    pub fn watched_file(&self) -> Option<(PathBuf, Option<prev_store::atomic::FileIdentity>)> {
+        let item = self.items.get(self.current)?;
+        Some((item.path.clone(), item.known_revision.as_ref()?.snapshot()))
     }
 
     pub(super) fn check_disk_change(&mut self) -> Task<Message> {
@@ -359,7 +362,7 @@ impl ImageWindow {
                     item.size = None;
                     item.thumbnail_early = false;
                 }
-                ItemState::Failed(error)
+                item.failed(error)
             }
         };
         let item = &mut self.items[index];

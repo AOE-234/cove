@@ -92,19 +92,19 @@ impl Prev {
     }
 
     pub fn blocks_shortcut_input(&self, id: window::Id) -> bool {
+        let assistant = |w: &Window| w.active_tab().assistant.as_ref().is_some_and(|p| p.open);
+        self.windows.get(&id).is_none_or(assistant)
+            || self.document_blocks(id, Document::blocks_shortcut_input)
+    }
+
+    pub(super) fn document_blocks(&self, id: window::Id, blocks: fn(&Document) -> bool) -> bool {
         let Some(window) = self.windows.get(&id) else {
             return true;
         };
-        let tab = window.active_tab();
-        if self.keyboard_layer(id, window) != KeyboardLayer::Reader
-            || tab.assistant.as_ref().is_some_and(|panel| panel.open)
-        {
-            return true;
-        }
-        let Content::Document(doc) = &tab.content else {
+        let Content::Document(doc) = &window.active_tab().content else {
             return true;
         };
-        doc.blocks_shortcut_input()
+        self.keyboard_layer(id, window) != KeyboardLayer::Reader || blocks(doc)
     }
 
     pub fn document_key(
@@ -167,7 +167,7 @@ impl Prev {
         // Menu commands arrive independently of widget focus. An ignored
         // key or a previously queued command must not edit a covered page.
         let layer = self.keyboard_layer(window, &self.windows[&window]);
-        if !matches!(layer, KeyboardLayer::Reader | KeyboardLayer::Settings) {
+        if !(layer.reading() || layer == KeyboardLayer::Settings) {
             return match action {
                 Action::Quit | Action::NewWindow => self.perform(id, action),
                 Action::Escape | Action::CloseWindow => match layer {
@@ -209,6 +209,9 @@ impl Prev {
             )
         {
             return self.perform(id, action);
+        }
+        if !layer.allows(action) {
+            return Task::none();
         }
         if action == Action::MoveToTrash {
             return self.trash_front(window, id);
@@ -258,6 +261,8 @@ impl Prev {
             Action::FolderSidebar => Some(ui::reading::folder::Action::Sidebar),
             Action::FolderCheckmarks => Some(ui::reading::folder::Action::Checkmarks),
             Action::FolderSkip => Some(ui::reading::folder::Action::Skip),
+            Action::NextFile => Some(ui::reading::folder::Action::Step(true)),
+            Action::PreviousFile => Some(ui::reading::folder::Action::Step(false)),
             _ => None,
         };
         if let Some(switch) = switch {

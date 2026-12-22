@@ -15,8 +15,6 @@ struct PhotoPane<'a> {
 }
 
 impl ImageWindow {
-    // Views.
-
     pub fn set_pointer_inside(&mut self, inside: bool) {
         self.pointer_inside = inside;
         self.markup_pointer(inside);
@@ -25,7 +23,11 @@ impl ImageWindow {
     fn photo_scroll_pane<'a>(&'a self, pane: PhotoPane<'a>) -> Element<'a, Message> {
         let mut canvas =
             ImageCanvas::new(pane.handle, pane.placement, self.next_frame, pane.on_canvas)
-                .turns(self.shown().map_or(0, |s| s.pending_turns))
+                .turns(
+                    self.items[self.current].load,
+                    self.shown().map_or(0, |s| s.turns),
+                    self.shown().map_or(0, |s| s.pending_turns),
+                )
                 .lock_zoom(self.reading.locks.zoom)
                 .svg(self.is_svg())
                 .svg_tile(
@@ -80,18 +82,18 @@ impl ImageWindow {
     }
 
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
-        if let Some(markup) = self.markup() {
-            return markup
+        self.marked_canvas(self.markup().map(|markup| {
+            markup
                 .window
                 .comparison_canvas()
-                .map(markup::wrap(self.current));
-        }
-        match &self.items[self.current].state {
-            ItemState::Failed(error) => component::empty_state(
-                Icon::BrokenImage,
-                crate::fl!("image-open-failed"),
-                error.as_str(),
-            ),
+                .map(markup::wrap(self.current))
+        }))
+    }
+
+    pub(super) fn photo_canvas(&self) -> Element<'_, Message> {
+        let item = &self.items[self.current];
+        match &item.state {
+            ItemState::Failed(trouble) => self.folder.trouble(&item.path, trouble, Message::Side),
             _ => match self.placement() {
                 Some(placement) => self.photo_scroll_pane(PhotoPane {
                     reading: self.reading,
@@ -151,11 +153,8 @@ impl ImageWindow {
         let (primary_canvas, bar, overlay) = if let Some(parts) = self.markup_parts() {
             let wrap = markup::wrap(index);
             let bar = parts.bar.map(|bar| bar.map(wrap.clone()));
-            (
-                self.with_image_context(parts.canvas.map(wrap.clone())),
-                bar,
-                parts.overlay.map(wrap),
-            )
+            let page = self.with_image_context(parts.canvas.map(wrap.clone()));
+            (self.marked_canvas(Some(page)), bar, parts.overlay.map(wrap))
         } else {
             (
                 self.comparison_canvas(),
@@ -227,12 +226,13 @@ impl ImageWindow {
         let bottom = markup_bar.is_some();
         let canvas = ui::probe::probe(self.with_canvas_chrome(canvas), &self.split_bounds);
         let filmstrip = (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get())
-            .then(|| frame::sidebar(self.sidebar_view(), self.sidebar_width.value));
+            .then(|| frame::sidebar(self.sidebar_view(), SIDEBAR_WIDTH));
         // The photo moves over as these come and go.
         let panels = u8::from(filmstrip.is_some())
             | u8::from(self.panel.is_some()) << 1
             | u8::from(side.is_some()) << 2
-            | u8::from(bottom) << 3;
+            | u8::from(bottom) << 3
+            | u8::from(self.folder.sidebar_shown()) << 4;
         let canvas =
             if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.order.len() > 1 {
                 iced::widget::stack![
@@ -260,10 +260,10 @@ impl ImageWindow {
             true,
             Message::Laser,
         );
-        let canvas = frame::with_companion(canvas, companion, Message::Side);
+        let canvas = frame::with_companion(canvas, companion, 0, Message::Side);
         let backdrop = self.backdrop();
         let body = ui::follow::follow(canvas, panels)
-            .subject(self.photo_shown())
+            .subject(self.items[self.current].load, self.photo_shown())
             .backdrop(move |theme| container::Style::default().background(backdrop.color(theme)))
             .into();
         // A row under the bar draws its own edge.
@@ -283,11 +283,12 @@ impl ImageWindow {
         let page = frame::compose_window(
             top_bars,
             Some(frame::left_panel(filmstrip)),
-            self.folder.frame(body, Message::Side),
+            self.folder.frame(body, panels, Message::Side),
             panel,
             side,
         );
-        let page = frame::with_notice(page, self.notice.as_deref(), Message::DismissNotice, bottom);
+        let notice = self.notice.as_deref();
+        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, bottom);
         let pending = self
             .pending_export
             .as_ref()
@@ -303,23 +304,10 @@ impl ImageWindow {
             self.unsaved_prompt
                 .then(|| self.unsaved_dialog(frame::full_layer()))
         };
-        let reading = (self.chrome.revert.is_some() || self.tips)
-            .then(|| self.with_reading_dialog(frame::full_layer()));
-        frame::stack_dialogs(page, [pending, export, close, reading], Some(overlay))
-    }
-
-    /// Where the photo shows in its part of the window.
-    fn photo_shown(&self) -> Option<iced::Rectangle> {
-        if self.split_pane.is_some() || self.markup_parts().is_some() {
-            return None;
-        }
-        let image = self.placement()?.image;
-        Some(iced::Rectangle {
-            x: image.x - self.view.0,
-            y: image.y - self.view.1,
-            width: image.width,
-            height: image.height,
-        })
+        let reading =
+            (self.reverting() || self.tips).then(|| self.with_reading_dialog(frame::full_layer()));
+        let front = close.or(pending).or(export).or(reading);
+        frame::with_dialog(page, front, Some(overlay))
     }
 
     /// The line under the scrolled bar spans the picture's width alone, as
@@ -328,7 +316,10 @@ impl ImageWindow {
     /// marking up, and before the canvas has first been drawn.
     fn scrolled_edge(&self) -> (f32, f32) {
         let canvas = self.split_bounds.get();
-        let Some(shown) = self.photo_shown().filter(|_| canvas.width > 0.) else {
+        let Some(shown) = self
+            .photo_shown()
+            .filter(|_| canvas.width > 0. && self.markup().is_none())
+        else {
             return ui::reading::document::FULL_EDGE;
         };
         let snap = |x: f32| (x * 2.).round() / 2.;
@@ -413,10 +404,23 @@ impl ImageWindow {
             ui::export::Dialog {
                 format: &choice.format,
                 quality: &choice.quality,
-                warning: self
-                    .markup()
-                    .is_some_and(Markup::may_have_notes)
-                    .then(|| crate::fl!("image-export-notes")),
+                warning: {
+                    let image = self.shown().map(|shown| &shown.image);
+                    let replaced = image
+                        .and_then(|image| image.revision.as_ref())
+                        .is_some_and(|revision| !revision.matches(self.current_path()));
+                    let warnings: Vec<_> = [
+                        self.markup()
+                            .is_some_and(Markup::may_have_notes)
+                            .then(|| crate::fl!("image-export-notes")),
+                        image.and_then(LoadedImage::copy_warning),
+                        replaced.then(|| crate::fl!("image-export-no-details")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    (!warnings.is_empty()).then(|| warnings.join(" "))
+                },
                 sizes,
                 svg: svg_opts,
                 on_format: Message::ExportFormat,
@@ -749,30 +753,12 @@ impl ImageWindow {
             ));
         }
         content = content.push(component::section(crate::fl!("image-revert-to")));
-        if inspector.versions.is_empty() {
-            content = content.push(
-                ui::styled(crate::fl!("image-no-versions"), Type::BodyMedium)
-                    .style(style::on_surface_variant),
-            );
-        }
-        for version in &inspector.versions {
-            content = content.push(
-                row![
-                    icon::icon(Icon::History, 20).style(style::on_surface_variant),
-                    column![
-                        ui::styled(versions::describe_age(version.saved_at), Type::BodyMedium),
-                        ui::styled(format_bytes(version.size), Type::BodySmall)
-                            .style(style::on_surface_variant),
-                    ]
-                    .width(Fill),
-                    ui::button(Kind::Text, crate::fl!("image-revert"))
-                        .on_press(Message::AskRevert(version.clone())),
-                ]
-                .spacing(12)
-                .align_y(Center),
-            );
-        }
-        content.into()
+        content
+            .push(reading::versions::rows(
+                &inspector.versions,
+                Message::AskRevert,
+            ))
+            .into()
     }
 }
 

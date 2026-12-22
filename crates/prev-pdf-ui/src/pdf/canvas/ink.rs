@@ -8,6 +8,29 @@ use prev_pdf::geometry::Point;
 
 const SEGMENTS: usize = 256;
 
+/// Owned by one immutable pending mark. The canvas cache checks viewport
+/// size itself. A move, zoom, display change or paper change also repaints.
+#[derive(Default)]
+pub(in crate::pdf) struct PendingGeometry {
+    appearance: std::cell::Cell<Option<(iced::Point, f32, f32, crate::pdf::PaperMode)>>,
+    cache: Cache,
+}
+
+impl PendingGeometry {
+    pub(super) fn for_view(&self, mapping: &Mapping, viewer: &PdfViewer) -> &Cache {
+        let next = Some((
+            mapping.origin,
+            mapping.scale,
+            viewer.device_scale,
+            viewer.paper_mode(),
+        ));
+        if self.appearance.replace(next) != next {
+            self.cache.clear();
+        }
+        &self.cache
+    }
+}
+
 #[derive(Default)]
 pub(super) struct InkCache {
     id: String,
