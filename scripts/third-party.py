@@ -36,6 +36,7 @@ FILES = {
     "libc++, libunwind": [KEPT / "llvm.txt"],
     "winpthreads": [KEPT / "winpthreads.txt"],
     "mingw-w64 runtime": [KEPT / "mingw-w64 runtime.txt"],
+    "hexf-parse 0.2.1": [KEPT / "CC0.txt"],
     "Roboto Flex": [FONTS / "OFL.txt"],
     "Dancing Script": [FONTS / "OFL-DancingScript.txt"],
     "Material Symbols Rounded": [FONTS / "LICENSE-MaterialSymbols.txt"],
@@ -62,6 +63,7 @@ BUNDLED = [
     ("libaom", "BSD-2-Clause, with the AOM patent license", "reading AVIF", "https://aomedia.googlesource.com/aom"),
     ("libc++, libunwind", "Apache-2.0 WITH LLVM-exception", "what the C++ libraries need, from llvm-mingw", "https://github.com/mstorsjo/llvm-mingw"),
     ("winpthreads", "MIT", "what the C++ libraries need, from llvm-mingw", "https://www.mingw-w64.org"),
+    ("mingw-w64 runtime", "its own, much like BSD, and others for parts", "how a program starts on Windows, from llvm-mingw", "https://www.mingw-w64.org"),
     ("Roboto Flex", "OFL-1.1", "interface font", "https://github.com/googlefonts/roboto-flex"),
     ("Dancing Script", "OFL-1.1", "font for typed signatures", "https://github.com/googlefonts/DancingScript"),
     ("Lucide", "ISC, and MIT for those from Feather", "icons in the bars, some changed", "https://lucide.dev"),
@@ -134,14 +136,15 @@ def texts(crates):
         for path in found:
             text = path.read_text("utf-8", "replace")
             of.setdefault(words(text), (text, []))[1].append(name)
-        if not found:
+        if not found and name not in files:
             by = ", ".join(package.get("authors") or []) or package.get("repository") or "its authors"
             without.append(f'{name}: {package.get("license")}, by {re.sub(r" *<[^>]*>", "", by)}')
-    parts = [
+    head = (
         "Cove is free software under the GNU Affero General Public License, version 3 or\n"
         "later. Its source is at https://github.com/AOE-234/cove. It is built from the\n"
         "works named below, each under the license that follows its name.\n"
-    ]
+    )
+    parts = [head]
     if without:
         parts.append(
             "These come without a copy of their license. They name it, and it is among those\n"

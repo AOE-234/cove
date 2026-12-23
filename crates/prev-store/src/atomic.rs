@@ -218,18 +218,23 @@ impl ExportTarget {
     pub fn capture(path: PathBuf) -> Self {
         let expected: Box<dyn FnOnce() -> Agreed + Send> = match FileIdentity::seen(&path) {
             // On a stick only all it holds tells the file agreed to from one
-            // put there while the export is made. The file agreed to is the
-            // one opened here: no other program can change it, or put another
-            // in its place, until it has been read. Whoever writes waits for
-            // that, not the window.
+            // put there while the export is made. It is opened here, and must
+            // be the one just seen: no other program can change it, or put
+            // another in its place, until it has been read. Whoever writes
+            // waits for that, not the window.
             Ok((meta, seen)) if meta.is_file() && seen.dev == 0 => {
                 let read = prev_windows::files::open_steady(&path)
-                    .map(|file| std::thread::spawn(move || FileIdentity::of_file(&file)))
+                    .map(|file| {
+                        std::thread::spawn(move || {
+                            seen.require(FileIdentity::of_file(&file)?)?;
+                            Ok(Some(seen))
+                        })
+                    })
                     .map_err(|error| in_use(&path, error));
                 Box::new(move || {
-                    let read = read?.join();
-                    read.map_err(|_| io::Error::other("The file could not be read."))?
-                        .map(Some)
+                    read?
+                        .join()
+                        .map_err(|_| io::Error::other("The file could not be read."))?
                 })
             }
             Ok((meta, seen)) if meta.is_file() => Box::new(|| Ok(Some(seen))),

@@ -36,7 +36,7 @@ def packages(*names: str) -> list[str]:
 
 
 def pack(archive: Path, *words: str, files: bytes | None = None) -> None:
-    tar = subprocess.Popen(["tar", "cnf", "-", *words], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    tar = subprocess.Popen(["tar", "cf", "-", *words], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     squeeze = subprocess.Popen(["zstd", "-q", "-f", "-T0", "-6", "--long=31", "-o", str(archive)], stdin=tar.stdout)
     tar.stdout.close()
     tar.stdin.write(files or b"")
@@ -80,7 +80,7 @@ def main() -> None:
     ]
     wanted.append(ROOT / "tools/scroll-frames.rb")
     names = b"\0".join(os.fsencode(path.relative_to("/")) for path in wanted)
-    pack(out / "files.tar.zst", "-C", "/", "--null", "-T", "-", files=names)
+    pack(out / "files.tar.zst", "-C", "/", "-n", "--null", "-T", "-", files=names)
     print(f"{len(entries)} test programs and {len(wanted)} files")
 
 

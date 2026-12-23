@@ -7,7 +7,8 @@ on:
   push:
     branches: [windows]
     tags: ['windows-v*']
-    paths-ignore: ['*.md', 'docs/**/*.md']
+    # WHATS_NEW.md is part of the program.
+    paths-ignore: [README.md, 'docs/**/*.md']
   pull_request:
     branches: [windows]
 
@@ -53,6 +54,8 @@ jobs:
           mkdir out
           cargo build --release -p prev --locked --target x86_64-pc-windows-gnullvm --features prev/trials
           cp target/x86_64-pc-windows-gnullvm/release/prev.exe out/Cove.Trial.exe
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.13' }
       - name: Make documents and photos to use it with
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
@@ -106,7 +109,7 @@ jobs:
       - name: Fetch the PDF tools the tests ask for a second opinion
         run: |
           choco install -y --no-progress --limit-output qpdf poppler
-          python -m pip install --quiet pillow pillow-heif
+          python -m pip install --quiet pillow==13.0.0 pillow-heif==1.9.0
           mkdir D:\stand-ins -Force | Out-Null
           copy packaging\windows\test\stand-ins\*.py D:\stand-ins
           foreach ($name in 'pdftk', 'pdftotext') { copy "D:\in\stand-ins-$name.exe" "D:\stand-ins\$name.exe" }
@@ -170,7 +173,7 @@ jobs:
         with: { name: trial, path: "D:\\in" }
       - name: Install it, use it with mouse and keyboard, and remove it
         run: |
-          python -m pip install --quiet pillow pillow-heif pypdf uiautomation psutil
+          python -m pip install --quiet pillow==13.0.0 pillow-heif==1.9.0 pypdf==7.4.2 uiautomation==2.0.29 psutil==7.2.2
           python packaging\windows\test\drive.py D:\in D:\out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

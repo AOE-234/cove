@@ -38,8 +38,8 @@ debug = "line-tables-only"
 [patch.crates-io]
 iced_graphics = { path = "vendor/iced_graphics" }
 iced_widget = { path = "vendor/iced_widget" }
-iced_tiny_skia = { path = "../source/vendor/iced_tiny_skia" }
-iced_wgpu = { path = "../source/vendor/iced_wgpu" }
-iced_winit = { path = "../source/vendor/iced_winit" }
-wgpu-hal = { path = "../source/vendor/wgpu-hal" }
-winit = { path = "../source/vendor/winit" }
+iced_tiny_skia = { path = "../iced_tiny_skia" }
+iced_wgpu = { path = "../iced_wgpu" }
+iced_winit = { path = "../iced_winit" }
+wgpu-hal = { path = "../wgpu-hal" }
+winit = { path = "../winit" }

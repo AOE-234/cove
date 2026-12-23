@@ -321,10 +321,10 @@ pub fn number(id: window::Id) -> u64 {
     id.to_string().parse().unwrap_or_default()
 }
 
+/// Never the folders it is in, which are no business of a model's.
 pub(super) fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 impl Prev {

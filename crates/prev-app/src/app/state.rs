@@ -337,13 +337,7 @@ pub enum Content {
 impl Content {
     pub fn title(&self) -> String {
         match self {
-            Self::Document(document) => {
-                let path = document.shown_path();
-                path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                )
-            }
+            Self::Document(document) => super::tools::file_name(document.shown_path()),
             Self::Start(_) => "Cove".to_owned(),
         }
     }

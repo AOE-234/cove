@@ -292,13 +292,10 @@ pub fn same(a: &Path, b: &Path) -> bool {
     matches!((open(a), open(b)), (Ok(a), Ok(b)) if a.volume != 0 && (a.volume, a.id) == (b.volume, b.id))
 }
 
-/// Opens a file to read it. Until it is closed no other program can write,
-/// move or delete it.
+/// Opens a file to read it, without following a link at its name. Until it is
+/// closed no other program can write, move or delete it.
 pub fn open_steady(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ.0)
-        .open(path)
+    no_follow(OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0)).open(path)
 }
 
 /// Opens a folder, not what a link there leads to, to ask about it.

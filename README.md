@@ -43,21 +43,28 @@ What you change is saved by itself, and only into the file you opened it from
   beside the new one.
 - Saving an edited HEIC photo leaves out its extra brightness and depth layers. The original stays in Revert To.
 - Settings offers 38 languages. In most of them more than half the words are still English.
-- It needs a 64-bit processor from Intel or AMD, made in about 2009 or later. It has not been tried on Windows on ARM.
+- It needs a 64-bit processor from Intel (about 2009 or later) or AMD (about 2012 or later). It has not been tried on
+  Windows on ARM.
 
 ## Privacy
 
 Cove has no accounts and no tracking, and this version does not look for updates. Your documents stay on your PC as you
 read and edit. It uses the internet only when you ask it to:
 
-- **The assistant**, if you set one up. The service you choose gets the file's name, the text you select, and what it reads
-  of the document to answer you. Its key is in Windows Credential Manager.
-- **Links** you click open in your browser. So does Look Up on Google. A link to a picture or PDF that you drop on Cove
-  is downloaded.
+- **The assistant**, if you set one up. The service you choose gets the text you select, the names of the files you have
+  open, and what the assistant reads in them to answer you.
+- **Links** you click open in your browser. So do Look Up on Google and Search with Google, with the words you selected. A
+  picture or PDF you drop on Cove from a web page is downloaded, and may be kept in your Downloads folder.
 
 On your PC, Cove keeps your settings, signatures, bookmarks, recent files and earlier versions of files you edited, in
-`%LOCALAPPDATA%\Cove`. They stay there when you remove Cove, so delete that folder too if others use the PC. It also
-notes there how long each picture took to draw, in numbers only and up to 5 MB, and never sends that.
+`%LOCALAPPDATA%\Cove`. It also notes there how long each picture took to draw, in numbers only and up to 5 MB, and where
+in the program it stopped if it ever crashes. It sends neither to anyone.
+
+All of that stays when you remove Cove. If others use your Windows account:
+
+- Before you remove Cove, take out the assistant's models in its Settings, if you added any. That also removes their keys
+  from Windows Credential Manager, where they are named `scramble-assistant`.
+- Afterwards, delete the folders `%LOCALAPPDATA%\Cove` and `%LOCALAPPDATA%\scramble`.
 
 ## Building
 
@@ -114,4 +121,4 @@ is built for a Mac, and the two are not merged.
 [prev](https://github.com/scrambletools/prev) 2.4.2, whose name the code and its settings still use, with
 [iced](https://iced.rs) for the interface and [MuPDF](https://mupdf.com) for PDF.
 [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) lists everything built in and its license. The text of each is in
-[docs/Licenses.txt](docs/Licenses.txt), which Cove also puts beside its program.
+[docs/Licenses.txt](docs/Licenses.txt), which Cove also puts beside its program when you install it.
