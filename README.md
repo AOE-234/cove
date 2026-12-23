@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.28-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.28 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.29 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.28-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.29-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -65,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.28-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.28-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.29-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.28-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.29-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -90,15 +90,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 ## Why switch from Preview, Skim, or PDF Expert
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/split-view-dark.png" />
-  <img src="docs/screenshots/split-view-light.png" alt="Two pages of a coastal survey open side by side in Cove." width="1152" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/split-view-dark.webp" />
+  <img src="docs/screenshots/split-view-light.webp" alt="Two pages of a coastal survey open side by side in Cove." width="1152" />
 </picture>
 
 ### What Apple Preview lacks
 - **Built-in Split View with independent scroll speeds:** Keep documents in tabs and press `⌘\` for Side by Side or Top & Bottom Split View (two files or the same file) without losing your page, with independent `0.5×` to `2×` linked scroll speeds.
 - **4× PDF diagram sharpening:** Right-click a supported blurry embedded PDF figure to sharpen color and alpha masks at up to 4× resolution without touching the original file. Revert in one click, or pick **Save Enhanced Copy…** for a validated new PDF.
 - **Circle Eraser and Laser Pointer:** Trim part of a pen stroke with the Circle Eraser (`E`) instead of deleting the whole line, and point during talks with the Laser Pointer (`L`) without modifying the file.
-- **105 custom shortcuts and Search by page:** Rebind 105 actions in **Settings ▸ Shortcuts** (bare letters stay active while reading and never interrupt typing in forms or notes), and press `⇧⌘F` to browse search matches grouped from your current page.
+- **108 custom shortcuts and Search by page:** Rebind 108 actions in **Settings ▸ Shortcuts** (bare letters stay active while reading and never interrupt typing in forms or notes), and press `⇧⌘F` to browse search matches grouped from your current page.
 - **Pointer-anchored zoom without trackpad drift:** `⌘ + Scroll` centers small pages and zooms straight under your pointer once zoomed in, ignoring leftover trackpad momentum.
 - **Markdown and SVGs built in:** Edit `.md` files in live `Source` / `Split` / `Preview` with offline Mermaid diagrams and LaTeX math (literal currency like `$5` to `$10` stays plain text), and inspect `.svg` files on four backdrops with PNG/JPEG/WebP export.
 - **Safer saving and page deletion:** Every saved PDF is re-opened and checked for readability, encryption consistency, and page count before replacing the original. If Cove detects another app replaced your file, use **Export a Copy** to recover your edits. Finder tags and Date Created stay intact, and deleting pages requires `⌘⌫`.
@@ -113,15 +113,15 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.28
+## What's new in 0.14.29
 
-If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you. If you use an older version, download 0.14.28 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
+If you have 0.14.28 (or 0.14.24–0.14.27), Cove downloads this update for you. If you use an older version, download 0.14.29 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- **A tidier Folder Bar.** A thin coral progress line now runs under “File 13 of 15” on the top and bottom bar, the previous and next arrows are wider and stay put as you step, and the small up arrow is gone.
-- **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page show for whoever opens the file, and pasting or typing warns if a character cannot be drawn.
-- **Revert To and safer saves.** Choose File ▸ Revert To… to restore an earlier version of a PDF or photo, and edits save automatically after a short pause while you are still typing.
-- **Quicker everyday steps and smoother changes.** iPhone photos open sooner, Split View photos redraw without delay, Folder Bar previews reopen almost instantly, and erasing on heavily marked pages is about a third faster.
-- **Bad files never stop a folder run.** Damaged, empty or locked files explain what is wrong and offer Next File, while Emoji and dictation land right where you are typing.
+- **Pages look sharp sooner.** A page of text is ready in about a third of the time when you open, scroll or zoom a PDF. Scanned pages take about half as long.
+- **Marking keeps up with you.** Pen, highlighter, shapes and both erasers settle on the page much sooner, most of all when a page already has a lot of markup.
+- **Quicker search.** Searching a 300-page PDF takes well under half the time.
+- **Photos save and open sooner.** Saving an edited photo as a JPEG is about five times quicker, and iPhone photos open in about half to two thirds of the time.
+- **A lighter app.** Cove takes 4 MB less space, with nothing taken out.
 
 ---
 
@@ -147,7 +147,7 @@ If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you. 
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.28 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.29 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

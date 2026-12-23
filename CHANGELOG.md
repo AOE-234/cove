@@ -2,6 +2,16 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.29 (2026-12-22)
+
+If you have 0.14.28 (or 0.14.24–0.14.27), Cove downloads this update for you.
+
+- **Pages look sharp sooner.** A page of text is ready in about a third of the time when you open, scroll or zoom a PDF. Scanned pages take about half as long.
+- **Marking keeps up with you.** Pen, highlighter, shapes and both erasers settle on the page much sooner, most of all when a page already has a lot of markup.
+- **Quicker search.** Searching a 300-page PDF takes well under half the time.
+- **Photos save and open sooner.** Saving an edited photo as a JPEG is about five times quicker, and iPhone photos open in about half to two thirds of the time.
+- **A lighter app.** Cove takes 4 MB less space, with nothing taken out.
+
 ## 0.14.28 (2026-12-22)
 
 If you have 0.14.27 (or 0.14.24–0.14.26), Cove downloads this update for you.
