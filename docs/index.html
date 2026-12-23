@@ -141,6 +141,7 @@
     @container (max-width:10.9rem) { .facts span span { display:block; } .facts span .dot { display:none; } }
     /* The window gives way first on a short screen, so its choices stay in view. */
     .cover-window { width:min(100%,clamp(600px,(100svh - 488px)*1.875,936px)); margin:clamp(20px,3.2svh,28px) auto 0; text-align:left; }
+    .why p { color:var(--ink); font-family:var(--serif); font-size:var(--chapter); font-weight:560; line-height:1.25; letter-spacing:-.015em; }
     .arrow { position:absolute; top:92.969%; width:4.1667%; height:5%; cursor:pointer; }
     .arrow.previous { left:40.208%; }
     .arrow.next { left:55.625%; }
@@ -436,6 +437,10 @@
         }
         applyPictures();
       </script>
+    </section>
+
+    <section class="chapter column why" aria-label="Why Cove">
+      <p>I built Cove because the work I grade arrives as everything from iPhone photos to PDFs, and because reading a textbook shouldn’t mean losing your place every time a diagram is eighty pages away.</p>
     </section>
 
     <section class="chapter column" id="split-view">
@@ -952,7 +957,7 @@
           <div class="answer-text">
             <ul>
               <li>By default, Cove checks for and downloads updates from GitHub without sending documents, usage data, or user or device identifiers. Turn this off in <strong>Settings → General → Updates</strong>.</li>
-              <li>The Assistant contacts the service you choose, on your Mac or online. Opening its settings can do that even before you finish setup. When several windows are open, the Assistant can also share full file paths with the service.</li>
+              <li>The Assistant contacts the service you choose, on your Mac or online. Opening its settings can do that even before you finish setup.</li>
               <li>Dropping a link to a PDF or image into Cove downloads that file. Clicking links opens your regular browser.</li>
               <li>Your Mac handles printing, sharing and Look Up.</li>
             </ul>
@@ -984,7 +989,7 @@
       <div class="column" id="download">
         <h2>Download and open Cove.</h2>
         <div class="get">
-          <a class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.30-arm64.dmg">Download Cove 0.14.30 for Mac</a>
+          <a class="button" id="quick" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.30-arm64.dmg">Download Cove 0.14.30 for Mac</a>
           <p class="small facts"><span>Apple Silicon (M1 or newer)</span><span class="dot"> · </span><span>macOS 26+</span></p>
           <p class="small">Free and open source. <span class="together">No VoiceOver support yet.</span></p>
         </div>
@@ -1317,6 +1322,68 @@
       };
     });
     applyTheme();
+  </script>
+  <script>
+    (() => {
+      if (location.origin !== 'https://aoe-234.github.io' || location.pathname !== '/cove/' ||
+          window.top !== window || document.prerendering || document.visibilityState === 'prerender' ||
+          navigator.webdriver) return;
+
+      function toggle() {
+        if (location.hash !== '#toggle-goatcounter') return false;
+        try {
+          const resume = localStorage.getItem('skipgc') === 't';
+          if (resume) localStorage.removeItem('skipgc');
+          else localStorage.setItem('skipgc', 't');
+          history.replaceState(null, '', location.pathname + location.search);
+          alert(resume ? 'Visit counting is back on for this browser.' : 'Visit counting is off for this browser.');
+        } catch {
+          alert('This browser could not save your choice. This visit won’t count.');
+        }
+        return true;
+      }
+      function enabled() {
+        try { return !localStorage.getItem('skipgc') && location.hash !== '#toggle-goatcounter' }
+        catch { return false }
+      }
+      window.addEventListener('hashchange', toggle);
+      if (toggle() || !enabled()) return;
+
+      function start() {
+        if (document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', start);
+        if (!enabled()) return;
+        let referrer = '';
+        try {
+          const from = new URL(document.referrer);
+          if (['http:', 'https:'].includes(from.protocol)) referrer = from.origin;
+        } catch {}
+        const counter = window.goatcounter = {
+          endpoint: 'https://aoe234.goatcounter.com/count', no_onload: true, no_events: true
+        };
+        const script = document.createElement('script');
+        // The reviewed copy of GoatCounter's count.js (ISC) is served from this site, not from its host.
+        script.src = 'count.js';
+        script.referrerPolicy = 'no-referrer';
+        script.onload = () => {
+          if (!counter.get_data || !enabled()) return;
+          // Allow only these fields. The default payload includes screen width and query text.
+          counter.get_data = ({ path, event }) => ({ p: path, e: event, r: referrer });
+          counter.count({ path: '/cove/' });
+          const version = get.href.match(/\/Cove-([\d.]+)-arm64\.dmg$/);
+          if (!version) return;
+          for (const link of [get, quick]) {
+            link.addEventListener('click', () => {
+              if (enabled() && link.href === get.href)
+                counter.count({ path: 'download-dmg-' + version[1], event: true });
+            });
+          }
+        };
+        document.head.append(script);
+      }
+      document.addEventListener('visibilitychange', start);
+      start();
+    })();
   </script>
 </body>
 </html>
