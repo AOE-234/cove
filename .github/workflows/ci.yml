@@ -16,12 +16,40 @@ on:
       - 'LICENSE'
       - '.github/FUNDING.yml'
 
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cove-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # A release moves main to a commit whose practice run already ran these
+  # tests. Only a commit without a passing practice run needs a Mac here.
+  look:
+    name: Look for a passing practice run of this commit
+    runs-on: ubuntu-latest
+    outputs:
+      practice: ${{ steps.look.outputs.practice }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          practice=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --event push --status success \
+            --commit "$GITHUB_SHA" --json headBranch,url \
+            --jq '[.[] | select(.headBranch | startswith("release-candidate/v"))][0].url // empty') || practice=''
+          echo "practice=$practice" >> "$GITHUB_OUTPUT"
+          echo "Passing practice run: ${practice:-none found, so the tests run}"
+
   check-macos:
     name: Build & test (macOS arm64)
+    needs: look
+    if: ${{ !cancelled() && needs.look.outputs.practice == '' }}
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

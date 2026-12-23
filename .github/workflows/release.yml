@@ -19,7 +19,8 @@ permissions: {}
 
 concurrency:
   group: cove-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  # A newer practice commit replaces the older run. A tag's run always finishes.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   release:
@@ -27,6 +28,7 @@ jobs:
     runs-on: macos-26
     environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -78,7 +80,21 @@ jobs:
           set -euo pipefail
           source packaging/macos/release-signing.sh
 
+      # The practice run ran these same tests on this same commit. Running them
+      # again only gives a busy Mac another chance to fail. If GitHub cannot
+      # name a passing practice run of this commit, the tests run here.
+      - name: Look for the passing practice run of this commit
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          practice=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --event push --status success \
+            --branch "release-candidate/$TAG" --commit "$(git rev-parse HEAD)" --json url --jq '.[0].url // empty') || practice=''
+          echo "PRACTICE=$practice" >> "$GITHUB_ENV"
+          echo "Passing practice run: ${practice:-none found, so the tests run here}"
+
       - name: Test the locked workspace
+        if: ${{ env.PRACTICE == '' }}
         env:
           RUST_TEST_THREADS: '4'
         run: |
