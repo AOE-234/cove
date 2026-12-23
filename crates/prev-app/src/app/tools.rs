@@ -1,6 +1,7 @@
 //! Tools for the assistant panel (and optional MCP relay).
 
 use std::future::Future;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use base64::Engine;
@@ -221,7 +222,7 @@ pub static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         "List windows",
         Kind::Read,
         "Lists each open document with its window number, document ID, tab index, active \
-         status, title, kind, file path, size in logical pixels, and window focus. Other \
+         status, title, kind, file name, size in logical pixels, and window focus. Other \
          tools take the window number as `window` or the document ID as `doc`.",
         || obj_schema(&[], &[]),
         |app, _: Nothing, answer| answer.ok(Output::Json(json!({ "windows": app.window_list() }))),
@@ -347,6 +348,12 @@ pub(super) fn bring_forward(id: window::Id) -> Task<Message> {
 
 pub fn number(id: window::Id) -> u64 {
     id.to_string().parse().unwrap_or_default()
+}
+
+pub(super) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 impl Prev {
@@ -490,7 +497,7 @@ impl Prev {
                         );
                         (
                             if svg { "svg" } else { "image" },
-                            Some(images.current_path().display().to_string()),
+                            Some(file_name(images.current_path())),
                         )
                     }
                     Content::Document(doc) => {
@@ -501,7 +508,7 @@ impl Prev {
                             Ok(Some(FileKind::Markdown)) => "markdown",
                             Ok(None) | Err(_) => "unreadable",
                         };
-                        (kind, Some(doc.path.display().to_string()))
+                        (kind, Some(file_name(&doc.path)))
                     }
                 };
                 json!({

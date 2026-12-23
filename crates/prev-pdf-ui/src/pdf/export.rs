@@ -335,16 +335,14 @@ mod tests {
             assert!(middle.abs_diff(grey(page)) <= 2, "page {page}: {middle}");
             pictures.push(picture);
         }
-        let before = std::fs::read(dir.path().join("scan-01.png")).unwrap();
+        let first = page_path(&dir.path().join("scan.png"), 0, count);
+        let before = std::fs::read(&first).unwrap();
         assert!(
             export("scan.png", Format::Png)
                 .unwrap_err()
                 .contains("already exists")
         );
-        assert_eq!(
-            std::fs::read(dir.path().join("scan-01.png")).unwrap(),
-            before
-        );
+        assert_eq!(std::fs::read(&first).unwrap(), before);
 
         export("scan.tiff", Format::Tiff).unwrap();
         let file = std::fs::File::open(dir.path().join("scan.tiff")).unwrap();

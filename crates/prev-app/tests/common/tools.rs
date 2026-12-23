@@ -88,8 +88,8 @@ mod tests {
                 markdown: Some(Box::new(markdown)),
             }))
         };
-        let first = tab(&mut app, "active.md");
-        let second = tab(&mut app, "background.md");
+        let first = tab(&mut app, "/nested/private/active.md");
+        let second = tab(&mut app, "/nested/other/background.md");
         let background = second.id;
         let id = window::Id::unique();
         let mut window = Window::new(first, Size::new(600.0, 600.0));
@@ -114,6 +114,16 @@ mod tests {
         assert_eq!(active["structuredContent"]["file"], "active.md");
         let read = ask(&mut app, "document_info", json!({"doc": background.0})).unwrap();
         assert_eq!(read["structuredContent"]["file"], "background.md");
+        let view = ask(&mut app, "current_view", json!({"window": number(id)})).unwrap();
+        assert_eq!(view["structuredContent"]["file"], "active.md");
+        let listed = ask(&mut app, "list_windows", json!({})).unwrap();
+        let files: Vec<&str> = listed["structuredContent"]["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["file"].as_str().unwrap())
+            .collect();
+        assert_eq!(files, vec!["active.md", "background.md"]);
         let refused = ask(
             &mut app,
             "go_to_page",

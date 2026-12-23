@@ -14,6 +14,7 @@ If you have 0.14.29 (or 0.14.24–0.14.28), Cove downloads this update for you.
 - **Save problems stay in view.** A message about printing or a link no longer covers up one that says a file could not be saved.
 - **Steadier PDFs.** A damaged PDF that gives the wrong number of pages no longer trips Cove up. A password too long for a PDF is refused instead of being cut short. If redactions cannot be applied, Undo and your earlier versions stay.
 - **Cropped photos give less away.** Cropping or marking up a photo now also removes the small preview of the original hidden inside the file. Remove Location Info clears every copy of the place.
+- **The Assistant no longer sees your folders.** Cove now gives the optional Assistant a file's name instead of its full location on your Mac.
 
 ## 0.14.29 (2026-12-22)
 

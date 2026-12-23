@@ -334,7 +334,7 @@ impl Prev {
                     return Err(invalid(format!(
                         "Window {} could not open {}.",
                         self.doc_window_number(id),
-                        doc.path.display()
+                        super::file_name(&doc.path)
                     )));
                 }
             }
@@ -472,7 +472,7 @@ fn render_pdf_png(
 
 fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Result<Task<Message>, Error> {
     let (id, shown) = app.shown(input.doc)?;
-    let file = app.shown_path(id).map(|p| p.display().to_string());
+    let file = app.shown_path(id).map(|p| super::file_name(&p));
     let window = app.doc_window_number(id);
     match shown {
         Shown::Start => answer.ok(Output::Json(json!({ "window": window, "kind": "start" }))),
@@ -486,7 +486,7 @@ fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Result<Task<Mess
             let image = images
                 .shown_image()
                 .ok_or_else(|| invalid("The image is still loading."))?;
-            let files: Vec<String> = images.paths().map(|p| p.display().to_string()).collect();
+            let files: Vec<String> = images.paths().map(super::file_name).collect();
             answer.ok(Output::Json(json!({
                 "window": window,
                 "kind": if matches!(image.pixels, Pixels::Svg(_)) { "svg" } else { "image" },
@@ -653,7 +653,7 @@ fn current_view(app: &mut Prev, input: On, answer: &Answer) -> Result<Task<Messa
     let (id, shown) = app.shown(input.doc)?;
     let mut view = json!({
         "window": app.doc_window_number(id),
-        "file": app.shown_path(id).map(|p| p.display().to_string()),
+        "file": app.shown_path(id).map(|p| super::file_name(&p)),
         "focused": app.focused == app.locate(id).map(|(w, _)| w),
     });
     match shown {
