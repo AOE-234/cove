@@ -20,6 +20,7 @@ BUNDLED = [
     ("Roboto Flex", "OFL-1.1", "interface font", "https://github.com/googlefonts/roboto-flex"),
     ("Dancing Script", "OFL-1.1", "font for typed signatures", "https://github.com/googlefonts/DancingScript"),
     ("Material Symbols Rounded", "Apache-2.0", "icons", "https://github.com/google/material-design-icons"),
+    ("Source Serif 4", "OFL-1.1", "website editorial display font", "https://github.com/adobe-fonts/source-serif"),
     ("scramble-ui", "MIT OR Apache-2.0", "the Material Design 3 interface shared by Scramble Tools apps", "https://github.com/scrambletools/scramble-ui"),
     ("iced_graphics, iced_widget", "MIT", "with right to left text input patches, from scramble-ui's vendor/", "https://github.com/iced-rs/iced"),
     ("winit", "Apache-2.0", "vendored with patches for the keyboard layout in use, the files macOS opens, drag and drop, cursors, and the standard arrow where a hand is asked for, see vendor/PATCHES.md", "https://github.com/rust-windowing/winit"),
