@@ -115,7 +115,7 @@ impl PdfViewer {
             let keep = wanted_pages.contains(page)
                 || self
                     .pending_copy
-                    .is_some_and(|copy| copy.includes_page(*page));
+                    .is_some_and(|copy| copy.pages().contains(page));
             if !keep {
                 ticket.cancel();
             }

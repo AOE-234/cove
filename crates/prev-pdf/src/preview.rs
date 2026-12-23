@@ -48,17 +48,10 @@ pub fn pdf_bytes(
         )
         .ok()?;
     }
-    let pixels = pix
-        .samples()
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
-        .collect();
     Some(Preview::Picture {
         width,
         height,
-        pixels,
+        pixels: crate::mupdf_engine::rgb_to_rgba(&pix, width, height).pixels,
         pages,
     })
 }

@@ -113,6 +113,7 @@ impl Prev {
             folder_tools: Default::default(),
             next_frame: None,
             documents_seen: Vec::new(),
+            documents_open: Default::default(),
             tile_shares_seen: prev::pdf::tile_budget::changes(),
             picture_budget: Default::default(),
             start_generation: 0,
@@ -152,7 +153,7 @@ impl Prev {
             system_accent: None,
             system_mode: iced::theme::Mode::None,
             theme: Theme::Light,
-            pending_saves: 0,
+            pending_saves: BTreeMap::new(),
             drag_cleanup_queued: false,
             closing: BTreeMap::new(),
             close_prompts: BTreeMap::new(),
@@ -255,8 +256,13 @@ impl Prev {
     }
 
     pub fn open_window_with_doc(&mut self, content: Content) -> (DocId, Task<Message>) {
-        let (size, min_size) = window_sizes(&content, self.recent().len());
-        let start = matches!(content, Content::Start(_));
+        let tab = self.new_tab(content);
+        (tab.id, self.open_window_with_tab(tab))
+    }
+
+    pub(super) fn open_window_with_tab(&mut self, tab: Tab) -> Task<Message> {
+        let (size, min_size) = window_sizes(&tab.content, self.recent().len());
+        let start = matches!(tab.content, Content::Start(_));
         // An explicit session or Start frame wins. Only the first window
         // otherwise uses the last position, including a Finder launch.
         let frame = self.next_frame.take().or_else(|| {
@@ -272,8 +278,6 @@ impl Prev {
             _ if start => window::Position::Centered,
             _ => window::Position::default(),
         };
-        let tab = self.new_tab(content);
-        let doc = tab.id;
         let mut window = Window::new(tab, size);
         window.kept_frame = frame.is_some();
         window.position = frame.and_then(|(_, at)| at);
@@ -292,8 +296,7 @@ impl Prev {
             ..window::Settings::default()
         });
         self.windows.insert(id, window);
-        let opened = opened.map(Message::WindowOpened);
-        (doc, opened)
+        opened.map(Message::WindowOpened)
     }
 
     fn chrome_paint(&self) -> ([f32; 3], bool) {

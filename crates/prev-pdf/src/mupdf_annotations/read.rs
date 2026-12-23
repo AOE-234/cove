@@ -1,5 +1,6 @@
 use super::*;
 use crate::annotation::ChoiceOption;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn read_annotations(page: &PdfPage) -> Result<Vec<Annotation>> {
     let space = Space::of(page)?;
@@ -22,7 +23,7 @@ pub(super) fn read_annotation(
     space: Space,
 ) -> Result<Annotation> {
     let markup = |style| -> Result<Kind> {
-        let quads = annot.quad_points().map_err(engine_error)?;
+        let quads = annot.quad_points()?;
         Ok(Kind::Markup {
             style,
             quads: quads.into_iter().map(|quad| space.quad(quad)).collect(),
@@ -36,18 +37,11 @@ pub(super) fn read_annotation(
         PdfAnnotationType::Underline => markup(TextMarkup::Underline)?,
         PdfAnnotationType::StrikeOut => markup(TextMarkup::StrikeOut)?,
         PdfAnnotationType::Squiggly => markup(TextMarkup::Squiggly)?,
-        PdfAnnotationType::Ink => Kind::Ink(
-            annot
-                .ink_list()
-                .map_err(engine_error)?
-                .into_iter()
-                .map(points)
-                .collect(),
-        ),
+        PdfAnnotationType::Ink => Kind::Ink(annot.ink_list()?.into_iter().map(points).collect()),
         PdfAnnotationType::Square => Kind::Square,
         PdfAnnotationType::Circle => Kind::Circle,
         PdfAnnotationType::Line => {
-            let (start, end) = annot.line().map_err(engine_error)?;
+            let (start, end) = annot.line()?;
             let (first, last) = annot
                 .line_ending_styles()
                 .unwrap_or((LineEndingStyle::None, LineEndingStyle::None));
@@ -57,19 +51,15 @@ pub(super) fn read_annotation(
                 endings: (line_end(first), line_end(last)),
             }
         }
-        PdfAnnotationType::Polygon => {
-            Kind::Polygon(points(annot.vertices().map_err(engine_error)?))
-        }
-        PdfAnnotationType::PolyLine => {
-            Kind::PolyLine(points(annot.vertices().map_err(engine_error)?))
-        }
+        PdfAnnotationType::Polygon => Kind::Polygon(points(annot.vertices()?)),
+        PdfAnnotationType::PolyLine => Kind::PolyLine(points(annot.vertices()?)),
         PdfAnnotationType::FreeText => Kind::FreeText,
         PdfAnnotationType::Text => Kind::Note,
         PdfAnnotationType::Stamp => Kind::Stamp,
         PdfAnnotationType::Redact => Kind::Redact,
         other => Kind::Other(format!("{other:?}")),
     };
-    let rect = space.rect(annot.rect().map_err(engine_error)?);
+    let rect = space.rect(annot.rect()?);
     let mut style = Style {
         color: rgb(annot.color().ok().flatten()),
         fill: (kind != Kind::Redact)
@@ -131,8 +121,8 @@ pub(super) fn read_annotation(
             .get_dict("RC")
             .ok()
             .flatten()
-            .and_then(|value| value.as_bytes().ok())
-            .and_then(|bytes| rich::from_xhtml(&rich::decode_text_string(&bytes)))
+            .and_then(|value| value.as_string().ok())
+            .and_then(|xhtml| rich::from_xhtml(&xhtml))
             .filter(|runs| rich::is_styled(runs))
             .unwrap_or_default()
     } else {
@@ -144,7 +134,7 @@ pub(super) fn read_annotation(
         rich::plain(&runs)
     };
     Ok(Annotation {
-        id: annotation_id(annot),
+        id: annotation_id(&object),
         named: string_entry(&object, "NM").is_some(),
         kind,
         rect,
@@ -197,7 +187,12 @@ fn choice_options(widget_object: &PdfObject) -> Vec<ChoiceOption> {
         .collect()
 }
 
-pub(crate) fn read_fields(document: &PdfDocument, page: &PdfPage) -> Result<Vec<Field>> {
+/// The fields of `page` in the order Tab goes through them; `tagged` is
+/// [`structure_order`], for a page that says to follow it.
+pub(crate) fn read_fields<'a>(
+    page: &PdfPage,
+    tagged: impl FnOnce() -> &'a HashMap<i32, usize>,
+) -> Result<Vec<Field>> {
     let space = Space::of(page)?;
     let mut fields = Vec::new();
     for widget in page.widgets() {
@@ -218,7 +213,7 @@ pub(crate) fn read_fields(document: &PdfDocument, page: &PdfPage) -> Result<Vec<
     match tabs.as_deref() {
         Some(b"A" | b"W") => {}
         Some(b"S") => {
-            let order = structure_order(document);
+            let order = tagged();
             fields.sort_by_key(|f| order.get(&f.id).copied().unwrap_or(usize::MAX));
         }
         Some(b"C") => fields.sort_by(|a, b| {
@@ -241,9 +236,9 @@ pub(crate) fn read_fields(document: &PdfDocument, page: &PdfPage) -> Result<Vec<
 /// The dictionary holding a widget's value. A named widget owns its value.
 /// Unnamed widgets share their parent's.
 pub(super) fn value_owner(widget: &PdfObject) -> Result<PdfObject> {
-    match widget.get_dict("Parent").map_err(engine_error)? {
-        Some(parent) if widget.get_dict("T").map_err(engine_error)?.is_none() => Ok(parent),
-        _ => widget.try_clone().map_err(engine_error),
+    match widget.get_dict("Parent")? {
+        Some(parent) if widget.get_dict("T")?.is_none() => Ok(parent),
+        _ => widget.try_clone().map_err(Error::from),
     }
 }
 
@@ -276,13 +271,13 @@ pub(super) fn read_field(
     let on_value = matches!(kind, FieldKind::Checkbox | FieldKind::Radio)
         .then(|| on_state(&object))
         .flatten();
-    let id = widget.xref().map_err(engine_error)?;
+    let id = widget.xref()?;
     Ok(Field {
         id,
         owner: value_owner(&object)?.as_indirect().unwrap_or(id),
         name: widget.name().ok().flatten().unwrap_or_default(),
         kind,
-        rect: space.rect(widget.annotation().rect().map_err(engine_error)?),
+        rect: space.rect(widget.annotation().rect()?),
         value: widget.value().ok().flatten().unwrap_or_default(),
         on_value,
         read_only: flags.contains(mupdf::pdf::FieldFlags::READ_ONLY)
@@ -306,9 +301,9 @@ pub(super) fn read_field(
     })
 }
 
-// Tagged forms can specify a reading order independent of /Annots.
-fn structure_order(document: &PdfDocument) -> std::collections::HashMap<i32, usize> {
-    use std::collections::{HashMap, HashSet};
+/// Tagged forms can specify a reading order independent of /Annots: the
+/// place in it of each object, by number. It walks the tags of every page.
+pub(crate) fn structure_order(document: &PdfDocument) -> HashMap<i32, usize> {
     let mut order = HashMap::new();
     let mut visited = HashSet::new();
     let root = document

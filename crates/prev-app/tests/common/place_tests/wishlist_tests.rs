@@ -186,6 +186,76 @@ fn pending_delete_of_printed_page_two_prevents_immediate_copy_of_printed_page_th
     assert_eq!(printed_numbers(&app.copied()), [3]);
 }
 
+/// The assistant names a page by its number. While a page is being deleted, or
+/// once it is gone, that number is another page's: say so and mark nothing.
+#[test]
+fn assistant_marks_never_claim_success_across_a_page_change() {
+    use prev_pdf::engine::Engine;
+    use serde_json::json;
+    let ask = |app: &mut App, name: &str, arguments: serde_json::Value| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = prev::control::Call::local(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+            move |result| tx.send(result).unwrap(),
+        );
+        let task = app.prev.run_tool_for_user(call, "assistant".into());
+        (task, rx)
+    };
+    let notes = |app: &mut App| -> Vec<(usize, String)> {
+        let reopened = app.saved_and_reopened();
+        assert_eq!(printed_numbers(&reopened), [2, 3]);
+        let file = prev_pdf::mupdf_engine::MupdfEngine
+            .open(reopened.pdf().path())
+            .unwrap();
+        (0..2)
+            .flat_map(|page| {
+                let marks = file.annotations(page).unwrap();
+                marks.into_iter().map(move |mark| (page, mark.contents))
+            })
+            .collect()
+    };
+    for change in ["still running", "finished during the search"] {
+        let mut app = open_numbered(&[(612, 792); 3]);
+        let doc = app.doc().0;
+        let note = json!({"doc": doc, "page": 2, "x": 40, "y": 60, "text": "92/100"});
+        let highlight = json!({"doc": doc, "page": 2, "box": [0, 0, 612, 792]});
+        let delete = Message::Pdf(
+            app.doc(),
+            pdf_window::Message::PageAction(pdf_window::PageAction::Delete),
+        );
+        let mut asked = Vec::new();
+        if change == "still running" {
+            let deleting = app.prev.update(delete);
+            assert!(app.viewer().page_change_pending());
+            asked.push(ask(&mut app, "add_note", note.clone()));
+            asked.push(ask(&mut app, "highlight", highlight));
+            app.load(deleting);
+        } else {
+            asked.push(ask(&mut app, "highlight", highlight));
+            let deleting = app.prev.update(delete);
+            app.load(deleting);
+        }
+        assert!(!app.viewer().page_change_pending());
+        for (task, answer) in asked {
+            app.load(task);
+            let answer = answer.recv_timeout(std::time::Duration::from_secs(5));
+            let told = answer.unwrap().expect_err(change).message;
+            assert!(
+                told.contains("Wait for the page change"),
+                "{change}: {told}"
+            );
+        }
+        assert_eq!(notes(&mut app), [], "{change}");
+
+        // Asked again once the pages have settled, the note is made.
+        let (task, answer) = ask(&mut app, "add_note", note);
+        app.load(task);
+        assert!(answer.recv().unwrap().is_ok());
+        assert_eq!(notes(&mut app), [(1, "92/100".into())], "{change}");
+    }
+}
+
 #[test]
 fn start_search_photo_arrows_and_markdown_popovers_route_keyboard() {
     use crate::app::save_tests::Driver;

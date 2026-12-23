@@ -1,5 +1,6 @@
 use super::*;
 use prev_image::metadata::{ColorSpace, FlashMode, Label, Value};
+use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
 const PNG: Source = Source::Raster(prev_image::ImageFormat::Png);
 
@@ -618,4 +619,44 @@ fn short_photos_and_svg_center_at_fit_and_smaller_zoom_in_both_panes() {
             );
         }
     }
+}
+
+///  macOS sometimes cannot read a picture's words. Say so in
+/// plain words, never "No matches", and read again when Find is next used.
+#[test]
+fn a_photo_whose_words_could_not_be_read_says_so_and_find_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "scan.png", 40, 30, [255; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let load = win.items[0].load;
+    let answer = |win: &mut ImageWindow, result| {
+        let _ = win.update(Message::Recognized(0, load, 0, result));
+    };
+    let _ = win.update(Message::FocusSearch);
+    let _ = win.update(Message::SearchChanged("grade".into()));
+    let searching = win.search_status();
+    let raw = "The operation couldn’t be completed. (TextRecognition.CRImageReaderError error 1.)";
+    answer(&mut win, Err(raw.into()));
+    let failed = win.search_status();
+    assert!(failed != searching && failed != Some(crate::fl!("reading-no-matches")));
+    let notice = win.notice.clone().unwrap();
+    assert!(notice.contains("Find again") && !notice.contains("Error"));
+    // Nothing is asked again until the reader uses Find.
+    let _ = win.update(Message::Tips(false));
+    assert_eq!(win.search_status(), failed);
+
+    let _ = win.update(Message::StepMatch { previous: false });
+    assert_eq!(win.search_status(), searching);
+    let quad = prev_pdf::geometry::Rect::new(0.1, 0.1, 0.2, 0.2);
+    let chars = "grade".chars().map(|character| TextChar {
+        character,
+        quad: quad.into(),
+    });
+    let line = TextLine {
+        bounds: quad,
+        chars: chars.collect(),
+    };
+    answer(&mut win, Ok(Arc::new(TextLayout { lines: vec![line] })));
+    assert_eq!(win.search_status().as_deref(), Some("1 / 1"));
+    assert_eq!(win.notice, None);
 }

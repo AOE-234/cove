@@ -49,21 +49,11 @@
 /////////////////////////////////////////////////////////////////////////////
 // compiler detection
 /////////////////////////////////////////////////////////////////////////////
-#ifdef _MSC_VER
-#define OPJ_COMPILER_MSVC
-#elif (defined __GNUC__)
+#if   (defined __GNUC__)
 #define OPJ_COMPILER_GNUC
 #endif
 
-#if defined(OPJ_COMPILER_MSVC) && defined(_M_ARM64) \
-    && !defined(_M_ARM64EC) && !defined(_M_CEE_PURE) && !defined(__CUDACC__) \
-    && !defined(__INTEL_COMPILER) && !defined(__clang__)
-#define MSVC_NEON_INTRINSICS
-#endif
 
-#ifdef MSVC_NEON_INTRINSICS
-#include <arm64_neon.h>
-#endif
 
 //************************************************************************/
 /** @brief Displays the error message for disabling the decoding of SPP and
@@ -79,12 +69,7 @@ static OPJ_BOOL only_cleanup_pass_is_decoded = OPJ_FALSE;
 static INLINE
 OPJ_UINT32 population_count(OPJ_UINT32 val)
 {
-#if defined(OPJ_COMPILER_MSVC) && (defined(_M_IX86) || defined(_M_AMD64))
-    return (OPJ_UINT32)__popcnt(val);
-#elif defined(OPJ_COMPILER_MSVC) && defined(MSVC_NEON_INTRINSICS)
-    const __n64 temp = neon_cnt(__uint64ToN64_v(val));
-    return neon_addv8(temp).n8_i8[0];
-#elif (defined OPJ_COMPILER_GNUC)
+#if   (defined OPJ_COMPILER_GNUC)
     return (OPJ_UINT32)__builtin_popcount(val);
 #else
     val -= ((val >> 1) & 0x55555555);
@@ -101,17 +86,10 @@ OPJ_UINT32 population_count(OPJ_UINT32 val)
   *
   *   @param [in]  val is the value for which leading zero count is sought
   */
-#ifdef OPJ_COMPILER_MSVC
-#pragma intrinsic(_BitScanReverse)
-#endif
 static INLINE
 OPJ_UINT32 count_leading_zeros(OPJ_UINT32 val)
 {
-#ifdef OPJ_COMPILER_MSVC
-    unsigned long result = 0;
-    _BitScanReverse(&result, val);
-    return 31U ^ (OPJ_UINT32)result;
-#elif (defined OPJ_COMPILER_GNUC)
+#if   (defined OPJ_COMPILER_GNUC)
     return (OPJ_UINT32)__builtin_clz(val);
 #else
     val |= (val >> 1);

@@ -26,9 +26,6 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef _WIN32
-#define timegm _mkgmtime
-#endif
 
 #define isdigit(c) (c >= '0' && c <= '9')
 

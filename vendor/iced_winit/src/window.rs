@@ -199,7 +199,6 @@ where
     pub fn request_redraw(&mut self, redraw_request: RedrawRequest) {
         match redraw_request {
             RedrawRequest::NextFrame => {
-                #[cfg(target_os = "macos")]
                 if winit::platform::macos::WindowExtMacOS::document_link_running(&*self.raw) {
                     self.redraw_at = None;
                     return;

@@ -28,13 +28,9 @@ settings-colors = Colors
 settings-windows = Finestres
 settings-default-app = Aplicació per defecte
 settings-default-app-label = Obre els fitxers amb el prev
-settings-default-app-note = Fes que el prev sigui l'aplicació que obre els PDF, les imatges, els dibuixos SVG i els fitxers Markdown.
-settings-default-app-note-windows = El Windows només et deixa triar les aplicacions per defecte a la seva pròpia Configuració. Això hi obre la pàgina del prev.
 settings-default-app-note-macos = El macOS et demana que confirmis cada tipus: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP i AVIF.
 settings-default-app-status = { $set } de { $total } tipus de fitxer s'obren amb el prev.
 settings-default-app-button = Estableix per defecte
-settings-default-app-button-windows = Obre la Configuració
-settings-default-app-no-entry = L'entrada d'escriptori del prev no està instal·lada, de manera que el sistema no hi pot obrir fitxers. Instal·la el prev des d'un paquet o amb scripts/install.sh.
 settings-default-app-no-bundle = Obre el prev des de prev.app per establir-lo per defecte.
 settings-default-app-failed = No s'ha pogut establir el prev per defecte: { $error }
 settings-storage = Emmagatzematge
@@ -172,14 +168,8 @@ pdf-unlock = Desbloqueja
 
 pdf-sidebar = Barra lateral
 pdf-page-of = de { $count }
-pdf-zoom-out = Redueix
-pdf-zoom-in = Amplia
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Ajusta a la pàgina
 pdf-fit-width = Ajusta a l'amplada
-pdf-actual-size = Mida real
-pdf-view-continuous = Desplaçament continu
-pdf-view-single-page = Una sola pàgina
 pdf-view-two-pages = Dues pàgines
 pdf-undo = Desfés
 pdf-redo = Refés
@@ -187,8 +177,6 @@ pdf-rotate-left = Gira a l'esquerra
 pdf-rotate-right = Gira a la dreta
 pdf-inspector = Inspector
 pdf-markup = Marques
-pdf-export = Exporta
-pdf-settings = Configuració
 
 pdf-search = Cerca
 pdf-searching = S'està cercant…
@@ -231,7 +219,6 @@ pdf-remove-bookmark = Elimina el marcador
 
 ## Page editing
 
-pages-menu = Pàgines
 pages-insert-blank = Insereix una pàgina en blanc
 pages-insert-file = Insereix des d'un fitxer…
 pages-copy = { $count ->
@@ -330,8 +317,6 @@ action-settings = Configuració
 
 ## Toolbar
 
-app-toolbar-keep-shown = Mantén visible la barra d'eines
-app-toolbar-auto-hide = Amaga la barra d'eines quan el punter surt
 app-toolbar-more = Més
 
 ## File facts
@@ -351,30 +336,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = L'enllaç { $uri } no és vàlid: { $error }
 app-link-open-failed = No s'ha pogut obrir { $uri }: { $error }
-app-paste-needs-wl-clipboard = instal·la wl-clipboard per enganxar imatges
-app-copy-needs-wl-clipboard = instal·la wl-clipboard per copiar imatges
 app-copy-no-pixels = l'àrea no té píxels
-app-copy-no-input = wl-copy no ha rebut cap entrada
-app-copy-failed = wl-copy ha fallat
-app-clipboard-open-failed = No s'ha pogut obrir el porta-retalls: { $error }
-app-copy-image-failed = No s'ha pogut copiar la imatge: { $error }
+app-copy-failed = No s’ha pogut copiar al porta-retalls
 
 ## Printing
 
 print-failed = No s'ha pogut imprimir: { $error }
 print-stopped = La impressió s'ha aturat
 print-unavailable = La impressió encara no està disponible en aquest sistema.
-print-no-window = No s'ha pogut imprimir: no hi ha cap finestra on mostrar el diàleg d'impressió
-print-dialog-failed = No s'ha pogut mostrar el diàleg d'impressió: { $error }
-print-job-not-started = la impressora no ha començat la feina
-print-printer-stopped = la impressora s'ha aturat
-print-no-dialog = Per imprimir cal el diàleg d'impressió de l'escriptori, que ve amb un portal d'escriptori XDG com ara xdg-desktop-portal-gtk.
-print-no-cups = Només es pot imprimir a un fitxer: les impressores necessiten CUPS, que no està instal·lat.
-print-cups-stopped = Només es pot imprimir a un fitxer mentre CUPS, el servei d'impressió, no estigui en marxa.
-print-no-printer = No hi ha cap impressora configurada, així que només es pot imprimir a un fitxer. Afegeix-ne una a la configuració d'impressores o a localhost:631.
-print-not-set-up = S'ha trobat { $printer } a la xarxa, però no està configurada, i és possible que el diàleg d'impressió no hi arribi. Afegeix-la a la configuració d'impressores o a localhost:631.
 
 ## File dialogs
 
@@ -414,24 +384,15 @@ settings-input-language-note = Defineix el costat on comença un camp de text bu
 settings-appearance-system = Sistema
 settings-appearance-light = Clar
 settings-appearance-dark = Fosc
-settings-omarchy-note = Els colors es creen a partir de l'accent de «{ $theme }».
 settings-system-accent-note = Els colors es creen a partir del color d'accent del sistema.
 settings-system-accent-none = El sistema no té cap color d'accent, de manera que el prev utilitza el que s'ha triat a continuació.
 settings-accent-chosen-note = Els colors es creen a partir del color triat a continuació.
-settings-auto-hide = Amaga la barra d'eines quan el punter surt
-settings-auto-hide-note = La barra d'eines sura sobre el document i s'amaga mentre el punter és fora de la finestra.
 settings-animations = Animacions
 settings-animations-note = Barres i panells que llisquen, pàgines que es desplacen suaument i menús i diàlegs que apareixen amb un fos suau.
 settings-animations-reduced = Desactivades mentre el sistema demani moviment reduït.
 settings-recent-previews = Mostra previsualitzacions dels fitxers recents
 settings-recent-previews-note = Una imatge petita de cada PDF o imatge recent a la finestra d’inici. Desactivat, les files mostren la icona del seu tipus i no es llegeix cap fitxer recent.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Radi de les cantonades
-settings-corner-radius-note = Per als diàlegs i la barra d'eines flotant.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparència de la superposició
-settings-overlay-note = Quanta part de la pàgina es veu a través de la barra d'eines flotant.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Carpeta de signatures
 settings-storage-versions = Carpeta de l'historial de versions
 settings-storage-bookmarks = Fitxer de marcadors

@@ -25,10 +25,18 @@ impl Prev {
                 _ => {}
             }
         }
+        // The worker can acknowledge a queued grade before the final
+        // write fails. Keep the recovery copy's fields and undo up to date.
         // Even app-level document effects must be ignored once their tab is gone.
-        match &message {
+        match message {
+            Message::Pdf(
+                doc,
+                reply @ pdf_window::Message::Viewer(prev::pdf::viewer::PdfMessage::Edited(..)),
+            ) if let Some(pdf) = self.pending_saves.get_mut(&doc).and_then(Tab::pdf_mut) => {
+                return pdf.update(reply).map(move |m| Message::Pdf(doc, m));
+            }
             Message::Pdf(doc, _) | Message::Image(doc, _) | Message::Markdown(doc, _)
-                if self.tab(*doc).is_none() =>
+                if self.tab(doc).is_none() =>
             {
                 return Task::none();
             }
@@ -130,7 +138,6 @@ impl Prev {
                 if self.start_mut(id).is_some() && prev::recents_macos::clear_with_confirmation() {
                     return self.clear_start_recents(Some(id));
                 }
-                let _ = id;
                 Task::none()
             }
             Message::StartBarPressed(id) => iced::window::run(id, |window| {
@@ -267,7 +274,9 @@ impl Prev {
                 self.trash_answered(ticket, agreed, dont_ask)
             }
             Message::External(External::Control(call)) => self.control(call),
-            Message::External(External::SaveForShare) => self.save_for_share(),
+            Message::External(External::SaveForShare) => {
+                self.save_for_share(prev::share_macos::pending_path())
+            }
             Message::External(External::Share(prev::share_macos::Event::Customize)) => {
                 self.on_customize_share()
             }
@@ -657,10 +666,7 @@ impl Prev {
                 self.drag_cleanup_queued = false;
                 Task::none()
             }
-            Message::FinalSaveDone => {
-                self.pending_saves = self.pending_saves.saturating_sub(1);
-                self.exit_if_done()
-            }
+            Message::FinalSaveDone(doc, reply) => self.final_save_done(doc, reply),
             Message::ShareWaitOver(id, ticket) => self.on_share_wait_over(id, ticket),
             Message::ShareDiskChecked(id, ticket, edits, path, matches) => {
                 self.on_share_disk_checked(id, ticket, edits, path, matches)

@@ -1,5 +1,30 @@
 use super::*;
 
+/// Searches pages already read, in the order given. A long scan is shared
+/// between the cores, so typing in Find never holds the window up.
+fn search_pages(pages: &[(usize, Arc<TextLayout>)], query: &str) -> Vec<(usize, Vec<Hit>)> {
+    const PAGES_EACH: usize = 16;
+    let search = |pages: &[(usize, Arc<TextLayout>)]| -> Vec<_> {
+        let hits = |(page, text): &(usize, Arc<TextLayout>)| (*page, text.search(query));
+        pages.iter().map(hits).collect()
+    };
+    if pages.len() <= PAGES_EACH {
+        return search(pages);
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    let each = pages.len().div_ceil(cores).max(PAGES_EACH);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = pages
+            .chunks(each)
+            .map(|part| scope.spawn(|| search(part)))
+            .collect();
+        let found = parts.into_iter().map(|part| part.join());
+        found
+            .flat_map(|part| part.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    })
+}
+
 impl PdfViewer {
     pub(super) fn start_search(&mut self, query: String, select_first: bool) -> Task<PdfMessage> {
         self.restart_search(query, select_first, None)
@@ -38,23 +63,22 @@ impl PdfViewer {
         }
         // Match already-recognized OCR pages immediately so scanned pages
         // currently on screen respond with zero latency.
-        let mut ocr_pages: Vec<usize> = self.ocr_pages.iter().copied().collect();
-        ocr_pages.sort_unstable();
-        for page in ocr_pages {
-            if let Some(layout) = self.texts.get(&page) {
-                let hits = layout.search(&query);
-                if !hits.is_empty() {
-                    self.append_recognized_matches(page, hits);
-                }
-            }
+        let mut recognized: Vec<_> = self
+            .ocr_pages
+            .iter()
+            .filter_map(|page| Some((*page, self.texts.get(page)?.clone())))
+            .collect();
+        recognized.sort_unstable_by_key(|(page, _)| *page);
+        for (page, hits) in search_pages(&recognized, &query) {
+            self.append_recognized_matches(page, hits);
         }
-        let mut patched: Vec<(usize, Vec<Hit>)> = self
+        let mut patches: Vec<_> = self
             .ocr_patches
             .iter()
-            .map(|(page, patch)| (*page, patch.search(&query)))
+            .map(|(page, patch)| (*page, patch.clone()))
             .collect();
-        patched.sort_unstable_by_key(|(page, _)| *page);
-        for (page, hits) in patched {
+        patches.sort_unstable_by_key(|(page, _)| *page);
+        for (page, hits) in search_pages(&patches, &query) {
             self.append_patch_matches(page, hits);
         }
         let ticket = Ticket::new();
@@ -318,40 +342,36 @@ impl PdfViewer {
                     if cancelled() {
                         break;
                     }
-                    // Every candidate reports one outcome, even if the page
-                    // is already readable or a display or Vision request fails.
+                    // Every candidate reports one outcome: its words, that it
+                    // needed no reading, or that reading it failed.
                     let read = || {
                         let display = prev_pdf::worker::flatten(iced::futures::executor::block_on(
                             handle.display(page),
                         ))
-                        .ok()?;
+                        .map_err(|error| error.to_string())?;
                         if cancelled() {
-                            return None;
+                            return Ok(None);
                         }
-                        let native = display.text().ok()?;
+                        let native = display.shared_text().map_err(|error| error.to_string())?;
                         let scan = crate::pdf::ocr::looks_scanned(&native);
                         if !scan && !crate::pdf::ocr::has_unreadable(&native) {
-                            return None;
+                            return Ok(None);
                         }
-                        let recognised = crate::pdf::ocr::recognize_page(&*display).ok()?;
-                        if cancelled() {
-                            return None;
-                        }
+                        let recognised = crate::pdf::ocr::recognize_page(&*display)?;
                         let scanned = i + 1;
-                        if scan {
-                            Some(PdfMessage::SearchOcrPage {
+                        Ok::<_, String>(Some(if scan {
+                            PdfMessage::SearchOcrPage {
                                 generation,
                                 page,
-                                read_from: SharedDisplay(display),
                                 matches: recognised.search(&query),
                                 text: Arc::new(recognised),
                                 scanned,
                                 total,
-                            })
+                            }
                         } else {
                             // Keep only words where the file's letters are unreadable.
                             let patch = crate::pdf::ocr::unreadable_patch(&native, &recognised);
-                            Some(PdfMessage::SearchOcrPatch {
+                            PdfMessage::SearchOcrPatch {
                                 generation,
                                 page,
                                 read_from: SharedDisplay(display),
@@ -359,10 +379,19 @@ impl PdfViewer {
                                 patch: Arc::new(patch),
                                 scanned,
                                 total,
-                            })
-                        }
+                            }
+                        }))
                     };
-                    let msg = read().unwrap_or(PdfMessage::SearchOcrSkipped { generation, page });
+                    let words = read();
+                    let failed = words.is_err();
+                    let msg = words
+                        .ok()
+                        .flatten()
+                        .unwrap_or(PdfMessage::SearchOcrSkipped {
+                            generation,
+                            page,
+                            failed,
+                        });
                     if cancelled() || sender.unbounded_send(msg).is_err() {
                         break;
                     }
@@ -391,15 +420,10 @@ impl PdfViewer {
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Keep the OCR search request tied to its page, generation and cancellation ticket"
-    )]
     pub(super) fn search_ocr_page(
         &mut self,
         generation: u64,
         page: usize,
-        _read_from: &SharedDisplay,
         text: Arc<TextLayout>,
         matches: Vec<Hit>,
         scanned: usize,
@@ -433,10 +457,20 @@ impl PdfViewer {
         }
     }
 
+    /// Return in Find, with nothing found, tries the pages it could not read.
+    fn read_unread_again(&mut self) -> Task<PdfMessage> {
+        if self.search.ocr_scanning.is_some() || self.search.unread.is_empty() {
+            return Task::none();
+        }
+        self.search.to_read = std::mem::take(&mut self.search.unread);
+        self.search.ocr_done.clear();
+        self.start_search_ocr(self.search.generation)
+    }
+
     pub(super) fn step_match(&mut self, step: i64) -> Task<PdfMessage> {
         let count = self.search.matches.len() as i64;
         if count == 0 {
-            return Task::none();
+            return self.read_unread_again();
         }
         self.search.pending_steps += step;
         // After a page edit, step relative to the word being restored.

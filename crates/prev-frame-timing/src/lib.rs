@@ -5,7 +5,7 @@ mod writer;
 
 use iced_core::{image, window::Id};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -13,7 +13,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const ACTIVE_US: u64 = 250_000;
 // Pacing eligibility is independent of whether the writer is enabled.
 thread_local! {
-    static PACE_DOCUMENTS: RefCell<std::collections::BTreeSet<Id>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+    static PACE_DOCUMENTS: RefCell<BTreeSet<Id>> = const { RefCell::new(BTreeSet::new()) };
 }
 type RenderWindow = fn(&dyn std::any::Any) -> Option<Id>;
 static RENDER_WINDOW: OnceLock<RenderWindow> = OnceLock::new();
@@ -34,8 +34,8 @@ thread_local! {
     static DOCUMENT_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many messages of the batch being handled said which
     /// windows they change, and those windows.
-    static REDRAW_SCOPE: RefCell<(usize, std::collections::BTreeSet<Id>)> =
-        const { RefCell::new((0, std::collections::BTreeSet::new())) };
+    static REDRAW_SCOPE: RefCell<(usize, BTreeSet<Id>)> =
+        const { RefCell::new((0, BTreeSet::new())) };
 }
 /// The message being handled changes what only `windows` show (a
 /// window drag's tick: the dragged window and the windows it showed
@@ -56,7 +56,7 @@ pub fn scope_document(id: Id) {
 /// The windows to rebuild and redraw after a batch of `handled` messages:
 /// `Some` only when every one of them was scoped, `None` for all windows.
 /// Clears the record for the next batch.
-pub fn take_redraw_scope(handled: usize) -> Option<std::collections::BTreeSet<Id>> {
+pub fn take_redraw_scope(handled: usize) -> Option<BTreeSet<Id>> {
     let (count, scope) = REDRAW_SCOPE.with_borrow_mut(std::mem::take);
     let scope = (*PACING && handled > 0 && count == handled).then_some(scope);
     if !DOCUMENT_FRAME.replace(false)
@@ -74,7 +74,7 @@ const DRIVE_GRACE: std::time::Duration = std::time::Duration::from_millis(14);
 thread_local! {
     /// The windows the last scoped batch redrew, and until when
     /// the next one is expected to redraw them again.
-    static DRIVEN: RefCell<Option<(Instant, std::collections::BTreeSet<Id>)>> =
+    static DRIVEN: RefCell<Option<(Instant, BTreeSet<Id>)>> =
         const { RefCell::new(None) };
 }
 /// When window `id` is being redrawn by a drag's ticks, the time
@@ -182,7 +182,8 @@ struct Ui {
     sender: crossbeam_channel::Sender<Row>,
 }
 
-fn now() -> u64 {
+/// Microseconds since recording began, or zero when disabled.
+pub fn clock() -> u64 {
     CLOCK
         .get()
         .map_or(0, |start| start.elapsed().as_micros() as u64 + 1)
@@ -271,7 +272,7 @@ pub fn input(id: Id) {
     with(|u| {
         u.focused = Some(id);
         if let Some(d) = u.docs.get_mut(&id) {
-            let at = now();
+            let at = clock();
             if !active(d, at) {
                 d.previous = 0;
                 d.stages = Stages::default();
@@ -319,14 +320,11 @@ pub fn display_tick(id: Id, tick: Instant, callback: Instant, target: Instant) {
         }
     });
 }
-pub fn clock() -> u64 {
-    now()
-}
 pub fn updated(start: u64, count: usize) {
     if start == 0 || count == 0 {
         return;
     }
-    let end = now();
+    let end = clock();
     with(|u| {
         if let Some(d) = u.focused.and_then(|id| u.docs.get_mut(&id)) {
             if d.stages.update_start == 0 {
@@ -345,7 +343,7 @@ pub fn laid_out(id: Id, start: u64) {
         if let Some(d) = u.docs.get_mut(&id)
             && u.focused == Some(id)
         {
-            let end = now();
+            let end = clock();
             d.stages.layout_end = end;
             d.stages.layout_us += end - start;
         }
@@ -356,7 +354,7 @@ pub fn begin(id: Id) {
         u.frame = None;
         u.tiles.clear();
         let Some(d) = u.docs.get(&id) else { return };
-        let begin = now();
+        let begin = clock();
         if u.focused == Some(id) {
             u.frame = Some(Row {
                 window: id,
@@ -381,14 +379,14 @@ pub fn begin(id: Id) {
 pub fn drawing() {
     with(|u| {
         if let Some(r) = &mut u.frame {
-            r.draw_start = now();
+            r.draw_start = clock();
         }
     });
 }
 pub fn drawn() {
     with(|u| {
         if let Some(r) = &mut u.frame {
-            r.draw_end = now();
+            r.draw_end = clock();
         }
     });
 }
@@ -415,7 +413,7 @@ pub fn submitted() {
         let Some(d) = u.docs.get_mut(&r.window) else {
             return;
         };
-        r.submitted = now();
+        r.submitted = clock();
         r.stages = std::mem::take(&mut d.stages);
         d.delivery = Delivery::default();
         if !active(d, r.begin) && r.delivery.tick == 0 {

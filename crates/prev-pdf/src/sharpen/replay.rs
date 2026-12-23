@@ -2,14 +2,15 @@
 //! pixel twice, changing just that image from black to white. A clipped,
 //! masked or completely covered image can't affect the result. Replay in
 //! original order also lets us replace just one draw for the screen.
-use super::{Enhancement, ImageId, detail, engine, mismatch};
-use crate::{engine::Result, geometry::Point};
+use super::{Enhancement, ImageId, detail, mismatch};
+use crate::engine::{Figure, Result};
+use crate::geometry::Point;
 use mupdf::{
     BlendMode, ColorParams, Colorspace, Device, DisplayList, Image, Matrix, NativeDevice, Path,
     Pixmap, Rect, Shade, StrokeState, Text,
-    device::{DefaultColorspaces, DeviceFlag, Metatext, Structure},
+    device::{DefaultColorspaces, DeviceFlags, Metatext, Structure},
 };
-use std::{cell::RefCell, num::NonZero, rc::Rc};
+use std::sync::OnceLock;
 
 // On-screen lists contain both page content and annotations. A color-space
 // callback is not a boundary: Form XObjects also install and restore defaults.
@@ -18,16 +19,13 @@ use std::{cell::RefCell, num::NonZero, rc::Rc};
 const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
 
 pub(crate) fn page_list(page: &mupdf::Page, bounds: Rect) -> Result<DisplayList> {
-    let device = Device::recording(bounds).map_err(engine)?;
-    page.run_contents(&device, &Matrix::IDENTITY)
-        .map_err(engine)?;
-    device.begin_layer(ANNOTATIONS).map_err(engine)?;
-    page.run_annotations(&device, &Matrix::IDENTITY)
-        .map_err(engine)?;
-    page.run_widgets(&device, &Matrix::IDENTITY)
-        .map_err(engine)?;
-    device.end_layer().map_err(engine)?;
-    device.finish_recording().map_err(engine)
+    let device = Device::recording(bounds)?;
+    page.run_contents(&device, &Matrix::IDENTITY)?;
+    device.begin_layer(ANNOTATIONS)?;
+    page.run_annotations(&device, &Matrix::IDENTITY)?;
+    page.run_widgets(&device, &Matrix::IDENTITY)?;
+    device.end_layer()?;
+    Ok(device.finish_recording()?)
 }
 
 struct Source {
@@ -194,30 +192,20 @@ impl NativeDevice for Inventory {
     fn end_mask(&mut self, _: &mupdf::Function) {
         self.masks = self.masks.saturating_sub(1);
     }
-    fn begin_tile(
-        &mut self,
-        _: Rect,
-        _: Rect,
-        _: f32,
-        _: f32,
-        _: Matrix,
-        _: Option<NonZero<i32>>,
-        _: Option<NonZero<i32>>,
-    ) -> Option<NonZero<i32>> {
+    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix) {
         self.tiles += 1;
-        None
     }
     fn end_tile(&mut self) {
         self.tiles = self.tiles.saturating_sub(1);
     }
-    fn render_flags(&mut self, set: DeviceFlag, clear: DeviceFlag) {
+    fn render_flags(&mut self, set: DeviceFlags, clear: DeviceFlags) {
         // A pattern that fits within one cell is painted directly. Like
         // repeated tiles, its images belong to the pattern, not the page
         // or a form traversed by the image writer. Patterns can nest.
-        if set.contains(DeviceFlag::PATTERN_CONTENT) {
+        if set.pattern_content() {
             self.tiles += 1;
         }
-        if clear.contains(DeviceFlag::PATTERN_CONTENT) {
+        if clear.pattern_content() {
             self.end_tile();
         }
     }
@@ -237,17 +225,8 @@ impl NativeDevice for Inventory {
     }
 }
 
-fn run<T: NativeDevice>(list: &DisplayList, state: T, transform: &Matrix) -> Result<T> {
-    let shared = Rc::new(RefCell::new(state));
-    {
-        let device = Device::from_native(shared.clone()).map_err(engine)?;
-        list.run(&device, transform, Rect::INF).map_err(engine)?;
-    }
-    Ok(Rc::try_unwrap(shared).map_err(|_| mismatch())?.into_inner())
-}
-
 pub(super) fn images(list: &DisplayList) -> Result<Vec<ImageId>> {
-    Ok(run(list, Inventory::default(), &Matrix::IDENTITY)?.images)
+    Ok(list.replay(Inventory::default(), &Matrix::IDENTITY)?.images)
 }
 
 pub(crate) struct FigureIndex {
@@ -255,39 +234,30 @@ pub(crate) struct FigureIndex {
     diagrams: Vec<crate::geometry::Rect>,
 }
 
-/// Gather paths on the same pass as the existing image search. For a
-/// vector-only page, subsequent clicks need no display-list traversal.
+/// Gather paths on the same pass as the image search. For a vector-only
+/// page, subsequent clicks need no display-list traversal.
 pub(crate) fn figure_at(
     list: &DisplayList,
     bounds: Rect,
     point: Point,
-    cache: &std::sync::OnceLock<FigureIndex>,
+    cache: &OnceLock<FigureIndex>,
     text: Option<&crate::text::TextLayout>,
-) -> Option<crate::engine::Figure> {
-    use crate::engine::Figure;
+) -> Option<Figure> {
     if cache.get().is_none_or(|i| i.has_images)
-        && let Some(id) = find_image(list, bounds, point, Some(cache), text)
+        && let Some(id) = find_image(list, bounds, point, cache, text)
     {
         return Some(Figure::Image(id));
     }
-    cache
-        .get()?
-        .diagrams
-        .iter()
-        .find(|r| r.contains(point))
-        .copied()
-        .map(Figure::Diagram)
-}
-
-pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<ImageId> {
-    find_image(list, bounds, point, None, None)
+    let diagrams = &cache.get()?.diagrams;
+    let found = diagrams.iter().find(|area| area.contains(point))?;
+    Some(Figure::Diagram(*found))
 }
 
 fn find_image(
     list: &DisplayList,
     bounds: Rect,
     point: Point,
-    figures: Option<&std::sync::OnceLock<FigureIndex>>,
+    cache: &OnceLock<FigureIndex>,
     text: Option<&crate::text::TextLayout>,
 ) -> Option<ImageId> {
     if !(0.0..bounds.width()).contains(&point.x) || !(0.0..bounds.height()).contains(&point.y) {
@@ -295,19 +265,13 @@ fn find_image(
     }
     let (x, y) = (point.x + bounds.x0, point.y + bounds.y0);
     let matrix = Matrix::new(4., 0., 0., 4., 0.5 - 4. * x, 0.5 - 4. * y);
-    let inventory = run(
-        list,
-        Inventory {
-            collect: true,
-            drawing: figures
-                .filter(|cache| cache.get().is_none())
-                .map(|_| Default::default()),
-            ..Default::default()
-        },
-        &Matrix::IDENTITY,
-    )
-    .ok()?;
-    if let (Some(cache), Some(drawing)) = (figures, inventory.drawing) {
+    let gather = Inventory {
+        collect: true,
+        drawing: cache.get().is_none().then(Default::default),
+        ..Default::default()
+    };
+    let inventory = list.replay(gather, &Matrix::IDENTITY).ok()?;
+    if let Some(drawing) = inventory.drawing {
         let _ = cache.set(FigureIndex {
             has_images: !inventory.sources.is_empty(),
             diagrams: drawing.regions(bounds, text),
@@ -343,7 +307,7 @@ fn find_image(
                 unpainted_mask: source.unpainted_mask,
                 clip: if solid { source.clip } else { None },
             });
-            drop(run(list, replay, &matrix).ok()?.finish().ok()?);
+            drop(list.replay(replay, &matrix).ok()?.finish().ok()?);
             pix.samples().try_into().ok()
         };
         if probe(0, false)? != probe(255, false)? {
@@ -369,8 +333,7 @@ pub(crate) fn enhanced(
 ) -> Result<(DisplayList, usize)> {
     // Locate the matching clip before recording. Replacing a neighbouring
     // stencil or another use of a shared mask changes unrelated artwork.
-    let inventory = run(
-        list,
+    let inventory = list.replay(
         Inventory {
             collect: true,
             ..Default::default()
@@ -395,7 +358,7 @@ pub(crate) fn enhanced(
         if image.mask().is_some() != clip.is_some() {
             return Err(mismatch());
         }
-        let image = detail::restore(image, id, edit.strength).map_err(engine)?;
+        let image = detail::restore(image, id, edit.strength)?;
         // Image::from_samples copies packed RGB and optional 8-bit coverage.
         bytes += image.width() as usize * image.height() as usize * 3;
         if let Some(mask) = image.mask() {
@@ -407,9 +370,9 @@ pub(crate) fn enhanced(
             clip: *clip,
         });
     }
-    let replay = Replay::new(Device::recording(bounds).map_err(engine)?, replacements);
-    let device = run(list, replay, &Matrix::IDENTITY)?.finish()?;
-    Ok((device.finish_recording().map_err(engine)?, bytes))
+    let replay = Replay::new(Device::recording(bounds)?, replacements);
+    let device = list.replay(replay, &Matrix::IDENTITY)?.finish()?;
+    Ok((device.finish_recording()?, bytes))
 }
 
 struct Replacement {
@@ -488,7 +451,7 @@ impl Replay {
     }
     fn finish(self) -> Result<Device> {
         if let Some(error) = self.error {
-            return Err(engine(error));
+            return Err(error.into());
         }
         if self.changed != self.edits.len() {
             return Err(mismatch());
@@ -724,7 +687,7 @@ impl NativeDevice for Replay {
             self.selected_mask = false;
             self.mask_clip_depth = Some(self.clip_depth);
         }
-        self.check(self.target.end_mask(Some(f)));
+        self.check(self.target.end_mask(f));
     }
     fn begin_group(&mut self, r: Rect, cs: &Colorspace, i: bool, k: bool, b: BlendMode, a: f32) {
         self.check(self.target.begin_group(r, cs, i, k, b, a));
@@ -732,23 +695,9 @@ impl NativeDevice for Replay {
     fn end_group(&mut self) {
         self.check(self.target.end_group());
     }
-    fn begin_tile(
-        &mut self,
-        r: Rect,
-        v: Rect,
-        x: f32,
-        y: f32,
-        m: Matrix,
-        _: Option<NonZero<i32>>,
-        _: Option<NonZero<i32>>,
-    ) -> Option<NonZero<i32>> {
+    fn begin_tile(&mut self, r: Rect, v: Rect, x: f32, y: f32, m: Matrix) {
         self.inventory.tiles += 1;
-        self.check(
-            self.target
-                .begin_tile(r, v, x, y, &m, None, None)
-                .map(|_| ()),
-        );
-        None
+        self.check(self.target.begin_tile(r, v, x, y, &m));
     }
     fn end_tile(&mut self) {
         self.inventory.end_tile();
@@ -757,7 +706,7 @@ impl NativeDevice for Replay {
     fn set_default_colorspaces(&mut self, c: &DefaultColorspaces) {
         self.check(self.target.set_default_colorspaces(c));
     }
-    fn render_flags(&mut self, s: DeviceFlag, c: DeviceFlag) {
+    fn render_flags(&mut self, s: DeviceFlags, c: DeviceFlags) {
         self.inventory.render_flags(s, c);
         self.check(self.target.render_flags(s, c));
     }
@@ -817,12 +766,11 @@ pub(crate) fn diagram_pixels(
         width as i32,
         height as i32,
         false,
-    )
-    .map_err(engine)?;
-    dst.clear_with(255).map_err(engine)?;
-    let mut replay = Replay::new(Device::from_pixmap(&dst).map_err(engine)?, Vec::new());
+    )?;
+    dst.clear_with(255)?;
+    let mut replay = Replay::new(Device::from_pixmap(&dst)?, Vec::new());
     replay.contents_only = true;
-    drop(run(list, replay, &transform)?.finish()?);
+    drop(list.replay(replay, &transform)?.finish()?);
     Ok(crate::mupdf_engine::rgb_to_rgba(&dst, width, height))
 }
 
@@ -835,8 +783,7 @@ pub(crate) fn pixels(
     id: ImageId,
     strength: Option<super::Strength>,
 ) -> Result<crate::engine::Bitmap> {
-    let inventory = run(
-        list,
+    let inventory = list.replay(
         Inventory {
             collect: true,
             ..Default::default()
@@ -854,7 +801,7 @@ pub(crate) fn pixels(
         if !id.can_sharpen() || source.image.mask().is_some() != source.clip.is_some() {
             return Err(mismatch());
         }
-        let image = detail::restore(&source.image, id, level).map_err(engine)?;
+        let image = detail::restore(&source.image, id, level)?;
         native = (image.width(), image.height());
         edits.push(Replacement {
             id,
@@ -916,22 +863,12 @@ pub(crate) fn pixels(
         return Err(mismatch());
     }
     let mut dst =
-        Pixmap::new_with_w_h(&Colorspace::device_rgb(), width as i32, height as i32, true)
-            .map_err(engine)?;
-    dst.clear().map_err(engine)?;
-    let mut replay = Replay::new(Device::from_pixmap(&dst).map_err(engine)?, edits);
+        Pixmap::new_with_w_h(&Colorspace::device_rgb(), width as i32, height as i32, true)?;
+    dst.clear()?;
+    let mut replay = Replay::new(Device::from_pixmap(&dst)?, edits);
     replay.isolate = Some(id);
-    drop(run(list, replay, &transform)?.finish()?);
-    let mut pixels = dst.samples().to_vec();
-    for rgba in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(rgba[3]).max(1);
-        for c in &mut rgba[..3] {
-            *c = ((u16::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
-        }
-    }
-    Ok(crate::engine::Bitmap {
-        width,
-        height,
-        pixels,
-    })
+    drop(list.replay(replay, &transform)?.finish()?);
+    Ok(crate::mupdf_engine::premultiplied_to_rgba(
+        &dst, width, height,
+    ))
 }

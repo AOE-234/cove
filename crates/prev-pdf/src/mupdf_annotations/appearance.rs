@@ -106,13 +106,12 @@ pub(super) fn clipped_appearance(
 ) -> Result<Option<PdfObject>> {
     use std::fmt::Write as _;
     let Some(bbox) = normal
-        .get_dict("BBox")
-        .map_err(engine_error)?
+        .get_dict("BBox")?
         .and_then(|bbox| pdf_numbers(&bbox, 4))
     else {
         return Ok(None);
     };
-    let matrix_object = normal.get_dict("Matrix").map_err(engine_error)?;
+    let matrix_object = normal.get_dict("Matrix")?;
     let matrix = match &matrix_object {
         Some(matrix) => match pdf_numbers(matrix, 6) {
             Some(m) => [m[0], m[1], m[2], m[3], m[4], m[5]],
@@ -156,60 +155,66 @@ pub(super) fn clipped_appearance(
     content.push_str("/CoveOriginal Do\nQ\n");
     // The original must be a Form XObject to be drawn with Do; many writers
     // leave Type and Subtype implicit in an appearance stream.
-    let mut inner = normal.clone();
-    if inner.get_dict("Subtype").map_err(engine_error)?.is_none() {
-        inner
-            .dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
-            .map_err(engine_error)?;
+    let mut inner = normal.try_clone()?;
+    if inner.get_dict("Subtype")?.is_none() {
+        inner.dict_put("Subtype", document.new_name("Form")?)?;
     }
-    let mut form = document.new_dict().map_err(engine_error)?;
-    form.dict_put("Type", document.new_name("XObject").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    form.dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    let bbox_object = required_dict(normal, "BBox")?;
-    form.dict_put("BBox", bbox_object.copy_array().map_err(engine_error)?)
-        .map_err(engine_error)?;
+    let mut form = form_dict(document, required_dict(normal, "BBox")?.copy_array()?)?;
     if let Some(matrix) = matrix_object {
-        form.dict_put("Matrix", matrix.copy_array().map_err(engine_error)?)
-            .map_err(engine_error)?;
+        form.dict_put("Matrix", matrix.copy_array()?)?;
     }
-    let mut xobjects = document.new_dict().map_err(engine_error)?;
-    xobjects
-        .dict_put("CoveOriginal", normal.clone())
-        .map_err(engine_error)?;
-    let mut resources = document.new_dict().map_err(engine_error)?;
-    resources
-        .dict_put("XObject", xobjects)
-        .map_err(engine_error)?;
+    let mut resources = resource(document, "XObject", "CoveOriginal", normal.try_clone()?)?;
     // Poppler (and viewers built on it) ignores a highlight's appearance and
     // draws its own, fully opaque one unless the appearance's resources
     // declare Multiply blending. Show readers the same graphics states the
     // original declared; the original itself still sets them when drawn.
     if let Some(states) = normal
-        .get_dict("Resources")
-        .map_err(engine_error)?
+        .get_dict("Resources")?
         .and_then(|r| r.get_dict("ExtGState").ok().flatten())
     {
-        resources
-            .dict_put("ExtGState", states)
-            .map_err(engine_error)?;
+        resources.dict_put("ExtGState", states)?;
     }
-    form.dict_put("Resources", resources)
-        .map_err(engine_error)?;
+    form.dict_put("Resources", resources)?;
     document
-        .add_stream(
-            &Buffer::from_bytes(content.as_bytes()).map_err(engine_error)?,
-            Some(&form),
-            false,
-        )
+        .add_stream(&Buffer::from_bytes(content.as_bytes())?, Some(&form), false)
         .map(Some)
-        .map_err(engine_error)
+        .map_err(Error::from)
+}
+
+/// The dictionary of a drawing (a form XObject) in the box `bbox`.
+fn form_dict(document: &PdfDocument, bbox: PdfObject) -> Result<PdfObject> {
+    let mut form = document.new_dict()?;
+    form.dict_put("Type", document.new_name("XObject")?)?;
+    form.dict_put("Subtype", document.new_name("Form")?)?;
+    form.dict_put("BBox", bbox)?;
+    Ok(form)
+}
+
+/// The resources of a drawing that uses one thing, `object` of this `kind`,
+/// by `name`.
+fn resource(
+    document: &PdfDocument,
+    kind: &str,
+    name: &str,
+    object: PdfObject,
+) -> Result<PdfObject> {
+    let mut named = document.new_dict()?;
+    named.dict_put(name, object)?;
+    let mut resources = document.new_dict()?;
+    resources.dict_put(kind, named)?;
+    Ok(resources)
+}
+
+/// The resources of a drawing whose graphics state `name` fills with
+/// `opacity`.
+fn see_through(document: &PdfDocument, name: &str, opacity: f32) -> Result<PdfObject> {
+    let mut state = document.new_dict()?;
+    state.dict_put("ca", document.new_real(opacity)?)?;
+    resource(document, "ExtGState", name, state)
 }
 
 fn required_dict(dict: &PdfObject, key: &str) -> Result<PdfObject> {
-    dict.get_dict(key)
-        .map_err(engine_error)?
+    dict.get_dict(key)?
         .ok_or_else(|| Error::Engine(format!("appearance lacks {key}")))
 }
 
@@ -223,7 +228,7 @@ pub(super) fn drawn_highlight(
     pieces: &[Quad],
 ) -> Result<Option<PdfObject>> {
     use std::fmt::Write as _;
-    let color = object.get_dict("C").map_err(engine_error)?;
+    let color = object.get_dict("C")?;
     let components = color
         .as_ref()
         .and_then(|c| c.len().ok())
@@ -249,8 +254,7 @@ pub(super) fn drawn_highlight(
         return Ok(None);
     };
     let opacity = object
-        .get_dict("CA")
-        .map_err(engine_error)?
+        .get_dict("CA")?
         .and_then(|ca| ca.as_float().ok())
         .map_or(1., f64::from)
         .clamp(0., 1.);
@@ -274,56 +278,20 @@ pub(super) fn drawn_highlight(
         .unwrap();
     }
     content.push_str("f Q\n");
-    let mut state = document.new_dict().map_err(engine_error)?;
-    state
-        .dict_put(
-            "Type",
-            document.new_name("ExtGState").map_err(engine_error)?,
-        )
-        .map_err(engine_error)?;
-    state
-        .dict_put("BM", document.new_name("Multiply").map_err(engine_error)?)
-        .map_err(engine_error)?;
+    let mut state = document.new_dict()?;
+    state.dict_put("Type", document.new_name("ExtGState")?)?;
+    state.dict_put("BM", document.new_name("Multiply")?)?;
     for key in ["CA", "ca"] {
-        state
-            .dict_put(
-                key,
-                document.new_real(opacity as f32).map_err(engine_error)?,
-            )
-            .map_err(engine_error)?;
+        state.dict_put(key, document.new_real(opacity as f32)?)?;
     }
-    let mut states = document.new_dict().map_err(engine_error)?;
-    states
-        .dict_put("CoveHighlight", state)
-        .map_err(engine_error)?;
-    let mut resources = document.new_dict().map_err(engine_error)?;
-    resources
-        .dict_put("ExtGState", states)
-        .map_err(engine_error)?;
-    let mut form = document.new_dict().map_err(engine_error)?;
-    form.dict_put("Type", document.new_name("XObject").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    form.dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    let bbox = [
-        rect_numbers[0],
-        rect_numbers[1],
-        rect_numbers[2],
-        rect_numbers[3],
-    ]
-    .map(|n| n as f32);
-    form.dict_put("BBox", number_array(document, &bbox)?)
-        .map_err(engine_error)?;
-    form.dict_put("Resources", resources)
-        .map_err(engine_error)?;
+    let resources = resource(document, "ExtGState", "CoveHighlight", state)?;
+    let bbox: Vec<f32> = rect_numbers.iter().map(|&n| n as f32).collect();
+    let mut form = form_dict(document, number_array(document, &bbox)?)?;
+    form.dict_put("Resources", resources)?;
     document
-        .add_stream(
-            &Buffer::from_bytes(content.as_bytes()).map_err(engine_error)?,
-            Some(&form),
-            false,
-        )
+        .add_stream(&Buffer::from_bytes(content.as_bytes())?, Some(&form), false)
         .map(Some)
-        .map_err(engine_error)
+        .map_err(Error::from)
 }
 
 /// A path around the ellipse filling (0, 0)-(width, height), in PDF
@@ -373,21 +341,15 @@ pub(super) fn set_stamp_appearance(
     content: &StampContent,
 ) -> Result<()> {
     let (width, height) = (rect.width().max(1.0), rect.height().max(1.0));
-    let mut resources = document.new_dict().map_err(engine_error)?;
-    let stream = match content {
+    let (stream, resources) = match content {
         StampContent::Image {
             image,
             round,
             border,
         } => {
             let pixmap = rgba_pixmap(image)?;
-            let image = Image::from_pixmap(&pixmap).map_err(engine_error)?;
-            let image = document.add_image(&image).map_err(engine_error)?;
-            let mut xobjects = document.new_dict().map_err(engine_error)?;
-            xobjects.dict_put("Im", image).map_err(engine_error)?;
-            resources
-                .dict_put("XObject", xobjects)
-                .map_err(engine_error)?;
+            let image = Image::from_pixmap(&pixmap)?;
+            let image = document.add_image(&image)?;
             let mut stream = String::from("q ");
             if *round {
                 stream.push_str(&ellipse_path(0.0, 0.0, width, height));
@@ -410,22 +372,13 @@ pub(super) fn set_stamp_appearance(
                     color.red, color.green, color.blue
                 ));
             }
-            stream
+            (stream, resource(document, "XObject", "Im", image)?)
         }
         StampContent::Mask {
             hole,
             round,
             opacity,
         } => {
-            let mut state = document.new_dict().map_err(engine_error)?;
-            state
-                .dict_put("ca", document.new_real(*opacity).map_err(engine_error)?)
-                .map_err(engine_error)?;
-            let mut states = document.new_dict().map_err(engine_error)?;
-            states.dict_put("Mask", state).map_err(engine_error)?;
-            resources
-                .dict_put("ExtGState", states)
-                .map_err(engine_error)?;
             // Appearance space runs bottom-up, so flip the hole.
             let hole_x = hole.x0 - rect.x0;
             let hole_y = height - (hole.y1 - rect.y0);
@@ -434,7 +387,10 @@ pub(super) fn set_stamp_appearance(
             } else {
                 format!("{hole_x} {hole_y} {} {} re ", hole.width(), hole.height())
             };
-            format!("q /Mask gs 0 g 0 0 {width} {height} re {hole_path}f* Q")
+            (
+                format!("q /Mask gs 0 g 0 0 {width} {height} re {hole_path}f* Q"),
+                see_through(document, "Mask", *opacity)?,
+            )
         }
     };
     set_appearance(document, page, annot, rect, &stream, resources)
@@ -448,16 +404,7 @@ pub(super) fn set_note_appearance(
     rect: Rect,
     color: Option<Rgb>,
 ) -> Result<()> {
-    let mut opacity = document.new_dict().map_err(engine_error)?;
-    opacity
-        .dict_put("ca", document.new_real(0.92).map_err(engine_error)?)
-        .map_err(engine_error)?;
-    let mut states = document.new_dict().map_err(engine_error)?;
-    states.dict_put("Pin", opacity).map_err(engine_error)?;
-    let mut resources = document.new_dict().map_err(engine_error)?;
-    resources
-        .dict_put("ExtGState", states)
-        .map_err(engine_error)?;
+    let resources = see_through(document, "Pin", 0.92)?;
     let pin = ellipse_path(1.5, 1.5, 11.0, 11.0);
     let halo = ellipse_path(1.0, 1.0, 12.0, 12.0);
     let color = color.unwrap_or(Rgb::CREAM_CORAL);
@@ -510,7 +457,7 @@ pub(crate) fn refresh_legacy_note_pins(document: &mut PdfDocument, page: &PdfPag
     let space = Space::of(page)?;
     for mut annot in page.annotations() {
         if annot.r#type().ok() == Some(PdfAnnotationType::Text) && !is_cove_pin(&annot) {
-            let rect = space.rect(annot.rect().map_err(engine_error)?);
+            let rect = space.rect(annot.rect()?);
             let color = rgb(annot.color().ok().flatten());
             set_note_appearance(document, page, &mut annot, rect, color)?;
         }
@@ -528,19 +475,7 @@ pub(super) fn set_redaction_appearance(
     rect: Rect,
 ) -> Result<()> {
     let (width, height) = (rect.width().max(1.0), rect.height().max(1.0));
-    let mut state = document.new_dict().map_err(engine_error)?;
-    state
-        .dict_put(
-            "ca",
-            document.new_real(REDACTION_SHADE).map_err(engine_error)?,
-        )
-        .map_err(engine_error)?;
-    let mut states = document.new_dict().map_err(engine_error)?;
-    states.dict_put("Shade", state).map_err(engine_error)?;
-    let mut resources = document.new_dict().map_err(engine_error)?;
-    resources
-        .dict_put("ExtGState", states)
-        .map_err(engine_error)?;
+    let resources = see_through(document, "Shade", REDACTION_SHADE)?;
     let stream = format!("q /Shade gs 0 g 0 0 {width} {height} re f Q");
     set_appearance(document, page, annot, rect, &stream, resources)
 }
@@ -560,26 +495,18 @@ pub(super) fn set_redaction_fill(
     };
     if fill == Rgb::BLACK {
         for key in ["IC", "RO"] {
-            if object.get_dict(key).map_err(engine_error)?.is_some() {
-                object.dict_delete(key).map_err(engine_error)?;
+            if object.get_dict(key)?.is_some() {
+                object.dict_delete(key)?;
             }
         }
         return Ok(());
     }
     let Rgb { red, green, blue } = fill;
     let rect = pdf_rect(page, rect, Space::of(page)?)?;
-    let mut form = document.new_dict().map_err(engine_error)?;
-    for (key, value) in [("Type", "XObject"), ("Subtype", "Form")] {
-        form.dict_put(key, document.new_name(value).map_err(engine_error)?)
-            .map_err(engine_error)?;
-    }
-    form.dict_put("CoveFill", document.new_bool(true))
-        .map_err(engine_error)?;
     let bbox = [rect.x0, rect.y0, rect.x1, rect.y1];
-    form.dict_put("BBox", number_array(document, &bbox)?)
-        .map_err(engine_error)?;
-    form.dict_put("Matrix", number_array(document, &[1., 0., 0., 1., 0., 0.])?)
-        .map_err(engine_error)?;
+    let mut form = form_dict(document, number_array(document, &bbox)?)?;
+    form.dict_put("CoveFill", document.new_bool(true))?;
+    form.dict_put("Matrix", number_array(document, &[1., 0., 0., 1., 0., 0.])?)?;
     let stream = format!(
         "q {red:.7} {green:.7} {blue:.7} rg {:.7} {:.7} {:.7} {:.7} re f Q",
         rect.x0,
@@ -587,17 +514,10 @@ pub(super) fn set_redaction_fill(
         rect.width(),
         rect.height()
     );
-    let overlay = document
-        .add_stream(
-            &Buffer::from_bytes(stream.as_bytes()).map_err(engine_error)?,
-            Some(&form),
-            false,
-        )
-        .map_err(engine_error)?;
-    object
-        .dict_put("IC", number_array(document, &[red, green, blue])?)
-        .map_err(engine_error)?;
-    object.dict_put("RO", overlay).map_err(engine_error)
+    let overlay =
+        document.add_stream(&Buffer::from_bytes(stream.as_bytes())?, Some(&form), false)?;
+    object.dict_put("IC", number_array(document, &[red, green, blue])?)?;
+    object.dict_put("RO", overlay).map_err(Error::from)
 }
 
 /// Gives `annot` the appearance drawn by `stream`, in a box the size of
@@ -612,39 +532,29 @@ fn set_appearance(
 ) -> Result<()> {
     let space = Space::of(page)?;
     let (width, height) = (rect.width().max(1.0), rect.height().max(1.0));
-    let mut form = document.new_dict().map_err(engine_error)?;
-    form.dict_put("Type", document.new_name("XObject").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    form.dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
-        .map_err(engine_error)?;
-    form.dict_put("BBox", number_array(document, &[0.0, 0.0, width, height])?)
-        .map_err(engine_error)?;
+    let mut form = form_dict(
+        document,
+        number_array(document, &[0.0, 0.0, width, height])?,
+    )?;
     // The stamp was drawn upright in view coordinates. Its Rect is already
     // in PDF page coordinates, so turn the appearance back before fitting it.
-    if annot.r#type().map_err(engine_error)? == PdfAnnotationType::Stamp {
-        let angle = page.rotation().map_err(engine_error)?.rem_euclid(360);
+    if annot.r#type()? == PdfAnnotationType::Stamp {
+        let angle = page.rotation()?.rem_euclid(360);
         if angle != 0 {
             let m = mupdf::Matrix::new_rotate(angle as f32);
             form.dict_put(
                 "Matrix",
                 number_array(document, &[m.a, m.b, m.c, m.d, 0., 0.])?,
-            )
-            .map_err(engine_error)?;
+            )?;
         }
     }
-    form.dict_put("Resources", resources)
-        .map_err(engine_error)?;
-    let appearance = document
-        .add_stream(
-            &Buffer::from_bytes(stream.as_bytes()).map_err(engine_error)?,
-            Some(&form),
-            false,
-        )
-        .map_err(engine_error)?;
-    let mut ap = document.new_dict().map_err(engine_error)?;
-    ap.dict_put("N", appearance).map_err(engine_error)?;
+    form.dict_put("Resources", resources)?;
+    let appearance =
+        document.add_stream(&Buffer::from_bytes(stream.as_bytes())?, Some(&form), false)?;
+    let mut ap = document.new_dict()?;
+    ap.dict_put("N", appearance)?;
     let mut object = annot.object();
-    object.dict_put("AP", ap).map_err(engine_error)?;
+    object.dict_put("AP", ap)?;
     write_rect(page, annot, rect, space)
 }
 
@@ -654,8 +564,7 @@ pub(crate) fn rgba_pixmap(bitmap: &crate::engine::Bitmap) -> Result<Pixmap> {
 
 pub(crate) fn rgba_samples(width: u32, height: u32, pixels: &[u8]) -> Result<Pixmap> {
     let mut pixmap =
-        Pixmap::new_with_w_h(&Colorspace::device_rgb(), width as i32, height as i32, true)
-            .map_err(engine_error)?;
+        Pixmap::new_with_w_h(&Colorspace::device_rgb(), width as i32, height as i32, true)?;
     let stride = pixmap.stride() as usize;
     let row_bytes = width as usize * 4;
     let samples = pixmap.samples_mut();

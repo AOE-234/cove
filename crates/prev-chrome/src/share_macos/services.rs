@@ -1,17 +1,18 @@
 use super::*;
 
-/// The named system services, in their preferred menu order.
-pub(super) fn preferred_services() -> Vec<Retained<NSSharingService>> {
+/// The named system services this Mac offers, each with its identifier in
+/// `share-order` / `share-hidden`, in their preferred menu order.
+pub(super) fn preferred_services() -> Vec<(&'static str, Retained<NSSharingService>)> {
     // SAFETY: these AppKit constants are available since macOS 10.8.
     unsafe {
         [
-            NSSharingServiceNameSendViaAirDrop,
-            NSSharingServiceNameComposeEmail,
-            NSSharingServiceNameComposeMessage,
+            ("airdrop", NSSharingServiceNameSendViaAirDrop),
+            ("mail", NSSharingServiceNameComposeEmail),
+            ("messages", NSSharingServiceNameComposeMessage),
         ]
     }
     .into_iter()
-    .filter_map(NSSharingService::sharingServiceNamed)
+    .filter_map(|(id, name)| Some((id, NSSharingService::sharingServiceNamed(name)?)))
     .collect()
 }
 
@@ -22,16 +23,13 @@ pub(super) fn attachment(url: &NSURL) -> Retained<NSArray> {
 
 /// Stable identifier for a system sharing service in `share-order` / `share-hidden`.
 pub fn service_id(service: &NSSharingService) -> String {
-    let preferred = preferred_services();
-    const KNOWN: [&str; 3] = ["airdrop", "mail", "messages"];
-    for (idx, known) in preferred.iter().enumerate() {
-        if **known == *service
-            && let Some(id) = KNOWN.get(idx)
-        {
-            return (*id).to_owned();
-        }
-    }
-    format!("service:{}", service.title())
+    preferred_services()
+        .into_iter()
+        .find(|(_, known)| **known == *service)
+        .map_or_else(
+            || format!("service:{}", service.title()),
+            |(id, _)| id.to_owned(),
+        )
 }
 
 /// Stable identifier for a user-added app in `share-order` / `share-hidden`.
@@ -53,32 +51,21 @@ pub struct ShareEntry {
 /// Builds the ordered list of Share targets (built-in macOS services plus
 /// user-added apps) for the inline Share Customizer sheet.
 pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry> {
-    let mut entries = vec![
-        ShareEntry {
-            id: "airdrop".to_owned(),
-            label: "AirDrop".to_owned(),
-            sf_symbol: Some("airplayaudio"),
-            app_path: None,
-            kind: None,
-            present: true,
-        },
-        ShareEntry {
-            id: "mail".to_owned(),
-            label: "Mail".to_owned(),
-            sf_symbol: Some("envelope"),
-            app_path: None,
-            kind: None,
-            present: true,
-        },
-        ShareEntry {
-            id: "messages".to_owned(),
-            label: "Messages".to_owned(),
-            sf_symbol: Some("message"),
-            app_path: None,
-            kind: None,
-            present: true,
-        },
-    ];
+    let mut entries: Vec<ShareEntry> = [
+        ("airdrop", "AirDrop", "airplayaudio"),
+        ("mail", "Mail", "envelope"),
+        ("messages", "Messages", "message"),
+    ]
+    .into_iter()
+    .map(|(id, label, symbol)| ShareEntry {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        sf_symbol: Some(symbol),
+        app_path: None,
+        kind: None,
+        present: true,
+    })
+    .collect();
     for path in apps {
         let kind = app_kind(path);
         entries.push(ShareEntry {
@@ -90,33 +77,13 @@ pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry>
             present: kind != AppKind::Missing,
         });
     }
-    order_entries(&mut entries, order);
-    entries
-}
-
-pub fn order_entries<T>(entries: &mut [T], order: &[String])
-where
-    T: ShareKeyed,
-{
-    if order.is_empty() {
-        return;
-    }
     entries.sort_by_key(|entry| {
         order
             .iter()
-            .position(|id| id == entry.share_id())
+            .position(|id| *id == entry.id)
             .unwrap_or(usize::MAX)
     });
-}
-
-pub trait ShareKeyed {
-    fn share_id(&self) -> &str;
-}
-
-impl ShareKeyed for ShareEntry {
-    fn share_id(&self) -> &str {
-        &self.id
-    }
+    entries
 }
 
 pub(super) fn hand_over_service(service: &NSSharingService, url: &NSURL) {
@@ -227,35 +194,8 @@ pub fn app_icon_handle(path: &Path) -> Option<iced::widget::image::Handle> {
 fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::image::Handle> {
     autoreleasepool(|_| {
         let icon = app_icon(path);
-        let bytes_per_row = side_px.checked_mul(4)?;
-        // SAFETY: Passing null planes lets AppKit allocate and own the RGBA buffer.
-        let rep = unsafe {
-            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-                NSBitmapImageRep::alloc(),
-                ptr::null_mut(),
-                side_px as isize,
-                side_px as isize,
-                8,
-                4,
-                true,
-                false,
-                NSDeviceRGBColorSpace,
-                bytes_per_row as isize,
-                32,
-            )
-        }?;
-        let data = rep.bitmapData();
-        if data.is_null() {
-            return None;
-        }
-        let bpr = usize::try_from(rep.bytesPerRow()).ok()?;
-        let total = bpr.checked_mul(side_px)?;
-        // SAFETY: `rep` owns `bpr * side_px` writable bytes at `data`.
-        unsafe {
-            std::slice::from_raw_parts_mut(data, total).fill(0);
-        }
+        let rep = crate::bitmap_macos::clear(side_px, side_px, 2.0)?;
         let side_pt = side_px as f64 / 2.0;
-        rep.setSize(NSSize::new(side_pt, side_pt));
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
         NSGraphicsContext::saveGraphicsState_class();
         NSGraphicsContext::setCurrentContext(Some(&ctx));
@@ -268,8 +208,9 @@ fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::ima
         ctx.flushGraphics();
         NSGraphicsContext::restoreGraphicsState_class();
 
+        let bpr = usize::try_from(rep.bytesPerRow()).ok()?;
         // SAFETY: `rep` owns `bpr * side_px` initialized premultiplied RGBA bytes.
-        let raw = unsafe { std::slice::from_raw_parts(data, total) };
+        let raw = unsafe { std::slice::from_raw_parts(rep.bitmapData(), bpr * side_px) };
         let mut rgba = Vec::with_capacity(side_px * side_px * 4);
         for y in 0..side_px {
             let row = &raw[y * bpr..y * bpr + side_px * 4];
@@ -295,39 +236,26 @@ fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::ima
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum AppHandoff<'a> {
-    OpenWith(&'a Path),
-    OpenAndReveal(&'a Path),
-}
-
-pub(super) fn app_handoff(kind: AppKind, file: &Path) -> Option<AppHandoff<'_>> {
-    match kind {
-        AppKind::Web => Some(AppHandoff::OpenAndReveal(file)),
-        AppKind::Browser | AppKind::Ordinary => Some(AppHandoff::OpenWith(file)),
-        AppKind::Missing => None,
-    }
-}
-
+/// Opens `file` with `app`. A web app cannot open a file, so it opens on its
+/// own and Finder shows the file, to be dragged in.
 pub(super) fn hand_over_app(
     app: &Path,
     file: &Path,
     url: &NSURL,
     folder: Option<PhotoFolder>,
 ) -> bool {
-    let Some(handoff) = app_handoff(app_kind(app), file) else {
+    let kind = app_kind(app);
+    if kind == AppKind::Missing {
         return false;
-    };
+    }
+    let web = kind == AppKind::Web;
     let Some(app_url) = file_url(app) else {
         return false;
     };
     let workspace = NSWorkspace::sharedWorkspace();
     let config = NSWorkspaceOpenConfiguration::new();
     config.setActivates(true);
-    let web = matches!(handoff, AppHandoff::OpenAndReveal(_));
-    let file = match handoff {
-        AppHandoff::OpenWith(file) | AppHandoff::OpenAndReveal(file) => file.to_owned(),
-    };
+    let file = file.to_owned();
     let name = app_name(app);
     let callback =
         block2::RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {

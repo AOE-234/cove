@@ -30,9 +30,6 @@
 #define HB_HH
 
 #ifndef HB_NO_PRAGMA_GCC_DIAGNOSTIC
-#ifdef _MSC_VER
-#pragma warning( disable: 4068 ) /* Unknown pragma */
-#endif
 #if defined(__GNUC__) || defined(__clang__)
 /* Rules:
  *
@@ -170,9 +167,6 @@
 # define __EXTENSIONS__ 1
 #endif
 
-#if defined (_MSC_VER) && defined (HB_DLL_EXPORT)
-#define HB_EXTERN __declspec (dllexport) extern
-#endif
 
 #include "hb.h"
 #define HB_H_IN
@@ -184,9 +178,6 @@
 #include <cassert>
 #include <cfloat>
 #include <climits>
-#if defined(_MSC_VER) && !defined(_USE_MATH_DEFINES)
-# define _USE_MATH_DEFINES
-#endif
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -194,20 +185,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#if (defined(_MSC_VER) && _MSC_VER >= 1500) || defined(__MINGW32__)
-#ifdef __MINGW32_VERSION
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN 1
-#endif
-#else
-#include <intrin.h>
-#endif
-#endif
 
-#ifdef _WIN32
-#include <windows.h>
-#include <winapifamily.h>
-#endif
 
 #define HB_PASTE1(a,b) a##b
 #define HB_PASTE(a,b) HB_PASTE1(a,b)
@@ -264,21 +242,13 @@ extern "C" void  hb_free_impl(void *ptr);
 #endif
 #if defined(__GNUC__) && (__GNUC__ >= 4) || (__clang__)
 #define HB_UNUSED	__attribute__((unused))
-#elif defined(_MSC_VER) /* https://github.com/harfbuzz/harfbuzz/issues/635 */
-#define HB_UNUSED __pragma(warning(suppress: 4100 4101))
 #else
 #define HB_UNUSED
 #endif
 
 #ifndef HB_INTERNAL
-# if !defined(HB_NO_VISIBILITY) && !defined(__MINGW32__) && !defined(__CYGWIN__) && !defined(_MSC_VER) && !defined(__SUNPRO_CC)
+# if !defined(HB_NO_VISIBILITY)
 #  define HB_INTERNAL __attribute__((__visibility__("hidden")))
-# elif defined(__MINGW32__)
-   /* We use -export-symbols on mingw32, since it does not support visibility attributes. */
-#  define HB_INTERNAL
-# elif defined (_MSC_VER) && defined (HB_DLL_EXPORT)
-   /* We do not try to export internal symbols on Visual Studio */
-#  define HB_INTERNAL
 #else
 #  define HB_INTERNAL
 #  define HB_NO_VISIBILITY 1
@@ -294,16 +264,10 @@ extern "C" void  hb_free_impl(void *ptr);
 
 #if defined(__GNUC__) && (__GNUC__ >= 3)
 #define HB_FUNC __PRETTY_FUNCTION__
-#elif defined(_MSC_VER)
-#define HB_FUNC __FUNCSIG__
 #else
 #define HB_FUNC __func__
 #endif
 
-#if defined(__SUNPRO_CC) && (__SUNPRO_CC < 0x5140)
-/* https://github.com/harfbuzz/harfbuzz/issues/630 */
-#define __restrict
-#endif
 
 /*
  * Borrowed from https://bugzilla.mozilla.org/show_bug.cgi?id=1215411
@@ -327,13 +291,6 @@ extern "C" void  hb_free_impl(void *ptr);
 #elif defined(__GNUC__) && (__GNUC__ >= 7)
    /* GNU fallthrough attribute is available from GCC7 */
 #  define HB_FALLTHROUGH __attribute__((fallthrough))
-#elif defined(_MSC_VER)
-   /*
-    * MSVC's __fallthrough annotations are checked by /analyze (Code Analysis):
-    * https://msdn.microsoft.com/en-us/library/ms235402%28VS.80%29.aspx
-    */
-#  include <sal.h>
-#  define HB_FALLTHROUGH __fallthrough
 #else
 #  define HB_FALLTHROUGH /* FALLTHROUGH */
 #endif
@@ -343,14 +300,12 @@ extern "C" void  hb_free_impl(void *ptr);
 #  define HB_NODISCARD [[nodiscard]]
 #elif defined(__GNUC__) || defined(__clang__)
 #  define HB_NODISCARD __attribute__((warn_unused_result))
-#elif defined(_MSC_VER)
-#  define HB_NODISCARD _Check_return_
 #else
 #  define HB_NODISCARD
 #endif
 
 /* https://github.com/harfbuzz/harfbuzz/issues/1852 */
-#if defined(__clang__) && !(defined(_AIX) && (defined(__IBMCPP__) || defined(__ibmxl__)))
+#if defined(__clang__)
 /* Disable certain sanitizer errors. */
 /* https://github.com/harfbuzz/harfbuzz/issues/1247 */
 #define HB_NO_SANITIZE_SIGNED_INTEGER_OVERFLOW __attribute__((no_sanitize("signed-integer-overflow")))
@@ -359,44 +314,6 @@ extern "C" void  hb_free_impl(void *ptr);
 #endif
 
 
-#ifdef _WIN32
-   /* We need Windows Vista for both Uniscribe backend and for
-    * MemoryBarrier.  We don't support compiling on Windows XP,
-    * though we run on it fine. */
-#  if defined(_WIN32_WINNT) && _WIN32_WINNT < 0x0600
-#    undef _WIN32_WINNT
-#  endif
-#  ifndef _WIN32_WINNT
-#    if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
-#      define _WIN32_WINNT 0x0600
-#    endif
-#  endif
-#  ifndef WIN32_LEAN_AND_MEAN
-#    define WIN32_LEAN_AND_MEAN 1
-#  endif
-#  ifndef STRICT
-#    define STRICT 1
-#  endif
-
-#  if defined(_WIN32_WCE)
-     /* Some things not defined on Windows CE. */
-#    define vsnprintf _vsnprintf
-#    ifndef HB_NO_GETENV
-#      define HB_NO_GETENV
-#    endif
-#    if _WIN32_WCE < 0x800
-#      define HB_NO_SETLOCALE
-#      define HB_NO_ERRNO
-#    endif
-#  elif !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
-#    ifndef HB_NO_GETENV
-#      define HB_NO_GETENV
-#    endif
-#  endif
-#  if defined(_MSC_VER) && _MSC_VER < 1900
-#    define snprintf _snprintf
-#  endif
-#endif
 
 #ifdef HB_NO_GETENV
 #define getenv(Name) nullptr
@@ -417,30 +334,11 @@ static int HB_UNUSED _hb_errno = 0;
 /* atexit() is only safe to be called from shared libraries on certain
  * platforms.  Whitelist.
  * https://bugs.freedesktop.org/show_bug.cgi?id=82246 */
-#  if defined(__linux) && defined(__GLIBC_PREREQ)
-#    if __GLIBC_PREREQ(2,3)
-/* From atexit() manpage, it's safe with glibc 2.2.3 on Linux. */
-#      define HB_USE_ATEXIT 1
-#    endif
-#  elif defined(_MSC_VER) || defined(__MINGW32__)
-/* For MSVC:
- * https://msdn.microsoft.com/en-us/library/tze57ck3.aspx
- * https://msdn.microsoft.com/en-us/library/zk17ww08.aspx
- * mingw32 headers say atexit is safe to use in shared libraries.
- */
-#    define HB_USE_ATEXIT 1
-#  elif defined(__ANDROID__)
-/* This is available since Android NKD r8 or r8b:
- * https://issuetracker.google.com/code/p/android/issues/detail?id=6455
- */
-#    define HB_USE_ATEXIT 1
-#  elif defined(__APPLE__)
 /* For macOS and related platforms, the atexit man page indicates
  * that it will be invoked when the library is unloaded, not only
  * at application exit.
  */
 #    define HB_USE_ATEXIT 1
-#  endif
 #endif /* defined(HAVE_ATEXIT) && !defined(HB_USE_ATEXIT) */
 #ifdef HB_NO_ATEXIT
 #  undef HB_USE_ATEXIT

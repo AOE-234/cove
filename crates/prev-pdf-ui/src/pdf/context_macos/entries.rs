@@ -8,10 +8,9 @@ pub(super) fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (
     // Copy fetches missing pages. Look Up and Highlight need the complete selection.
     let missing = !editing
         && !area
-        && viewer.selection().is_some_and(|s| {
-            let (a, b) = (s.anchor.0, s.focus.0);
-            (a.min(b)..=a.max(b)).any(|page| !viewer.texts.contains_key(&page))
-        });
+        && viewer
+            .selection()
+            .is_some_and(|s| s.pages().any(|page| !viewer.texts.contains_key(&page)));
     let text = if missing || editing || area {
         None
     } else {

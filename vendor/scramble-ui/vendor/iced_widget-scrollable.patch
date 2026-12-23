@@ -377,36 +377,30 @@
      /// Anchors the vertical [`Scrollable`] direction to the top.
      pub fn anchor_top(self) -> Self {
          self.anchor_y(Anchor::Start)
-@@ -308,6 +381,28 @@
+@@ -308,6 +381,22 @@
              align(horizontal_alignment, delta.x),
              align(vertical_alignment, delta.y),
          )
 +    }
 +}
 +
-+/// Logical wheel travel shared by direct and deferred input. macOS already
-+/// swaps axes for Shift, and pixel streams carry their own direction.
++/// Logical wheel travel shared by direct and deferred input. macOS has already
++/// swapped the axes for Shift, and pixel streams carry their own direction.
 +pub fn wheel_distance(
 +    delta: mouse::ScrollDelta,
-+    shift: bool,
++    _shift: bool,
 +    speed: f32,
 +) -> Vector {
 +    match delta {
 +        mouse::ScrollDelta::Lines { x, y } => {
-+            let (x, y) = if shift && !cfg!(target_os = "macos") {
-+                (y, x)
-+            } else {
-+                (x, y)
-+            };
 +            // Match the point scale used by the macOS wheel accelerator.
-+            let points = if cfg!(target_os = "macos") { 15.0 } else { 60.0 };
-+            Vector::new(-x, -y) * (points * speed)
++            Vector::new(-x, -y) * (15.0 * speed)
 +        }
 +        mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
      }
  }
  
-@@ -408,7 +503,9 @@
+@@ -408,7 +497,9 @@
      }
  
      fn state(&self) -> tree::State {
@@ -417,7 +411,7 @@
      }
  
      fn children(&self) -> Vec<Tree> {
-@@ -550,6 +647,24 @@
+@@ -550,6 +641,24 @@
          let content_bounds = content_layout.bounds();
          let translation =
              state.translation(self.direction, bounds, content_bounds);
@@ -442,7 +436,7 @@
  
          operation.scrollable(
              self.id.as_ref(),
-@@ -587,15 +702,69 @@
+@@ -587,15 +696,69 @@
          let bounds = layout.bounds();
          let cursor_over_scrollable = cursor.position_over(bounds);
  
@@ -514,7 +508,7 @@
          let last_offsets = (state.offset_x, state.offset_y);
  
          if let Some(last_scrolled) = state.last_scrolled {
-@@ -608,6 +777,9 @@
+@@ -608,6 +771,9 @@
                  Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                      last_scrolled.elapsed() > Duration::from_millis(100)
                  }
@@ -524,7 +518,7 @@
                  _ => last_scrolled.elapsed() > Duration::from_millis(1500),
              };
  
-@@ -616,6 +788,27 @@
+@@ -616,6 +782,27 @@
              }
          }
  
@@ -552,7 +546,7 @@
          let mut update = || {
              if let Some(scroller_grabbed_at) = state.y_scroller_grabbed_at() {
                  match event {
-@@ -628,6 +821,10 @@
+@@ -628,6 +815,10 @@
                                  return;
                              };
  
@@ -563,7 +557,7 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -664,6 +861,10 @@
+@@ -664,6 +855,10 @@
                              scrollbars.grab_y_scroller(cursor_position),
                              scrollbars.y,
                          ) {
@@ -574,7 +568,7 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -702,6 +903,10 @@
+@@ -702,6 +897,10 @@
                          };
  
                          if let Some(scrollbar) = scrollbars.x {
@@ -585,7 +579,7 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -738,6 +943,10 @@
+@@ -738,6 +937,10 @@
                              scrollbars.grab_x_scroller(cursor_position),
                              scrollbars.x,
                          ) {
@@ -596,7 +590,7 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -791,15 +1000,16 @@
+@@ -791,15 +994,16 @@
              {
                  let translation =
                      state.translation(self.direction, bounds, content_bounds);
@@ -615,7 +609,7 @@
                  };
  
                  let had_input_method = shell.input_method().is_enabled();
-@@ -823,7 +1033,7 @@
+@@ -823,7 +1027,7 @@
                      && let InputMethod::Enabled { cursor, .. } =
                          shell.input_method_mut()
                  {
@@ -624,7 +618,7 @@
                  }
              };
  
-@@ -849,40 +1059,61 @@
+@@ -849,40 +1053,61 @@
                          return;
                      }
  
@@ -717,7 +711,7 @@
                      let has_scrolled = notify_scroll(
                          state,
                          &self.on_scroll,
-@@ -893,7 +1124,7 @@
+@@ -893,7 +1118,7 @@
  
                      let in_transaction = state.last_scrolled.is_some();
  
@@ -726,7 +720,7 @@
                          shell.capture_event();
                      }
                  }
-@@ -951,7 +1182,7 @@
+@@ -951,7 +1176,7 @@
                              );
  
                              state.scroll(
@@ -735,7 +729,7 @@
                                  bounds,
                                  content_bounds,
                              );
-@@ -1040,7 +1271,7 @@
+@@ -1040,7 +1265,7 @@
                              let scroll_factor = time_delta.as_secs_f32();
  
                              state.scroll(
@@ -744,7 +738,7 @@
                                      delta.x.signum()
                                          * delta
                                              .x
-@@ -1053,7 +1284,7 @@
+@@ -1053,7 +1278,7 @@
                                              .abs()
                                              .powf(AUTOSCROLL_SMOOTHNESS)
                                          * scroll_factor,
@@ -753,7 +747,7 @@
                                  bounds,
                                  content_bounds,
                              );
-@@ -1094,7 +1325,27 @@
+@@ -1094,7 +1319,27 @@
          };
  
          update();
@@ -781,7 +775,7 @@
          let status = if state.scrollers_grabbed() {
              Status::Dragged {
                  is_horizontal_scrollbar_dragged: state
-@@ -1153,8 +1404,11 @@
+@@ -1153,8 +1398,11 @@
              return;
          };
  
@@ -795,7 +789,7 @@
  
          let cursor_over_scrollable = cursor.position_over(bounds);
          let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
-@@ -1162,12 +1416,15 @@
+@@ -1162,12 +1410,15 @@
  
          let translation =
              state.translation(self.direction, bounds, content_bounds);
@@ -812,7 +806,7 @@
              }
              _ => mouse::Cursor::Unavailable,
          };
-@@ -1183,10 +1440,10 @@
+@@ -1183,10 +1434,10 @@
          container::draw_background(renderer, &style.container, layout.bounds());
  
          // Draw inner content
@@ -825,7 +819,7 @@
                      |renderer| {
                          self.content.as_widget().draw(
                              &tree.children[0],
-@@ -1205,6 +1462,10 @@
+@@ -1205,6 +1456,10 @@
                  );
              });
  
@@ -836,7 +830,7 @@
              let draw_scrollbar =
                  |renderer: &mut Renderer,
                   style: Rail,
-@@ -1323,8 +1584,11 @@
+@@ -1323,8 +1578,11 @@
          let content_layout = layout.children().next().unwrap();
          let content_bounds = content_layout.bounds();
  
@@ -850,7 +844,7 @@
  
          let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
              scrollbars.is_mouse_over(cursor);
-@@ -1335,14 +1599,16 @@
+@@ -1335,14 +1593,16 @@
  
          let translation =
              state.translation(self.direction, bounds, content_bounds);
@@ -869,7 +863,7 @@
          };
  
          self.content.as_widget().mouse_interaction(
-@@ -1371,7 +1637,8 @@
+@@ -1371,7 +1631,8 @@
          let content_layout = layout.children().next().unwrap();
          let content_bounds = content_layout.bounds();
          let visible_bounds = bounds.intersection(viewport).unwrap_or(*viewport);
@@ -879,7 +873,7 @@
  
          let overlay = self.content.as_widget_mut().overlay(
              &mut tree.children[0],
-@@ -1597,6 +1864,7 @@
+@@ -1597,6 +1858,7 @@
      }
  
      let viewport = Viewport {
@@ -887,7 +881,7 @@
          offset_x: state.offset_x,
          offset_y: state.offset_y,
          bounds,
-@@ -1642,8 +1910,12 @@
+@@ -1642,8 +1904,12 @@
      interaction: Interaction,
      keyboard_modifiers: keyboard::Modifiers,
      last_notified: Option<Viewport>,
@@ -900,7 +894,7 @@
  }
  
  #[derive(Debug, Clone, Copy)]
-@@ -1667,8 +1939,11 @@
+@@ -1667,8 +1933,11 @@
              interaction: Interaction::None,
              keyboard_modifiers: keyboard::Modifiers::default(),
              last_notified: None,
@@ -912,7 +906,7 @@
          }
      }
  }
-@@ -1725,9 +2000,25 @@
+@@ -1725,9 +1994,25 @@
      }
  }
  
@@ -938,7 +932,7 @@
      offset_x: Offset,
      offset_y: Offset,
      bounds: Rectangle,
-@@ -1735,6 +2026,11 @@
+@@ -1735,6 +2020,11 @@
  }
  
  impl Viewport {
@@ -950,7 +944,7 @@
      /// Returns the [`AbsoluteOffset`] of the current [`Viewport`].
      pub fn absolute_offset(&self) -> AbsoluteOffset {
          let x = self
-@@ -1869,6 +2165,25 @@
+@@ -1869,6 +2159,25 @@
          self.offset_y = Offset::Absolute(
              self.offset_y.absolute(bounds.height, content_bounds.height),
          );

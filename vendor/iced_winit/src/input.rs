@@ -25,8 +25,7 @@ impl Batch {
     ) {
         // AppKit can replace the hand between input events. A cached
         // widget interaction alone cannot tell us what is on screen.
-        let refresh_hand = cfg!(target_os = "macos")
-            && !self.is_empty()
+        let refresh_hand = !self.is_empty()
             && matches!(interaction, mouse::Interaction::Grab | mouse::Interaction::Grabbing);
         if interaction != *previous || refresh_hand {
             if let Some(icon) = crate::conversion::mouse_interaction(interaction) {

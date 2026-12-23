@@ -120,35 +120,115 @@ fn rgb(bitmap: &Bitmap) -> Vec<u8> {
         .collect()
 }
 
+/// The most memory the pixels of pages drawn side by side may take.
+const PIXELS_AT_ONCE: usize = 1 << 30;
+
+/// Draws and packs pages side by side on all but one core, and hands each to
+/// `take` in page order. Large pages go fewer at a time, to spare memory.
+/// Stops after the first group with a page that failed.
+fn each_page<T: Send>(
+    pages: &[Arc<dyn PageDisplay>],
+    dpi: f32,
+    pack: impl Fn(usize, Bitmap) -> Result<T, String> + Sync,
+    mut take: impl FnMut(T) -> Result<(), String>,
+) -> Result<(), String> {
+    let largest = pages.iter().map(|page| {
+        let (width, height) = page_pixels(page.size(), dpi / 72.0);
+        width as usize * height as usize * 4
+    });
+    let fit = PIXELS_AT_ONCE / largest.max().unwrap_or(1).max(1);
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
+    let together = fit.clamp(1, cores.max(1));
+    for (group, pages) in pages.chunks(together).enumerate() {
+        let packed: Vec<_> = std::thread::scope(|scope| {
+            let pack = &pack;
+            let packing: Vec<_> = pages
+                .iter()
+                .enumerate()
+                .map(|(at, page)| {
+                    scope.spawn(move || pack(group * together + at, render(page, dpi)?))
+                })
+                .collect();
+            packing.into_iter().map(|page| page.join()).collect()
+        });
+        for page in packed {
+            take(page.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?)?;
+        }
+    }
+    Ok(())
+}
+
 /// One TIFF with a page per image, LZW compressed.
 fn write_tiff(
     target: &prev_store::atomic::ExportTarget,
     pages: &[Arc<dyn PageDisplay>],
     dpi: f32,
 ) -> Result<(), String> {
-    use tiff::encoder::{Compression, Rational, TiffEncoder, colortype};
-    use tiff::tags::ResolutionUnit;
-    let error = |error: tiff::TiffError| error.to_string();
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    {
-        let mut encoder = TiffEncoder::new(&mut bytes)
-            .map_err(error)?
-            .with_compression(Compression::Lzw);
-        for display in pages {
-            let bitmap = render(display, dpi)?;
-            let mut image = encoder
-                .new_image::<colortype::RGB8>(bitmap.width, bitmap.height)
-                .map_err(error)?;
-            image.resolution(
-                ResolutionUnit::Inch,
-                Rational {
-                    n: dpi.round() as u32,
-                    d: 1,
-                },
-            );
-            image.write_data(&rgb(&bitmap)).map_err(error)?;
-        }
+    use tiff::encoder::compression::{CompressionAlgorithm, Lzw};
+    use tiff::encoder::{Rational, TiffEncoder};
+    use tiff::tags::{
+        CompressionMethod, PhotometricInterpretation, Predictor, ResolutionUnit, SampleFormat, Tag,
+    };
+    /// A page compressed in strips of whole rows, each by itself.
+    struct Page {
+        width: u32,
+        height: u32,
+        rows: u32,
+        strips: Vec<Vec<u8>>,
     }
+    let compress = |_, bitmap: Bitmap| {
+        let row = bitmap.width as usize * 3;
+        let rows = 1_000_000_usize.div_ceil(row);
+        let strips = rgb(&bitmap)
+            .chunks(rows * row)
+            .map(|strip| {
+                let mut bytes = Vec::new();
+                Lzw.write_to(&mut bytes, strip).map(|_| bytes)
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())?;
+        Ok(Page {
+            width: bitmap.width,
+            height: bitmap.height,
+            rows: rows as u32,
+            strips,
+        })
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut encoder = TiffEncoder::new(&mut bytes).map_err(|error| error.to_string())?;
+    let mut write = |page: Page| -> tiff::TiffResult<()> {
+        let mut image = encoder.image_directory()?;
+        let (mut offsets, mut sizes) = (Vec::new(), Vec::new());
+        for strip in &page.strips {
+            offsets.push(u32::try_from(image.write_data(strip.as_slice())?)?);
+            sizes.push(u32::try_from(strip.len())?);
+        }
+        let resolution = || Rational {
+            n: dpi.round() as u32,
+            d: 1,
+        };
+        image.write_tag(Tag::ImageWidth, page.width)?;
+        image.write_tag(Tag::ImageLength, page.height)?;
+        image.write_tag(Tag::BitsPerSample, &[8_u16; 3][..])?;
+        image.write_tag(Tag::SampleFormat, &[SampleFormat::Uint.to_u16(); 3][..])?;
+        image.write_tag(Tag::Compression, CompressionMethod::LZW.to_u16())?;
+        image.write_tag(Tag::Predictor, Predictor::None.to_u16())?;
+        image.write_tag(
+            Tag::PhotometricInterpretation,
+            PhotometricInterpretation::RGB.to_u16(),
+        )?;
+        image.write_tag(Tag::StripOffsets, &offsets[..])?;
+        image.write_tag(Tag::SamplesPerPixel, 3_u16)?;
+        image.write_tag(Tag::RowsPerStrip, page.rows)?;
+        image.write_tag(Tag::StripByteCounts, &sizes[..])?;
+        image.write_tag(Tag::XResolution, resolution())?;
+        image.write_tag(Tag::YResolution, resolution())?;
+        image.write_tag(Tag::ResolutionUnit, ResolutionUnit::Inch.to_u16())?;
+        image.finish()
+    };
+    each_page(pages, dpi, compress, |page| {
+        write(page).map_err(|error| error.to_string())
+    })?;
     target
         .write(bytes.get_ref())
         .map_err(|error| error.to_string())
@@ -184,8 +264,7 @@ pub fn write_images(
             }
         }
     }
-    for (path, display) in paths.iter().zip(pages) {
-        let bitmap = render(display, dpi)?;
+    let write = |page: usize, bitmap: Bitmap| {
         let frame = Frame {
             width: bitmap.width,
             height: bitmap.height,
@@ -194,13 +273,15 @@ pub fn write_images(
         };
         let bytes = encode::encode(&frame, format.save_format(quality))
             .map_err(|error| error.describe())?;
-        if paths.len() > 1 {
-            prev_store::atomic::write_create_new(path, &bytes)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        } else {
-            target.write(&bytes).map_err(|error| error.to_string())?;
+        if paths.len() == 1 {
+            return target.write(&bytes).map_err(|error| error.to_string());
         }
-    }
+        let path = &paths[page];
+        prev_store::atomic::write_create_new(path, &bytes)
+            .map(|_| ())
+            .map_err(|error| format!("{}: {error}", path.display()))
+    };
+    each_page(pages, dpi, write, Ok)?;
     Ok(paths)
 }
 
@@ -214,5 +295,72 @@ mod tests {
         assert_eq!(page_path(target, 0, 1), target);
         assert_eq!(page_path(target, 2, 12), Path::new("/tmp/report-03.png"));
         assert_eq!(page_path(target, 0, 3), Path::new("/tmp/report-1.png"));
+    }
+
+    /// Every page has its own width and grey, so one out of place shows.
+    #[test]
+    fn pages_drawn_side_by_side_come_out_whole_and_in_order() {
+        use prev_pdf::engine::Engine;
+        use tiff::decoder::{Decoder, DecodingResult};
+        use tiff::tags::Tag;
+        let count = 2 * std::thread::available_parallelism().unwrap().get() + 3;
+        let grey = |page: usize| (page * 250 / count) as u8;
+        let displays: Vec<_> = (0..count)
+            .map(|page| {
+                let bitmap = Bitmap {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![grey(page), grey(page), grey(page), 255],
+                };
+                let size = prev_pdf::geometry::Size::new(30. + page as f32, 700.);
+                let page = prev_pdf::image_page_document(&bitmap, size).unwrap();
+                let document = prev_pdf::mupdf_engine::MupdfEngine
+                    .open_bytes(&page)
+                    .unwrap();
+                document.display(0).unwrap()
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let export = |name: &str, format| {
+            let target = prev_store::atomic::ExportTarget::capture(dir.path().join(name));
+            write_images(&target, &displays, format, 144., 90)
+        };
+
+        let mut pictures = Vec::new();
+        for (page, path) in export("scan.png", Format::Png).unwrap().iter().enumerate() {
+            assert_eq!(*path, page_path(&dir.path().join("scan.png"), page, count));
+            let picture = image::open(path).unwrap().into_rgb8();
+            assert_eq!(picture.dimensions(), (60 + 2 * page as u32, 1400));
+            let middle = picture.get_pixel(30 + page as u32, 700).0[0];
+            assert!(middle.abs_diff(grey(page)) <= 2, "page {page}: {middle}");
+            pictures.push(picture);
+        }
+        let before = std::fs::read(dir.path().join("scan-01.png")).unwrap();
+        assert!(
+            export("scan.png", Format::Png)
+                .unwrap_err()
+                .contains("already exists")
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("scan-01.png")).unwrap(),
+            before
+        );
+
+        export("scan.tiff", Format::Tiff).unwrap();
+        let file = std::fs::File::open(dir.path().join("scan.tiff")).unwrap();
+        let mut scan = Decoder::new(std::io::BufReader::new(file)).unwrap();
+        for (page, picture) in pictures.iter().enumerate() {
+            assert_eq!(scan.dimensions().unwrap(), picture.dimensions());
+            let resolution = scan.get_tag(Tag::XResolution).unwrap();
+            assert_eq!(resolution, tiff::decoder::ifd::Value::Rational(144, 1));
+            let DecodingResult::U8(pixels) = scan.read_image().unwrap() else {
+                panic!("eight bits a colour")
+            };
+            assert!(pixels == *picture.as_raw(), "page {page}");
+            assert_eq!(scan.more_images(), page + 1 < count);
+            if scan.more_images() {
+                scan.next_image().unwrap();
+            }
+        }
     }
 }

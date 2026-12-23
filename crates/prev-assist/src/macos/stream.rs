@@ -54,11 +54,46 @@ pub(super) fn finish_pending(calls: BTreeMap<u64, Pending>, r: &mut Reply) -> Re
     Ok(())
 }
 
+/// Why a reply stopped before its end.
+#[derive(Clone, Copy)]
+pub(super) enum Cut {
+    /// It reached the longest reply asked for, thinking included.
+    Length,
+    /// The conversation filled everything the model can read at once.
+    Context,
+}
+
+impl Cut {
+    /// What the panel adds under an answer that stops short.
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Length => {
+                "\n\n*This answer was cut off at the model’s length limit. Ask it to go on for the rest.*"
+            }
+            Self::Context => {
+                "\n\n*This answer was cut off because the conversation is as long as the model can read. Start a new chat to go on.*"
+            }
+        }
+    }
+
+    /// What to say when nothing of the reply can be used.
+    fn problem(self) -> Problem {
+        match self {
+            Self::Length => Problem::Other(
+                "The reply reached its length limit before it was finished. Try again, or ask for less at once."
+                    .into(),
+            ),
+            Self::Context => Problem::ContextTooSmall,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Reply {
     pub usage: Usage,
     pub parts: Vec<Part>,
     pub done: bool,
+    pub cut: Option<Cut>,
 }
 
 impl Reply {
@@ -219,6 +254,18 @@ impl<'a> Decoder<'a> {
         self.dispatch()?;
         if !self.reply.done {
             return Err(invalid());
+        }
+        if let Some(cut) = self.reply.cut {
+            let parts = &mut self.reply.parts;
+            // Thinking that was cut off has no signature to send back.
+            while matches!(parts.last(), Some(Part::Signed(_))) {
+                parts.pop();
+            }
+            // A step the model had not finished asking for must not run.
+            if parts.iter().any(|p| p.call().is_some()) || self.reply.text().trim().is_empty() {
+                return Err(cut.problem());
+            }
+            return Ok(self.reply);
         }
         match self.provider {
             Provider::OpenAi => self.responses.finish(&mut self.reply)?,

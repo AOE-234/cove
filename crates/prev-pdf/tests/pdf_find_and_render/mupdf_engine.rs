@@ -303,3 +303,99 @@ fn linked_contents_labels_and_embedded_named_destination_precedence() {
         })
     );
 }
+
+/// Older papers write Greek and maths in Symbol without putting the font in
+/// the file. A box in place of each missing letter would always look the same.
+#[test]
+fn symbols_from_a_font_the_file_leaves_out_are_drawn() {
+    let drawn = |font: &str, code: u8| {
+        let text = format!("BT /F1 60 Tf 20 25 Td <{code:02x}> Tj ET");
+        let objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+            common::stream_object("", text.as_bytes()),
+            format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>").into_bytes(),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_fixture(&dir, "symbol.pdf", &common::assemble_pdf(&objects));
+        let doc = MupdfEngine.open(&path).unwrap();
+        let page = PixelRect {
+            x: 0,
+            y: 0,
+            width: 90,
+            height: 90,
+        };
+        doc.display(0).unwrap().render(1., page).unwrap().pixels
+    };
+    // Alpha, beta, infinity and the root sign.
+    let symbols = [b'a', b'b', 0xa5, 0xd6].map(|code| drawn("Symbol", code));
+    for (at, symbol) in symbols.iter().enumerate() {
+        assert!(symbol.iter().any(|&part| part < 64), "{at} is blank");
+        assert!(!symbols[..at].contains(symbol), "{at} is a box");
+    }
+    assert_ne!(symbols[0], drawn("Helvetica", b'a'));
+}
+
+/// MuPDF ends the whole program when something fails where nothing catches
+/// it, as closing a drawing left between a clip and its end once did.
+#[test]
+fn a_drawing_that_stops_halfway_does_not_end_the_program() {
+    let area = mupdf::Rect::new(0., 0., 20., 20.);
+    let paper =
+        mupdf::Pixmap::new_with_w_h(&mupdf::Colorspace::device_rgb(), 20, 20, false).unwrap();
+    let mut path = mupdf::Path::new().unwrap();
+    path.rect(5., 5., 15., 15.).unwrap();
+    for finish in [false, true] {
+        for device in [
+            mupdf::Device::from_pixmap(&paper).unwrap(),
+            mupdf::Device::recording(area).unwrap(),
+        ] {
+            device
+                .clip_path(&path, false, &mupdf::Matrix::IDENTITY)
+                .unwrap();
+            if finish {
+                device.pop_clip().unwrap();
+            }
+            drop(device);
+        }
+    }
+}
+
+/// One bookmark or link with a mistake in it takes nothing else with it.
+#[test]
+fn bookmarks_and_links_that_lead_nowhere_leave_the_others_working() {
+    let item = |next: &str, rest: &str| format!("<< /Parent 4 0 R {next} {rest} >>").into_bytes();
+    let link = |rest: &str| format!("<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] {rest} >>");
+    let bytes = common::assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] /Annots [{} {} {} {}] >>",
+            link("/Dest [77 0 R /Fit]"),
+            link("/Dest (nowhere)"),
+            link("/A << /S /GoTo /D [(what) 7] >>"),
+            link("/Dest [9 0 R /Fit]"),
+        )
+        .into_bytes(),
+        b"<< /Type /Outlines /First 5 0 R /Last 10 0 R /Count 5 >>".to_vec(),
+        item("/Next 6 0 R", "/Dest [9 0 R /Fit]"),
+        item("/Next 7 0 R", "/Title (Gone) /Dest [77 0 R /Fit]"),
+        item("/Next 8 0 R", "/Title (Odd) /Dest (nowhere)"),
+        item("/Next 10 0 R", "/Title (Last) /Dest [9 0 R /Fit]"),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>".to_vec(),
+        item("", "/Title (Past) /Dest [9999 /Fit]"),
+    ]);
+    let doc = MupdfEngine.open_bytes(&bytes).unwrap();
+    let second = |target: &LinkTarget| matches!(target, LinkTarget::Page { index: 1, .. });
+    let outline = doc.outline().unwrap();
+    let titles: Vec<_> = outline.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["", "Gone", "Odd", "Last", "Past"]);
+    assert!(outline[0].target.as_ref().is_some_and(second));
+    assert!(outline[3].target.as_ref().is_some_and(second));
+    assert!(!outline[1].target.as_ref().is_some_and(second));
+    assert!(outline[4].target.as_ref().is_some_and(second));
+    let links = doc.links(0).unwrap();
+    assert!(second(&links.last().unwrap().target));
+    assert_eq!(links.iter().filter(|link| second(&link.target)).count(), 1);
+}

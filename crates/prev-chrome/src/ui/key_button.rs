@@ -64,21 +64,10 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for KeyTarget<Messag
         _: &Rectangle,
     ) {
         let focus = tree.state.downcast_mut::<Focus>();
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => focus.unfocus(),
-            Event::Keyboard(keyboard::Event::KeyPressed {
-                key: Key::Named(Named::Enter | Named::Space),
-                modifiers,
-                repeat,
-                ..
-            }) if focus.is_focused() && modifiers.is_empty() && !shell.is_event_captured() => {
-                // Holding Return must not confirm a second action.
-                if !repeat {
-                    shell.publish(self.0.clone());
-                }
-                shell.capture_event();
-            }
-            _ => {}
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+            focus.unfocus();
+        } else if focus.is_focused() && pressed(event, shell) {
+            shell.publish(self.0.clone());
         }
     }
 
@@ -93,29 +82,48 @@ impl<Message: Clone> Widget<Message, Theme, iced::Renderer> for KeyTarget<Messag
         _: &Rectangle,
     ) {
         if tree.state.downcast_ref::<Focus>().is_focused() {
-            let scheme = Scheme::of(theme);
-            // Separate the ring from solid buttons. On the dark sheet
-            // the Save fill needs a slightly deeper edge for 3:1 contrast.
-            if scheme.dark {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: layout.bounds().expand(1.),
-                        border: iced::border::rounded(9.)
-                            .width(1.)
-                            .color(scramble_ui::blend(scheme.menu, scheme.surface, 0.25)),
-                        ..Default::default()
-                    },
-                    iced::Color::TRANSPARENT,
-                );
-            }
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: layout.bounds().expand(3.),
-                    border: iced::border::rounded(11.).width(2.).color(scheme.primary),
-                    ..Default::default()
-                },
-                iced::Color::TRANSPARENT,
-            );
+            ring(renderer, theme, layout.bounds());
         }
     }
+}
+
+/// Whether `event` presses the focused control: Return or Space, which it takes.
+pub(crate) fn pressed<M>(event: &Event, shell: &mut Shell<'_, M>) -> bool {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Named(Named::Enter | Named::Space),
+        modifiers,
+        repeat,
+        ..
+    }) = event
+    else {
+        return false;
+    };
+    if !modifiers.is_empty() || shell.is_event_captured() {
+        return false;
+    }
+    shell.capture_event();
+    // Holding Return must not confirm a second action.
+    !repeat
+}
+
+/// The keyboard's ring around the focused control at `bounds`.
+pub(crate) fn ring(renderer: &mut iced::Renderer, theme: &Theme, bounds: Rectangle) {
+    let scheme = Scheme::of(theme);
+    let mut line = |grow, radius: f32, width, color| {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: bounds.expand(grow),
+                border: iced::border::rounded(radius).width(width).color(color),
+                ..Default::default()
+            },
+            iced::Color::TRANSPARENT,
+        );
+    };
+    // Separate the ring from solid buttons. On the dark sheet
+    // the Save fill needs a slightly deeper edge for 3:1 contrast.
+    if scheme.dark {
+        let edge = scramble_ui::blend(scheme.menu, scheme.surface, 0.25);
+        line(1., 9., 1., edge);
+    }
+    line(3., 11., 2., scheme.primary);
 }

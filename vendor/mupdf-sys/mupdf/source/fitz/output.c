@@ -31,13 +31,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef _WIN32
-#include <io.h>
-#include <windows.h>
-#include <fcntl.h>
-#else
 #include <unistd.h>
-#endif
 
 static void
 file_write(fz_context *ctx, void *opaque, const void *buffer, size_t count)
@@ -108,31 +102,6 @@ fz_output *fz_stderr(fz_context *ctx)
 	return &fz_stderr_global;
 }
 
-#ifdef _WIN32
-static void
-stdods_write(fz_context *ctx, void *opaque, const void *buffer, size_t count)
-{
-	char *buf = fz_malloc(ctx, count+1);
-
-	memcpy(buf, buffer, count);
-	buf[count] = 0;
-	OutputDebugStringA(buf);
-	fz_free(ctx, buf);
-}
-
-static fz_output fz_stdods_global = {
-	NULL,
-	stdods_write,
-	NULL,
-	NULL,
-	NULL,
-};
-
-fz_output *fz_stdods(fz_context *ctx)
-{
-	return &fz_stdods_global;
-}
-#endif
 
 fz_output *fz_stddbg(fz_context *ctx)
 {
@@ -154,11 +123,7 @@ static void
 file_seek(fz_context *ctx, void *opaque, int64_t off, int whence)
 {
 	FILE *file = opaque;
-#ifdef _WIN32
-	int n = _fseeki64(file, off, whence);
-#else
 	int n = fseeko(file, off, whence);
-#endif
 	if (n < 0)
 		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot fseek: %s", strerror(errno));
 }
@@ -167,11 +132,7 @@ static int64_t
 file_tell(fz_context *ctx, void *opaque)
 {
 	FILE *file = opaque;
-#ifdef _WIN32
-	int64_t off = _ftelli64(file);
-#else
 	int64_t off = ftello(file);
-#endif
 	if (off == -1)
 		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot ftell: %s", strerror(errno));
 	return off;
@@ -199,19 +160,11 @@ static void file_truncate(fz_context *ctx, void *opaque)
 	FILE *file = opaque;
 	fflush(file);
 
-#ifdef _WIN32
-	{
-		__int64 pos = _ftelli64(file);
-		if (pos >= 0)
-			_chsize_s(fileno(file), pos);
-	}
-#else
 	{
 		off_t pos = ftello(file);
 		if (pos >= 0)
 			(void)ftruncate(fileno(file), pos);
 	}
-#endif
 }
 
 fz_output *
@@ -261,16 +214,10 @@ fz_new_output_with_path(fz_context *ctx, const char *filename, int append)
 		return fz_new_output(ctx, 0, NULL, null_write, NULL, NULL);
 	if (!strcmp(filename, "/dev/stdout"))
 	{
-#ifdef _WIN32
-		(void)setmode(fileno(stdout), O_BINARY);
-#endif
 		return fz_stdout(ctx);
 	}
 	if (!strcmp(filename, "/dev/stderr"))
 	{
-#ifdef _WIN32
-		(void)setmode(fileno(stderr), O_BINARY);
-#endif
 		return fz_stderr(ctx);
 	}
 
@@ -281,19 +228,9 @@ fz_new_output_with_path(fz_context *ctx, const char *filename, int append)
 	 * 	https://bugs.ghostscript.com/show_bug.cgi?id=701797
 	 * 	http://www.open-std.org/jtc1/sc22//WG14/www/docs/n1339.pdf
 	 */
-#if defined(_WIN32) && !defined(__MINGW32__) && !defined(__MINGW64__)
-#define CLOBBER "x"
-#else
 #define CLOBBER ""
-#endif
-/* On windows, we use variants of fopen and remove that cope with utf8. */
-#ifdef _WIN32
-#define FOPEN fz_fopen_utf8
-#define REMOVE fz_remove_utf8
-#else
 #define FOPEN fopen
 #define REMOVE remove
-#endif
 	/* Ensure we create a brand new file. We don't want to clobber our old file. */
 	if (!append)
 	{

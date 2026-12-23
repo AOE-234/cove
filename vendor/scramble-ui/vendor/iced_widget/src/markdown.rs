@@ -1,8 +1,5 @@
 //! Markdown widgets can parse and display Markdown.
 //!
-//! You can enable the `highlighter` feature for syntax highlighting
-//! in code blocks.
-//!
 //! Only the variants of [`Item`] are currently supported.
 //!
 //! # Example
@@ -55,9 +52,10 @@ use crate::{
     checkbox, column, container, rich_text, row, rule, scrollable, span, text,
 };
 
-use std::borrow::BorrowMut;
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
@@ -71,18 +69,18 @@ pub use pulldown_cmark::{Alignment, HeadingLevel};
 /// [URI]: https://en.wikipedia.org/wiki/Uniform_Resource_Identifier
 pub type Uri = String;
 
-/// A bunch of Markdown that has been parsed.
+/// Markdown that can arrive bit by bit, such as an answer being written.
 #[derive(Debug, Default)]
 pub struct Content {
+    source: String,
     items: Vec<Item>,
-    incomplete: HashMap<usize, Section>,
-    state: State,
-}
-
-#[derive(Debug)]
-struct Section {
-    content: String,
-    broken_links: HashSet<String>,
+    /// How much of `source`, and how many of `items`, more text cannot
+    /// change: everything before the last two blocks. A `2` below a list is
+    /// a paragraph until its dot arrives and makes it part of the list.
+    settled: (usize, usize),
+    references: HashMap<String, String>,
+    /// Every reference a link asked for that was not defined with it.
+    asked: HashSet<String>,
 }
 
 impl Content {
@@ -98,80 +96,60 @@ impl Content {
         content
     }
 
-    /// Pushes more Markdown into the [`Content`]; parsing incrementally!
-    ///
-    /// This is specially useful when you have long streams of Markdown; like
-    /// big files or potentially long replies.
+    /// Adds more Markdown at the end. Only the last blocks are read again.
     pub fn push_str(&mut self, markdown: &str) {
-        if markdown.is_empty() {
-            return;
+        self.source.push_str(markdown);
+
+        if self.read_on() {
+            // A link further up points to something defined only now.
+            self.settled = (0, 0);
+            let _ = self.read_on();
         }
+    }
 
-        // Append to last leftover text
-        let mut leftover = std::mem::take(&mut self.state.leftover);
-        leftover.push_str(markdown);
+    /// Reads from the settled part on. Returns whether a definition changed
+    /// that a link asked for.
+    fn read_on(&mut self) -> bool {
+        let (from, items) = self.settled;
+        self.items.truncate(items);
 
-        let input = if leftover.trim_end().ends_with('|') {
-            leftover.trim_end().trim_end_matches('|')
+        // Leave out the first bar of a table row that is still being written.
+        let unread = &self.source[from..];
+        let unread = if unread.trim_end().ends_with('|') {
+            unread.trim_end().trim_end_matches('|')
         } else {
-            leftover.as_str()
+            unread
         };
 
-        // Pop the last item
-        let _ = self.items.pop();
+        let asked = Rc::default();
+        let reader = Reader::new(
+            unread,
+            Links {
+                known: self.references.clone(),
+                asked: Rc::clone(&asked),
+            },
+        );
 
-        // Re-parse last item and new text
-        for (item, source, broken_links) in parse_with(&mut self.state, input) {
-            if !broken_links.is_empty() {
-                let _ = self.incomplete.insert(
-                    self.items.len(),
-                    Section {
-                        content: source.to_owned(),
-                        broken_links,
-                    },
-                );
+        let mut defined = Vec::new();
+        for (name, definition) in reader.events.reference_definitions().iter() {
+            if self.references.get(name).map(String::as_str) != Some(&*definition.dest) {
+                defined.push((name.to_owned(), definition.dest.to_string()));
             }
+        }
 
+        let mut last = self.settled;
+        for (item, block) in reader {
+            if from + block != last.0 {
+                self.settled = last;
+                last = (from + block, self.items.len());
+            }
             self.items.push(item);
         }
 
-        self.state.leftover.push_str(&leftover[input.len()..]);
-
-        // Re-parse incomplete sections if new references are available
-        if !self.incomplete.is_empty() {
-            self.incomplete.retain(|index, section| {
-                if self.items.len() <= *index {
-                    return false;
-                }
-
-                let broken_links_before = section.broken_links.len();
-
-                section
-                    .broken_links
-                    .retain(|link| !self.state.references.contains_key(link));
-
-                if broken_links_before != section.broken_links.len() {
-                    let mut state = State {
-                        leftover: String::new(),
-                        references: self.state.references.clone(),
-                        images: HashSet::new(),
-                        #[cfg(feature = "highlighter")]
-                        highlighter: None,
-                    };
-
-                    if let Some((item, _source, _broken_links)) =
-                        parse_with(&mut state, &section.content).next()
-                    {
-                        self.items[*index] = item;
-                    }
-
-                    self.state.images.extend(state.images.drain());
-                    drop(state);
-                }
-
-                !section.broken_links.is_empty()
-            });
-        }
+        self.asked.extend(asked.take());
+        let changed = defined.iter().any(|(name, _)| self.asked.contains(name));
+        self.references.extend(defined);
+        changed
     }
 
     /// Returns the Markdown items, ready to be rendered.
@@ -179,11 +157,6 @@ impl Content {
     /// You can use [`view`] to turn them into an [`Element`].
     pub fn items(&self) -> &[Item] {
         &self.items
-    }
-
-    /// Returns the URLs of the Markdown images present in the [`Content`].
-    pub fn images(&self) -> &HashSet<Uri> {
-        &self.state.images
     }
 }
 
@@ -195,10 +168,9 @@ pub enum Item {
     /// A paragraph.
     Paragraph(Text),
     /// A code block.
-    ///
-    /// You can enable the `highlighter` feature for syntax highlighting.
     CodeBlock {
-        /// The language of the code block, if any.
+        /// The language of the code block, if any. Empty for lines that are
+        /// only indented, which are as often writing as code.
         language: Option<String>,
         /// The raw code of the code block.
         code: String,
@@ -282,8 +254,6 @@ impl Text {
             .iter()
             .map(|span| match span {
                 Span::Standard { text, .. } | Span::Math { text, .. } => text.as_str(),
-                #[cfg(feature = "highlighter")]
-                Span::Highlight { text, .. } => text.as_str(),
             })
             .collect()
     }
@@ -330,12 +300,6 @@ enum Span {
         link: Option<Uri>,
         strong: bool,
         math_style: MathStyle,
-    },
-    #[cfg(feature = "highlighter")]
-    Highlight {
-        text: String,
-        color: Option<Color>,
-        font: Option<Font>,
     },
 }
 
@@ -397,7 +361,6 @@ impl Span {
                     math_style,
                     MathStyle::SubscriptSmallItalic | MathStyle::SubscriptSmallUpright
                 );
-                #[cfg(target_os = "macos")]
                 let base_font = match math_style {
                     MathStyle::Italic | MathStyle::SubscriptSmallItalic => {
                         Font::with_name("STIX Two Text")
@@ -408,8 +371,6 @@ impl Span {
                     MathStyle::SubscriptCharter => Font::with_name("Charter"),
                     MathStyle::SubscriptTimes => Font::with_name("Times New Roman"),
                 };
-                #[cfg(not(target_os = "macos"))]
-                let base_font = style.font;
 
                 let font = Font {
                     weight: if *strong {
@@ -433,10 +394,6 @@ impl Span {
                 } else {
                     span
                 }
-            }
-            #[cfg(feature = "highlighter")]
-            Span::Highlight { text, color, font } => {
-                span(text.clone()).color_maybe(*color).font_maybe(*font)
             }
         }
     }
@@ -514,676 +471,444 @@ impl Bullet {
 /// }
 /// ```
 pub fn parse(markdown: &str) -> impl Iterator<Item = Item> + '_ {
-    parse_with(State::default(), markdown)
-        .map(|(item, _source, _broken_links)| item)
+    Reader::new(markdown, Links::default()).map(|(item, _)| item)
 }
 
-#[derive(Debug, Default)]
-struct State {
-    leftover: String,
-    references: HashMap<String, String>,
-    images: HashSet<Uri>,
-    #[cfg(feature = "highlighter")]
-    highlighter: Option<Highlighter>,
+/// What the parser asks about a link to a name it has not seen defined.
+#[derive(Default)]
+struct Links {
+    known: HashMap<String, String>,
+    asked: Rc<RefCell<HashSet<String>>>,
 }
 
-#[cfg(feature = "highlighter")]
-#[derive(Debug)]
-struct Highlighter {
-    lines: Vec<(String, Vec<Span>)>,
-    language: String,
-    parser: iced_highlighter::Stream,
-    current: usize,
-}
+impl<'a> pulldown_cmark::BrokenLinkCallback<'a> for Links {
+    fn handle_broken_link(
+        &mut self,
+        link: pulldown_cmark::BrokenLink<'a>,
+    ) -> Option<(pulldown_cmark::CowStr<'a>, pulldown_cmark::CowStr<'a>)> {
+        let url = self.known.get(link.reference.as_ref()).cloned();
+        let _ = self.asked.borrow_mut().insert(link.reference.to_string());
 
-#[cfg(feature = "highlighter")]
-impl Highlighter {
-    pub fn new(language: &str) -> Self {
-        Self {
-            lines: Vec::new(),
-            parser: iced_highlighter::Stream::new(
-                &iced_highlighter::Settings {
-                    theme: iced_highlighter::Theme::Base16Ocean,
-                    token: language.to_owned(),
-                },
-            ),
-            language: language.to_owned(),
-            current: 0,
-        }
-    }
-
-    pub fn prepare(&mut self) {
-        self.current = 0;
-    }
-
-    pub fn highlight_line(&mut self, text: &str) -> &[Span] {
-        match self.lines.get(self.current) {
-            Some(line) if line.0 == text => {}
-            _ => {
-                if self.current + 1 < self.lines.len() {
-                    log::debug!("Resetting highlighter...");
-                    self.parser.reset();
-                    self.lines.truncate(self.current);
-
-                    for line in &self.lines {
-                        log::debug!(
-                            "Refeeding {n} lines",
-                            n = self.lines.len()
-                        );
-
-                        let _ = self.parser.highlight_line(&line.0);
-                    }
-                }
-
-                log::trace!("Parsing: {text}", text = text.trim_end());
-
-                if self.current + 1 < self.lines.len() {
-                    self.parser.commit();
-                }
-
-                let mut spans = Vec::new();
-
-                for (range, highlight) in self.parser.highlight_line(text) {
-                    spans.push(Span::Highlight {
-                        text: text[range].to_owned(),
-                        color: highlight.color(),
-                        font: highlight.font(),
-                    });
-                }
-
-                if self.current + 1 == self.lines.len() {
-                    let _ = self.lines.pop();
-                }
-
-                self.lines.push((text.to_owned(), spans));
-            }
-        }
-
-        self.current += 1;
-
-        &self
-            .lines
-            .get(self.current - 1)
-            .expect("Line must be parsed")
-            .1
+        Some((url?.into(), "".into()))
     }
 }
 
-fn parse_with<'a>(
-    mut state: impl BorrowMut<State> + 'a,
-    markdown: &'a str,
-) -> impl Iterator<Item = (Item, &'a str, HashSet<String>)> + 'a {
-    enum Scope {
-        List(List),
-        Quote(Vec<Item>),
-        Table {
-            alignment: Vec<pulldown_cmark::Alignment>,
-            columns: Vec<Column>,
-            rows: Vec<Row>,
-            current: Vec<Item>,
-        },
-    }
-
-    struct List {
+enum Scope {
+    List {
         start: Option<u64>,
         bullets: Vec<Bullet>,
-    }
+    },
+    Quote(Vec<Item>),
+    Table {
+        alignment: Vec<Alignment>,
+        columns: Vec<Column>,
+        rows: Vec<Row>,
+        current: Vec<Item>,
+    },
+}
 
-    let broken_links = Rc::new(RefCell::new(HashSet::new()));
+/// Gives each finished item with the place where its outermost block starts.
+struct Reader<'a> {
+    markdown: &'a str,
+    events: pulldown_cmark::OffsetIter<'a, Links>,
+    ready: VecDeque<(Item, usize)>,
+    /// The start of the outermost block being read, and how deep in it.
+    block: (usize, usize),
+    stack: Vec<Scope>,
+    spans: Vec<Span>,
+    heading: Option<HeadingLevel>,
+    strong: usize,
+    emphasis: usize,
+    strikethrough: usize,
+    link: Option<Uri>,
+    image: Option<(Uri, String)>,
+    code: Option<(Option<String>, String)>,
+    html: String,
+    metadata: bool,
+}
 
-    let mut spans = Vec::new();
-    let mut code = String::new();
-    let mut code_language = None;
-    let mut code_lines = Vec::new();
-    let mut strong = false;
-    let mut emphasis = false;
-    let mut strikethrough = false;
-    let mut metadata = false;
-    let mut code_block = false;
-    let mut link = None;
-    let mut image = None;
-    let mut stack = Vec::new();
-
-    #[cfg(feature = "highlighter")]
-    let mut highlighter = None;
-
-    let parser = pulldown_cmark::Parser::new_with_broken_link_callback(
-        markdown,
-        pulldown_cmark::Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-            | pulldown_cmark::Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
-            | pulldown_cmark::Options::ENABLE_TABLES
-            | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
-            | pulldown_cmark::Options::ENABLE_TASKLISTS
-            | pulldown_cmark::Options::ENABLE_MATH,
-        {
-            let references = state.borrow().references.clone();
-            let broken_links = broken_links.clone();
-
-            Some(move |broken_link: pulldown_cmark::BrokenLink<'_>| {
-                if let Some(reference) =
-                    references.get(broken_link.reference.as_ref())
-                {
-                    Some((
-                        pulldown_cmark::CowStr::from(reference.to_owned()),
-                        broken_link.reference.into_static(),
-                    ))
-                } else {
-                    let _ = RefCell::borrow_mut(&broken_links)
-                        .insert(broken_link.reference.into_string());
-
-                    None
-                }
-            })
-        },
-    );
-
-    let references = &mut state.borrow_mut().references;
-
-    for reference in parser.reference_definitions().iter() {
-        let _ = references
-            .insert(reference.0.to_owned(), reference.1.dest.to_string());
-    }
-
-    let produce = move |state: &mut State,
-                        stack: &mut Vec<Scope>,
-                        item,
-                        source: Range<usize>| {
-        if let Some(scope) = stack.last_mut() {
-            match scope {
-                Scope::List(list) => {
-                    list.bullets.last_mut().expect("item context").push(item);
-                }
-                Scope::Quote(items) => {
-                    items.push(item);
-                }
-                Scope::Table { current, .. } => {
-                    current.push(item);
-                }
-            }
-
-            None
-        } else {
-            state.leftover = markdown[source.start..].to_owned();
-
-            Some((
-                item,
-                &markdown[source.start..source.end],
-                broken_links.take(),
-            ))
+impl<'a> Reader<'a> {
+    fn new(markdown: &'a str, links: Links) -> Self {
+        Self {
+            markdown,
+            events: Parser::new_with_broken_link_callback(
+                markdown,
+                Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+                    | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+                    | Options::ENABLE_TABLES
+                    | Options::ENABLE_STRIKETHROUGH
+                    | Options::ENABLE_TASKLISTS
+                    | Options::ENABLE_MATH,
+                Some(links),
+            )
+            .into_offset_iter(),
+            ready: VecDeque::new(),
+            block: (0, 0),
+            stack: Vec::new(),
+            spans: Vec::new(),
+            heading: None,
+            strong: 0,
+            emphasis: 0,
+            strikethrough: 0,
+            link: None,
+            image: None,
+            code: None,
+            html: String::new(),
+            metadata: false,
         }
-    };
+    }
 
-    let mut pending_items: Vec<(Item, &'a str, HashSet<String>)> = Vec::new();
-    let mut parser = parser.into_offset_iter();
+    fn read(&mut self, event: Event<'a>, source: Range<usize>) {
+        if self.block.1 == 0 {
+            // From the start of the line: the spaces before a block count.
+            let line = self.markdown[..source.start].rfind('\n');
+            self.block.0 = line.map_or(0, |at| at + 1);
+        }
 
-    // We want to keep the `spans` capacity
-    #[allow(clippy::drain_collect)]
-    std::iter::from_fn(move || {
-        loop {
-            if !pending_items.is_empty() {
-                return Some(pending_items.remove(0));
+        match event {
+            Event::Start(tag) => {
+                self.block.1 += 1;
+                self.start(tag);
             }
-            let (event, source) = parser.next()?;
-            let emitted = (|| match event {
-        pulldown_cmark::Event::Start(tag) => match tag {
-            pulldown_cmark::Tag::Strong if !metadata => {
-                strong = true;
-                None
+            Event::End(tag) => {
+                self.block.1 -= 1;
+                self.end(tag);
             }
-            pulldown_cmark::Tag::Emphasis if !metadata => {
-                emphasis = true;
-                None
-            }
-            pulldown_cmark::Tag::Strikethrough if !metadata => {
-                strikethrough = true;
-                None
-            }
-            pulldown_cmark::Tag::Link { dest_url, .. } if !metadata => {
-                link = Some(dest_url.into_string());
-                None
-            }
-            pulldown_cmark::Tag::Image {
-                dest_url, title, ..
-            } if !metadata => {
-                image = Some((dest_url.into_string(), title.into_string()));
-                None
-            }
-            pulldown_cmark::Tag::List(first_item) if !metadata => {
-                let prev = if spans.is_empty() {
-                    None
-                } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    )
-                };
-
-                stack.push(Scope::List(List {
-                    start: first_item,
-                    bullets: Vec::new(),
-                }));
-
-                prev
-            }
-            pulldown_cmark::Tag::Item => {
-                if let Some(Scope::List(list)) = stack.last_mut() {
-                    list.bullets.push(Bullet::Point { items: Vec::new() });
+            Event::Text(text) => {
+                if let Some((_, code)) = &mut self.code {
+                    code.push_str(&text);
+                } else if !self.metadata {
+                    self.write(text.into_string());
                 }
-
-                None
             }
-            pulldown_cmark::Tag::BlockQuote(_kind) if !metadata => {
-                let prev = if spans.is_empty() {
-                    None
+            Event::Code(code) => {
+                let span = self.standard(code.into_string(), true);
+                self.spans.push(span);
+            }
+            // The line has already ended when a `<br>` stands before it.
+            Event::SoftBreak
+                if matches!(self.spans.last(),
+                    Some(Span::Standard { text, .. }) if text.ends_with('\n')) => {}
+            Event::SoftBreak => self.write(" ".to_owned()),
+            Event::HardBreak => self.write("\n".to_owned()),
+            Event::Html(html) => self.html.push_str(&html),
+            Event::InlineHtml(tag) => {
+                if tag_name(&tag).eq_ignore_ascii_case("br") {
+                    self.write("\n".to_owned());
+                }
+            }
+            Event::DisplayMath(latex) => {
+                let latex = latex.trim();
+                if !latex.is_empty() {
+                    self.finish_text();
+                    self.produce(Item::DisplayMath(latex.to_owned()));
+                }
+            }
+            Event::InlineMath(latex) => {
+                if is_real_inline_math(self.markdown, &source, &latex) {
+                    push_inline_math_spans(
+                        &mut self.spans,
+                        &latex,
+                        self.strong > 0,
+                        self.emphasis > 0,
+                        self.strikethrough > 0,
+                        &self.link,
+                    );
                 } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    )
-                };
-
-                stack.push(Scope::Quote(Vec::new()));
-
-                prev
+                    self.write(self.markdown[source].to_owned());
+                }
             }
-            pulldown_cmark::Tag::CodeBlock(
-                pulldown_cmark::CodeBlockKind::Fenced(language),
-            ) if !metadata => {
-                #[cfg(feature = "highlighter")]
+            Event::Rule => {
+                self.finish_text();
+                self.produce(Item::Rule);
+            }
+            Event::TaskListMarker(done) => {
+                if let Some(Scope::List { bullets, .. }) = self.stack.last_mut()
+                    && let Some(bullet) = bullets.last_mut()
+                    && let Bullet::Point { items } = bullet
                 {
-                    highlighter = Some({
-                        let mut highlighter = state
-                            .borrow_mut()
-                            .highlighter
-                            .take()
-                            .filter(|highlighter| {
-                                highlighter.language == language.as_ref()
-                            })
-                            .unwrap_or_else(|| {
-                                Highlighter::new(
-                                    language
-                                        .split(',')
-                                        .next()
-                                        .unwrap_or_default(),
-                                )
-                            });
+                    *bullet = Bullet::Task {
+                        items: mem::take(items),
+                        done,
+                    };
+                }
+            }
+            Event::FootnoteReference(_) => {}
+        }
+    }
 
-                        highlighter.prepare();
+    fn start(&mut self, tag: Tag<'a>) {
+        // The words before a picture or a new block are not part of it.
+        if matches!(
+            tag,
+            Tag::Image { .. }
+                | Tag::Heading { .. }
+                | Tag::List(_)
+                | Tag::BlockQuote(_)
+                | Tag::CodeBlock(_)
+                | Tag::HtmlBlock
+                | Tag::Table(_)
+        ) {
+            self.finish_text();
+        }
 
-                        highlighter
+        match tag {
+            Tag::Heading { level, .. } => self.heading = Some(level),
+            Tag::Strong | Tag::TableHead => self.strong += 1,
+            Tag::Emphasis => self.emphasis += 1,
+            Tag::Strikethrough => self.strikethrough += 1,
+            Tag::Link { dest_url, .. } => {
+                self.link = Some(dest_url.into_string());
+            }
+            Tag::Image {
+                dest_url, title, ..
+            } => {
+                self.image = Some((dest_url.into_string(), title.into_string()));
+            }
+            Tag::List(start) => self.stack.push(Scope::List {
+                start,
+                bullets: Vec::new(),
+            }),
+            Tag::Item => {
+                if let Some(Scope::List { bullets, .. }) = self.stack.last_mut() {
+                    bullets.push(Bullet::Point { items: Vec::new() });
+                }
+            }
+            Tag::BlockQuote(_) => self.stack.push(Scope::Quote(Vec::new())),
+            Tag::CodeBlock(kind) => {
+                let language = match kind {
+                    CodeBlockKind::Fenced(language) => {
+                        (!language.is_empty()).then(|| language.into_string())
+                    }
+                    CodeBlockKind::Indented => Some(String::new()),
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::MetadataBlock(_) => self.metadata = true,
+            Tag::Table(alignment) => self.stack.push(Scope::Table {
+                columns: Vec::with_capacity(alignment.len()),
+                alignment,
+                current: Vec::new(),
+                rows: Vec::new(),
+            }),
+            Tag::TableRow => {
+                if let Some(Scope::Table { rows, .. }) = self.stack.last_mut() {
+                    rows.push(Row { cells: Vec::new() });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Strong | TagEnd::TableHead => self.strong -= 1,
+            TagEnd::Emphasis => self.emphasis -= 1,
+            TagEnd::Strikethrough => self.strikethrough -= 1,
+            TagEnd::Link => self.link = None,
+            TagEnd::Paragraph | TagEnd::Item => self.finish_text(),
+            TagEnd::Heading(_) => {
+                self.finish_text();
+                self.heading = None;
+            }
+            TagEnd::Image => {
+                let alt = Text::new(mem::take(&mut self.spans));
+                if let Some((url, title)) = self.image.take() {
+                    self.produce(Item::Image { url, title, alt });
+                }
+            }
+            TagEnd::CodeBlock => {
+                if let Some((language, code)) = self.code.take() {
+                    let lines = code
+                        .lines()
+                        .map(|line| Text::new(vec![self.standard(line.to_owned(), false)]))
+                        .collect();
+                    self.produce(Item::CodeBlock {
+                        language,
+                        code,
+                        lines,
                     });
                 }
-
-                code_block = true;
-                code_language =
-                    (!language.is_empty()).then(|| language.into_string());
-
-                if spans.is_empty() {
-                    None
-                } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    )
+            }
+            TagEnd::HtmlBlock => {
+                let html = mem::take(&mut self.html);
+                self.write(html_words(&html));
+                self.finish_text();
+            }
+            TagEnd::MetadataBlock(_) => self.metadata = false,
+            TagEnd::List(_) | TagEnd::BlockQuote(_) | TagEnd::Table => {
+                match self.stack.pop() {
+                    Some(Scope::List { start, bullets }) => {
+                        self.produce(Item::List { start, bullets });
+                    }
+                    Some(Scope::Quote(items)) => self.produce(Item::Quote(items)),
+                    Some(Scope::Table { columns, rows, .. }) => {
+                        self.produce(Item::Table { columns, rows });
+                    }
+                    None => {}
                 }
             }
-            pulldown_cmark::Tag::MetadataBlock(_) => {
-                metadata = true;
-                None
-            }
-            pulldown_cmark::Tag::Table(alignment) => {
-                stack.push(Scope::Table {
-                    columns: Vec::with_capacity(alignment.len()),
-                    alignment,
-                    current: Vec::new(),
-                    rows: Vec::new(),
-                });
-
-                None
-            }
-            pulldown_cmark::Tag::TableHead => {
-                strong = true;
-                None
-            }
-            pulldown_cmark::Tag::TableRow => {
-                let Scope::Table { rows, .. } = stack.last_mut()? else {
-                    return None;
-                };
-
-                rows.push(Row { cells: Vec::new() });
-                None
-            }
-            _ => None,
-        },
-        pulldown_cmark::Event::End(tag) => match tag {
-            pulldown_cmark::TagEnd::Heading(level) if !metadata => produce(
-                state.borrow_mut(),
-                &mut stack,
-                Item::Heading(level, Text::new(spans.drain(..).collect())),
-                source,
-            ),
-            pulldown_cmark::TagEnd::Strong if !metadata => {
-                strong = false;
-                None
-            }
-            pulldown_cmark::TagEnd::Emphasis if !metadata => {
-                emphasis = false;
-                None
-            }
-            pulldown_cmark::TagEnd::Strikethrough if !metadata => {
-                strikethrough = false;
-                None
-            }
-            pulldown_cmark::TagEnd::Link if !metadata => {
-                link = None;
-                None
-            }
-            pulldown_cmark::TagEnd::Paragraph if !metadata => {
-                if spans.is_empty() {
-                    None
-                } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    )
-                }
-            }
-            pulldown_cmark::TagEnd::Item if !metadata => {
-                if spans.is_empty() {
-                    None
-                } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    )
-                }
-            }
-            pulldown_cmark::TagEnd::List(_) if !metadata => {
-                let scope = stack.pop()?;
-
-                let Scope::List(list) = scope else {
-                    return None;
-                };
-
-                produce(
-                    state.borrow_mut(),
-                    &mut stack,
-                    Item::List {
-                        start: list.start,
-                        bullets: list.bullets,
-                    },
-                    source,
-                )
-            }
-            pulldown_cmark::TagEnd::BlockQuote(_kind) if !metadata => {
-                let scope = stack.pop()?;
-
-                let Scope::Quote(quote) = scope else {
-                    return None;
-                };
-
-                produce(
-                    state.borrow_mut(),
-                    &mut stack,
-                    Item::Quote(quote),
-                    source,
-                )
-            }
-            pulldown_cmark::TagEnd::Image if !metadata => {
-                let (url, title) = image.take()?;
-                let alt = Text::new(spans.drain(..).collect());
-
-                let state = state.borrow_mut();
-                let _ = state.images.insert(url.clone());
-
-                produce(
-                    state,
-                    &mut stack,
-                    Item::Image { url, title, alt },
-                    source,
-                )
-            }
-            pulldown_cmark::TagEnd::CodeBlock if !metadata => {
-                code_block = false;
-
-                #[cfg(feature = "highlighter")]
-                {
-                    state.borrow_mut().highlighter = highlighter.take();
-                }
-
-                produce(
-                    state.borrow_mut(),
-                    &mut stack,
-                    Item::CodeBlock {
-                        language: code_language.take(),
-                        code: mem::take(&mut code),
-                        lines: code_lines.drain(..).collect(),
-                    },
-                    source,
-                )
-            }
-            pulldown_cmark::TagEnd::MetadataBlock(_) => {
-                metadata = false;
-                None
-            }
-            pulldown_cmark::TagEnd::Table => {
-                let scope = stack.pop()?;
-
-                let Scope::Table { columns, rows, .. } = scope else {
-                    return None;
-                };
-
-                produce(
-                    state.borrow_mut(),
-                    &mut stack,
-                    Item::Table { columns, rows },
-                    source,
-                )
-            }
-            pulldown_cmark::TagEnd::TableHead => {
-                strong = false;
-                None
-            }
-            pulldown_cmark::TagEnd::TableCell => {
-                if !spans.is_empty() {
-                    let _ = produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source,
-                    );
-                }
-
-                let Scope::Table {
+            TagEnd::TableCell => {
+                self.finish_text();
+                if let Some(Scope::Table {
                     alignment,
                     columns,
                     rows,
                     current,
-                } = stack.last_mut()?
-                else {
-                    return None;
-                };
-
-                if columns.len() < alignment.len() {
-                    columns.push(Column {
-                        header: std::mem::take(current),
-                        alignment: alignment[columns.len()],
-                    });
-                } else {
-                    rows.last_mut()
-                        .expect("table row")
-                        .cells
-                        .push(std::mem::take(current));
-                }
-
-                None
-            }
-            _ => None,
-        },
-        pulldown_cmark::Event::Text(text) if !metadata => {
-            if code_block {
-                code.push_str(&text);
-
-                #[cfg(feature = "highlighter")]
-                if let Some(highlighter) = &mut highlighter {
-                    for line in text.lines() {
-                        code_lines.push(Text::new(
-                            highlighter.highlight_line(line).to_vec(),
-                        ));
+                }) = self.stack.last_mut()
+                {
+                    let cell = mem::take(current);
+                    if let Some(alignment) = alignment.get(columns.len()) {
+                        columns.push(Column {
+                            header: cell,
+                            alignment: *alignment,
+                        });
+                    } else if let Some(row) = rows.last_mut() {
+                        row.cells.push(cell);
                     }
                 }
-
-                #[cfg(not(feature = "highlighter"))]
-                for line in text.lines() {
-                    code_lines.push(Text::new(vec![Span::Standard {
-                        text: line.to_owned(),
-                        strong,
-                        emphasis,
-                        strikethrough,
-                        link: link.clone(),
-                        code: false,
-                    }]));
-                }
-
-                return None;
             }
-
-            let span = Span::Standard {
-                text: text.into_string(),
-                strong,
-                emphasis,
-                strikethrough,
-                link: link.clone(),
-                code: false,
-            };
-
-            spans.push(span);
-
-            None
+            _ => {}
         }
-        pulldown_cmark::Event::Code(code) if !metadata => {
-            let span = Span::Standard {
-                text: code.into_string(),
-                strong,
-                emphasis,
-                strikethrough,
-                link: link.clone(),
-                code: true,
-            };
+    }
 
-            spans.push(span);
-            None
-        }
-        pulldown_cmark::Event::SoftBreak if !metadata => {
-            spans.push(Span::Standard {
-                text: String::from(" "),
-                strikethrough,
-                strong,
-                emphasis,
-                link: link.clone(),
-                code: false,
-            });
-            None
-        }
-        pulldown_cmark::Event::HardBreak if !metadata => {
-            spans.push(Span::Standard {
-                text: String::from("\n"),
-                strikethrough,
-                strong,
-                emphasis,
-                link: link.clone(),
-                code: false,
-            });
-            None
-        }
-        pulldown_cmark::Event::DisplayMath(latex) if !metadata => {
-            let trimmed = latex.trim().to_owned();
-            if trimmed.is_empty() {
-                None
-            } else {
-                let before = if spans.is_empty() {
-                    None
-                } else {
-                    produce(
-                        state.borrow_mut(),
-                        &mut stack,
-                        Item::Paragraph(Text::new(spans.drain(..).collect())),
-                        source.clone(),
-                    )
-                };
-                let math = produce(
-                    state.borrow_mut(),
-                    &mut stack,
-                    Item::DisplayMath(trimmed),
-                    source,
-                );
-                match (before, math) {
-                    (Some(a), Some(b)) => {
-                        pending_items.push(b);
-                        Some(a)
-                    }
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    (None, None) => None,
+    fn produce(&mut self, item: Item) {
+        match self.stack.last_mut() {
+            Some(Scope::List { bullets, .. }) => {
+                if let Some(bullet) = bullets.last_mut() {
+                    bullet.push(item);
                 }
             }
+            Some(Scope::Quote(items)) => items.push(item),
+            Some(Scope::Table { current, .. }) => current.push(item),
+            None => self.ready.push_back((item, self.block.0)),
         }
-        pulldown_cmark::Event::InlineMath(latex) if !metadata => {
-            if is_real_inline_math(markdown, &source, &latex) {
-                push_inline_math_spans(
-                    &mut spans,
-                    &latex,
-                    strong,
-                    emphasis,
-                    strikethrough,
-                    &link,
-                );
-            } else {
-                let raw = markdown.get(source.start..source.end).unwrap_or(&latex);
-                spans.push(Span::Standard {
-                    text: raw.to_owned(),
-                    strong,
-                    emphasis,
-                    strikethrough,
-                    link: link.clone(),
-                    code: false,
-                });
-            }
-            None
-        }
-        pulldown_cmark::Event::Rule => {
-            produce(state.borrow_mut(), &mut stack, Item::Rule, source)
-        }
-        pulldown_cmark::Event::TaskListMarker(done) => {
-            if let Some(Scope::List(list)) = stack.last_mut()
-                && let Some(item) = list.bullets.last_mut()
-                && let Bullet::Point { items } = item
-            {
-                *item = Bullet::Task {
-                    items: std::mem::take(items),
-                    done,
-                };
-            }
+    }
 
-            None
-        }
-        _ => None,
-            })();
-            if let Some(item) = emitted {
-                return Some(item);
+    /// Ends the paragraph or heading being read, without the spaces and line
+    /// breaks a picture or a `<br>` leaves at either end.
+    fn finish_text(&mut self) {
+        const BLANK: [char; 2] = [' ', '\n'];
+        let mut spans = mem::take(&mut self.spans);
+        while let Some(Span::Standard {
+            text, code: false, ..
+        }) = spans.first_mut()
+        {
+            let blank = text.len() - text.trim_start_matches(BLANK).len();
+            let _ = text.drain(..blank);
+            if !text.is_empty() {
+                break;
             }
+            let _ = spans.remove(0);
         }
-    })
+        while let Some(Span::Standard {
+            text, code: false, ..
+        }) = spans.last_mut()
+        {
+            text.truncate(text.trim_end_matches(BLANK).len());
+            if !text.is_empty() {
+                break;
+            }
+            let _ = spans.pop();
+        }
+        if !spans.is_empty() {
+            let text = Text::new(spans);
+            self.produce(match self.heading {
+                Some(level) => Item::Heading(level, text),
+                None => Item::Paragraph(text),
+            });
+        }
+    }
+
+    fn standard(&self, text: String, code: bool) -> Span {
+        Span::Standard {
+            text,
+            strong: self.strong > 0,
+            emphasis: self.emphasis > 0,
+            strikethrough: self.strikethrough > 0,
+            link: self.link.clone(),
+            code,
+        }
+    }
+
+    fn write(&mut self, text: String) {
+        let span = self.standard(text, false);
+        self.spans.push(span);
+    }
+}
+
+impl Iterator for Reader<'_> {
+    type Item = (Item, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.ready.is_empty() {
+            let (event, source) = self.events.next()?;
+            self.read(event, source);
+        }
+        self.ready.pop_front()
+    }
+}
+
+/// The name in an HTML tag such as `<br/>` or `</p>`, empty for anything else.
+fn tag_name(tag: &str) -> &str {
+    let tag = tag.trim_start_matches('<');
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+    if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return "";
+    }
+    let end = tag.find(|c: char| !c.is_ascii_alphanumeric());
+    &tag[..end.unwrap_or(tag.len())]
+}
+
+/// The words in a block of HTML, a line for each line that has any. The
+/// tags, the comments and what a page hides are left out.
+fn html_words(html: &str) -> String {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        text.push_str(&rest[..at]);
+        rest = &rest[at..];
+
+        let name = tag_name(rest).to_ascii_lowercase();
+        let opening = !rest.starts_with("</");
+        let end = if rest.starts_with("<!--") {
+            rest.find("-->").map_or(rest.len(), |at| at + 3)
+        } else if opening && matches!(name.as_str(), "script" | "style") {
+            rest.to_ascii_lowercase()
+                .find(&format!("</{name}"))
+                .unwrap_or(rest.len())
+        } else if !name.is_empty() || rest.starts_with("<!") || rest.starts_with("<?") {
+            match name.as_str() {
+                "br" | "p" | "div" | "li" | "tr" | "dt" | "dd" | "summary" | "h1" | "h2"
+                | "h3" | "h4" | "h5" | "h6" => text.push('\n'),
+                "td" | "th" if opening => text.push(' '),
+                _ => {}
+            }
+            rest.find('>').map_or(rest.len(), |at| at + 1)
+        } else {
+            text.push('<');
+            1
+        };
+        rest = &rest[end..];
+    }
+    text.push_str(rest);
+
+    for (name, letter) in [
+        ("&nbsp;", " "),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ] {
+        text = text.replace(name, letter);
+    }
+
+    let lines: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
 }
 
 /// Conservative guard that distinguishes genuine inline LaTeX math from
@@ -2071,7 +1796,7 @@ where
 
     column(bullets.iter().enumerate().map(|(i, bullet)| {
         row![
-            text!("{}.", i as u64 + start)
+            crate::Text::new(format!("{}.", i as u64 + start))
                 .size(settings.text_size)
                 .align_x(alignment::Horizontal::Right)
                 .width(settings.text_size * ((digits / 2.0).ceil() + 1.0)),

@@ -188,12 +188,10 @@ impl Window {
         self.drag_hover = false;
         self.drag_accepted = false;
         self.file_hover = None;
-        {
-            self.drag_rails = false;
-            self.file_split = None;
-            if let Some(paired::ComparisonState::Choosing(choice)) = &mut self.comparison_state {
-                choice.hovering = false;
-            }
+        self.drag_rails = false;
+        self.file_split = None;
+        if let Some(paired::ComparisonState::Choosing(choice)) = &mut self.comparison_state {
+            choice.hovering = false;
         }
         // Switching tabs or opening Settings during the drag can hide the
         // receiving PDF. It must not keep a card or insertion line on return.
@@ -259,6 +257,13 @@ impl Window {
 }
 
 impl Tab {
+    pub(super) fn pdf_mut(&mut self) -> Option<&mut PdfWindow> {
+        let Content::Document(document) = &mut self.content else {
+            return None;
+        };
+        document.pdf.as_deref_mut()
+    }
+
     pub(super) fn set_fullscreen(&mut self, fullscreen: bool) {
         if let Content::Document(document) = &mut self.content {
             document.set_fullscreen(fullscreen);
@@ -272,9 +277,7 @@ impl Tab {
     }
 
     pub(super) fn set_pdf_active(&mut self, active: bool) {
-        if let Content::Document(document) = &mut self.content
-            && let Some(pdf) = document.pdf.as_mut()
-        {
+        if let Some(pdf) = self.pdf_mut() {
             pdf.set_tab_active(active);
         }
     }
@@ -346,6 +349,17 @@ macro_rules! on_reader {
 }
 
 impl Document {
+    /// The file at `path` before a reader is opened for it.
+    pub fn new(path: PathBuf, kind: Result<Option<FileKind>, String>) -> Self {
+        Self {
+            path,
+            kind,
+            pdf: None,
+            images: None,
+            markdown: None,
+        }
+    }
+
     pub fn folder(&self) -> Option<&ui::reading::folder::Folder> {
         on_reader!(self, r => &r.folder)
     }
@@ -481,6 +495,18 @@ impl Document {
 
     pub(super) fn set_assistant_shown(&mut self, shown: bool) {
         on_reader!(mut self, r => r.set_assistant_shown(shown));
+    }
+
+    /// Refresh the menu without checking the file on every event. Sharing
+    /// itself still checks the file's identity with share_status.
+    pub(super) fn held_share_status(&self) -> prev::share_macos::ShareStatus {
+        if let Some(images) = &self.images {
+            images.held_share_status()
+        } else if let Some(markdown) = &self.markdown {
+            markdown.held_share_status()
+        } else {
+            self.share_status()
+        }
     }
 
     pub(super) fn share_status(&self) -> prev::share_macos::ShareStatus {
@@ -650,7 +676,7 @@ pub enum Message {
     /// A frame for windows fading or gliding and pictures flying.
     MotionTick,
     /// The recent files a slow read found, and which read it was.
-    RecentFilesRead(u64, Option<Vec<(PathBuf, std::fs::Metadata)>>),
+    RecentFilesRead(u64, Option<Vec<start::RecentFile>>),
     WindowOpened(window::Id),
     SurfaceKnown(window::Id, Option<usize>),
     TitleBarMeasured(window::Id, f32),
@@ -768,7 +794,7 @@ pub enum Message {
     /// A storage row's shown path was clicked: type into it.
     StorageEdit(Storage),
     MakeDefaultApp,
-    DefaultAppDone(Result<default_app::Outcome, default_app::Failure>),
+    DefaultAppDone(Result<(), default_app::Failure>),
     DefaultAppStatus(Option<default_app::Status>),
     StorageChoose(Storage),
     StorageChosen(Storage, Result<Option<PathBuf>, String>),
@@ -858,7 +884,7 @@ pub enum Message {
     DismissNotice(DocId),
     AnimationsEnabled(Option<bool>),
     SystemAccent(Option<(u8, u8, u8)>),
-    FinalSaveDone,
+    FinalSaveDone(DocId, pdf_window::Message),
     RetryDragCleanup,
     /// A window waiting to close has waited CLOSE_WAIT for its edits to be
     /// written.

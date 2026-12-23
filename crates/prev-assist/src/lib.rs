@@ -42,7 +42,6 @@ impl Provider {
         )
     }
 
-    /// Whether the provider is reached at an address the user gives.
     /// Whether prev tells the server how much context to keep: Ollama
     /// takes it with each request, while other servers set their own.
     pub fn sets_context(self) -> bool {
@@ -89,7 +88,8 @@ pub const DEFAULT_CONTEXT: u32 = 32_768;
 const RATE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The longest reply asked of an Anthropic model we do not recognize, in
-/// tokens: within every supported model's limit.
+/// tokens. Thinking counts too, so a current model belongs in the list in
+/// `macos/anthropic.rs` instead.
 const ANTHROPIC_REPLY: u64 = 8_192;
 
 /// The context sizes Settings offers.
@@ -169,9 +169,9 @@ pub struct ToolSpec {
 
 /// What a tool gave back.
 #[derive(Debug, Clone)]
-pub enum Content {
+pub enum Content<P = Vec<u8>> {
     Text(String),
-    Png(Vec<u8>),
+    Png(P),
 }
 
 /// A call the model asks prev to run.

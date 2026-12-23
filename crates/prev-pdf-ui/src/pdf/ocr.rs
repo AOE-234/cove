@@ -14,12 +14,39 @@ use prev_pdf::text::TextLayout;
 /// Recognizes text on `display` and returns a page-space `TextLayout`.
 /// Returns an empty `TextLayout` on blank pages or platforms without Vision.
 pub fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
-    macos::recognize_page(display)
+    macos::recognize_page(display).map_err(unread)
 }
 
 /// Recognize a picture off the UI thread, with coordinates as fractions of its size.
 pub fn recognize_image(bitmap: prev_pdf::engine::Bitmap) -> Result<TextLayout, String> {
-    macos::recognize(bitmap, prev_pdf::geometry::Size::new(1., 1.), 1., 1.)
+    macos::recognize(bitmap, prev_pdf::geometry::Size::new(1., 1.), 1., 1.).map_err(unread)
+}
+
+/// Keeps the Mac's own reason for the log, and gives the reader plain words.
+fn unread(reason: String) -> String {
+    eprintln!("Cove could not recognize text: {reason}");
+    "Cove couldn’t read the words in this picture. Try again.".into()
+}
+
+/// Reads, and if that fails once more a little later. Apple's reader refuses
+/// good pictures while another program is starting it up.
+fn with_second_try<T>(
+    pause: std::time::Duration,
+    mut read: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    read().or_else(|first| {
+        std::thread::sleep(pause);
+        read().map_err(|second| format!("{first} Then: {second}"))
+    })
+}
+
+/// Test programs start by the dozen, and Apple's reader fails them all when
+/// they first use it together. They take turns.
+#[cfg(any(test, feature = "test-support"))]
+fn my_turn() -> std::fs::File {
+    let turns = std::fs::File::open(std::env::temp_dir()).expect("open the temporary folder");
+    turns.lock().expect("wait for a turn");
+    turns
 }
 
 /// True when `layout` has too little embedded text to treat the page as
@@ -132,24 +159,21 @@ mod macos {
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
-        fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
-        fn CGColorSpaceRelease(space: *mut c_void);
-        fn CGDataProviderCreateWithCFData(data: *const c_void) -> *mut c_void;
-        fn CGDataProviderRelease(provider: *mut c_void);
+        fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
+        fn CGDataProviderCreateWithCFData(data: *const c_void) -> *const c_void;
         fn CGImageCreate(
             width: usize,
             height: usize,
             bits_per_component: usize,
             bits_per_pixel: usize,
             bytes_per_row: usize,
-            space: *mut c_void,
+            space: *const c_void,
             bitmap_info: u32,
-            provider: *mut c_void,
+            provider: *const c_void,
             decode: *const f64,
             should_interpolate: bool,
             intent: u32,
-        ) -> *mut c_void;
-        fn CGImageRelease(image: *mut c_void);
+        ) -> *const CGImage;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -159,32 +183,13 @@ mod macos {
         fn CFRelease(cf: *const c_void);
     }
 
-    struct OwnedCf(*const c_void);
-    impl Drop for OwnedCf {
+    /// A CoreFoundation or CoreGraphics object this code created and owns.
+    struct Owned<T>(*const T);
+    impl<T> Drop for Owned<T> {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: owned CFTypeRef created by CFDataCreate.
-                unsafe { CFRelease(self.0) };
-            }
-        }
-    }
-
-    struct OwnedColorSpace(*mut c_void);
-    impl Drop for OwnedColorSpace {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: owned CGColorSpaceRef created by CGColorSpaceCreateDeviceRGB.
-                unsafe { CGColorSpaceRelease(self.0) };
-            }
-        }
-    }
-
-    struct OwnedProvider(*mut c_void);
-    impl Drop for OwnedProvider {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: owned CGDataProviderRef created by CGDataProviderCreateWithCFData.
-                unsafe { CGDataProviderRelease(self.0) };
+                // SAFETY: created by the calls in `recognize`, and released once.
+                unsafe { CFRelease(self.0.cast()) };
             }
         }
     }
@@ -197,16 +202,6 @@ mod macos {
     // SAFETY: `CGImageRef` is an opaque pointer to `struct CGImage` with ObjC encoding `^{CGImage=}`.
     unsafe impl RefEncode for CGImage {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
-    }
-
-    struct OwnedCgImage(*mut CGImage);
-    impl Drop for OwnedCgImage {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: owned CGImageRef created by CGImageCreate.
-                unsafe { CGImageRelease(self.0.cast()) };
-            }
-        }
     }
 
     fn is_effectively_blank(rgba: &[u8]) -> bool {
@@ -292,7 +287,7 @@ mod macos {
         // drop guards; `CFDataCreate` copies the pixel buffer so the CGImage
         // stays valid for the duration of the Vision request.
         let cg_image = unsafe {
-            let cf_data = OwnedCf(CFDataCreate(
+            let cf_data = Owned(CFDataCreate(
                 ptr::null(),
                 bitmap.pixels.as_ptr(),
                 expected_len as isize,
@@ -300,30 +295,27 @@ mod macos {
             if cf_data.0.is_null() {
                 return Err("Could not allocate CFData for Vision OCR".to_owned());
             }
-            let provider = OwnedProvider(CGDataProviderCreateWithCFData(cf_data.0));
+            let provider = Owned(CGDataProviderCreateWithCFData(cf_data.0));
             if provider.0.is_null() {
                 return Err("Could not allocate CGDataProvider for Vision OCR".to_owned());
             }
-            let space = OwnedColorSpace(CGColorSpaceCreateDeviceRGB());
+            let space = Owned(CGColorSpaceCreateDeviceRGB());
             if space.0.is_null() {
                 return Err("Could not create RGB color space for Vision OCR".to_owned());
             }
-            let image = OwnedCgImage(
-                CGImageCreate(
-                    bitmap.width as usize,
-                    bitmap.height as usize,
-                    8,
-                    32,
-                    bitmap.width as usize * 4,
-                    space.0,
-                    CG_IMAGE_ALPHA_LAST | CG_BITMAP_BYTE_ORDER_32_BIG,
-                    provider.0,
-                    ptr::null(),
-                    false,
-                    CG_RENDERING_INTENT_DEFAULT,
-                )
-                .cast(),
-            );
+            let image = Owned(CGImageCreate(
+                bitmap.width as usize,
+                bitmap.height as usize,
+                8,
+                32,
+                bitmap.width as usize * 4,
+                space.0,
+                CG_IMAGE_ALPHA_LAST | CG_BITMAP_BYTE_ORDER_32_BIG,
+                provider.0,
+                ptr::null(),
+                false,
+                CG_RENDERING_INTENT_DEFAULT,
+            ));
             if image.0.is_null() {
                 return Err("Could not create CGImage for Vision OCR".to_owned());
             }
@@ -339,6 +331,14 @@ mod macos {
             )
         };
 
+        let pause = std::time::Duration::from_secs(2);
+        super::with_second_try(pause, || read_words(&cg_image, map_pt))
+    }
+
+    fn read_words(
+        cg_image: &Owned<CGImage>,
+        map_pt: impl Fn(NSPoint) -> Point,
+    ) -> Result<TextLayout, String> {
         autoreleasepool(|_| {
             let req_cls = AnyClass::get(c"VNRecognizeTextRequest")
                 .ok_or_else(|| "Vision framework unavailable".to_owned())?;
@@ -365,7 +365,7 @@ mod macos {
                 let handler_alloc: Allocated<AnyObject> = msg_send![handler_cls, alloc];
                 let handler: Option<Retained<AnyObject>> = msg_send![
                     handler_alloc,
-                    initWithCGImage: cg_image.0 as *const CGImage,
+                    initWithCGImage: cg_image.0,
                     options: &*options
                 ];
                 let handler = handler
@@ -374,7 +374,11 @@ mod macos {
                 let req_ref: &AnyObject = &req;
                 let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
                 let mut err: *mut NSError = ptr::null_mut();
+                #[cfg(any(test, feature = "test-support"))]
+                let turn = super::my_turn();
                 let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
+                #[cfg(any(test, feature = "test-support"))]
+                drop(turn);
                 if !ok.as_bool() {
                     let msg = NonNull::new(err)
                         .map(|ptr| ptr.as_ref().localizedDescription().to_string())
@@ -484,46 +488,24 @@ mod macos {
             utf16_len: usize,
             quad: Option<Quad>,
         }
-        let mut runs: Vec<Run<'_>> = Vec::new();
-        let mut utf16_pos = 0usize;
-        let mut byte_start = 0usize;
-        let mut current_space: Option<bool> = None;
-        let mut run_utf16_start = 0usize;
-
-        for (byte_idx, ch) in line.char_indices() {
-            let is_space = ch.is_whitespace();
-            let u16_len = ch.len_utf16();
-            match current_space {
-                None => {
-                    current_space = Some(is_space);
-                    byte_start = byte_idx;
-                    run_utf16_start = utf16_pos;
+        let letters: Vec<(usize, char)> = line.char_indices().collect();
+        let mut utf16_start = 0;
+        let mut runs: Vec<Run<'_>> = letters
+            .chunk_by(|(_, a), (_, b)| a.is_whitespace() == b.is_whitespace())
+            .map(|run| {
+                let (last, ch) = run[run.len() - 1];
+                let slice = &line[run[0].0..last + ch.len_utf8()];
+                let utf16_len = slice.encode_utf16().count();
+                utf16_start += utf16_len;
+                Run {
+                    slice,
+                    is_space: ch.is_whitespace(),
+                    utf16_start: utf16_start - utf16_len,
+                    utf16_len,
+                    quad: None,
                 }
-                Some(prev) if prev != is_space => {
-                    runs.push(Run {
-                        slice: &line[byte_start..byte_idx],
-                        is_space: prev,
-                        utf16_start: run_utf16_start,
-                        utf16_len: utf16_pos - run_utf16_start,
-                        quad: None,
-                    });
-                    current_space = Some(is_space);
-                    byte_start = byte_idx;
-                    run_utf16_start = utf16_pos;
-                }
-                Some(_) => {}
-            }
-            utf16_pos += u16_len;
-        }
-        if let Some(prev) = current_space {
-            runs.push(Run {
-                slice: &line[byte_start..],
-                is_space: prev,
-                utf16_start: run_utf16_start,
-                utf16_len: utf16_pos - run_utf16_start,
-                quad: None,
-            });
-        }
+            })
+            .collect();
 
         // Fetch exact word quads from Vision.
         for run in &mut runs {
@@ -590,11 +572,11 @@ mod macos {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use prev_pdf::engine::Engine;
 
-    fn make_scanned_pdf(text: &str, rotate_deg: i32) -> Vec<u8> {
+    pub(in crate::pdf) fn make_scanned_pdf(text: &str, rotate_deg: i32) -> Vec<u8> {
         // Render bold crisp text onto an opaque white raster image via resvg,
         // then embed ONLY the raster image inside a PDF page (zero embedded text!).
         let svg_xml = format!(
@@ -627,6 +609,23 @@ mod tests {
             doc.rotate_page(0, steps).unwrap();
         }
         doc.copy_whole().unwrap()
+    }
+
+    #[test]
+    fn a_refused_picture_gets_one_second_try() {
+        for (refusals, wanted) in [(0, Some(1)), (1, Some(2)), (2, None)] {
+            let mut tries = 0;
+            let read = with_second_try(std::time::Duration::ZERO, || {
+                tries += 1;
+                if tries > refusals {
+                    Ok(tries)
+                } else {
+                    Err("error 1".into())
+                }
+            });
+            assert_eq!(read.ok(), wanted);
+            assert_eq!(tries, (refusals + 1).min(2));
+        }
     }
 
     #[test]

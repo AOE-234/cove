@@ -29,43 +29,18 @@
 #include <string.h>
 #include <errno.h>
 
-#ifdef _WIN32
-#ifndef NDEBUG
-#define USE_OUTPUT_DEBUG_STRING
-#include <windows.h>
-#endif
-#endif
 
-#ifdef __ANDROID__
-#define USE_ANDROID_LOG
-#include <android/log.h>
-#endif
 
 void fz_default_error_callback(void *user, const char *message)
 {
 	/* TODO: send errcode and format it here instead of in fz_report_error */
 	fputs(message, stderr);
 	fputc('\n', stderr);
-#ifdef USE_OUTPUT_DEBUG_STRING
-	OutputDebugStringA(message);
-	OutputDebugStringA("\n");
-#endif
-#ifdef USE_ANDROID_LOG
-	__android_log_print(ANDROID_LOG_ERROR, "libmupdf", "%s", message);
-#endif
 }
 
 void fz_default_warning_callback(void *user, const char *message)
 {
 	fprintf(stderr, "warning: %s\n", message);
-#ifdef USE_OUTPUT_DEBUG_STRING
-	OutputDebugStringA("warning: ");
-	OutputDebugStringA(message);
-	OutputDebugStringA("\n");
-#endif
-#ifdef USE_ANDROID_LOG
-	__android_log_print(ANDROID_LOG_WARN, "libmupdf", "%s", message);
-#endif
 }
 
 /* Warning context */

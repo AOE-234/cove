@@ -13,13 +13,9 @@ pub enum RenamePhase {
     Renaming { target: PathBuf },
 }
 
-pub struct StampedName {
+pub struct RenameController {
     draft: String,
     stamp: Option<FileStamp>,
-}
-
-pub struct RenameController<T = StampedName> {
-    pub content: T,
     pub phase: RenamePhase,
     pub error: Option<String>,
 }
@@ -66,19 +62,18 @@ impl RenameController {
         }
         let path = path();
         let name = filename(path);
-        let controller = Self::editing(StampedName {
-            draft: name.to_owned(),
+        *slot = Some(Self {
             stamp: FileStamp::of_path(path).ok(),
+            ..Self::named(name)
         });
-        *slot = Some(controller);
         doc::focus_name_stem(id, name)
     }
-}
 
-impl<T> RenameController<T> {
-    fn editing(content: T) -> Self {
+    /// A name the PDF worker renames, so it carries no stamp from open.
+    pub fn named(text: &str) -> Self {
         Self {
-            content,
+            draft: text.to_owned(),
+            stamp: None,
             phase: RenamePhase::Editing,
             error: None,
         }
@@ -182,20 +177,12 @@ fn field_style(t: &Theme, read_only: bool) -> text_input::Style {
 }
 
 impl RenameController {
-    /// A name the PDF worker renames, so it carries no stamp from open.
-    pub fn named(text: &str) -> Self {
-        Self::editing(StampedName {
-            draft: text.to_owned(),
-            stamp: None,
-        })
-    }
-
     pub fn draft(&self) -> &str {
-        &self.content.draft
+        &self.draft
     }
 
     pub fn target(&self, path: &Path) -> Result<Option<PathBuf>, String> {
-        destination(path, &self.content.draft, filename(path))
+        destination(path, &self.draft, filename(path))
     }
 
     /// File names are one line: a pasted line break is dropped.
@@ -203,7 +190,7 @@ impl RenameController {
         if let Some(name) = slot
             && name.phase == RenamePhase::Editing
         {
-            name.content.draft = value
+            name.draft = value
                 .chars()
                 .filter(|c| !matches!(c, '\r' | '\n'))
                 .collect();
@@ -221,14 +208,14 @@ impl RenameController {
         let Some(name) = slot.as_mut().filter(|n| n.phase == RenamePhase::Editing) else {
             return Ok(None);
         };
-        let Some(target) = destination(path, &name.content.draft, filename(path))? else {
+        let Some(target) = destination(path, &name.draft, filename(path))? else {
             *slot = None;
             return Ok(None);
         };
         name.transition(RenamePhase::Renaming {
             target: target.clone(),
         });
-        let stamp = name.content.stamp;
+        let stamp = name.stamp;
         let from = path.to_owned();
         let requested = from.clone();
         Ok(Some(Task::perform(
@@ -251,7 +238,7 @@ impl RenameController {
         on_reveal: M,
     ) -> Element<'a, M> {
         let saving = self.phase != RenamePhase::Editing;
-        let draft = &self.content.draft;
+        let draft = &self.draft;
         let mut input = text_input(&crate::fl!("reading-rename-file"), draft)
             .id(input_id)
             .size(13)

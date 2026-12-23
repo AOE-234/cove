@@ -3,14 +3,15 @@
 //! has text it follows the text's own direction instead (see
 //! [`crate::dir::input_align`]).
 
-/// The first language of the keyboard input source in use, from the
-/// Text Input Sources API, which must be asked on the main thread.
+/// Whether the first language of the keyboard input source in use is written
+/// right to left, from the Text Input Sources API, which must be asked on the
+/// main thread.
 #[allow(
     unsafe_code,
     reason = "Calls macOS Carbon Text Input Source C FFI to detect RTL keyboard layouts"
 )]
-pub fn keyboard_right_to_left() -> Option<bool> {
-    use std::ffi::{c_char, c_void};
+pub(crate) fn keyboard_right_to_left() -> Option<bool> {
+    use std::ffi::{CStr, c_char, c_void};
 
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
@@ -30,64 +31,33 @@ pub fn keyboard_right_to_left() -> Option<bool> {
         ) -> u8;
         fn CFRelease(object: *const c_void);
     }
-    unsafe extern "C" {
-        fn pthread_main_np() -> i32;
-        static _dispatch_main_q: c_void;
-        fn dispatch_sync_f(
-            queue: *const c_void,
-            context: *mut c_void,
-            work: extern "C" fn(*mut c_void),
-        );
-    }
     const UTF8: u32 = 0x0800_0100;
 
-    extern "C" fn first_language(context: *mut c_void) {
-        // SAFETY: `context` is the `Option<String>` below, alive while
-        // `dispatch_sync_f` waits; the source is released after use, and
-        // the property and its strings belong to it.
-        unsafe {
-            let result = &mut *context.cast::<Option<String>>();
-            let source = TISCopyCurrentKeyboardInputSource();
-            if source.is_null() {
-                return;
-            }
-            let languages = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages);
-            if !languages.is_null() && CFArrayGetCount(languages) > 0 {
-                let language = CFArrayGetValueAtIndex(languages, 0);
-                let mut buffer = [0 as c_char; 64];
-                if CFStringGetCString(language, buffer.as_mut_ptr(), buffer.len() as isize, UTF8)
-                    != 0
-                {
-                    *result = Some(
-                        std::ffi::CStr::from_ptr(buffer.as_ptr())
-                            .to_string_lossy()
-                            .into_owned(),
-                    );
-                }
-            }
-            CFRelease(source);
-        }
-    }
-
-    let mut language: Option<String> = None;
-    // SAFETY: the main queue outlives the call, which waits for the work.
+    let mut right_to_left = None;
+    // SAFETY: the source is released after use, and the property and its
+    // strings belong to it.
     unsafe {
-        if pthread_main_np() != 0 {
-            first_language((&raw mut language).cast());
-        } else {
-            dispatch_sync_f(
-                (&raw const _dispatch_main_q).cast(),
-                (&raw mut language).cast(),
-                first_language,
-            );
+        let source = TISCopyCurrentKeyboardInputSource();
+        if source.is_null() {
+            return None;
         }
+        let languages = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages);
+        if !languages.is_null() && CFArrayGetCount(languages) > 0 {
+            let language = CFArrayGetValueAtIndex(languages, 0);
+            let mut buffer = [0 as c_char; 64];
+            if CFStringGetCString(language, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) != 0 {
+                let tag = CStr::from_ptr(buffer.as_ptr()).to_string_lossy();
+                right_to_left = Some(language_is_right_to_left(&tag));
+            }
+        }
+        CFRelease(source);
     }
-    language.map(|tag| language_is_right_to_left(&tag))
+    right_to_left
 }
 
 /// Whether the language a tag such as `he` or `ar-EG` names is written
 /// right to left.
-pub fn language_is_right_to_left(tag: &str) -> bool {
+fn language_is_right_to_left(tag: &str) -> bool {
     const RIGHT_TO_LEFT: [&str; 14] = [
         "ar", "arc", "ckb", "dv", "fa", "he", "iw", "ks", "ps", "sd", "syr", "ug", "ur", "yi",
     ];

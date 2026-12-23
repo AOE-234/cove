@@ -183,19 +183,10 @@ impl PdfViewer {
         }
         if self.edit.tool == Tool::Select
             && self.edit.text.is_none()
-            && let Some((page, before)) = self.selected_annotation()
-            && let Some(change) = setting.style(&before.kind)
+            && let Some((_, selected)) = self.selected_annotation()
+            && let Some(change) = setting.style(&selected.kind)
         {
-            let before = before.clone();
-            let mut after = before.clone();
-            change.apply(&mut after.style);
-            if before.style == after.style {
-                return Task::none();
-            }
-            if after.kind == Kind::FreeText {
-                self.refitted(page, &mut after, before.has_spare_height());
-            }
-            return self.change(page, before, after, None, None);
+            return self.restyle_selected(change);
         }
         let tool = setting.tool(&self.edit);
         if matches!(setting, ToolSetting::HighlightStyle(_))
@@ -206,6 +197,24 @@ impl PdfViewer {
             return self.editing(EditMessage::SetTool(tool));
         }
         Task::none()
+    }
+
+    /// Gives the selected mark the changed style, but for a stamp, which has
+    /// none.
+    pub(super) fn restyle_selected(&mut self, change: StyleChange) -> Task<PdfMessage> {
+        let Some((page, before)) = self.selected_annotation() else {
+            return Task::none();
+        };
+        let before = before.clone();
+        let mut after = before.clone();
+        change.apply(&mut after.style);
+        if before.kind == Kind::Stamp || before.style == after.style {
+            return Task::none();
+        }
+        if after.kind == Kind::FreeText {
+            self.refitted(page, &mut after, before.has_spare_height());
+        }
+        self.change(page, before, after, None, None)
     }
 }
 

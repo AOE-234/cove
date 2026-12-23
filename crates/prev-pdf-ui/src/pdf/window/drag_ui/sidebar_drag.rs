@@ -426,7 +426,7 @@ impl PdfWindow {
         result: Result<PagesDragFile, String>,
         _theme: &iced::Theme,
     ) -> Task<Message> {
-        let PagesDragFile { path, bytes } = match result {
+        let PagesDragFile { path, bytes, order } = match result {
             Ok(file) => file,
             Err(error) => {
                 self.notice = Some(crate::fl!("drag-pages-failed", error = error));
@@ -457,8 +457,9 @@ impl PdfWindow {
             ))
         });
         if self.start_drag(data, icon, true) {
-            self.outgoing_pages = Some(OutgoingPages {
+            *self.outgoing_pages.borrow_mut() = Some(OutgoingPages {
                 pages,
+                order,
                 handled: false,
             });
         }
@@ -488,6 +489,7 @@ impl PdfWindow {
 
     pub fn outgoing_page_count(&self) -> Option<usize> {
         self.outgoing_pages
+            .borrow()
             .as_ref()
             .map(|outgoing| outgoing.pages.len())
     }
@@ -495,7 +497,7 @@ impl PdfWindow {
     /// Prevents `drag_ended` from deleting the dragged pages when a
     /// destination window refused the drop.
     pub fn cancel_outgoing_move(&mut self) {
-        if let Some(outgoing) = self.outgoing_pages.as_mut() {
+        if let Some(outgoing) = self.outgoing_pages.borrow_mut().as_mut() {
             outgoing.handled = true;
         }
     }
@@ -504,8 +506,10 @@ impl PdfWindow {
     /// drag-and-drop tests where AppKit does not run the drag session.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_outgoing_pages(&mut self, pages: Vec<usize>) {
-        self.outgoing_pages = Some(OutgoingPages {
+        let order = PageOrder::of(self.viewer().expect("only an open document drags pages"));
+        *self.outgoing_pages.borrow_mut() = Some(OutgoingPages {
             pages,
+            order,
             handled: false,
         });
     }
@@ -516,7 +520,11 @@ impl PdfWindow {
         let Some(outgoing) = self.outgoing_pages.take() else {
             return Task::none();
         };
-        if action != Some(Action::Move) || outgoing.handled || self.page_commands_wait() {
+        if action != Some(Action::Move) || outgoing.handled {
+            return Task::none();
+        }
+        if self.page_commands_wait() || !self.viewer().is_some_and(|v| outgoing.order.still_in(v)) {
+            self.notice = Some(PAGES_KEPT.into());
             return Task::none();
         }
         let commit = self.commit_typing();

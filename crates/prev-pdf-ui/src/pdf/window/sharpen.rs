@@ -17,16 +17,10 @@ pub(super) const RESTORED_NOTICE: &str = "Original image restored.";
 #[derive(Debug, Clone)]
 pub struct ContextPage {
     request: u64,
-    ticket: Ticket,
-    epoch: u64,
-    edit: u64,
-    view: Area,
+    guard: context_menu::Guard,
     at: (f32, f32),
     page: usize,
     point: Point,
-    split: bool,
-    selection: Option<crate::pdf::viewer::TextSelection>,
-    area: Option<(usize, prev_pdf::geometry::Rect)>,
     display: Option<crate::pdf::viewer::SharedDisplay>,
     text: Option<std::sync::Arc<prev_pdf::text::TextLayout>>,
 }
@@ -52,16 +46,10 @@ impl PdfWindow {
         }
         let mut click = ContextPage {
             request: self.menu_request,
-            ticket: viewer.alive.clone(),
-            epoch: viewer.page_map(),
-            edit: viewer.edits_sent(),
-            view: viewer.view,
+            guard: context_menu::Guard::of(viewer, split),
             at,
             page,
             point,
-            split,
-            selection: viewer.selection(),
-            area: viewer.edit.area,
             display: None,
             text: None,
         };
@@ -75,7 +63,7 @@ impl PdfWindow {
                 if let Some(display) = source {
                     if need_text {
                         let source = display.clone();
-                        click.text = spawn(move || source.text().ok().map(std::sync::Arc::new))
+                        click.text = spawn(move || source.shared_text().ok())
                             .await
                             .ok()
                             .flatten();
@@ -93,30 +81,19 @@ impl PdfWindow {
         click: ContextPage,
         destination: crate::ask::Destination,
     ) -> Task<Message> {
-        if click.request != self.menu_request
-            || !self.tab_active
-            || self.rename_in_progress()
-            || self.viewer().is_none_or(|v| v.page_change_pending())
-        {
+        if click.request != self.menu_request || !self.menu_holds(Some(&click.guard)) {
             return Task::none();
         }
         let (x, y) = click.at;
         let page = click.page;
-        let Some(viewer) = (if click.split {
+        let Some(viewer) = (if click.guard.split {
             self.split_viewer.as_deref_mut()
         } else {
             self.viewer_mut()
         }) else {
             return Task::none();
         };
-        if !click.ticket.is(&viewer.alive)
-            || click.epoch != viewer.page_map()
-            || click.edit != viewer.edits_sent()
-            || viewer.view != click.view
-            || viewer.layout.hit(x, y) != Some((page, click.point))
-            || viewer.selection() != click.selection
-            || viewer.edit.area != click.area
-        {
+        if viewer.layout.hit(x, y) != Some((page, click.point)) {
             return Task::none();
         }
         let Some(display) = click.display else {
@@ -136,14 +113,14 @@ impl PdfWindow {
         // The app has rechecked the active window. Finish this click exactly
         // once, even when a malformed text layer only allows a figure menu.
         let hit = (page, click.point);
-        let context = if click.split {
+        let context = if click.guard.split {
             self.ready_split_context(click.at, hit, destination)
         } else {
             self.ready_context_menu(click.at, hit, destination)
         };
         Task::batch([
             context,
-            Task::batch([loaded, text]).map(if click.split {
+            Task::batch([loaded, text]).map(if click.guard.split {
                 Message::SplitViewer
             } else {
                 Message::Viewer

@@ -542,11 +542,7 @@ cmsHPROFILE CMSEXPORT cmsCreateProfilePlaceholder(cmsContext ContextID)
     Icc ->creator = lcmsSignature;
 
     // Set default platform
-#ifdef CMS_IS_WINDOWS_
-    Icc ->platform = cmsSigMicrosoft;
-#else
     Icc ->platform = cmsSigMacintosh;
-#endif
 
     // Set default device class
     Icc->DeviceClass = cmsSigDisplayClass;

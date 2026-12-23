@@ -47,10 +47,6 @@
 #endif
 
 // BorlandC 5.5, VC2003 are broken on that
-#if defined(__BORLANDC__) || (defined(_MSC_VER) && (_MSC_VER < 1400)) // 1400 == VC++ 8.0
-#define sinf(x) (float)sin((float)x)
-#define sqrtf(x) (float)sqrt((float)x)
-#endif
 
 
 // Alignment of ICC file format uses 4 bytes (cmsUInt32Number)
@@ -62,11 +58,7 @@
 // even though sizeof(void *) is only four: for greatest flexibility
 // allow the build to specify ptr alignment.
 #ifndef CMS_PTR_ALIGNMENT
-# if defined(sparc) || defined(__sparc) || defined(__sparc__)
-#  define CMS_PTR_ALIGNMENT 8
-# else
 #  define CMS_PTR_ALIGNMENT sizeof(void *)
-# endif
 #endif
 
 #define _cmsALIGNMEM(x)  (((x)+(CMS_PTR_ALIGNMENT - 1)) & ~(CMS_PTR_ALIGNMENT - 1))
@@ -86,11 +78,7 @@
 
 // The specification for "inline" is section 6.7.4 of the C99 standard (ISO/IEC 9899:1999).
 // unfortunately VisualC++ does not conform that
-#if defined(_MSC_VER) || defined(__BORLANDC__)
-#   define cmsINLINE __inline
-#else
 #   define cmsINLINE static inline
-#endif
 
 // Allow signed overflow, we know this is harmless in this particular context
 #if defined(__clang__)
@@ -100,45 +88,13 @@
 #endif
 
 // Other replacement functions
-#ifdef _MSC_VER
-# ifndef snprintf
-#       define snprintf  _snprintf
-# endif
-# ifndef vsnprintf
-#       define vsnprintf  _vsnprintf
-# endif
-
-/// Properly define some macros to accommodate
-/// older MSVC versions.
-# if defined(_MSC_VER) && _MSC_VER <= 1700
-        #include <float.h>
-        #define isnan _isnan
-        #define isinf(x) (!_finite((x)))
-# endif
-
-#if !defined(_MSC_VER) && (defined(__STDC_VERSION__) && __STDC_VERSION__ < 199901L)
-        #if !defined(isinf)
-        #define isinf(x) (!finite((x)))
-        #endif
-#endif
-
-
-#endif
 
 // A fast way to convert from/to 16 <-> 8 bits
 #define FROM_8_TO_16(rgb) (cmsUInt16Number) ((((cmsUInt16Number) (rgb)) << 8)|(rgb))
 #define FROM_16_TO_8(rgb) (cmsUInt8Number) ((((cmsUInt32Number)(rgb) * 65281U + 8388608U) >> 24) & 0xFFU)
 
 // Code analysis is broken on asserts
-#ifdef _MSC_VER
-#    if (_MSC_VER >= 1500)
-#            define _cmsAssert(a)  { assert((a)); __analysis_assume((a)); }
-#     else
-#            define _cmsAssert(a)   assert((a))
-#     endif
-#else
 #      define _cmsAssert(a)   assert((a))
-#endif
 
 //---------------------------------------------------------------------------------
 
@@ -205,125 +161,7 @@ cmsINLINE cmsUInt16Number _cmsQuickSaturateWord(cmsFloat64Number d)
 #ifndef CMS_NO_PTHREADS
 
 // This is the threading support. Unfortunately, it has to be platform-dependent because
-// windows does not support pthreads.
 
-#ifdef CMS_IS_WINDOWS_
-
-#define WIN32_LEAN_AND_MEAN 1
-#include <windows.h>
-
-
-// The locking scheme in LCMS requires a single 'top level' mutex
-// to work. This is actually implemented on Windows as a
-// CriticalSection, because they are lighter weight. With
-// pthreads, this is statically inited. Unfortunately, windows
-// can't officially statically init critical sections.
-//
-// We can work around this in 2 ways.
-//
-// 1) We can use a proper mutex purely to protect the init
-// of the CriticalSection. This in turns requires us to protect
-// the Mutex creation, which we can do using the snappily
-// named InterlockedCompareExchangePointer API (present on
-// windows XP and above).
-//
-// 2) In cases where we want to work on pre-Windows XP, we
-// can use an even more horrible hack described below.
-//
-// So why wouldn't we always use 2)? Because not calling
-// the init function for a critical section means it fails
-// testing with ApplicationVerifier (and presumably similar
-// tools).
-//
-// We therefore default to 1, and people who want to be able
-// to run on pre-Windows XP boxes can build with:
-//     CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
-// defined. This is automatically set for builds using
-// versions of MSVC that don't have this API available.
-//
-// From: http://locklessinc.com/articles/pthreads_on_windows/
-// The pthreads API has an initialization macro that has no correspondence to anything in
-// the windows API. By investigating the internal definition of the critical section type,
-// one may work out how to initialize one without calling InitializeCriticalSection().
-// The trick here is that InitializeCriticalSection() is not allowed to fail. It tries
-// to allocate a critical section debug object, but if no memory is available, it sets
-// the pointer to a specific value. (One would expect that value to be NULL, but it is
-// actually (void *)-1 for some reason.) Thus we can use this special value for that
-// pointer, and the critical section code will work.
-
-// The other important part of the critical section type to initialize is the number
-// of waiters. This controls whether or not the mutex is locked. Fortunately, this
-// part of the critical section is unlikely to change. Apparently, many programs
-// already test critical sections to see if they are locked using this value, so
-// Microsoft felt that it was necessary to keep it set at -1 for an unlocked critical
-// section, even when they changed the underlying algorithm to be more scalable.
-// The final parts of the critical section object are unimportant, and can be set
-// to zero for their defaults. This yields to an initialization macro:
-
-typedef CRITICAL_SECTION _cmsMutex;
-
-#ifdef _MSC_VER
-#    if (_MSC_VER >= 1800)
-#          pragma warning(disable : 26135)
-#          pragma warning(disable : 4127)
-#    endif
-#endif
-
-#ifndef CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
-// If we are building with a version of MSVC smaller
-// than 1400 (i.e. before VS2005) then we don't have
-// the InterlockedCompareExchangePointer API, so use
-// the old version.
-#    ifdef _MSC_VER
-#       if _MSC_VER < 1400
-#          define CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
-#       endif
-#    endif
-#endif
-
-#ifdef CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
-#      define CMS_MUTEX_INITIALIZER {(PRTL_CRITICAL_SECTION_DEBUG) -1,-1,0,0,0,0}
-#else
-#      define CMS_MUTEX_INITIALIZER {(PRTL_CRITICAL_SECTION_DEBUG)NULL,-1,0,0,0,0}
-#endif
-
-cmsINLINE int _cmsLockPrimitive(_cmsMutex *m)
-{
-    EnterCriticalSection(m);
-    return 0;
-}
-
-cmsINLINE int _cmsUnlockPrimitive(_cmsMutex *m)
-{
-    LeaveCriticalSection(m);
-    return 0;
-}
-
-cmsINLINE int _cmsInitMutexPrimitive(_cmsMutex *m)
-{
-    InitializeCriticalSection(m);
-    return 0;
-}
-
-cmsINLINE int _cmsDestroyMutexPrimitive(_cmsMutex *m)
-{
-    DeleteCriticalSection(m);
-    return 0;
-}
-
-cmsINLINE int _cmsEnterCriticalSectionPrimitive(_cmsMutex *m)
-{
-    EnterCriticalSection(m);
-    return 0;
-}
-
-cmsINLINE int _cmsLeaveCriticalSectionPrimitive(_cmsMutex *m)
-{
-    LeaveCriticalSection(m);
-    return 0;
-}
-
-#else
 
 // Rest of the wide world
 #include <pthread.h>
@@ -362,7 +200,6 @@ cmsINLINE int _cmsLeaveCriticalSectionPrimitive(_cmsMutex *m)
     return pthread_mutex_unlock(m);
 }
 
-#endif
 #else
 
 #define CMS_MUTEX_INITIALIZER 0
@@ -746,8 +583,6 @@ extern  _cmsParallelizationPluginChunkType _cmsParallelizationPluginChunk;
 void _cmsAllocParallelizationPluginChunk(struct _cmsContext_struct* ctx,
                                          const struct _cmsContext_struct* src);
 
-
-
 // ----------------------------------------------------------------------------------
 // MLU internal representation
 typedef struct {
@@ -1045,8 +880,6 @@ typedef struct {
     cmsUInt16Number CacheOut[cmsMAXCHANNELS];
 
 } _cmsCACHE;
-
-
 
 // Transformation
 typedef struct _cmstransform_core {

@@ -1,7 +1,6 @@
 //! In-process tool call channel for the Side Assistant, plus the optional
 //! JSON-RPC 2.0 local socket control channel used by `prev --mcp`.
 
-use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 
 use serde::{Deserialize, Serialize};
@@ -77,14 +76,11 @@ impl Call {
     ) -> Call {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let outcome = loop {
-                match receiver.recv() {
-                    Ok(Event::Note(_)) => {}
-                    Ok(Event::Done(outcome)) => break outcome,
-                    Err(_) => break Err(Error::new(code::NO_ANSWER, "prev did not answer")),
-                }
-            };
-            on_done(outcome);
+            // Reply::send takes the only sender, so Done is always last.
+            on_done(match receiver.into_iter().last() {
+                Some(Event::Done(outcome)) => outcome,
+                _ => Err(Error::new(code::NO_ANSWER, "prev did not answer")),
+            });
         });
         Call {
             method: method.to_owned(),
@@ -111,7 +107,7 @@ impl Call {
 struct Reply(Arc<Mutex<Option<mpsc::Sender<Event>>>>);
 
 enum Event {
-    #[allow(dead_code)]
+    #[cfg(feature = "mcp")]
     Note(Value),
     Done(Result<Value, Error>),
 }
@@ -141,24 +137,10 @@ impl Reply {
     }
 }
 
-#[cfg(not(feature = "mcp"))]
-#[derive(Debug, Clone)]
-pub struct Address;
-
-#[cfg(not(feature = "mcp"))]
-pub fn address() -> io::Result<Address> {
-    Ok(Address)
-}
-
-#[cfg(not(feature = "mcp"))]
-pub fn serve(_address: Address, _on_call: impl Fn(Call) + Send + Sync + 'static) -> io::Result<()> {
-    Ok(())
-}
-
 #[cfg(feature = "mcp")]
 mod ipc {
     use super::*;
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{self, BufRead, BufReader, Read, Write};
 
     use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
 
@@ -410,6 +392,8 @@ mod tests {
         let call = Call::local("echo", json!(42), move |outcome| {
             answered.send(outcome).unwrap();
         });
+        #[cfg(feature = "mcp")]
+        call.note("progress", json!("waiting"));
         call.reply(Ok(call.params.clone()));
         assert_eq!(receiver.recv().unwrap(), Ok(json!(42)));
         drop(Call::local("drop", Value::Null, move |outcome| {

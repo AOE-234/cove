@@ -97,17 +97,15 @@ fn raster(bytes: Vec<u8>, format: prev_image::ImageFormat) -> Option<Frame> {
         ImageFormat::Png if !bytes.ends_with(b"IEND\xaeB\x60\x82") => return None,
         _ => {}
     }
-    {
-        let bytes = Arc::new(bytes);
-        if let Some(copy) = prev_image::apple::display_copy(&bytes, |(w, h)| {
-            fitted(w as f32, h as f32).map_or(1, |(w, h, _)| w.max(h))
-        }) {
-            return (u64::from(copy.size.0) * u64::from(copy.size.1) <= MOST_PIXELS)
-                .then_some(copy.frame);
-        }
-        // ImageIO's RGB copy can decline a grayscale scan.
-        prev_image::decode::first_frame(&bytes, format).ok()
+    let bytes = Arc::new(bytes);
+    if let Some(copy) = prev_image::apple::display_copy(&bytes, |(w, h)| {
+        fitted(w as f32, h as f32).map_or(1, |(w, h, _)| w.max(h))
+    }) {
+        return (u64::from(copy.size.0) * u64::from(copy.size.1) <= MOST_PIXELS)
+            .then_some(copy.frame);
     }
+    // ImageIO's RGB copy can decline a grayscale scan.
+    prev_image::decode::first_frame(&bytes, format).ok()
 }
 
 fn markdown(text: &str) -> Option<Frame> {

@@ -22,17 +22,6 @@
 
 #include "mupdf/fitz.h"
 
-#ifdef HAVE_OBJCOPY
-
-extern const unsigned char _binary_resources_hyphen_hyph_std_zip_start;
-extern const unsigned char _binary_resources_hyphen_hyph_std_zip_end;
-#define HYPH_STD &_binary_resources_hyphen_hyph_std_zip_start, &_binary_resources_hyphen_hyph_std_zip_end-&_binary_resources_hyphen_hyph_std_zip_start
-
-extern const unsigned char _binary_resources_hyphen_hyph_all_zip_start;
-extern const unsigned char _binary_resources_hyphen_hyph_all_zip_end;
-#define HYPH_ALL &_binary_resources_hyphen_hyph_all_zip_start, &_binary_resources_hyphen_hyph_all_zip_end-&_binary_resources_hyphen_hyph_all_zip_start
-
-#else
 
 extern const unsigned char _binary_hyph_std_zip[];
 extern const unsigned int _binary_hyph_std_zip_size;
@@ -42,15 +31,7 @@ extern const unsigned char _binary_hyph_all_zip[];
 extern const unsigned int _binary_hyph_all_zip_size;
 #define HYPH_ALL _binary_hyph_all_zip, _binary_hyph_all_zip_size
 
-#endif
 
-#if FZ_ENABLE_HYPHEN
-	#if FZ_ENABLE_HYPHEN_ALL
-		#define HYPH_ZIP HYPH_ALL
-	#else
-		#define HYPH_ZIP HYPH_STD
-	#endif
-#endif
 
 struct fz_hyph_context
 {
@@ -124,37 +105,6 @@ fz_lookup_hyphenator(fz_context *ctx, fz_text_language lang)
 		if (node->lang == lang)
 			return node->hyph;
 
-#if FZ_ENABLE_HYPHEN
-	{
-		char lang_name[8];
-		fz_hyphenator *hyph;
-		fz_stream *stm;
-
-		if (!ctx->hyph->arch)
-			ctx->hyph->arch = fz_open_zip_archive_with_memory(ctx, HYPH_ZIP);
-
-		// language code aliases (nn and nb to no, etc.)
-		if (lang == FZ_LANG_TAG2('n', 'n') || lang == FZ_LANG_TAG2('n', 'b'))
-			lang = FZ_LANG_TAG2('n', 'o');
-
-		fz_string_from_text_language(lang_name, lang);
-
-		if (fz_has_archive_entry(ctx, ctx->hyph->arch, lang_name))
-		{
-			stm = fz_open_archive_entry(ctx, ctx->hyph->arch, lang_name);
-			fz_try(ctx)
-			{
-				hyph = fz_new_hyphenator_from_stream(ctx, stm);
-				fz_register_hyphenator(ctx, lang, hyph);
-			}
-			fz_always(ctx)
-				fz_drop_stream(ctx, stm);
-			fz_catch(ctx)
-				fz_rethrow(ctx);
-			return hyph;
-		}
-	}
-#endif
 
 	return NULL;
 }

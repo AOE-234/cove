@@ -219,7 +219,7 @@ impl PdfWindow {
                 let g = input.as_ref().unwrap();
                 match state.target {
                     TargetBar::Window => state.press(point, g, &self.reading_bar),
-                    TargetBar::FullScreen => state.press_full(point, g, &self.full_screen_bar),
+                    TargetBar::FullScreen => state.press(point, g, &self.full_screen_bar),
                 };
                 false
             }

@@ -67,17 +67,7 @@ impl NoteFolderStore {
     }
 
     pub fn relocate(&mut self, old: &Path, new: &Path) -> bool {
-        if old == new {
-            return false;
-        }
-        let before = self.documents.len();
-        self.documents.retain(|entry| entry.path != new);
-        if let Some(entry) = self.documents.iter_mut().find(|entry| entry.path == old) {
-            entry.path = new.to_path_buf();
-            true
-        } else {
-            self.documents.len() != before
-        }
+        crate::catalog::relocate(&mut self.documents, old, new, |entry| &mut entry.path)
     }
 }
 

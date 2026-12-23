@@ -153,13 +153,7 @@ pub fn restyle(
     change: RunChange,
 ) -> Vec<TextRun> {
     let runs = if runs.is_empty() || plain(runs) != text {
-        retext(
-            &[TextRun {
-                text: text.to_owned(),
-                ..TextRun::default()
-            }],
-            text,
-        )
+        vec![Look::default().run(text.to_owned())]
     } else {
         runs.to_vec()
     };
@@ -215,26 +209,8 @@ pub fn restyle(
     )
 }
 
-/// A PDF text string's bytes as text: UTF-16 or UTF-8 by their byte order
-/// mark, otherwise PDFDocEncoding, which matches Latin-1 for text.
-pub fn decode_text_string(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        let units: Vec<u16> = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_be_bytes(*pair))
-            .collect();
-        return String::from_utf16_lossy(&units);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    bytes.iter().map(|&byte| byte as char).collect()
-}
-
 /// The styles a node's text takes from it and its ancestors.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Look {
     bold: bool,
     italic: bool,
@@ -277,13 +253,7 @@ fn walk(
                     .parent()
                     .is_some_and(|parent| parent.tag_name().name() != "body")
             {
-                runs.push(TextRun {
-                    text: text.to_owned(),
-                    bold: look.bold,
-                    italic: look.italic,
-                    underline: look.underline,
-                    color: look.color,
-                });
+                runs.push(look.run(text.to_owned()));
             }
         }
         return;
@@ -360,7 +330,7 @@ fn parse_color(value: &str) -> Option<Rgb> {
         6 => hex.to_owned(),
         _ => return None,
     };
-    let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    let channel = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
     Some(Rgb::from_rgb8(channel(0)?, channel(2)?, channel(4)?))
 }
 
@@ -369,15 +339,11 @@ fn merge(runs: Vec<TextRun>) -> Vec<TextRun> {
     let mut merged: Vec<TextRun> = Vec::new();
     for run in runs {
         match merged.last_mut() {
-            Some(last) if same_look(last, &run) => last.text.push_str(&run.text),
+            Some(last) if Look::of(last) == Look::of(&run) => last.text.push_str(&run.text),
             _ => merged.push(run),
         }
     }
     merged
-}
-
-fn same_look(a: &TextRun, b: &TextRun) -> bool {
-    a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.color == b.color
 }
 
 fn run_css(run: &TextRun) -> String {
@@ -472,6 +438,13 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_that_is_not_one_is_passed_over() {
+        for value in ["#aéé0", "#éa", "#12345", "#ggg", "red", "#"] {
+            assert_eq!(parse_color(value), None, "{value}");
+        }
+    }
+
+    #[test]
     fn retext_keeps_styles_around_an_edit() {
         let runs = vec![
             run("Hello "),
@@ -525,15 +498,5 @@ mod tests {
                 .iter()
                 .any(|run| !run.bold && run.color == Some(red) && run.text == " three")
         );
-    }
-
-    #[test]
-    fn text_strings_decode_by_their_mark() {
-        assert_eq!(
-            decode_text_string(&[0xfe, 0xff, 0x00, 0x41, 0x00, 0xe9]),
-            "Aé"
-        );
-        assert_eq!(decode_text_string("é".as_bytes()), "Ã©");
-        assert_eq!(decode_text_string(&[0xef, 0xbb, 0xbf, 0xc3, 0xa9]), "é");
     }
 }

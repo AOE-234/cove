@@ -151,7 +151,7 @@ impl Prev {
         }
     }
 
-    fn combining(&self) -> bool {
+    pub(super) fn combining(&self) -> bool {
         self.combine_dialog
             .as_ref()
             .is_some_and(combine_ui::CombineDialog::is_busy)
@@ -184,7 +184,9 @@ impl Prev {
         if self.closing.is_empty() && !self.quit_in_progress() {
             return Task::none();
         }
-        self.drain_preferences();
+        // Only leaving Cove waits for its lists to reach the disk
+        // (`finish_quit` and `exit_if_done`), not each tab closed.
+        self.submit_places();
         let mut tasks = Vec::new();
         let mut ready_windows = std::collections::BTreeSet::new();
         let mut ready_tabs = Vec::new();
@@ -263,7 +265,7 @@ impl Prev {
                         .into_iter()
                         .map(|doc| self.wait_for_close(doc, Scope::Quit)),
                 );
-            } else if self.pending_saves == 0
+            } else if self.pending_saves.is_empty()
                 && (!self.system_terminating || confirm_system_quit)
                 && !prev::drag::clean_up()
             {
@@ -277,7 +279,7 @@ impl Prev {
                     ));
                 }
             } else if self.system_terminating {
-                if self.pending_saves == 0 {
+                if self.pending_saves.is_empty() {
                     if confirm_system_quit {
                         tasks.push(self.trash_before_quit());
                         self.finish_quit();
@@ -286,7 +288,7 @@ impl Prev {
                         self.queue_quit_check(&mut tasks);
                     }
                 }
-            } else if self.pending_saves == 0 {
+            } else if self.pending_saves.is_empty() {
                 // Include late input queued just behind the save result before handing off.
                 #[cfg(feature = "public-updates")]
                 if !confirm_system_quit && matches!(self.updates.state, updates::State::Ready(..)) {
@@ -307,13 +309,12 @@ impl Prev {
 
     /// File > Share chose a service for the front window's file: its
     /// edits are written first, text being typed included, and the file
-    /// handed over once they are ([`Self::settle_share`]).
-    pub(super) fn save_for_share(&mut self) -> Task<Message> {
-        let pending = prev::share_macos::pending_path();
-        let doc = pending.as_deref().map_or_else(
-            || self.focused.and_then(|id| self.active(id)),
-            |path| self.tab_showing(path),
-        );
+    /// handed over once they are ([`Self::settle_share`]). `pending` is the
+    /// file the menu was opened on.
+    pub fn save_for_share(&mut self, pending: Option<PathBuf>) -> Task<Message> {
+        let doc = pending
+            .as_deref()
+            .map_or_else(|| self.front_doc(), |path| self.front_tab_showing(path));
         let Some((id, path)) = doc.and_then(|id| {
             let shown = self.tab(id)?.content.share_path(false)?;
             let path = pending.as_deref().unwrap_or(shown);
@@ -594,7 +595,7 @@ impl Prev {
         let trashing = !self.trash_batches.is_empty();
         if !self.quit_in_progress()
             && self.windows.is_empty()
-            && self.pending_saves == 0
+            && self.pending_saves.is_empty()
             && self.open_batches.is_empty()
             && !self.session.checking()
             && !trashing

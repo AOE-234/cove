@@ -213,8 +213,7 @@ impl DropCard {
     /// pointer rests on it, and as strong as `look`'s fade.
     fn view<'a, M: 'a>(
         self,
-        icon: crate::ui::Icon,
-        _sf: &'static str,
+        symbol: &'static str,
         title: String,
         subtitle: String,
         look: CardLook,
@@ -236,7 +235,7 @@ impl DropCard {
             padding,
         } = self;
         let badge: iced::Element<'a, M> = bar::sf_symbol_tinted(
-            _sf,
+            symbol,
             22.0,
             30,
             30.0,
@@ -250,7 +249,6 @@ impl DropCard {
             },
             move || fade.now() * strength,
         );
-        let _ = icon;
         let title = text(title)
             .size(title_size)
             .font(bar::name_font())
@@ -431,40 +429,51 @@ pub fn new_window_overlay<'a, M: 'a>(
     lit: bool,
     aside: bool,
 ) -> iced::Element<'a, M> {
-    use crate::ui::{self, Icon, reading as bar};
-
-    let canvas = iced::Rectangle::new(iced::Point::ORIGIN, area);
-    let card = DropCard::alone(canvas);
-    let choices = |lines: [&str; 2]| lines.map(str::to_owned);
-    let title = fitting_line(
-        &choices(NEW_WINDOW_TITLE),
-        card.title_size,
-        bar::name_font(),
-        card.line_room(),
-    );
-    let line = fitting_line(
-        &choices(NEW_WINDOW_LINE),
-        card.line_size,
-        ui::font::TEXT,
-        card.line_room(),
-    );
-    let room = drop_hint_room(canvas);
-    let hint = fitting_line(
-        &choices(NEW_WINDOW_HINT),
-        DROP_LINE_SIZE,
-        ui::font::TEXT,
-        room - 2.0 * DROP_HINT_PADDING,
-    );
     let look = CardLook {
         lit,
         fill: if lit { 1. } else { 0. },
         fade: Fade::shown(),
     };
+    lone_card(
+        area,
+        "macwindow.badge.plus",
+        [&NEW_WINDOW_TITLE, &NEW_WINDOW_LINE, &NEW_WINDOW_HINT],
+        look,
+        Some(aside),
+    )
+}
+
+/// The one card over `area`: its symbol, and its title, line and hint, each
+/// the longest of its choices that fits.
+fn lone_card<'a, M: 'a>(
+    area: iced::Size,
+    symbol: &'static str,
+    [title, line, hint]: [&[&str]; 3],
+    look: CardLook,
+    aside: Option<bool>,
+) -> iced::Element<'a, M> {
+    use crate::ui::{self, reading as bar};
+
+    let canvas = iced::Rectangle::new(iced::Point::ORIGIN, area);
+    let card = DropCard::alone(canvas);
+    let room = drop_hint_room(canvas);
+    let fitting = |choices: &[&str], size, font, room| {
+        let choices: Vec<_> = choices.iter().map(|line| (*line).to_owned()).collect();
+        fitting_line(&choices, size, font, room)
+    };
+    let title = fitting(title, card.title_size, bar::name_font(), card.line_room());
+    let line = fitting(line, card.line_size, ui::font::TEXT, card.line_room());
+    let hint = fitting(
+        hint,
+        DROP_LINE_SIZE,
+        ui::font::TEXT,
+        room - 2.0 * DROP_HINT_PADDING,
+    );
     drop_veil(
-        card.view(Icon::Add, "macwindow.badge.plus", title, line, look, false),
+        card.view(symbol, title, line, look, false),
         drop_hint_pill(hint, room, look.fade),
         look.fade,
-        Some(aside),
+        aside,
     )
 }
 
@@ -513,51 +522,19 @@ pub fn join_card<'a, M: 'a>(
     finder: bool,
     aside: Option<bool>,
 ) -> iced::Element<'a, M> {
-    use crate::ui::{self, Icon, reading as bar};
-    let canvas = iced::Rectangle::new(iced::Point::ORIGIN, area);
-    let card = DropCard::alone(canvas);
-    let choices = |lines: &[&str]| {
-        lines
-            .iter()
-            .map(|line| (*line).to_owned())
-            .collect::<Vec<_>>()
+    let title = if tabs > 1 { &JOIN_TITLES } else { &JOIN_TITLE };
+    let line = if finder {
+        &["Keeps this file open", "Keep both"]
+    } else if tabs > 1 {
+        &JOIN_LINES
+    } else {
+        &JOIN_LINE
     };
-    let title = fitting_line(
-        &choices(if tabs > 1 { &JOIN_TITLES } else { &JOIN_TITLE }),
-        card.title_size,
-        bar::name_font(),
-        card.line_room(),
-    );
-    let line = fitting_line(
-        &choices(if finder {
-            &["Keeps this file open", "Keep both"]
-        } else if tabs > 1 {
-            &JOIN_LINES
-        } else {
-            &JOIN_LINE
-        }),
-        card.line_size,
-        ui::font::TEXT,
-        card.line_room(),
-    );
-    let room = drop_hint_room(canvas);
-    let hint = fitting_line(
-        &choices(&JOIN_HINT),
-        DROP_LINE_SIZE,
-        ui::font::TEXT,
-        room - 2.0 * DROP_HINT_PADDING,
-    );
-    drop_veil(
-        card.view(
-            Icon::Add,
-            "plus.rectangle.on.rectangle",
-            title,
-            line,
-            look,
-            false,
-        ),
-        drop_hint_pill(hint, room, look.fade),
-        look.fade,
+    lone_card(
+        area,
+        "plus.rectangle.on.rectangle",
+        [title, line, &JOIN_HINT],
+        look,
         aside,
     )
 }
@@ -598,7 +575,7 @@ impl PdfWindow {
         } else {
             cards.unwrap_or(WindowCards::files(hover.file_count))
         };
-        use crate::ui::{self, Icon, reading as bar};
+        use crate::ui::{self, reading as bar};
         use iced::Center;
         use iced::widget::{column, row};
 
@@ -695,7 +672,6 @@ impl PdfWindow {
         // Add to This PDF on the left, Open in New Tab on the right.
         let add_card = ui::probe::probe(
             card.view(
-                Icon::NoteAdd,
                 "doc.badge.plus",
                 title(["Add to This PDF", "Add to PDF"]),
                 both.blocked.map(str::to_owned).unwrap_or(files_label),
@@ -710,7 +686,6 @@ impl PdfWindow {
             title_for(open_shape, JOIN_TITLE)
         };
         let open_card = open_shape.view(
-            Icon::Add,
             "plus.rectangle.on.rectangle",
             open_title,
             unchanged_label,

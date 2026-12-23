@@ -252,6 +252,14 @@ fn uncovered(view: Rectangle, sharp: Rectangle) -> [Rectangle; 4] {
     ]
 }
 
+/// Start at the first three-point dash that overlaps the viewport, keeping
+/// the five-point spacing anchored to the uncropped edge.
+fn dashes(len: f32, from: f32, room: f32) -> impl Iterator<Item = f32> {
+    let first = (((from - 3.) / 5.).floor() + 1.).max(0.) as usize;
+    let end = (len.min(from + room) / 5.).ceil() as usize;
+    (first..end).map(|number| number as f32 * 5.)
+}
+
 #[derive(Default)]
 struct State {
     /// Last painted frame in pane coordinates, independent of scroll offset.
@@ -763,10 +771,17 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                     (left, top, 1.5, height),
                     (right, top, 1.5, height),
                 ] {
+                    if !area(x, y, w, h).bounds.intersects(viewport) {
+                        continue;
+                    }
                     let horizontal = w > h;
                     let len = if horizontal { w } else { h };
-                    let mut offset = 0.;
-                    while offset < len {
+                    let (from, room) = if horizontal {
+                        (viewport.x - x, viewport.width)
+                    } else {
+                        (viewport.y - y, viewport.height)
+                    };
+                    for offset in dashes(len, from, room) {
                         let dash = (len - offset).min(3.);
                         let quad = if horizontal {
                             area(x + offset, y, dash, h)
@@ -774,7 +789,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                             area(x, y + offset, w, dash)
                         };
                         renderer.fill_quad(quad, Color::WHITE);
-                        offset += 5.;
                     }
                 }
                 if !drawing {
@@ -837,6 +851,17 @@ mod tests {
         let strips = uncovered(view, sharp);
         assert_eq!(strips.iter().map(|r| r.area()).sum::<f32>(), 500.);
         assert!(strips.iter().all(|r| !r.intersects(&sharp)));
+    }
+
+    #[test]
+    fn a_crop_edge_draws_only_the_dashes_in_view() {
+        let all: Vec<_> = dashes(23., 0., 100.).collect();
+        assert_eq!(all, [0., 5., 10., 15., 20.]);
+        // Zoomed in, the same dashes and no more.
+        let part: Vec<_> = dashes(40_000., 1_002., 20.).collect();
+        assert_eq!(part, [1_000., 1_005., 1_010., 1_015., 1_020.]);
+        assert_eq!(dashes(40., 60., 100.).count(), 0);
+        assert_eq!(dashes(40., -90., 80.).count(), 0);
     }
 
     #[test]

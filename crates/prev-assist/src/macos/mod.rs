@@ -17,12 +17,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use stream::Reply;
 
-pub(super) fn png_b64(bytes: &[u8]) -> String {
-    STANDARD.encode(bytes)
-}
-
-pub(super) fn png_url(bytes: &[u8]) -> String {
-    format!("data:image/png;base64,{}", png_b64(bytes))
+fn png_url(encoded: &str) -> String {
+    format!("data:image/png;base64,{encoded}")
 }
 
 /// A conversation with a model on its own worker thread.
@@ -100,7 +96,7 @@ impl Chat {
                             {
                                 chat.compact(&turn, &emit);
                             }
-                            chat.history.push(Message::User(text, images));
+                            chat.history.push(Message::user(text, images));
                         }
                         Command::Results(results) => {
                             if !chat.accept(results) {
@@ -196,9 +192,12 @@ impl Part {
     }
 }
 
+const NO_VISION: &str = "(A picture, left out: this model cannot see pictures. Read the text with \
+                         page_text or search instead.)";
+
 struct ResultBlock {
     call: Call,
-    content: Vec<Content>,
+    content: Vec<Content<String>>,
     failed: bool,
 }
 
@@ -216,9 +215,18 @@ impl ResultBlock {
 }
 
 enum Message {
-    User(String, Vec<std::sync::Arc<[u8]>>),
+    User(String, Vec<String>),
     Assistant(Vec<Part>),
     Results(Vec<ResultBlock>),
+}
+
+impl Message {
+    fn user(text: String, images: Vec<Arc<[u8]>>) -> Self {
+        Self::User(
+            text,
+            images.into_iter().map(|png| STANDARD.encode(png)).collect(),
+        )
+    }
 }
 
 struct Conversation {
@@ -280,24 +288,32 @@ impl Conversation {
             .waiting
             .drain(..)
             .map(|(_, call, result)| {
-                let ToolResult { mut content, failed, .. } = result.expect("all calls answered");
+                let ToolResult {
+                    mut content,
+                    failed,
+                    ..
+                } = result.expect("all calls answered");
                 if content.is_empty() {
                     content.push(Content::Text(
                         if failed { "The tool failed." } else { "Done." }.into(),
                     ));
                 }
-                if no_vision {
-                    for part in &mut content {
-                        if matches!(part, Content::Png(_)) {
-                            *part = Content::Text(
-                                "(A picture, left out: this model cannot see pictures. Read the text with \
-                                 page_text or search instead.)"
-                                    .into(),
-                            );
-                        }
-                    }
+                // Store just the wire representation. Every later request
+                // repeats this history, including pictures from tools.
+                let content = content
+                    .into_iter()
+                    .map(|part| match part {
+                        Content::Text(text) => Content::Text(text),
+                        Content::Png(_) if no_vision => Content::Text(NO_VISION.into()),
+                        Content::Png(png) => Content::Png(STANDARD.encode(png)),
+                    })
+                    .collect();
+
+                ResultBlock {
+                    call,
+                    content,
+                    failed,
                 }
-                ResultBlock { call, content, failed }
             })
             .collect();
         self.history.push(Message::Results(blocks));
@@ -393,6 +409,9 @@ impl Conversation {
             Err(e) => return emit(Event::Failed(e)),
         };
         self.last_input = reply.usage.input.unwrap_or_default();
+        if let Some(cut) = reply.cut {
+            emit(Event::Text(cut.note().into()));
+        }
         let mut calls = vec![];
         for part in &mut reply.parts {
             let Part::Call(call) = part else { continue };
@@ -441,7 +460,18 @@ impl Conversation {
                 }
             }
         }
+        if changed {
+            self.forget_outdated_thinking();
+        }
         changed
+    }
+
+    /// Claude signs its thinking together with everything before it, and
+    /// refuses the whole conversation once any of that has changed.
+    fn forget_outdated_thinking(&mut self) {
+        if self.choice.provider == Provider::Anthropic {
+            self.forget_reasoning();
+        }
     }
 
     fn compact(&mut self, turn: &Turn<'_>, emit: &dyn Fn(Event)) {
@@ -470,6 +500,7 @@ impl Conversation {
             );
         }
         self.history = kept;
+        self.forget_outdated_thinking();
         self.last_input = 0;
         emit(Event::Compacted);
     }
@@ -494,7 +525,7 @@ mod tests {
                 vision: Some(true),
             };
             let chat = Conversation::new(choice, Some("test"), String::new(), vec![]);
-            let history = [Message::User(
+            let history = [Message::user(
                 "Selected page".into(),
                 vec![bytes.as_slice().into()],
             )];

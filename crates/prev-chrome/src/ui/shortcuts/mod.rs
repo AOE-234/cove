@@ -1,9 +1,7 @@
-//! Keyboard shortcuts: the defaults, where the command key is ⌘ on
-//! macOS and Ctrl elsewhere and Option is Alt, changed by the `[keys]`
-//! table of the settings file.
+//! Keyboard shortcuts: the defaults, changed by the `[keys]` table of the
+//! settings file, which writes ⌘ as Ctrl, ⌥ as Alt and ⌃ as MacControl.
 
 mod editor;
-mod label;
 pub use editor::*;
 
 use super::reading::actions::{CanvasBackdrop, PageAction};
@@ -126,10 +124,10 @@ enum Chord {
 }
 
 const NONE: u8 = 0;
-const CTRL: u8 = 1;
+const COMMAND: u8 = 1;
 const SHIFT: u8 = 2;
 const ALT: u8 = 4;
-const MAC_CONTROL: u8 = 8;
+const CONTROL: u8 = 8;
 
 /// The default shortcuts: (modifiers, key, action); modifiers must match
 /// exactly. The first for each action is the one menus and hints show.
@@ -156,92 +154,107 @@ const TABLE: &[(u8, Chord, Action)] = &[
         Action::Tool(ToolKey::StrokeEraser),
     ),
     (NONE, Chord::Character("r"), Action::Tool(ToolKey::Redact)),
-    (CTRL, Chord::Character("o"), Action::Open),
+    (COMMAND, Chord::Character("o"), Action::Open),
     (
-        CTRL | ALT,
+        COMMAND | ALT,
         Chord::Character("i"),
         Action::InsertPagesFromFile,
     ),
-    (CTRL, Chord::Character("n"), Action::NewWindow),
-    (CTRL, Chord::Character("t"), Action::NewTab),
-    (CTRL | SHIFT, Chord::Character("t"), Action::ReopenClosedTab),
+    (COMMAND, Chord::Character("n"), Action::NewWindow),
+    (COMMAND, Chord::Character("t"), Action::NewTab),
     (
-        CTRL | SHIFT,
+        COMMAND | SHIFT,
+        Chord::Character("t"),
+        Action::ReopenClosedTab,
+    ),
+    (
+        COMMAND | SHIFT,
         Chord::Character("w"),
         Action::CloseWholeWindow,
     ),
-    (MAC_CONTROL, Chord::Named(Named::Tab), Action::NextTab),
+    (CONTROL, Chord::Named(Named::Tab), Action::NextTab),
     (
-        MAC_CONTROL | SHIFT,
+        CONTROL | SHIFT,
         Chord::Named(Named::Tab),
         Action::PreviousTab,
     ),
-    (CTRL | SHIFT, Chord::Character("]"), Action::NextTab),
-    (CTRL | SHIFT, Chord::Character("["), Action::PreviousTab),
-    (CTRL, Chord::Character("1"), Action::SelectTab(1)),
-    (CTRL, Chord::Character("2"), Action::SelectTab(2)),
-    (CTRL, Chord::Character("3"), Action::SelectTab(3)),
-    (CTRL, Chord::Character("4"), Action::SelectTab(4)),
-    (CTRL, Chord::Character("5"), Action::SelectTab(5)),
-    (CTRL, Chord::Character("6"), Action::SelectTab(6)),
-    (CTRL, Chord::Character("7"), Action::SelectTab(7)),
-    (CTRL, Chord::Character("8"), Action::SelectTab(8)),
-    (CTRL, Chord::Character("w"), Action::CloseWindow),
-    (CTRL, Chord::Character("s"), Action::Save),
-    (CTRL | SHIFT, Chord::Character("r"), Action::RevealInFinder),
-    (CTRL, Chord::Character("\\"), Action::ToggleSplitView),
-    (CTRL, Chord::Character("q"), Action::Quit),
-    (CTRL, Chord::Character(","), Action::Settings),
-    (CTRL, Chord::Character("p"), Action::Print),
+    (COMMAND | SHIFT, Chord::Character("]"), Action::NextTab),
+    (COMMAND | SHIFT, Chord::Character("["), Action::PreviousTab),
+    (COMMAND, Chord::Character("1"), Action::SelectTab(1)),
+    (COMMAND, Chord::Character("2"), Action::SelectTab(2)),
+    (COMMAND, Chord::Character("3"), Action::SelectTab(3)),
+    (COMMAND, Chord::Character("4"), Action::SelectTab(4)),
+    (COMMAND, Chord::Character("5"), Action::SelectTab(5)),
+    (COMMAND, Chord::Character("6"), Action::SelectTab(6)),
+    (COMMAND, Chord::Character("7"), Action::SelectTab(7)),
+    (COMMAND, Chord::Character("8"), Action::SelectTab(8)),
+    (COMMAND, Chord::Character("w"), Action::CloseWindow),
+    (COMMAND, Chord::Character("s"), Action::Save),
+    (
+        COMMAND | SHIFT,
+        Chord::Character("r"),
+        Action::RevealInFinder,
+    ),
+    (COMMAND, Chord::Character("\\"), Action::ToggleSplitView),
+    (COMMAND, Chord::Character("q"), Action::Quit),
+    (COMMAND, Chord::Character(","), Action::Settings),
+    (COMMAND, Chord::Character("p"), Action::Print),
     (NONE, Chord::Named(Named::F11), Action::ToggleFullscreen),
     (NONE, Chord::Named(Named::Escape), Action::Escape),
-    (CTRL | ALT, Chord::Character("p"), Action::Slideshow),
-    (CTRL | SHIFT, Chord::Character("f"), Action::ShowAllResults),
-    (CTRL, Chord::Character("c"), Action::Copy),
-    (CTRL, Chord::Character("v"), Action::Paste),
-    (CTRL, Chord::Character("a"), Action::SelectAll),
-    (CTRL, Chord::Character("f"), Action::Find),
-    (CTRL, Chord::Character("g"), Action::FindNext),
-    (CTRL | SHIFT, Chord::Character("g"), Action::FindPrevious),
-    (CTRL, Chord::Character("="), Action::ZoomIn),
-    (CTRL, Chord::Character("+"), Action::ZoomIn),
-    (CTRL | SHIFT, Chord::Character("+"), Action::ZoomIn),
-    (CTRL | SHIFT, Chord::Character("="), Action::ZoomIn),
-    (CTRL, Chord::Character("-"), Action::ZoomOut),
-    (CTRL, Chord::Character("0"), Action::ActualSize),
-    (CTRL, Chord::Character("9"), Action::ZoomToFit),
-    (CTRL | ALT, Chord::Character("9"), Action::FitWidth),
-    (CTRL | ALT, Chord::Character("1"), Action::HideSidebar),
-    (CTRL | ALT, Chord::Character("2"), Action::Thumbnails),
-    (CTRL | ALT, Chord::Character("3"), Action::Contents),
-    (CTRL | ALT, Chord::Character("4"), Action::NotesSidebar),
-    (CTRL | ALT, Chord::Character("5"), Action::BookmarksSidebar),
-    (CTRL | SHIFT, Chord::Character("a"), Action::ShowMarkup),
-    (CTRL, Chord::Character("d"), Action::ToggleBookmark),
-    (CTRL | ALT, Chord::Character("g"), Action::GoToPage),
-    (CTRL, Chord::Character("l"), Action::RotateLeft),
-    (CTRL, Chord::Character("r"), Action::RotateRight),
-    (CTRL, Chord::Character("k"), Action::Crop),
-    (CTRL, Chord::Character("z"), Action::Undo),
-    (CTRL | SHIFT, Chord::Character("z"), Action::Redo),
-    (CTRL, Chord::Character("y"), Action::Redo),
-    (CTRL | SHIFT, Chord::Character("c"), Action::AdjustColor),
-    (CTRL, Chord::Character("i"), Action::Inspector),
-    (CTRL | SHIFT, Chord::Character("s"), Action::Export),
+    (COMMAND | ALT, Chord::Character("p"), Action::Slideshow),
+    (
+        COMMAND | SHIFT,
+        Chord::Character("f"),
+        Action::ShowAllResults,
+    ),
+    (COMMAND, Chord::Character("c"), Action::Copy),
+    (COMMAND, Chord::Character("v"), Action::Paste),
+    (COMMAND, Chord::Character("a"), Action::SelectAll),
+    (COMMAND, Chord::Character("f"), Action::Find),
+    (COMMAND, Chord::Character("g"), Action::FindNext),
+    (COMMAND | SHIFT, Chord::Character("g"), Action::FindPrevious),
+    (COMMAND, Chord::Character("="), Action::ZoomIn),
+    (COMMAND, Chord::Character("+"), Action::ZoomIn),
+    (COMMAND | SHIFT, Chord::Character("+"), Action::ZoomIn),
+    (COMMAND | SHIFT, Chord::Character("="), Action::ZoomIn),
+    (COMMAND, Chord::Character("-"), Action::ZoomOut),
+    (COMMAND, Chord::Character("0"), Action::ActualSize),
+    (COMMAND, Chord::Character("9"), Action::ZoomToFit),
+    (COMMAND | ALT, Chord::Character("9"), Action::FitWidth),
+    (COMMAND | ALT, Chord::Character("1"), Action::HideSidebar),
+    (COMMAND | ALT, Chord::Character("2"), Action::Thumbnails),
+    (COMMAND | ALT, Chord::Character("3"), Action::Contents),
+    (COMMAND | ALT, Chord::Character("4"), Action::NotesSidebar),
+    (
+        COMMAND | ALT,
+        Chord::Character("5"),
+        Action::BookmarksSidebar,
+    ),
+    (COMMAND | SHIFT, Chord::Character("a"), Action::ShowMarkup),
+    (COMMAND, Chord::Character("d"), Action::ToggleBookmark),
+    (COMMAND | ALT, Chord::Character("g"), Action::GoToPage),
+    (COMMAND, Chord::Character("l"), Action::RotateLeft),
+    (COMMAND, Chord::Character("r"), Action::RotateRight),
+    (COMMAND, Chord::Character("k"), Action::Crop),
+    (COMMAND, Chord::Character("z"), Action::Undo),
+    (COMMAND | SHIFT, Chord::Character("z"), Action::Redo),
+    (COMMAND, Chord::Character("y"), Action::Redo),
+    (COMMAND | SHIFT, Chord::Character("c"), Action::AdjustColor),
+    (COMMAND, Chord::Character("i"), Action::Inspector),
+    (COMMAND | SHIFT, Chord::Character("s"), Action::Export),
     (ALT, Chord::Named(Named::ArrowDown), Action::NextPage),
     (ALT, Chord::Named(Named::ArrowUp), Action::PreviousPage),
     (ALT, Chord::Named(Named::ArrowRight), Action::NextFile),
     (ALT, Chord::Named(Named::ArrowLeft), Action::PreviousFile),
     (NONE, Chord::Named(Named::Home), Action::FirstPage),
     (NONE, Chord::Named(Named::End), Action::LastPage),
-    (CTRL, Chord::Character("["), Action::Back),
-    (CTRL, Chord::Character("]"), Action::Forward),
-    (CTRL | ALT, Chord::Character("e"), Action::EditMarkdown),
+    (COMMAND, Chord::Character("["), Action::Back),
+    (COMMAND, Chord::Character("]"), Action::Forward),
+    (COMMAND | ALT, Chord::Character("e"), Action::EditMarkdown),
 ];
 
-/// The settings file's name for this system's own table in `[keys]`.
-const SYSTEM: &str = "macos";
-const SYSTEMS: [&str; 3] = ["linux", "windows", "macos"];
+/// The table in `[keys]` whose entries win over the others.
+const MAC_TABLE: &str = "macos";
 
 /// A key, with the modifiers that must be held with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,14 +271,12 @@ enum KeyName {
 }
 
 impl Binding {
-    /// Whether the command key (⌘ on macOS, Ctrl elsewhere), Shift and
-    /// Alt (Option) are part of it.
     pub fn command(&self) -> bool {
-        self.modifiers & CTRL != 0
+        self.modifiers & COMMAND != 0
     }
 
     pub fn control(&self) -> bool {
-        self.modifiers & MAC_CONTROL != 0
+        self.modifiers & CONTROL != 0
     }
 
     pub fn shift(&self) -> bool {
@@ -302,29 +313,48 @@ impl Binding {
             }
     }
 
+    fn with_modifiers(&self, names: [(u8, &str); 4], key: &str) -> String {
+        names
+            .into_iter()
+            .filter(|(bit, _)| self.modifiers & bit != 0)
+            .map(|(_, name)| name)
+            .chain([key])
+            .collect()
+    }
+
+    fn key_label(&self) -> String {
+        match &self.key {
+            KeyName::Character(character) => character.to_uppercase(),
+            KeyName::Named(named) => named_label(*named).to_owned(),
+        }
+    }
+
     /// Written as the settings file takes it, such as "Ctrl+Shift+E".
     fn written(&self) -> String {
-        let mut text = String::new();
-        for (bit, name) in [
-            (CTRL, "Ctrl+"),
-            (MAC_CONTROL, "MacControl+"),
+        let names = [
+            (COMMAND, "Ctrl+"),
+            (CONTROL, "MacControl+"),
             (ALT, "Alt+"),
             (SHIFT, "Shift+"),
-        ] {
-            if self.modifiers & bit != 0 {
-                text.push_str(name);
-            }
-        }
-        match &self.key {
-            KeyName::Character(character) => text.push_str(&character.to_uppercase()),
-            KeyName::Named(named) => text.push_str(named_label(*named)),
-        }
-        text
+        ];
+        self.with_modifiers(names, &self.key_label())
+    }
+
+    /// Written as menus show it, such as "⇧⌘E".
+    pub fn label(&self) -> String {
+        let key = match self.key {
+            KeyName::Named(Named::ArrowLeft) => "←".to_owned(),
+            KeyName::Named(Named::ArrowRight) => "→".to_owned(),
+            KeyName::Named(Named::ArrowUp) => "↑".to_owned(),
+            KeyName::Named(Named::ArrowDown) => "↓".to_owned(),
+            _ => self.key_label(),
+        };
+        let symbols = [(CONTROL, "⌃"), (ALT, "⌥"), (SHIFT, "⇧"), (COMMAND, "⌘")];
+        self.with_modifiers(symbols, &key)
     }
 
     /// Reads a shortcut such as "Ctrl+Shift+E", "Cmd+E", "Alt+Down" or
-    /// "F3". Ctrl and Cmd both name the command key: ⌘ on macOS, Ctrl
-    /// elsewhere.
+    /// "F3". Ctrl and Cmd both name the Command key.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         // Also accept the compact labels copied from the Mac menus.
@@ -351,8 +381,8 @@ impl Binding {
         let mut modifiers = NONE;
         for part in rest.split('+').filter(|part| !part.trim().is_empty()) {
             modifiers |= match part.trim().to_lowercase().as_str() {
-                "ctrl" | "control" | "cmd" | "command" | "⌘" => CTRL,
-                "maccontrol" | "⌃" => MAC_CONTROL,
+                "ctrl" | "control" | "cmd" | "command" | "⌘" => COMMAND,
+                "maccontrol" | "⌃" => CONTROL,
                 "shift" | "⇧" => SHIFT,
                 "alt" | "option" | "opt" | "⌥" => ALT,
                 other => return Err(format!("“{other}” is not a modifier")),
@@ -448,24 +478,25 @@ fn keymap() -> std::sync::RwLockReadGuard<'static, Vec<(Binding, Action)>> {
     KEYMAP.read().unwrap_or_else(|error| error.into_inner())
 }
 
-/// The shortcuts `keys`, the settings' `[keys]` table, sets on this
-/// system, over the defaults. An action it names gets just those
+/// The shortcuts `keys`, the settings' `[keys]` table, sets over the
+/// defaults. An action it names gets just those
 /// shortcuts, and a shortcut it gives one action leaves any other. An
 /// entry none of whose shortcuts can be read changes nothing. Returns what
 /// could not be read, one line each; the rest still applies.
 pub fn configure(keys: &toml::Table) -> Vec<String> {
-    let (map, problems) = build(keys, SYSTEM);
+    let (map, problems) = build(keys);
     *KEYMAP.write().unwrap_or_else(|error| error.into_inner()) = map;
     problems
 }
 
-fn build(keys: &toml::Table, system: &str) -> (Vec<(Binding, Action)>, Vec<String>) {
+fn build(keys: &toml::Table) -> (Vec<(Binding, Action)>, Vec<String>) {
     let mut problems = Vec::new();
-    // This system's table wins over the shared entries.
     let mut chosen: Vec<(Action, Vec<Binding>)> = Vec::new();
     let mut read = |table: &toml::Table, prefix: &str, problems: &mut Vec<String>| {
         for (name, value) in table {
-            if SYSTEMS.contains(&name.as_str()) && prefix.is_empty() {
+            // The Mac's table is read below. An older file may hold other
+            // systems' tables, which are left as they are.
+            if prefix.is_empty() && value.is_table() {
                 continue;
             }
             let Some(action) = NAMES
@@ -507,14 +538,8 @@ fn build(keys: &toml::Table, system: &str) -> (Vec<(Binding, Action)>, Vec<Strin
         }
     };
     read(keys, "", &mut problems);
-    for system_name in SYSTEMS {
-        match keys.get(system_name) {
-            Some(toml::Value::Table(table)) if system_name == system => {
-                read(table, &format!("{system_name}."), &mut problems)
-            }
-            Some(toml::Value::Table(_)) | None => {}
-            Some(_) => problems.push(format!("keys: {system_name} should be a table")),
-        }
+    if let Some(table) = keys.get(MAC_TABLE).and_then(toml::Value::as_table) {
+        read(table, "macos.", &mut problems);
     }
     let mut map = defaults();
     let taken: Vec<&Binding> = chosen.iter().flat_map(|(_, bindings)| bindings).collect();
@@ -530,13 +555,13 @@ fn build(keys: &toml::Table, system: &str) -> (Vec<(Binding, Action)>, Vec<Strin
     (changed, problems)
 }
 
-fn modifier_bits(modifiers: Modifiers) -> Option<u8> {
+fn modifier_bits(modifiers: Modifiers) -> u8 {
     let mut bits = NONE;
     if modifiers.control() {
-        bits |= MAC_CONTROL;
+        bits |= CONTROL;
     }
     if modifiers.command() {
-        bits |= CTRL;
+        bits |= COMMAND;
     }
     if modifiers.shift() {
         bits |= SHIFT;
@@ -544,11 +569,11 @@ fn modifier_bits(modifiers: Modifiers) -> Option<u8> {
     if modifiers.alt() {
         bits |= ALT;
     }
-    Some(bits)
+    bits
 }
 
 pub fn lookup(key: &Key, modifiers: Modifiers) -> Option<Action> {
-    let bits = modifier_bits(modifiers)?;
+    let bits = modifier_bits(modifiers);
     keymap()
         .iter()
         .find(|(binding, _)| binding.matches(key, bits))
@@ -578,8 +603,8 @@ impl Action {
     }
 }
 
-/// The shortcut for `action` as the platform writes it: "Ctrl+Shift+S",
-/// or "⇧⌘S" on macOS. `None` when no shortcut is set for it.
+/// The shortcut for `action` as the Mac writes it, such as "⇧⌘S". `None`
+/// when no shortcut is set for it.
 pub fn label(action: Action) -> Option<String> {
     binding(action).map(|binding| binding.label())
 }
@@ -667,9 +692,10 @@ mod tests {
             lookup(&character("o"), Modifiers::COMMAND | Modifiers::ALT),
             None
         );
-        // Control on macOS, where the logo key is the command key.
-        let other = Modifiers::CTRL;
-        assert_eq!(lookup(&character("q"), Modifiers::COMMAND | other), None);
+        assert_eq!(
+            lookup(&character("q"), Modifiers::COMMAND | Modifiers::CTRL),
+            None
+        );
         assert_eq!(
             lookup(&character("o"), Modifiers::COMMAND | Modifiers::SHIFT),
             None
@@ -711,12 +737,12 @@ mod tests {
     #[test]
     fn search_results_and_slideshow_respect_explicit_keys() {
         let keys = toml::from_str("slideshow = 'Cmd+Shift+F'").unwrap();
-        let (map, problems) = build(&keys, SYSTEM);
+        let (map, problems) = build(&keys);
         assert!(problems.is_empty());
         assert_eq!(bound(&map, Action::Slideshow), ["Ctrl+Shift+F"]);
         assert!(bound(&map, Action::ShowAllResults).is_empty());
         let keys = toml::from_str("show-all-results = 'Cmd+J'\nslideshow = 'Cmd+Shift+Y'").unwrap();
-        let (map, problems) = build(&keys, SYSTEM);
+        let (map, problems) = build(&keys);
         assert!(problems.is_empty());
         assert_eq!(bound(&map, Action::ShowAllResults), ["Ctrl+J"]);
         assert_eq!(bound(&map, Action::Slideshow), ["Ctrl+Shift+Y"]);
@@ -750,10 +776,9 @@ mod tests {
 
     #[test]
     fn settings_replace_an_actions_shortcuts() {
-        let (map, problems) = build(
-            &keys("export = \"Ctrl+E\"\nfind-next = [\"Ctrl+G\", \"F3\"]\ncrop = []"),
-            "linux",
-        );
+        let (map, problems) = build(&keys(
+            "export = \"Ctrl+E\"\nfind-next = [\"Ctrl+G\", \"F3\"]\ncrop = []",
+        ));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(bound(&map, Action::Export), ["Ctrl+E"]);
         assert_eq!(bound(&map, Action::FindNext), ["Ctrl+G", "F3"]);
@@ -764,34 +789,28 @@ mod tests {
     #[test]
     fn a_taken_shortcut_leaves_its_old_action() {
         // Ctrl+I opens the inspector by default.
-        let (map, _) = build(&keys("export = \"Ctrl+I\""), "linux");
+        let (map, _) = build(&keys("export = \"Ctrl+I\""));
         assert!(bound(&map, Action::Inspector).is_empty());
         assert_eq!(bound(&map, Action::Export), ["Ctrl+I"]);
     }
 
     #[test]
-    fn a_systems_table_applies_only_there() {
+    fn the_macs_table_wins_and_other_systems_tables_are_left_alone() {
         let table = keys(
             "export = \"Ctrl+E\"\n[macos]\nexport = \"Ctrl+Shift+E\"\n[windows]\nprint = \"F4\"",
         );
-        let (mac, _) = build(&table, "macos");
-        assert_eq!(bound(&mac, Action::Export), ["Ctrl+Shift+E"]);
-        assert_eq!(bound(&mac, Action::Print), ["Ctrl+P"]);
-        let (linux, problems) = build(&table, "linux");
+        let (map, problems) = build(&table);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(bound(&linux, Action::Export), ["Ctrl+E"]);
-        assert_eq!(bound(&linux, Action::Print), ["Ctrl+P"]);
-        let (windows, _) = build(&table, "windows");
-        assert_eq!(bound(&windows, Action::Print), ["F4"]);
+        assert_eq!(bound(&map, Action::Export), ["Ctrl+Shift+E"]);
+        assert_eq!(bound(&map, Action::Print), ["Ctrl+P"]);
     }
 
     #[test]
     fn problems_are_reported_and_the_rest_applies() {
-        let (map, problems) = build(
-            &keys("teleport = \"Ctrl+T\"\nexport = \"Hyper+E\"\nprint = 4\ncrop = \"Ctrl+J\""),
-            "linux",
-        );
-        assert_eq!(problems.len(), 3, "{problems:?}");
+        let (map, problems) = build(&keys(
+            "teleport = \"Ctrl+T\"\nexport = \"Hyper+E\"\nprint = 4\ncrop = \"Ctrl+J\"\nmacos = 1",
+        ));
+        assert_eq!(problems.len(), 4, "{problems:?}");
         assert_eq!(bound(&map, Action::Crop), ["Ctrl+J"]);
         // Nothing readable, so the defaults stay.
         assert_eq!(bound(&map, Action::Export), ["Ctrl+Shift+S"]);

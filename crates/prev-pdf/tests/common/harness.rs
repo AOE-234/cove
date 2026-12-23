@@ -266,3 +266,23 @@ pub fn page_text(display: &dyn PageDisplay) -> String {
         .flat_map(|line| line.chars.iter().map(|c| c.character))
         .collect()
 }
+
+/// The words on `page`, as MuPDF reads them, a line each.
+pub fn page_words(page: &mupdf::Page) -> String {
+    let text = page.to_text_page().unwrap();
+    let mut words = String::new();
+    for block in text.blocks() {
+        for line in block.lines() {
+            words.extend(line.chars().filter_map(|char| char.char()));
+            words.push('\n');
+        }
+    }
+    words
+}
+
+/// How many pixels wide and high the first picture of a page is.
+pub fn picture_size(document: &mupdf::pdf::PdfDocument, page: i32) -> [i32; 2] {
+    let picture = document.load_pdf_page(page).unwrap().images().unwrap()[0];
+    let picture = document.new_indirect(picture, 0).unwrap();
+    ["Width", "Height"].map(|key| picture.get_dict(key).unwrap().unwrap().as_int().unwrap())
+}

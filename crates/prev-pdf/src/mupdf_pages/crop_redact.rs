@@ -1,45 +1,28 @@
 use super::*;
+use crate::mupdf_annotations::number_array;
 
 fn rect_entry(object: &PdfObject, key: &str) -> Result<Option<[f32; 4]>> {
-    let Some(array) = object.get_dict(key).map_err(engine_error)? else {
+    let Some(array) = object.get_dict(key)? else {
         return Ok(None);
     };
-    if !array.is_array().map_err(engine_error)? || array.len().map_err(engine_error)? != 4 {
+    if !array.is_array()? || array.len()? != 4 {
         return Ok(None);
     }
     let mut values = [0.0; 4];
     for (index, value) in values.iter_mut().enumerate() {
         *value = array
-            .get_array(index as i32)
-            .map_err(engine_error)?
-            .map_or(Ok(0.0), |number| number.as_float())
-            .map_err(engine_error)?;
+            .get_array(index as i32)?
+            .map_or(Ok(0.0), |number| number.as_float())?;
     }
     Ok(Some(values))
 }
 
-fn put_rect(
-    document: &PdfDocument,
-    object: &mut PdfObject,
-    key: &str,
-    rect: [f32; 4],
-) -> Result<()> {
-    let mut array = document.new_array().map_err(engine_error)?;
-    for value in rect {
-        array
-            .array_push(document.new_real(value).map_err(engine_error)?)
-            .map_err(engine_error)?;
-    }
-    object.dict_put(key, array).map_err(engine_error)
-}
-
 pub(crate) fn crop_page(document: &PdfDocument, page: usize, rect: Rect) -> Result<CropBox> {
     let index = check_page(document, page)?;
-    let pdf_page = document.load_pdf_page(index).map_err(engine_error)?;
+    let pdf_page = document.load_pdf_page(index)?;
     let space = Space::of(&pdf_page)?;
     let inverse = pdf_page
-        .ctm()
-        .map_err(engine_error)?
+        .ctm()?
         .invert()
         .ok_or_else(|| Error::Engine("page transform cannot be inverted".into()))?;
     let user = mupdf::Rect::new(
@@ -72,23 +55,24 @@ pub(crate) fn crop_page(document: &PdfDocument, page: usize, rect: Rect) -> Resu
     if crop[2] - crop[0] < 1.0 || crop[3] - crop[1] < 1.0 {
         return Err(Error::CropOutsidePage);
     }
-    put_rect(document, &mut object, "CropBox", crop)?;
+    object.dict_put("CropBox", number_array(document, &crop)?)?;
     Ok(before)
 }
 
 pub(crate) fn set_crop_box(document: &PdfDocument, page: usize, crop: &CropBox) -> Result<CropBox> {
     let index = check_page(document, page)?;
-    let mut object = document.find_page(index).map_err(engine_error)?;
+    let mut object = document.find_page(index)?;
     let before = CropBox(rect_entry(&object, "CropBox")?);
     match crop.0 {
-        Some(rect) => put_rect(document, &mut object, "CropBox", rect)?,
-        None => object.dict_delete("CropBox").map_err(engine_error)?,
+        Some(rect) => object.dict_put("CropBox", number_array(document, &rect)?)?,
+        None => object.dict_delete("CropBox")?,
     }
     Ok(before)
 }
 
-/// Text, images and drawings touching a mark are removed; the marks become
-/// black boxes.
+/// Letters touching a mark, the part of a picture under it and drawings
+/// wholly under it are removed, and the marks become black boxes. A drawing
+/// only partly under a mark is covered but stays in the file whole.
 const REDACT: PdfRedactOptions = PdfRedactOptions {
     black_boxes: true,
     image_method: PdfRedactImageMethod::Pixels,
@@ -99,13 +83,13 @@ const REDACT: PdfRedactOptions = PdfRedactOptions {
 pub(crate) fn apply_redactions(document: &PdfDocument) -> Result<usize> {
     let mut applied = 0;
     for index in 0..page_count(document)? {
-        let mut page = document.load_pdf_page(index as i32).map_err(engine_error)?;
+        let mut page = document.load_pdf_page(index as i32)?;
         let marks = page
             .annotations()
             .filter(|annot| annot.r#type().ok() == Some(PdfAnnotationType::Redact))
             .count();
         if marks > 0 {
-            page.redact_with_options(REDACT).map_err(engine_error)?;
+            page.redact_with_options(REDACT)?;
             applied += marks;
         }
     }

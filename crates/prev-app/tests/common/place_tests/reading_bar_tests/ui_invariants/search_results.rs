@@ -69,7 +69,6 @@ pub(super) fn cached_scan(app: &mut App) {
     app.tell_pdf(PdfMessage::SearchOcrPage {
         generation: 0,
         page: 14,
-        read_from: prev::pdf::viewer::SharedDisplay(display),
         text: std::sync::Arc::new(text),
         matches: vec![],
         scanned: 1,

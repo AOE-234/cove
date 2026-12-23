@@ -209,7 +209,6 @@ fn check_late_scan(
     selected: usize,
     total: usize,
 ) {
-    let display = block_on(viewer.handle.display(1)).unwrap().unwrap();
     for result in [Some(vec![hit(200.0)]), Some(vec![]), None] {
         let generation = setup(viewer);
         let mut pages = vec![selected];
@@ -222,7 +221,6 @@ fn check_late_scan(
                 PdfMessage::SearchOcrPage {
                     generation,
                     page: 1,
-                    read_from: SharedDisplay(display.clone()),
                     text: Arc::new(TextLayout::default()),
                     matches,
                     scanned: total,
@@ -340,11 +338,9 @@ fn find_274_streaming_results_pending_scans_and_ocr_progress() {
     });
     assert_eq!((v.current, v.search.current), (2, Some(2)));
     let before = (v.view, v.search.focused_at, v.back.clone());
-    let display = block_on(v.handle.display(1)).unwrap().unwrap();
     let _ = v.update(PdfMessage::SearchOcrPage {
         generation: g,
         page: 1,
-        read_from: SharedDisplay(display),
         text: Arc::new(TextLayout::default()),
         matches: vec![hit(200.), hit(350.)],
         scanned: 1,
@@ -375,6 +371,7 @@ fn find_274_streaming_results_pending_scans_and_ocr_progress() {
     let _ = v.update(PdfMessage::SearchOcrSkipped {
         generation: g - 1,
         page: 2,
+        failed: false,
     });
     assert!(v.search.ocr_done.is_empty());
     for (i, p) in cands.into_iter().enumerate() {
@@ -448,6 +445,59 @@ fn find_274_streaming_results_pending_scans_and_ocr_progress() {
                 && scan.search.matches[0].1.from_ocr
         );
     }
+}
+
+/// A page whose picture could not be read was not searched. Find says so
+/// instead of "No matches" or a final count.
+#[test]
+fn find_never_counts_a_page_it_could_not_read_as_searched() {
+    for (query, status) in [("glycogen", "1 of 3+"), ("missing", "Couldn’t read 1 page")] {
+        let (_dir, mut v) = glycogen_pdf();
+        let _ = v.set_live_text_enabled(true);
+        let task = v.update(PdfMessage::SearchChanged(query.into()));
+        for message in messages(task) {
+            // The document has no such page, so reading it fails for real.
+            if matches!(message, PdfMessage::SearchEvent(_, SearchEvent::Finished)) {
+                v.search.to_read = vec![0, v.page_count()];
+            }
+            let reading = v.update(message);
+            deliver_search(&mut v, reading);
+        }
+        assert_eq!(crate::pdf::window::search_status(&v.search), status);
+        assert!(v.take_requests().iter().any(
+            |request| matches!(request, Request::Notice(text) if text.contains("couldn’t read 1 page"))
+        ));
+    }
+}
+
+/// Return, with nothing found, reads the pages that failed once more.
+#[test]
+fn return_in_find_reads_a_failed_page_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let scan = crate::pdf::ocr::tests::make_scanned_pdf("Photosynthesis Exam", 0);
+    let mut v = open_search_pdf(dir.path().join("scan.pdf"), scan);
+    let _ = v.set_live_text_enabled(true);
+    let task = v.update(PdfMessage::SearchChanged("photosynthesis".into()));
+    for message in messages(task) {
+        let _ = v.update(message);
+    }
+    let generation = v.search.generation;
+    for reply in [
+        PdfMessage::SearchOcrSkipped {
+            generation,
+            page: 0,
+            failed: true,
+        },
+        PdfMessage::SearchOcrFinished(generation),
+    ] {
+        let _ = v.update(reply);
+    }
+    let status = |v: &PdfViewer| crate::pdf::window::search_status(&v.search);
+    assert_eq!(status(&v), "Couldn’t read 1 page");
+    let again = v.update(PdfMessage::NextMatch);
+    assert_eq!(status(&v), "Searching…");
+    deliver_search(&mut v, again);
+    assert_eq!(status(&v), "1 of 1");
 }
 
 #[test]
@@ -1030,7 +1080,6 @@ fn rotation_fallback_ocr_settlement_and_property_p4() {
             let _ = v.update(PdfMessage::SearchOcrPage {
                 generation: g,
                 page: 2,
-                read_from: SharedDisplay(display.clone()),
                 text: Arc::new(TextLayout::default()),
                 matches: vec![],
                 scanned: 1,

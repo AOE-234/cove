@@ -95,6 +95,8 @@ impl Default for WatchState {
     }
 }
 
+/// Reports when a text input gains or loses focus, including via Esc,
+/// clicking outside, window focus loss, or widget operations.
 pub struct FocusWatch<'a, Message> {
     field: Element<'a, Message>,
     focused: bool,
@@ -104,8 +106,6 @@ pub struct FocusWatch<'a, Message> {
     on_press: Option<Message>,
 }
 
-/// Reports when a text input gains or loses focus, including via Esc,
-/// clicking outside, window focus loss, or widget operations.
 pub struct SearchKeys<Message> {
     pub next: Message,
     pub previous: Message,

@@ -472,8 +472,7 @@ impl ImageWindow {
         )
     }
 
-    /// The toolbar, with groups that do not fit the window's width in a
-    /// "More" menu at its end.
+    /// Adjust Color, Adjust Size or the inspector, beside the picture.
     pub(super) fn panel_view(&self, panel: Panel) -> Element<'_, Message> {
         let (title, content) = match panel {
             Panel::AdjustColor => (crate::fl!("image-adjust-color"), self.color_panel()),

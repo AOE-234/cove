@@ -279,7 +279,9 @@ impl PdfViewer {
         Task::batch(std::iter::once(erase).chain(tasks))
     }
 
-    pub(in crate::pdf) fn page_map(&self) -> u64 {
+    /// Goes up with every page change, so a page number kept from before one
+    /// can be told apart.
+    pub fn page_map(&self) -> u64 {
         self.epoch
     }
 
@@ -307,8 +309,8 @@ impl PdfViewer {
         })
     }
 
-    /// Applies every redaction mark for good. The history is cleared: what
-    /// was removed cannot come back.
+    /// Applies every redaction mark for good. Once it is done the history is
+    /// cleared: what was removed cannot come back.
     pub fn apply_redactions(&mut self) -> Task<PdfMessage> {
         if self.page_change_pending() {
             return Task::none();
@@ -325,7 +327,6 @@ impl PdfViewer {
             ));
             return Task::none();
         }
-        self.edit.history.clear();
         let erase = self.finish_circle_erase();
         Task::batch([
             erase,
@@ -409,6 +410,14 @@ impl PdfViewer {
         if let Some(entry) = sent.entry {
             self.edit.history.page_outcome(entry, &restructured.outcome);
         }
+        if matches!(restructured.outcome, PageOutcome::Redacted(0)) {
+            self.requests
+                .push(Request::Notice(crate::fl!("pages-no-redactions")));
+            return Task::none();
+        }
+        if matches!(restructured.outcome, PageOutcome::Redacted(_)) {
+            self.edit.history.clear();
+        }
         if self.edit.history.shared() {
             self.shared_changes.push(super::SharedChange::Pages(
                 sent.edit.clone(),
@@ -439,13 +448,6 @@ impl PdfViewer {
         sibling: bool,
     ) -> Task<PdfMessage> {
         let redacted_count = match restructured.outcome {
-            PageOutcome::Redacted(0) => {
-                if !sibling {
-                    self.requests
-                        .push(Request::Notice(crate::fl!("pages-no-redactions")));
-                }
-                None
-            }
             PageOutcome::Redacted(count) if !sibling => Some(count),
             _ => None,
         };
@@ -862,8 +864,16 @@ impl PdfViewer {
         self.edit.drag = None;
         self.edit.lift = None;
         self.edit.forget_kept_lift();
-        self.edit.text = None;
-        self.edit.open = Default::default();
+        // A draft can open in another tab before the two tabs synchronize.
+        // Keep its text and typing history with the page, never its old number.
+        if let Some(edit) = &mut self.edit.text {
+            if let Some(page) = keep(&edit.page) {
+                edit.page = page;
+            } else {
+                self.edit.text = None;
+                self.edit.open = Default::default();
+            }
+        }
         self.edit.field = None;
         self.edit.pending_tab = None;
         self.selected_pages = self

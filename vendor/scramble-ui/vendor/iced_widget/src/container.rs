@@ -15,7 +15,7 @@
 //!     container("This text is centered inside a rounded box!")
 //!         .padding(10)
 //!         .center(800)
-//!         .style(container::rounded_box)
+//!         .style(container::dark)
 //!         .into()
 //! }
 //! ```
@@ -52,7 +52,7 @@ use crate::core::{
 ///     container("This text is centered inside a rounded box!")
 ///         .padding(10)
 ///         .center(800)
-///         .style(container::rounded_box)
+///         .style(container::dark)
 ///         .into()
 /// }
 /// ```
@@ -579,75 +579,12 @@ pub fn background(background: impl Into<Background>) -> Style {
     Style::default().background(background)
 }
 
-/// A rounded [`Container`] with a background.
-pub fn rounded_box(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    Style {
-        background: Some(palette.background.weak.color.into()),
-        text_color: Some(palette.background.weak.text),
-        border: border::rounded(2),
-        ..Style::default()
-    }
-}
-
-/// A bordered [`Container`] with a background.
-pub fn bordered_box(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    Style {
-        background: Some(palette.background.weakest.color.into()),
-        text_color: Some(palette.background.weakest.text),
-        border: Border {
-            width: 1.0,
-            radius: 5.0.into(),
-            color: palette.background.weak.color,
-        },
-        ..Style::default()
-    }
-}
-
 /// A [`Container`] with a dark background and white text.
 pub fn dark(_theme: &Theme) -> Style {
     style(theme::palette::Pair {
         color: color!(0x111111),
         text: Color::WHITE,
     })
-}
-
-/// A [`Container`] with a primary background color.
-pub fn primary(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    style(palette.primary.base)
-}
-
-/// A [`Container`] with a secondary background color.
-pub fn secondary(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    style(palette.secondary.base)
-}
-
-/// A [`Container`] with a success background color.
-pub fn success(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    style(palette.success.base)
-}
-
-/// A [`Container`] with a warning background color.
-pub fn warning(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    style(palette.warning.base)
-}
-
-/// A [`Container`] with a danger background color.
-pub fn danger(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    style(palette.danger.base)
 }
 
 fn style(pair: theme::palette::Pair) -> Style {

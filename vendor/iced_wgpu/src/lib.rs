@@ -2,9 +2,7 @@
 //!
 //! ![The native path of the Iced ecosystem](https://github.com/iced-rs/iced/blob/0525d76ff94e828b7b21634fa94a747022001c83/docs/graphs/native.png?raw=true)
 //!
-//! [`wgpu`] supports most modern graphics backends: Vulkan, Metal, DX11, and
-//! DX12 (OpenGL and WebGL are still WIP). Additionally, it will support the
-//! incoming [WebGPU API].
+//! Cove uses Metal for both windowed and offscreen GPU rendering.
 //!
 //! Currently, `iced_wgpu` supports the following primitives:
 //! - Text, which is rendered using [`glyphon`].
@@ -15,7 +13,6 @@
 //!
 //! [Iced]: https://github.com/iced-rs/iced
 //! [`wgpu`]: https://github.com/gfx-rs/wgpu-rs
-//! [WebGPU API]: https://gpuweb.github.io/gpuweb/
 //! [`glyphon`]: https://github.com/grovesNL/glyphon
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/iced-rs/iced/9ab6923e943f784985e9ef9ca28b10278297225d/docs/logo.svg"
@@ -949,7 +946,7 @@ impl renderer::Headless for Renderer {
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::from_env()
-                .unwrap_or(wgpu::Backends::PRIMARY),
+                .unwrap_or(wgpu::Backends::METAL),
             flags: wgpu::InstanceFlags::empty(),
             ..wgpu::InstanceDescriptor::default()
         });

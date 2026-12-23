@@ -4,7 +4,7 @@ pub mod preview;
 pub mod visuals;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use iced::widget::{operation, scrollable};
@@ -16,8 +16,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::*;
 
+#[derive(Debug, Clone)]
 pub struct RecentFile {
     pub path: PathBuf,
+    /// Where `path` leads, asked of the disk as the file is listed, so that
+    /// drawing its row never has to.
+    pub resolved: PathBuf,
     pub preview: Option<preview::Key>,
     pub modified: Option<SystemTime>,
 }
@@ -29,8 +33,33 @@ impl RecentFile {
             preview: previews
                 .then(|| preview::Key::of(&path, metadata))
                 .flatten(),
+            resolved: prev_store::paths::canonical(&path),
             path,
         }
+    }
+
+    /// The files a look at the disk found.
+    pub fn list(files: Vec<(PathBuf, std::fs::Metadata)>) -> Vec<Self> {
+        files
+            .into_iter()
+            .map(|(path, metadata)| Self::new(path, &metadata, true))
+            .collect()
+    }
+
+    /// A file as Start lists it before anything is known of it.
+    #[cfg(headless)]
+    pub fn at(path: PathBuf) -> Self {
+        Self {
+            resolved: path.clone(),
+            path,
+            preview: None,
+            modified: None,
+        }
+    }
+
+    /// Whether the file is among `open`, under this name or another.
+    pub(super) fn is_in(&self, open: &HashSet<PathBuf>) -> bool {
+        open.contains(&self.path) || open.contains(&self.resolved)
     }
 
     pub fn name(&self) -> String {
@@ -431,19 +460,28 @@ pub(super) fn kind_present(recent: &[RecentFile], kind: Kind) -> bool {
     kind == Kind::All || recent.iter().any(|file| Kind::of(&file.path) == kind)
 }
 
+/// Each word can match the name or the folder. Normalize accents once
+/// per word, even when many files are shown.
 pub fn found<'a>(
     recent: &'a [RecentFile],
-    query: &'a str,
+    query: &str,
     kind: Kind,
 ) -> impl Iterator<Item = &'a RecentFile> {
+    let words: Vec<_> = query.split_whitespace().map(searchable).collect();
     recent.iter().filter(move |file| {
-        (kind == Kind::All || Kind::of(&file.path) == kind)
-            && (query.is_empty()
-                || matches(
-                    query,
-                    &file.name(),
-                    &shown_path(file.path.parent().unwrap_or(Path::new(""))),
-                ))
+        if kind != Kind::All && Kind::of(&file.path) != kind {
+            return false;
+        }
+        if words.is_empty() {
+            return true;
+        }
+        let name = searchable(&file.name());
+        let folder = std::cell::LazyCell::new(|| {
+            searchable(&shown_path(file.path.parent().unwrap_or(Path::new(""))))
+        });
+        words
+            .iter()
+            .all(|word| name.contains(word) || folder.contains(word))
     })
 }
 
@@ -621,16 +659,14 @@ pub(super) fn shown_files<'a>(recent: &'a [RecentFile], rows: &'a Rows) -> Vec<&
 /// The size a new Start window opens at: 1100 by 760 points, made smaller
 /// when the window opens on a screen where that is more than 80% of it (see
 /// `Message::MonitorSize`), and centred.
-pub fn window_size(_count: usize) -> Size {
-    Size::new(1100.0, 760.0)
-}
+pub const WINDOW_SIZE: Size = Size::new(1100.0, 760.0);
 
-pub fn min_size(count: usize) -> Option<Size> {
-    Some(if count == 0 {
+pub fn min_size(count: usize) -> Size {
+    if count == 0 {
         Size::new(540.0, 460.0)
     } else {
         Size::new(600.0, 500.0)
-    })
+    }
 }
 
 impl Prev {
@@ -641,13 +677,13 @@ impl Prev {
             self.pictures(),
             start,
             self.settings.start_view,
-            (self.windows[&id].title_bar, self.windows[&id].fullscreen),
+            self.windows[&id].fullscreen,
             self.modifiers,
         )
     }
 
     pub fn pictures(&self) -> Pictures<'_> {
-        Pictures::new(&self.previews, &self.windows, self.previews_on())
+        Pictures::new(&self.previews, self.open_files(), self.previews_on())
     }
 
     pub fn recent(&self) -> &[RecentFile] {
@@ -682,23 +718,17 @@ pub fn still_the_same(key: &preview::Key, keys: &[(PathBuf, Option<preview::Key>
 }
 
 /// The previews the start window showing `rows` wants, in list order: of
-/// the rows it shows.
-pub fn wanted_previews(recent: &[RecentFile], rows: &Rows) -> Vec<preview::Key> {
+/// the rows it shows. A file that is `open` in a window keeps its tile.
+pub fn wanted_previews(
+    recent: &[RecentFile],
+    rows: &Rows,
+    open: &HashSet<PathBuf>,
+) -> Vec<preview::Key> {
     shown_files(recent, rows)
         .into_iter()
+        .filter(|file| !file.is_in(open))
         .filter_map(|file| file.preview.clone())
         .collect()
-}
-
-/// Whether each word of `query` is in `name` or `folder`, whatever the
-/// case, and whether accents are stored as one character or a letter and
-/// a combining mark, as macOS stores file names.
-pub fn matches(query: &str, name: &str, folder: &str) -> bool {
-    let (name, folder) = (searchable(name), searchable(folder));
-    query.split_whitespace().all(|word| {
-        let word = searchable(word);
-        name.contains(&word) || folder.contains(&word)
-    })
 }
 
 /// `text` in lower case and composed (NFC), for search.
@@ -713,26 +743,18 @@ fn searchable(text: &str) -> String {
 #[derive(Clone, Copy)]
 pub struct Pictures<'a> {
     previews: &'a Previews,
-    windows: &'a BTreeMap<window::Id, Window>,
+    open: &'a HashSet<PathBuf>,
     on: bool,
 }
 
 impl<'a> Pictures<'a> {
-    pub fn new(
-        previews: &'a Previews,
-        windows: &'a BTreeMap<window::Id, Window>,
-        on: bool,
-    ) -> Self {
-        Self {
-            previews,
-            windows,
-            on,
-        }
+    pub fn new(previews: &'a Previews, open: &'a HashSet<PathBuf>, on: bool) -> Self {
+        Self { previews, open, on }
     }
 
     /// The preview `file`'s row shows, with the key it was made for.
     pub fn of(self, file: &'a RecentFile) -> Option<(&'a preview::Key, &'a preview::Picture)> {
-        if !self.on || showing(self.windows, &file.path).is_some() {
+        if !self.on || file.is_in(self.open) {
             return None;
         }
         let key = file.preview.as_ref().filter(|key| key.path == file.path)?;
@@ -859,11 +881,7 @@ pub fn leading_ellipsis(path: &str, width: f32, style: Type) -> String {
     if fits(path, width, style) {
         return path.to_owned();
     }
-    let separator = if path.contains(" › ") {
-        " › "
-    } else {
-        std::path::MAIN_SEPARATOR_STR
-    };
+    let separator = if path.contains(" › ") { " › " } else { "/" };
     let parts: Vec<&str> = path.split(separator).collect();
     // The most last folders that fit, found by halving: a path's folders
     // after an ellipsis are wider the more of them there are.

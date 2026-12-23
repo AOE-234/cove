@@ -10,9 +10,7 @@ impl Prev {
             return Task::none();
         }
         self.settings.start_view = view;
-        if !self.settings_unreadable && self.settings_error.is_none() {
-            self.save_settings();
-        }
+        self.save_settings_if_writable();
         let width = self.windows[&id].size.width;
         let Content::Start(start) = &self.windows[&id].active_tab().content else {
             return Task::none();
@@ -73,13 +71,11 @@ impl Prev {
         {
             return Task::none();
         }
-        {
-            let recent = std::mem::take(&mut self.recent_files);
-            if let Some(start) = self.start_mut(id) {
-                start.pick(&recent, &path, how);
-            }
-            self.recent_files = recent;
+        let recent = std::mem::take(&mut self.recent_files);
+        if let Some(start) = self.start_mut(id) {
+            start.pick(&recent, &path, how);
         }
+        self.recent_files = recent;
         Task::none()
     }
 

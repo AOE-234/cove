@@ -1,5 +1,11 @@
 use super::*;
 
+/// The box around `letters`.
+fn letters_box(letters: &[TextChar]) -> Option<Rect> {
+    let boxes = letters.iter().map(|letter| letter.quad.bounds());
+    boxes.reduce(|a, b| a.union(&b))
+}
+
 impl TextLayout {
     /// Text between `from` (drag anchor) and `to` (drag focus), smoothly
     /// handling 2D diagrams, multi-line callout boxes, rotated/slanted labels,
@@ -100,14 +106,10 @@ impl TextLayout {
                         } else {
                             let (mut nb_u_min, mut nb_u_max) = (f32::INFINITY, f32::NEG_INFINITY);
                             for &li in &nb.lines {
-                                for ch in &self.lines[li].chars {
-                                    let q = ch.quad;
-                                    for p in [q.ul, q.ur, q.ll, q.lr] {
-                                        let pu = p.x * ab.u.0 + p.y * ab.u.1;
-                                        nb_u_min = nb_u_min.min(pu);
-                                        nb_u_max = nb_u_max.max(pu);
-                                    }
-                                }
+                                let (first, last, ..) =
+                                    OrientedLine::span(&self.lines[li].chars, ab.u, ab.d);
+                                nb_u_min = nb_u_min.min(first);
+                                nb_u_max = nb_u_max.max(last);
                             }
                             let anchor_u = from.x * ab.u.0 + from.y * ab.u.1;
                             let focus_u = to.x * ab.u.0 + to.y * ab.u.1;
@@ -396,14 +398,7 @@ impl TextLayout {
         let selection = self.select_word(point)?;
         let chars = &self.lines[selection.start.line].chars;
         let slice = &chars[selection.start.offset..selection.end.offset];
-        let mut rect = slice.first()?.quad.bounds();
-        for ch in &slice[1..] {
-            let b = ch.quad.bounds();
-            rect.x0 = rect.x0.min(b.x0);
-            rect.y0 = rect.y0.min(b.y0);
-            rect.x1 = rect.x1.max(b.x1);
-            rect.y1 = rect.y1.max(b.y1);
-        }
+        let rect = letters_box(slice)?;
         let (ux, uy) = Self::line_direction(chars);
         let word = slice.iter().map(|char| char.character).collect();
         Some((word, rect, uy.abs() > ux.abs()))
@@ -470,12 +465,7 @@ impl TextLayout {
     pub fn highlight(&self, selection: impl Borrow<Selection>) -> Vec<Rect> {
         self.line_ranges(selection.borrow())
             .filter(|(_, start, end)| start < end)
-            .filter_map(|(line, start, end)| {
-                self.lines[line].chars[start..end]
-                    .iter()
-                    .map(|char| char.quad.bounds())
-                    .reduce(|a, b| a.union(&b))
-            })
+            .filter_map(|(line, start, end)| letters_box(&self.lines[line].chars[start..end]))
             .collect()
     }
 
@@ -522,19 +512,7 @@ impl TextLayout {
         if dy > 0.25 * dx {
             let u = Self::line_direction(slice);
             let d = Self::line_down(slice, u);
-            let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
-            let (mut d_min, mut d_max) = (f32::INFINITY, f32::NEG_INFINITY);
-            for ch in slice {
-                let q = ch.quad;
-                for p in [q.ul, q.ur, q.ll, q.lr] {
-                    let pu = p.x * u.0 + p.y * u.1;
-                    let pd = p.x * d.0 + p.y * d.1;
-                    u_min = u_min.min(pu);
-                    u_max = u_max.max(pu);
-                    d_min = d_min.min(pd);
-                    d_max = d_max.max(pd);
-                }
-            }
+            let (u_min, u_max, d_min, d_max) = OrientedLine::span(slice, u, d);
             let pt = |pu: f32, pd: f32| Point::new(u.0 * pu + d.0 * pd, u.1 * pu + d.1 * pd);
             Some(Quad {
                 ul: pt(u_min, d_min),
@@ -543,11 +521,7 @@ impl TextLayout {
                 lr: pt(u_max, d_max),
             })
         } else {
-            slice
-                .iter()
-                .map(|ch| ch.quad.bounds())
-                .reduce(|a, b| a.union(&b))
-                .map(Quad::from)
+            letters_box(slice).map(Quad::from)
         }
     }
 

@@ -26,13 +26,9 @@ settings-colors = צבעים
 settings-windows = חלונות
 settings-default-app = אפליקציית ברירת מחדל
 settings-default-app-label = פתיחת קבצים ב-prev
-settings-default-app-note = להפוך את prev לאפליקציה שפותחת קובצי PDF, תמונות, ציורי SVG וקובצי Markdown.
-settings-default-app-note-windows = ב-Windows אפשר לבחור אפליקציות ברירת מחדל רק בהגדרות שלה. הכפתור פותח שם את הדף של prev.
 settings-default-app-note-macos = macOS מבקשת לאשר כל סוג: PDF,‏ PNG,‏ JPEG,‏ HEIC,‏ GIF,‏ TIFF,‏ WebP ו-AVIF.
 settings-default-app-status = { $set } מתוך { $total } סוגי קבצים נפתחים ב-prev.
 settings-default-app-button = הגדרה כברירת מחדל
-settings-default-app-button-windows = פתיחת ההגדרות
-settings-default-app-no-entry = רשומת שולחן העבודה של prev לא מותקנת, ולכן המערכת לא יכולה לפתוח בה קבצים. אפשר להתקין את prev מחבילה או באמצעות scripts/install.sh.
 settings-default-app-no-bundle = כדי להגדיר את prev כברירת מחדל, יש לפתוח אותה מ-prev.app.
 settings-default-app-failed = לא ניתן להגדיר את prev כברירת מחדל: { $error }
 settings-storage = אחסון
@@ -170,14 +166,8 @@ pdf-unlock = ביטול נעילה
 
 pdf-sidebar = סרגל צד
 pdf-page-of = מתוך { $count }
-pdf-zoom-out = הקטנה
-pdf-zoom-in = הגדלה
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = התאמה לעמוד
 pdf-fit-width = התאמה לרוחב
-pdf-actual-size = גודל אמיתי
-pdf-view-continuous = גלילה רציפה
-pdf-view-single-page = עמוד בודד
 pdf-view-two-pages = שני עמודים
 pdf-undo = ביטול פעולה
 pdf-redo = ביצוע חוזר
@@ -185,8 +175,6 @@ pdf-rotate-left = סיבוב שמאלה
 pdf-rotate-right = סיבוב ימינה
 pdf-inspector = פרטים
 pdf-markup = סימון
-pdf-export = ייצוא
-pdf-settings = הגדרות
 
 pdf-search = חיפוש
 pdf-searching = בחיפוש…
@@ -230,7 +218,6 @@ pdf-remove-bookmark = הסרת הסימנייה
 
 ## Page editing
 
-pages-menu = עמודים
 pages-insert-blank = הוספת עמוד ריק
 pages-insert-file = הוספה מקובץ…
 pages-copy = { $count ->
@@ -330,8 +317,6 @@ action-settings = הגדרות
 
 ## Toolbar
 
-app-toolbar-keep-shown = הצגה קבועה של סרגל הכלים
-app-toolbar-auto-hide = הסתרת סרגל הכלים כשהסמן יוצא
 app-toolbar-more = עוד
 
 ## File facts
@@ -348,30 +333,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = קישור לא תקין { $uri }: { $error }
 app-link-open-failed = לא ניתן לפתוח את { $uri }: { $error }
-app-paste-needs-wl-clipboard = יש להתקין את wl-clipboard כדי להדביק תמונות
-app-copy-needs-wl-clipboard = יש להתקין את wl-clipboard כדי להעתיק תמונות
 app-copy-no-pixels = אין באזור פיקסלים
-app-copy-no-input = ל-wl-copy אין קלט
-app-copy-failed = wl-copy נכשל
-app-clipboard-open-failed = לא ניתן לפתוח את הלוח: { $error }
-app-copy-image-failed = לא ניתן להעתיק את התמונה: { $error }
+app-copy-failed = לא ניתן היה להעתיק ללוח
 
 ## Printing
 
 print-failed = לא ניתן להדפיס: { $error }
 print-stopped = ההדפסה הופסקה
 print-unavailable = הדפסה עדיין לא זמינה במערכת הזו.
-print-no-window = לא ניתן להדפיס: אין חלון שמעליו אפשר להציג את חלון ההדפסה
-print-dialog-failed = לא ניתן להציג את חלון ההדפסה: { $error }
-print-job-not-started = המדפסת לא התחילה את העבודה
-print-printer-stopped = המדפסת הפסיקה
-print-no-dialog = להדפסה נדרש חלון ההדפסה של שולחן העבודה, שמגיע עם פורטל שולחן עבודה XDG כמו xdg-desktop-portal-gtk.
-print-no-cups = רק הדפסה לקובץ עובדת: מדפסות צריכות את CUPS, שאינו מותקן.
-print-cups-stopped = רק הדפסה לקובץ עובדת כל עוד CUPS, שירות ההדפסה, אינו פועל.
-print-no-printer = לא הוגדרה אף מדפסת, ולכן רק הדפסה לקובץ עובדת. יש להוסיף מדפסת בהגדרות המדפסות או ב־localhost:631.
-print-not-set-up = המדפסת { $printer } נמצאה ברשת אך אינה מוגדרת, ולכן ייתכן שחלון ההדפסה לא יגיע אליה. יש להוסיף אותה בהגדרות המדפסות או ב־localhost:631.
 
 ## File dialogs
 
@@ -411,24 +381,15 @@ settings-input-language-note = קובעת מאיזה צד מתחיל שדה טק
 settings-appearance-system = מערכת
 settings-appearance-light = בהיר
 settings-appearance-dark = כהה
-settings-omarchy-note = הצבעים נבנים מצבע ההדגשה של "{ $theme }".
 settings-system-accent-note = הצבעים נבנים מצבע ההדגשה של המערכת.
 settings-system-accent-none = למערכת אין צבע הדגשה, ולכן prev משתמש בצבע שנבחר למטה.
 settings-accent-chosen-note = הצבעים נבנים מהצבע שנבחר למטה.
-settings-auto-hide = הסתרת סרגל הכלים כשהסמן יוצא
-settings-auto-hide-note = סרגל הכלים צף מעל המסמך ומחליק הצידה כשהסמן מחוץ לחלון.
 settings-animations = אנימציות
 settings-animations-note = סרגלים, חלוניות ודפים שמחליקים, ותפריטים וחלונות דו-שיח שמופיעים ונעלמים בעדינות.
 settings-animations-reduced = כבויות כשהמערכת מבקשת להפחית תנועה.
 settings-recent-previews = הצגת תצוגות מקדימות של קבצים אחרונים
 settings-recent-previews-note = תמונה קטנה של כל PDF או תמונה אחרונים בחלון הפתיחה. כשהאפשרות כבויה, השורות מציגות את אריח הסוג שלהן ואף קובץ אחרון אינו נקרא.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = רדיוס פינות
-settings-corner-radius-note = לחלונות דו-שיח ולסרגל הכלים הצף.
-settings-corner-radius-value = { $radius } פיקסלים
-settings-overlay = שקיפות השכבה העליונה
-settings-overlay-note = כמה מהעמוד נראה דרך סרגל הכלים הצף.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = תיקיית החתימות
 settings-storage-versions = תיקיית היסטוריית הגרסאות
 settings-storage-bookmarks = קובץ הסימניות

@@ -22,76 +22,15 @@
 
 #include "mupdf/fitz.h"
 
-#if FZ_ENABLE_BARCODE
-#include "zxingbarcode.h"
-#endif
 
 fz_pixmap *fz_new_barcode_pixmap(fz_context *ctx, fz_barcode_type type, const char *value, int size, int ec_level, int quiet, int hrt)
 {
-#if !FZ_ENABLE_BARCODE
 	fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "Barcode functionality not included");
-#else
-	char exception[256] = { 0 };
-	unsigned char *ret;
-	fz_pixmap *pix;
-	int w, h;
-
-	if (type <= FZ_BARCODE_NONE || type >= FZ_BARCODE__LIMIT)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unsupported barcode type");
-	if (ec_level < 0 || ec_level >= 8)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unsupported barcode error correction level");
-
-	ret = barcode_create(type, value, size, ec_level, quiet, hrt, &w, &h, exception, nelem(exception));
-	if (ret == NULL || exception[0])
-	{
-		free(ret);
-		fz_throw(ctx, FZ_ERROR_LIBRARY, "Barcode generation failed");
-	}
-	fz_try(ctx)
-	{
-		pix = fz_new_pixmap(ctx, fz_device_gray(ctx), w, h, NULL, 0);
-#ifdef ZXING_EXPERIMENTAL_API
-		pix->xres = 72;
-		pix->yres = 72;
-#else
-		pix->xres = 36;
-		pix->yres = 36;
-#endif
-		memcpy(pix->samples, ret, w*h);
-	}
-	fz_always(ctx)
-		free(ret);
-	fz_catch(ctx)
-		fz_rethrow(ctx);
-	return pix;
-#endif
 }
 
 char *fz_decode_barcode_from_pixmap(fz_context *ctx, fz_barcode_type *type, fz_pixmap *pix, int rotate)
 {
-#if !FZ_ENABLE_BARCODE
 	fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "Barcode functionality not included");
-#else
-	char *ret, *contents;
-	char exception[256] = { 0 };
-	if (pix == NULL)
-		return NULL;
-	if (pix->n != 1 && pix->n != 3)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Barcodes can be greyscale or RGB only");
-	ret = barcode_decode_from_samples(type, pix->n, pix->w, pix->h, pix->samples, rotate, exception, nelem(exception));
-	if (exception[0])
-	{
-		free(ret);
-		fz_throw(ctx, FZ_ERROR_LIBRARY, "Barcode exception: %s", exception);
-	}
-	fz_try(ctx)
-		contents = fz_strdup(ctx, ret);
-	fz_always(ctx)
-		free(ret);
-	fz_catch(ctx)
-		fz_rethrow(ctx);
-	return contents;
-#endif
 }
 
 static const char *fz_barcode_type_strings[FZ_BARCODE__LIMIT] =

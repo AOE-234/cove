@@ -6,12 +6,6 @@ mod page;
 
 impl Prev {
     pub fn title(&self, id: window::Id) -> String {
-        // This copy is built by hand, not packaged, and would otherwise
-        // show "(dev)" after every name. Its owner does not want the mark.
-        self.base_title(id)
-    }
-
-    fn base_title(&self, id: window::Id) -> String {
         self.windows.get(&id).map_or_else(
             || "Cove".to_owned(),
             |window| window.active_tab().content.title(),
@@ -26,14 +20,14 @@ impl Prev {
         // Watchers and save timers are tasks owned by the tabs. Their messages
         // carry DocIds even when a tab is outside the active view.
         let now = std::time::Instant::now();
-        let benchmarking = self
+        let moving = self
             .windows
             .values()
             .any(|window| match &window.active_tab().content {
                 Content::Document(document) => document.wants_frames(now),
                 Content::Start(_) => false,
             });
-        let frames = if benchmarking {
+        let frames = if moving {
             window::frames().map(Message::Frame)
         } else {
             Subscription::none()
@@ -416,7 +410,7 @@ impl Prev {
             next,
             handed_over: false,
         });
-        let keep = may_keep(window);
+        let keep = keep_scrolling(window);
         let integrated = window.integrated_reading_bar();
         let body = ui::window_title_strip(
             window.title_bar,

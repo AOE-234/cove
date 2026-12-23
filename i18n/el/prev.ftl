@@ -28,13 +28,9 @@ settings-colors = Χρώματα
 settings-windows = Παράθυρα
 settings-default-app = Προεπιλεγμένη εφαρμογή
 settings-default-app-label = Άνοιγμα αρχείων με το prev
-settings-default-app-note = Ορισμός του prev ως της εφαρμογής που ανοίγει αρχεία PDF, εικόνες, σχέδια SVG και αρχεία Markdown.
-settings-default-app-note-windows = Στα Windows οι προεπιλεγμένες εφαρμογές ορίζονται μόνο από τις Ρυθμίσεις του συστήματος. Με αυτό ανοίγει εκεί η σελίδα του prev.
 settings-default-app-note-macos = Το macOS ζητά επιβεβαίωση για κάθε τύπο: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP και AVIF.
 settings-default-app-status = Τύποι αρχείων που ανοίγουν με το prev: { $set } από { $total }.
 settings-default-app-button = Ορισμός ως προεπιλογής
-settings-default-app-button-windows = Άνοιγμα Ρυθμίσεων
-settings-default-app-no-entry = Η καταχώριση επιφάνειας εργασίας (desktop entry) του prev δεν είναι εγκατεστημένη, οπότε το σύστημα δεν μπορεί να ανοίξει αρχεία με αυτό. Εγκαταστήστε το prev από πακέτο ή με το scripts/install.sh.
 settings-default-app-no-bundle = Ανοίξτε το prev από το prev.app για να το ορίσετε ως προεπιλογή.
 settings-default-app-failed = Δεν ήταν δυνατός ο ορισμός του prev ως προεπιλογής: { $error }
 settings-storage = Χώρος αποθήκευσης
@@ -172,14 +168,8 @@ pdf-unlock = Ξεκλείδωμα
 
 pdf-sidebar = Πλαϊνή στήλη
 pdf-page-of = από { $count }
-pdf-zoom-out = Σμίκρυνση
-pdf-zoom-in = Μεγέθυνση
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Προσαρμογή στη σελίδα
 pdf-fit-width = Προσαρμογή στο πλάτος
-pdf-actual-size = Πραγματικό μέγεθος
-pdf-view-continuous = Συνεχής κύλιση
-pdf-view-single-page = Μία σελίδα
 pdf-view-two-pages = Δύο σελίδες
 pdf-undo = Αναίρεση
 pdf-redo = Επανάληψη
@@ -187,8 +177,6 @@ pdf-rotate-left = Περιστροφή αριστερά
 pdf-rotate-right = Περιστροφή δεξιά
 pdf-inspector = Επιθεωρητής
 pdf-markup = Σήμανση
-pdf-export = Εξαγωγή
-pdf-settings = Ρυθμίσεις
 
 pdf-search = Αναζήτηση
 pdf-searching = Αναζήτηση…
@@ -231,7 +219,6 @@ pdf-remove-bookmark = Αφαίρεση σελιδοδείκτη
 
 ## Page editing
 
-pages-menu = Σελίδες
 pages-insert-blank = Εισαγωγή κενής σελίδας
 pages-insert-file = Εισαγωγή από αρχείο…
 pages-copy = { $count ->
@@ -327,8 +314,6 @@ action-settings = Ρυθμίσεις
 
 ## Toolbar
 
-app-toolbar-keep-shown = Μόνιμη εμφάνιση της γραμμής εργαλείων
-app-toolbar-auto-hide = Απόκρυψη της γραμμής εργαλείων όταν ο δείκτης βγαίνει από το παράθυρο
 app-toolbar-more = Περισσότερα
 
 ## File facts
@@ -345,30 +330,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Μη έγκυρος σύνδεσμος { $uri }: { $error }
 app-link-open-failed = Δεν ήταν δυνατό το άνοιγμα του { $uri }: { $error }
-app-paste-needs-wl-clipboard = εγκαταστήστε το wl-clipboard για επικόλληση εικόνων
-app-copy-needs-wl-clipboard = εγκαταστήστε το wl-clipboard για αντιγραφή εικόνων
 app-copy-no-pixels = η περιοχή δεν έχει εικονοστοιχεία
-app-copy-no-input = το wl-copy δεν έχει είσοδο
-app-copy-failed = το wl-copy απέτυχε
-app-clipboard-open-failed = Δεν ήταν δυνατό το άνοιγμα του προχείρου: { $error }
-app-copy-image-failed = Δεν ήταν δυνατή η αντιγραφή της εικόνας: { $error }
+app-copy-failed = Η αντιγραφή στο πρόχειρο απέτυχε
 
 ## Printing
 
 print-failed = Δεν ήταν δυνατή η εκτύπωση: { $error }
 print-stopped = Η εκτύπωση διακόπηκε
 print-unavailable = Η εκτύπωση δεν είναι ακόμη διαθέσιμη σε αυτό το σύστημα.
-print-no-window = Δεν ήταν δυνατή η εκτύπωση: δεν υπάρχει παράθυρο πάνω από το οποίο να εμφανιστεί το παράθυρο διαλόγου εκτύπωσης
-print-dialog-failed = Δεν ήταν δυνατή η εμφάνιση του παραθύρου διαλόγου εκτύπωσης: { $error }
-print-job-not-started = ο εκτυπωτής δεν ξεκίνησε την εργασία
-print-printer-stopped = ο εκτυπωτής σταμάτησε
-print-no-dialog = Για την εκτύπωση χρειάζεται το παράθυρο εκτύπωσης της επιφάνειας εργασίας, που έρχεται με μια πύλη επιφάνειας εργασίας XDG όπως το xdg-desktop-portal-gtk.
-print-no-cups = Λειτουργεί μόνο η εκτύπωση σε αρχείο: οι εκτυπωτές χρειάζονται το CUPS, που δεν είναι εγκατεστημένο.
-print-cups-stopped = Όσο δεν εκτελείται το CUPS, η υπηρεσία εκτύπωσης, λειτουργεί μόνο η εκτύπωση σε αρχείο.
-print-no-printer = Δεν έχει ρυθμιστεί εκτυπωτής, οπότε λειτουργεί μόνο η εκτύπωση σε αρχείο. Προσθέστε έναν στις ρυθμίσεις εκτυπωτών ή στο localhost:631.
-print-not-set-up = Ο εκτυπωτής { $printer } βρέθηκε στο δίκτυο αλλά δεν έχει ρυθμιστεί, οπότε το παράθυρο εκτύπωσης ίσως δεν τον φτάνει. Προσθέστε τον στις ρυθμίσεις εκτυπωτών ή στο localhost:631.
 
 ## File dialogs
 
@@ -408,24 +378,15 @@ settings-input-language-note = Ορίζει από ποια πλευρά ξεκ�
 settings-appearance-system = Σύστημα
 settings-appearance-light = Φωτεινή
 settings-appearance-dark = Σκούρα
-settings-omarchy-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του θέματος «{ $theme }».
 settings-system-accent-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του συστήματος.
 settings-system-accent-none = Το σύστημα δεν έχει χρώμα έμφασης, οπότε το prev χρησιμοποιεί αυτό που έχει επιλεγεί παρακάτω.
 settings-accent-chosen-note = Τα χρώματα προκύπτουν από το χρώμα που έχει επιλεγεί παρακάτω.
-settings-auto-hide = Απόκρυψη της γραμμής εργαλείων όταν ο δείκτης βγαίνει από το παράθυρο
-settings-auto-hide-note = Η γραμμή εργαλείων αιωρείται πάνω από το έγγραφο και αποσύρεται όσο ο δείκτης βρίσκεται έξω από το παράθυρο.
 settings-animations = Κινούμενα εφέ
 settings-animations-note = Γραμμές και πλαίσια που γλιστρούν, σελίδες που κινούνται ομαλά και μενού και παράθυρα διαλόγου που εμφανίζονται απαλά.
 settings-animations-reduced = Ανενεργά όσο το σύστημα ζητά μειωμένη κίνηση.
 settings-recent-previews = Εμφάνιση προεπισκοπήσεων πρόσφατων αρχείων
 settings-recent-previews-note = Μια μικρή εικόνα κάθε πρόσφατου PDF ή εικόνας στο παράθυρο έναρξης. Όταν είναι ανενεργό, οι γραμμές δείχνουν το πλακίδιο του τύπου τους και κανένα πρόσφατο αρχείο δεν διαβάζεται.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Ακτίνα γωνιών
-settings-corner-radius-note = Για τα παράθυρα διαλόγου και την αιωρούμενη γραμμή εργαλείων.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Διαφάνεια επικάλυψης
-settings-overlay-note = Πόσο διακρίνεται η σελίδα μέσα από την αιωρούμενη γραμμή εργαλείων.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Φάκελος υπογραφών
 settings-storage-versions = Φάκελος ιστορικού εκδόσεων
 settings-storage-bookmarks = Αρχείο σελιδοδεικτών

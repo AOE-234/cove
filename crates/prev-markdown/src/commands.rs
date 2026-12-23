@@ -282,7 +282,7 @@ impl MarkdownWindow {
 
     pub(super) fn request_images(&mut self, urls: Vec<String>) -> Task<Message> {
         use iced::futures::{StreamExt, stream};
-        let generation = self.load_generation;
+        let generation = self.edit.load;
         let requests = urls
             .into_iter()
             .filter_map(|url| {
@@ -292,13 +292,49 @@ impl MarkdownWindow {
                 Some((local_target(&self.path, &url)?, url))
             })
             .collect::<Vec<_>>();
-        let jobs = stream::iter(requests)
-            .map(move |(path, url)| async move {
-                let picture = crate::bg::spawn(move || load_image(path)).await;
+        // Keep the first pictures ready for the initial page. Later ones
+        // need only a snapshot and layout until the sensor approaches.
+        let jobs = stream::iter(requests.into_iter().enumerate())
+            .map(move |(i, (path, url))| async move {
+                let picture = crate::bg::spawn(move || load_image(path, i >= 2)).await;
                 Message::ImageLoaded(generation, url, picture.ok().flatten())
             })
             .buffer_unordered(2);
         Task::run(jobs, |message| message)
+    }
+
+    pub(super) fn refresh_linked_images(&self) -> Task<Message> {
+        use iced::futures::{StreamExt, stream};
+        let generation = self.edit.load;
+        let paths: Vec<_> = self
+            .images
+            .iter()
+            .filter_map(|(url, picture)| {
+                Some((
+                    url.clone(),
+                    local_target(&self.path, url)?,
+                    picture.revision.clone()?,
+                ))
+            })
+            .collect();
+        if paths.is_empty() {
+            return Task::none();
+        }
+        let changes = stream::iter(paths)
+            .map(move |(url, path, revision)| async move {
+                crate::bg::spawn(move || {
+                    revision
+                        .require_at(&path)
+                        .is_err()
+                        .then(|| Message::ImageLoaded(generation, url, load_image(path, true)))
+                })
+                .await
+                .ok()
+                .flatten()
+            })
+            .buffer_unordered(2)
+            .filter_map(iced::futures::future::ready);
+        Task::run(changes, |message| message)
     }
 
     pub fn tab_strip_visible(&self) -> bool {

@@ -16,22 +16,17 @@ enum PaintKind {
 }
 
 pub(crate) fn areas(list: &DisplayList, bounds: Rect) -> Option<Vec<OriginalColorArea>> {
-    let areas = Rc::new(RefCell::new(Vec::new()));
-    {
-        let device = Device::from_native(WatchPaper {
-            areas: Rc::clone(&areas),
-            bounds,
-            clips: Vec::new(),
-            multiply: Vec::new(),
-            dark_ink: 0,
-            sampled: false,
-            runs: 0,
-            stamps: 0,
-        })
-        .ok()?;
-        list.run(&device, &Matrix::IDENTITY, Rect::INF).ok()?;
-    }
-    let regions = Rc::try_unwrap(areas).ok()?.into_inner();
+    let watch = WatchPaper {
+        areas: Vec::new(),
+        bounds,
+        clips: Vec::new(),
+        multiply: Vec::new(),
+        dark_ink: 0,
+        sampled: false,
+        runs: 0,
+        stamps: 0,
+    };
+    let regions = list.replay(watch, &Matrix::IDENTITY).ok()?.areas;
     if regions.len() > MAX_AREAS {
         return None;
     }
@@ -53,7 +48,7 @@ pub(crate) fn areas(list: &DisplayList, bounds: Rect) -> Option<Vec<OriginalColo
 }
 
 struct WatchPaper {
-    areas: Rc<RefCell<Vec<(Rect, PaintKind)>>>,
+    areas: Vec<(Rect, PaintKind)>,
     bounds: Rect,
     clips: Vec<Rect>,
     multiply: Vec<bool>,
@@ -74,12 +69,11 @@ impl WatchPaper {
     }
 
     fn keep(&mut self, rect: Rect, kind: PaintKind) {
-        let mut areas = self.areas.borrow_mut();
         let clipped = rect.intersect(&self.clip());
-        if areas.len() <= MAX_AREAS && !clipped.is_empty() {
+        if self.areas.len() <= MAX_AREAS && !clipped.is_empty() {
             self.dark_ink += usize::from(matches!(kind, PaintKind::DarkInk));
-            areas.push((clipped, kind));
-            if areas.len() > MAX_AREAS {
+            self.areas.push((clipped, kind));
+            if self.areas.len() > MAX_AREAS {
                 self.dark_ink = 0; // The whole page will keep its original colors.
             }
         }
@@ -96,7 +90,7 @@ impl WatchPaper {
         if ink.x0 > ink.x1 || ink.y0 > ink.y1 {
             return;
         }
-        for (rect, kind) in self.areas.borrow_mut().iter_mut() {
+        for (rect, kind) in &mut self.areas {
             if matches!(kind, PaintKind::DarkInk)
                 && ink.x0 > rect.x0
                 && ink.x1 < rect.x1
@@ -263,9 +257,7 @@ impl NativeDevice for WatchPaper {
         // Use the actual letter positions. The default stroke expands a
         // text box beyond the edge even for an ordinary inset caption.
         for span in text.spans() {
-            let origins = span
-                .items()
-                .map(|item| matrix.transform_xy(item.x(), item.y()));
+            let origins = span.origins().map(|at| matrix.transform_xy(at.x, at.y));
             if let Some(ink) = Bounds::of_points(origins) {
                 self.backdrop(ink);
             }
@@ -276,7 +268,7 @@ impl NativeDevice for WatchPaper {
         // Highlight annotations multiply their color into black type. Keep
         // the type and highlight together so neither loses its contrast.
         self.multiply
-            .push(blend == BlendMode::Multiply || self.multiply.last() == Some(&true));
+            .push(blend == BlendMode::MULTIPLY || self.multiply.last() == Some(&true));
     }
 
     fn end_group(&mut self) {

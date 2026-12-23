@@ -29,13 +29,9 @@ settings-colors = Màu sắc
 settings-windows = Cửa sổ
 settings-default-app = Ứng dụng mặc định
 settings-default-app-label = Mở tệp bằng prev
-settings-default-app-note = Đặt prev làm ứng dụng mở tệp PDF, hình ảnh, bản vẽ SVG và tệp Markdown.
-settings-default-app-note-windows = Windows chỉ cho phép chọn ứng dụng mặc định trong phần Cài đặt của chính nó. Nút này sẽ mở trang của prev ở đó.
 settings-default-app-note-macos = macOS yêu cầu bạn xác nhận từng loại: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP và AVIF.
 settings-default-app-status = { $set } trên { $total } loại tệp được mở bằng prev.
 settings-default-app-button = Đặt làm mặc định
-settings-default-app-button-windows = Mở Cài đặt
-settings-default-app-no-entry = Tệp .desktop của prev chưa được cài đặt nên hệ thống không thể mở tệp bằng prev. Hãy cài đặt prev từ một gói hoặc bằng scripts/install.sh.
 settings-default-app-no-bundle = Mở prev từ prev.app để đặt làm mặc định.
 settings-default-app-failed = Không thể đặt prev làm mặc định: { $error }
 settings-storage = Lưu trữ
@@ -172,14 +168,8 @@ pdf-unlock = Mở khóa
 
 pdf-sidebar = Thanh bên
 pdf-page-of = / { $count }
-pdf-zoom-out = Thu nhỏ
-pdf-zoom-in = Phóng to
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Vừa trang
 pdf-fit-width = Vừa chiều rộng
-pdf-actual-size = Kích thước thực
-pdf-view-continuous = Cuộn liên tục
-pdf-view-single-page = Một trang
 pdf-view-two-pages = Hai trang
 pdf-undo = Hoàn tác
 pdf-redo = Làm lại
@@ -187,8 +177,6 @@ pdf-rotate-left = Xoay trái
 pdf-rotate-right = Xoay phải
 pdf-inspector = Bộ kiểm tra
 pdf-markup = Đánh dấu
-pdf-export = Xuất
-pdf-settings = Cài đặt
 
 pdf-search = Tìm kiếm
 pdf-searching = Đang tìm kiếm…
@@ -230,7 +218,6 @@ pdf-remove-bookmark = Xóa dấu trang
 
 ## Page editing
 
-pages-menu = Trang
 pages-insert-blank = Chèn trang trống
 pages-insert-file = Chèn từ tệp…
 pages-copy = { $count ->
@@ -319,8 +306,6 @@ action-settings = Cài đặt
 
 ## Toolbar
 
-app-toolbar-keep-shown = Luôn hiển thị thanh công cụ
-app-toolbar-auto-hide = Ẩn thanh công cụ khi con trỏ rời đi
 app-toolbar-more = Thêm
 
 ## File facts
@@ -337,30 +322,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Liên kết không hợp lệ { $uri }: { $error }
 app-link-open-failed = Không thể mở { $uri }: { $error }
-app-paste-needs-wl-clipboard = hãy cài đặt wl-clipboard để dán hình ảnh
-app-copy-needs-wl-clipboard = hãy cài đặt wl-clipboard để sao chép hình ảnh
 app-copy-no-pixels = vùng này không có pixel nào
-app-copy-no-input = wl-copy không có dữ liệu đầu vào
-app-copy-failed = wl-copy thất bại
-app-clipboard-open-failed = Không thể mở bảng tạm: { $error }
-app-copy-image-failed = Không thể sao chép hình ảnh: { $error }
+app-copy-failed = Không thể sao chép vào bộ nhớ tạm
 
 ## Printing
 
 print-failed = Không thể in: { $error }
 print-stopped = Việc in đã dừng
 print-unavailable = Chưa thể in trên hệ thống này.
-print-no-window = Không thể in: không có cửa sổ để hiển thị hộp thoại in
-print-dialog-failed = Không thể hiển thị hộp thoại in: { $error }
-print-job-not-started = máy in không bắt đầu lệnh in
-print-printer-stopped = máy in đã dừng
-print-no-dialog = Để in, cần hộp thoại in của màn hình nền, đi kèm một cổng màn hình nền XDG như xdg-desktop-portal-gtk.
-print-no-cups = Chỉ in ra tệp được: máy in cần CUPS, mà CUPS chưa được cài đặt.
-print-cups-stopped = Chỉ in ra tệp được khi CUPS, dịch vụ in, chưa chạy.
-print-no-printer = Chưa thiết lập máy in nào, nên chỉ in ra tệp được. Hãy thêm một máy in trong phần cài đặt máy in hoặc tại localhost:631.
-print-not-set-up = Đã tìm thấy { $printer } trên mạng nhưng chưa được thiết lập, nên hộp thoại in có thể không kết nối được. Hãy thêm máy in này trong phần cài đặt máy in hoặc tại localhost:631.
 
 ## File dialogs
 
@@ -400,24 +370,15 @@ settings-input-language-note = Đặt phía bắt đầu của trường văn b�
 settings-appearance-system = Hệ thống
 settings-appearance-light = Sáng
 settings-appearance-dark = Tối
-settings-omarchy-note = Màu sắc được tạo từ màu nhấn của “{ $theme }”.
 settings-system-accent-note = Màu sắc được tạo từ màu nhấn của hệ thống.
 settings-system-accent-none = Hệ thống không có màu nhấn nên prev dùng màu được chọn bên dưới.
 settings-accent-chosen-note = Màu sắc được tạo từ màu được chọn bên dưới.
-settings-auto-hide = Ẩn thanh công cụ khi con trỏ rời đi
-settings-auto-hide-note = Thanh công cụ nổi phía trên tài liệu và trượt đi khi con trỏ ở ngoài cửa sổ.
 settings-animations = Hiệu ứng động
 settings-animations-note = Thanh, bảng và trang trượt êm, cùng menu và hộp thoại hiện ra mờ dần nhẹ nhàng.
 settings-animations-reduced = Tắt khi hệ thống yêu cầu giảm chuyển động.
 settings-recent-previews = Hiện bản xem trước của tệp gần đây
 settings-recent-previews-note = Một hình nhỏ của mỗi PDF hoặc ảnh gần đây trong cửa sổ bắt đầu. Khi tắt, các hàng hiện ô theo loại tệp và không tệp gần đây nào được đọc.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Bán kính góc
-settings-corner-radius-note = Cho hộp thoại và thanh công cụ nổi.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Độ trong suốt lớp phủ
-settings-overlay-note = Mức độ trang hiện xuyên qua thanh công cụ nổi.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Thư mục chữ ký
 settings-storage-versions = Thư mục lịch sử phiên bản
 settings-storage-bookmarks = Tệp dấu trang

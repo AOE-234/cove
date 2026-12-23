@@ -1,6 +1,5 @@
-//! Material Design 3 Expressive for iced: color scheme, type, icons,
-//! shapes, motion and components, with the desktop's accent and light or
-//! dark preference. Shared by Scramble Tools apps.
+//! Cove's interface library: color scheme, type, icons, shapes, motion and
+//! components for iced, with the Mac's accent and light or dark preference.
 
 pub mod appearance;
 pub mod assistant;
@@ -91,22 +90,13 @@ pub mod elevation {
 
     use super::Scheme;
 
-    /// The shadow for an M3 elevation level, 0 to 5.
+    /// The shadow of a menu or tooltip, at level 2, or of a dialog or
+    /// notice, at level 3.
     pub fn shadow(scheme: &Scheme, level: u8) -> Shadow {
-        let (offset, blur, alpha) = match level {
-            0 => return Shadow::default(),
-            1 => (1.0, 3.0, 0.15),
-            2 => (2.0, 6.0, 0.15),
-            3 => (4.0, 8.0, 0.15),
-            4 => (6.0, 10.0, 0.15),
-            _ => (8.0, 12.0, 0.15),
-        };
-        let alpha = if scheme.dark { alpha * 2.0 } else { alpha };
+        let (offset, blur) = if level <= 2 { (2.0, 6.0) } else { (4.0, 8.0) };
+        let alpha = if scheme.dark { 0.3 } else { 0.15 };
         Shadow {
-            color: iced::Color {
-                a: alpha,
-                ..scheme.shadow
-            },
+            color: iced::Color::from_rgba(0.0, 0.0, 0.0, alpha),
             offset: Vector::new(0.0, offset),
             blur_radius: blur,
         }

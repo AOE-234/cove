@@ -1,30 +1,24 @@
 #ifndef WRAPPER_INTERNAL_H
 #define WRAPPER_INTERNAL_H
 
-#include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <pthread.h>
-#endif
-
 #include "mupdf/fitz.h"
-#include "mupdf/ucdn.h"
 #include "mupdf/pdf.h"
 
-/* Error type definition */
 typedef struct mupdf_error
 {
     int type;
     char *message;
 } mupdf_error_t;
 
-/* TRY_CATCH macro - execute call and save error on exception */
+void mupdf_save_error(fz_context *ctx, mupdf_error_t **errptr);
+
+/* Every call that can throw goes through one of these. MuPDF ends the whole
+ * program when it throws and nothing catches. */
 #define TRY_CATCH(ty, init, call) \
 do { \
     ty result = init; \
@@ -39,7 +33,6 @@ do { \
     return result; \
 } while (0)
 
-/* TRY_CATCH_VOID macro - for void-returning functions */
 #define TRY_CATCH_VOID(call) \
 do { \
     fz_try(ctx) \
@@ -52,8 +45,7 @@ do { \
     } \
 } while (0)
 
-/* Internal error handling functions */
-void mupdf_save_error(fz_context *ctx, mupdf_error_t **errptr);
-mupdf_error_t *mupdf_new_error_from_str(const char *message);
+/* For a call that only lends its object. */
+#define TRY_CATCH_KEEP(call) TRY_CATCH(pdf_obj*, NULL, pdf_keep_obj(ctx, call))
 
 #endif /* WRAPPER_INTERNAL_H */

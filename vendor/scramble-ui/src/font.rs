@@ -37,11 +37,6 @@ pub const DEFAULT_SIZE: f32 = 14.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
-    DisplayLarge,
-    DisplayMedium,
-    DisplaySmall,
-    HeadlineLarge,
-    HeadlineMedium,
     HeadlineSmall,
     TitleLarge,
     TitleMedium,
@@ -58,11 +53,6 @@ impl Type {
     /// Size and line height in pixels.
     pub fn metrics(self) -> (f32, f32) {
         match self {
-            Type::DisplayLarge => (57.0, 64.0),
-            Type::DisplayMedium => (45.0, 52.0),
-            Type::DisplaySmall => (36.0, 44.0),
-            Type::HeadlineLarge => (32.0, 40.0),
-            Type::HeadlineMedium => (28.0, 36.0),
             Type::HeadlineSmall => (24.0, 32.0),
             Type::TitleLarge => (22.0, 28.0),
             Type::TitleMedium => (16.0, 24.0),

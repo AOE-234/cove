@@ -3,6 +3,7 @@
 //! leaves in the file is checked by opening the file again.
 
 mod grading;
+mod native_close;
 mod outputs;
 mod revert;
 mod system_quit;
@@ -44,6 +45,27 @@ fn closing_or_quitting_right_after_edits_writes_them_first() {
     assert_eq!((size.width, size.height), (792.0, 612.0));
     driver.run_for(Duration::from_millis(200));
     assert_eq!(field_on_disk(&path, "name").value, "Grace Hopper");
+}
+
+/// macOS allows names of 255 characters, and a downloaded submission can come
+/// close. Its grade must reach it, and an exported copy, like any other.
+#[test]
+fn a_grade_reaches_a_file_with_the_longest_name_and_its_exported_copy() {
+    let (dir, form) = form_in_folder();
+    let path = dir.path().join(format!("{}.pdf", "Essay é ".repeat(31)));
+    std::fs::rename(&form, &path).unwrap();
+    let copy = path.with_file_name(format!("{}.pdf", "Copy é  ".repeat(31)));
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.edit(id, fill(&path, "Ada Lovelace"));
+    driver.export(id, &[], &copy);
+    assert!(driver.run_until(LIMIT, |_| copy.is_file()));
+    click_field(&mut driver, id, "name");
+    let doc = driver.prev.doc(id);
+    driver.send_edit(doc, EditMessage::FieldInput("Grade B".into()));
+    driver.close_and_wait(id, LIMIT);
+    assert_eq!(field_on_disk(&path, "name").value, "Grade B");
+    assert_eq!(field_on_disk(&copy, "name").value, "Ada Lovelace");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
 /// A failed write at Close or Quit keeps the window open, shows "Could not save",
@@ -538,9 +560,9 @@ fn window_closed_and_begin_quit_both_flush_every_pdf_tab() {
         } else {
             driver.send(Message::WindowClosed(window));
             assert!(driver.prev.windows.is_empty());
-            assert_eq!(driver.prev.pending_saves, 2);
+            assert_eq!(driver.prev.pending_saves.len(), 2);
             assert!(driver.run_until(Duration::from_secs(5), |d| d.exited));
-            assert_eq!(driver.prev.pending_saves, 0);
+            assert_eq!(driver.prev.pending_saves.len(), 0);
         }
         assert_eq!(notes_on_disk(&a), ["Grade A"]);
         assert_eq!(notes_on_disk(&b), ["Grade B"]);
@@ -956,4 +978,31 @@ fn failed_insert_holds_close_until_acknowledged_without_claiming_a_failed_save()
     reading::toolbar_click_label(&mut app, "OK");
     assert_eq!(app.pdf().save_state(), SaveState::Saved);
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn print_and_link_replies_preserve_a_real_save_failure() {
+    use pdf_window::Message::{OpenUriFinished, PrintFinished, PrintReady};
+    let (_dir, path) = form_in_folder();
+    let (mut d, w) = Driver::new().with_file(&path);
+    let doc = d.prev.doc(w);
+    d.send_pdf(doc, OpenUriFinished(Err("Link failed".into())));
+    assert_eq!(d.pdf(w).unwrap().notice(), Some("Link failed"));
+    d.send_pdf(doc, pdf_window::Message::DismissNotice);
+    let _guard = ReadOnlyFolder::lock_parent(&path);
+    d.edit(w, fill(&path, "Grade A"));
+    d.save_now(w);
+    assert!(d.run_until(LIMIT, |d| d.prev.save_state(doc) == SaveState::Failed));
+    let notice = d.pdf(w).unwrap().notice().unwrap().to_owned();
+    assert!(notice.starts_with("Could not save"));
+    for reply in [
+        PrintReady(Err("Print preparation failed".into())),
+        PrintFinished(Ok(())),
+        OpenUriFinished(Ok(())),
+        PrintFinished(Err("Print failed".into())),
+        OpenUriFinished(Err("Link failed".into())),
+    ] {
+        d.send_pdf(doc, reply);
+        assert_eq!(d.pdf(w).unwrap().notice(), Some(notice.as_str()));
+    }
 }

@@ -1,16 +1,19 @@
 use super::*;
 use std::collections::BTreeMap;
-use stream::invalid;
+use stream::{Cut, invalid};
 
 fn max_tokens(model: &str) -> u64 {
-    const LARGE: [&str; 11] = [
+    const LARGE: [&str; 14] = [
         "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-fable-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-sonnet-5",
+        "claude-haiku-5-5",
         "claude-opus-4-8",
         "claude-opus-4-7",
         "claude-opus-4-6",
@@ -32,8 +35,8 @@ fn max_tokens(model: &str) -> u64 {
     }
 }
 
-fn image_block(bytes: &[u8]) -> Value {
-    json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png_b64(bytes)}})
+fn image_block(encoded: &str) -> Value {
+    json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":encoded}})
 }
 
 fn result(block: &ResultBlock) -> Value {
@@ -119,7 +122,9 @@ fn block(mut v: Value, args: String, r: &mut Reply) -> Result<(), Problem> {
             let args = if args.is_empty() {
                 v["input"].take()
             } else {
-                serde_json::from_str(&args).map_err(|_| invalid())?
+                // A reply cut off here is known only by its stop reason, which
+                // comes later. `finish` refuses the call either way.
+                serde_json::from_str(&args).unwrap_or_default()
             };
             r.parts.push(Part::Call(Call {
                 gemini_part: None,
@@ -147,8 +152,11 @@ impl Blocks {
     ) -> Result<(), Problem> {
         let index = v["index"].as_u64().unwrap_or(0);
         let delta = &v["delta"];
-        if v["stop_reason"] == "refusal" || delta["stop_reason"] == "refusal" {
-            return Err(Problem::Refused);
+        match v["stop_reason"].as_str().or(delta["stop_reason"].as_str()) {
+            Some("refusal") => return Err(Problem::Refused),
+            Some("max_tokens") => r.cut = Some(Cut::Length),
+            Some("model_context_window_exceeded") => r.cut = Some(Cut::Context),
+            _ => {}
         }
         let u = if v["type"] == "message_start" {
             &v["message"]["usage"]
@@ -208,8 +216,17 @@ impl Blocks {
 }
 
 #[test]
-fn high_capacity_model_reply_limit() {
-    assert_eq!(max_tokens("claude-fable-5-2"), 128_000);
-    assert_eq!(max_tokens("claude-fable-5-2-20261201"), 128_000);
+fn current_models_may_write_their_longest_reply() {
+    for model in [
+        "claude-fable-5-2",
+        "claude-fable-5-2-20261201",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        // The one Settings suggests must never fall back to the short limit.
+        example_model(Provider::Anthropic),
+    ] {
+        assert_eq!(max_tokens(model), 128_000, "{model}");
+    }
     assert_eq!(max_tokens("claude-fable-5-21"), ANTHROPIC_REPLY);
 }

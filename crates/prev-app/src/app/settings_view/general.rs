@@ -124,7 +124,7 @@ impl Prev {
     }
 
     /// Languages and the default app.
-    pub(super) fn general_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
+    pub(super) fn general_settings(&self, id: window::Id) -> iced::widget::Column<'_, Message> {
         use prev_store::settings::{EdgeSplitDelay, OpenSeveral};
         let delay = |label: &str, value| {
             choice(
@@ -194,7 +194,7 @@ impl Prev {
             component::section(prev::fl!("settings-default-app")),
             self.default_app_view(),
         ]);
-        content = content.push(self.share_settings(_id));
+        content = content.push(self.share_settings(id));
         // Updates rarely need attention, so they sit last, above More….
         content = content.extend([component::section("Updates"), self.update_settings()]);
         // Rarely needed: tucked behind More….

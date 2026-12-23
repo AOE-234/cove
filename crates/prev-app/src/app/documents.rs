@@ -39,11 +39,8 @@ impl Prev {
         }
         let (id, opened) = self.insert_document(
             Content::Document(Document {
-                path,
-                kind: Ok(None),
-                pdf: None,
                 images: Some(Box::new(images)),
-                markdown: None,
+                ..Document::new(path, Ok(None))
             }),
             target,
         );
@@ -198,11 +195,8 @@ impl Prev {
             let (pdf, opening) = self.prepare_pdf(&path);
             let (id, opened) = self.insert_document(
                 Content::Document(Document {
-                    path,
-                    kind,
                     pdf: Some(Box::new(pdf)),
-                    images: None,
-                    markdown: None,
+                    ..Document::new(path, kind)
                 }),
                 target,
             );
@@ -218,11 +212,8 @@ impl Prev {
             let (document, loading) = self.prepare_markdown(&path);
             let (id, opened) = self.insert_document(
                 Content::Document(Document {
-                    path,
-                    kind,
-                    pdf: None,
-                    images: None,
                     markdown: Some(Box::new(document)),
+                    ..Document::new(path, kind)
                 }),
                 target,
             );
@@ -234,20 +225,11 @@ impl Prev {
                 ]),
             );
         }
-        self.insert_document(
-            Content::Document(Document {
-                path,
-                kind,
-                pdf: None,
-                images: None,
-                markdown: None,
-            }),
-            target,
-        )
+        self.insert_document(Content::Document(Document::new(path, kind)), target)
     }
 
     pub fn pdf_mut(&mut self, id: DocId) -> Option<&mut PdfWindow> {
-        self.document_mut(id)?.pdf.as_deref_mut()
+        self.tab_mut(id)?.pdf_mut()
     }
 
     /// Runs a PDF window update and applies the window changes it asks for.
@@ -290,7 +272,24 @@ impl Prev {
     }
 
     pub fn tab_showing(&self, path: &Path) -> Option<DocId> {
-        showing_with_rename_match(&self.windows, path, |target| {
+        self.tabs_showing_or_renaming(path).next()
+    }
+
+    /// As [`Self::tab_showing`], but the tab in front when it shows the file
+    /// too: of a file's tabs, only that one can hold text still being typed.
+    pub fn front_tab_showing(&self, path: &Path) -> Option<DocId> {
+        let front = self.front_doc();
+        self.tabs_showing_or_renaming(path)
+            .find(|&doc| Some(doc) == front)
+            .or_else(|| self.tab_showing(path))
+    }
+
+    pub(super) fn front_doc(&self) -> Option<DocId> {
+        self.focused.and_then(|id| self.active(id))
+    }
+
+    fn tabs_showing_or_renaming<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = DocId> + 'a {
+        tabs_showing(&self.windows, path, move |target| {
             target == path
                 || prev_store::paths::canonical(target) == prev_store::paths::canonical(path)
         })
@@ -391,9 +390,7 @@ impl Prev {
                 task
             }
             StripMessage::Close(_) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.strip.plus_menu = tabs::PlusMenu::Closed;
-                }
+                self.close_plus_menu(id);
                 self.begin_tab_close(doc, false)
             }
             StripMessage::PlusHover(_) => {
@@ -415,21 +412,15 @@ impl Prev {
                 Task::none()
             }
             StripMessage::PlusClose(_) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.strip.plus_menu = tabs::PlusMenu::Closed;
-                }
+                self.close_plus_menu(id);
                 Task::none()
             }
             StripMessage::OpenRecent(_, path) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.strip.plus_menu = tabs::PlusMenu::Closed;
-                }
+                self.close_plus_menu(id);
                 self.open_from(vec![path], OpenFrom::NewTab(id))
             }
             StripMessage::OpenFinder(_) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.strip.plus_menu = tabs::PlusMenu::Closed;
-                }
+                self.close_plus_menu(id);
                 self.perform(doc, Action::NewTab)
             }
             StripMessage::DragOut { from, to, .. } => self.drag_tab_out(id, doc, from, to),
@@ -443,15 +434,21 @@ impl Prev {
                 }
                 Task::none()
             }
-            StripMessage::Context(_, _at) => {
+            StripMessage::Context(_, at) => {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.menu = Some(WindowMenu {
-                        at: _at,
+                        at,
                         target: WindowMenuTarget::Tab(doc),
                     });
                 }
                 Task::none()
             }
+        }
+    }
+
+    fn close_plus_menu(&mut self, id: window::Id) {
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.strip.plus_menu = tabs::PlusMenu::Closed;
         }
     }
 
@@ -777,9 +774,7 @@ impl Prev {
         let Some(markdown) = document.markdown.as_deref_mut() else {
             return Task::none();
         };
-        {
-            markdown.ask_destination = destination;
-        }
+        markdown.ask_destination = destination;
         let before = markdown.reading_preferences();
         let task = update(markdown);
         if document.path != markdown.path() {

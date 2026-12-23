@@ -11,14 +11,6 @@ use std::ffi::c_void;
 use objc2::rc::Retained;
 use objc2_foundation::{NSBundle, NSString};
 
-/// What changing the default did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome {
-    /// macOS: the change was asked for; the system asks the user to
-    /// confirm each type.
-    Asked,
-}
-
 /// Why prev could not become the default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -34,26 +26,9 @@ pub struct Status {
     pub total: usize,
 }
 
-/// Makes prev the default app. Blocks briefly; run it off the interface
-/// thread.
-pub async fn make_default() -> Result<Outcome, Failure> {
-    platform::make_default().await
-}
+pub use launch_services::{make_default, move_old_defaults, status};
 
-/// How many of the file types prev opens now; `None` when that cannot be
-/// told, such as for a Mac build not run from an app bundle.
-pub async fn status() -> Option<Status> {
-    platform::status()
-}
-
-/// Makes this prev the default wherever prev under its old app ID was,
-/// once that one is gone, so a choice made before the ID changed carries
-/// over. Blocks briefly; run it off the interface thread.
-pub async fn move_old_defaults() {
-    platform::move_old_defaults().await;
-}
-
-mod platform {
+mod launch_services {
     #![allow(
         unsafe_code,
         reason = "Calls macOS LaunchServices / NSWorkspace Objective-C APIs to query and set default viewer"
@@ -96,7 +71,7 @@ mod platform {
 
     /// The content types the button asks for: PDF and the usual photo
     /// formats. macOS asks the user about each, so the list stays short.
-    pub const TYPES: &[&str] = &[
+    const TYPES: &[&str] = &[
         "com.adobe.pdf",
         "public.png",
         "public.jpeg",
@@ -111,7 +86,8 @@ mod platform {
         NSBundle::mainBundle().bundleIdentifier()
     }
 
-    pub async fn make_default() -> Result<Outcome, Failure> {
+    /// Launch Services asks for confirmation separately for each file type.
+    pub async fn make_default() -> Result<(), Failure> {
         let Some(bundle) = bundle() else {
             return Err(Failure::NoBundle);
         };
@@ -127,11 +103,11 @@ mod platform {
         }
         match (asked, last_error) {
             (0, Some(status)) => Err(Failure::Other(format!("Launch Services error {status}"))),
-            _ => Ok(Outcome::Asked),
+            _ => Ok(()),
         }
     }
 
-    pub fn status() -> Option<Status> {
+    pub async fn status() -> Option<Status> {
         let bundle = bundle()?.to_string();
         let set = TYPES
             .iter()

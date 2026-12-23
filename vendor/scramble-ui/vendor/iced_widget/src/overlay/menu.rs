@@ -6,7 +6,6 @@ use crate::core::mouse;
 use crate::core::overlay;
 use crate::core::renderer;
 use crate::core::text::{self, Text};
-use crate::core::touch;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
@@ -459,29 +458,6 @@ where
                     }
 
                     *self.hovered_option = Some(new_hovered_option);
-                }
-            }
-            Event::Touch(touch::Event::FingerPressed { .. }) => {
-                if let Some(cursor_position) =
-                    cursor.position_in(layout.bounds())
-                {
-                    let text_size = self
-                        .text_size
-                        .unwrap_or_else(|| renderer.default_size());
-
-                    let option_height =
-                        f32::from(self.text_line_height.to_absolute(text_size))
-                            + self.padding.y();
-
-                    *self.hovered_option =
-                        Some((cursor_position.y / option_height) as usize);
-
-                    if let Some(index) = *self.hovered_option
-                        && let Some(option) = self.options.get(index)
-                    {
-                        shell.publish((self.on_selected)(option.clone()));
-                        shell.capture_event();
-                    }
                 }
             }
             _ => {}

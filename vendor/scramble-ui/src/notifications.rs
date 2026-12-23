@@ -2,7 +2,7 @@
 //! touches TIS, AppKit or the subscriber lists, even during startup.
 #![allow(
     unsafe_code,
-    reason = "Calls macOS NSWorkspace/NSNotificationCenter Objective-C FFI for Reduce Motion observation"
+    reason = "Calls macOS notification center C and Objective-C FFI to observe the keyboard and accent color"
 )]
 
 use block2::RcBlock;

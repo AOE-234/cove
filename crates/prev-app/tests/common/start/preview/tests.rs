@@ -196,9 +196,8 @@ fn a_replaced_file_loses_its_preview_and_its_stale_row_does_not_open() {
     std::fs::write(&path, [1; 64]).unwrap();
     let shown = Key::now(&path).unwrap();
     let mut recent = vec![RecentFile {
-        modified: None,
-        path: path.clone(),
         preview: Some(shown.clone()),
+        ..RecentFile::at(path.clone())
     }];
     let mut previews = Previews::default();
     previews.insert(shown.clone(), pixels(4, 4));

@@ -41,7 +41,6 @@ impl Binding {
 #[derive(Debug)]
 pub struct Atlas {
     size: u32,
-    backend: wgpu::Backend,
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
     texture_bind_group: Arc<Binding>,
@@ -60,21 +59,13 @@ impl Atlas {
 
     pub fn new(
         device: &wgpu::Device,
-        backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
     ) -> Self {
-        Self::with_size(
-            device,
-            backend,
-            texture_layout,
-            DEFAULT_SIZE,
-            DEFAULT_SIZE,
-        )
+        Self::with_size(device, texture_layout, DEFAULT_SIZE, DEFAULT_SIZE)
     }
 
     pub fn with_size(
         device: &wgpu::Device,
-        backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
         width: u32,
         height: u32,
@@ -89,13 +80,7 @@ impl Atlas {
                 (width, height, size)
             };
 
-        let layers = match backend {
-            // On the GL backend we start with 2 layers, to help wgpu figure
-            // out that this texture is `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_2D`
-            // https://github.com/gfx-rs/wgpu/blob/004e3efe84a320d9331371ed31fa50baa2414911/wgpu-hal/src/gles/mod.rs#L371
-            wgpu::Backend::Gl => vec![Layer::Empty, Layer::Empty],
-            _ => vec![Layer::Empty],
-        };
+        let layers = vec![Layer::Empty];
 
         let extent = wgpu::Extent3d {
             width,
@@ -138,7 +123,6 @@ impl Atlas {
         let texture_bind_group = Binding::new(texture_bind_group, &texture);
         Atlas {
             size,
-            backend,
             texture,
             texture_view,
             texture_bind_group,
@@ -367,7 +351,7 @@ impl Atlas {
         let layer = allocation.layer();
         let padding = allocation.padding();
 
-        // It is a webgpu requirement that:
+        // wgpu requires:
         //   BufferCopyView.layout.bytes_per_row % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT == 0
         // So we calculate bytes_per_row by rounding width up to the next
         // multiple of wgpu::COPY_BYTES_PER_ROW_ALIGNMENT.
@@ -492,13 +476,8 @@ impl Atlas {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Option<Vec<usize>> {
-        let minimum = if self.backend == wgpu::Backend::Gl {
-            2
-        } else {
-            1
-        };
         let busy = self.layers.iter().filter(|layer| !layer.is_empty()).count();
-        if self.layers.len() <= minimum || self.layers.len() <= busy + 1 {
+        if self.layers.len() <= busy + 1 {
             return None;
         }
 
@@ -513,7 +492,7 @@ impl Atlas {
                 old.push(i);
             }
         }
-        self.layers.resize_with(busy.max(minimum), || Layer::Empty);
+        self.layers.resize_with(busy.max(1), || Layer::Empty);
         self.resize(device, encoder, old.into_iter());
         Some(indices)
     }
@@ -524,24 +503,12 @@ impl Atlas {
         encoder: &mut wgpu::CommandEncoder,
         old_layers: impl Iterator<Item = usize>,
     ) {
-        // On the GL backend if layers.len() is a multiple of 6 we need to help wgpu figure out that this texture
-        // is still a `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_CUBE_MAP` or `GL_TEXTURE_CUBE_ARRAY`.
-        // This will over-allocate some unused memory on GL, but it's better than not being able to
-        // grow the atlas past multiples of 6!
-        // https://github.com/gfx-rs/wgpu/blob/004e3efe84a320d9331371ed31fa50baa2414911/wgpu-hal/src/gles/mod.rs#L371
-        let depth_or_array_layers = match self.backend {
-            wgpu::Backend::Gl if self.layers.len().is_multiple_of(6) => {
-                self.layers.len() as u32 + 1
-            }
-            _ => self.layers.len() as u32,
-        };
-
         let new_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("iced_wgpu::image texture atlas"),
             size: wgpu::Extent3d {
                 width: self.size,
                 height: self.size,
-                depth_or_array_layers,
+                depth_or_array_layers: self.layers.len() as u32,
             },
             mip_level_count: 1,
             sample_count: 1,

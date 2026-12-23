@@ -11,8 +11,6 @@ use std::cell::{Cell, RefCell};
 
 use iced::theme::palette::{self, Extended, Pair};
 use iced::{Color, Theme};
-use material_colors::color::Argb;
-use material_colors::dynamic_color::{DynamicScheme, Variant};
 
 /// A neutral blue, for apps without a seed of their own.
 pub const DEFAULT_SEED: Color = Color::from_rgb8(0x2f, 0x6f, 0xde);
@@ -30,24 +28,12 @@ pub struct Scheme {
     pub primary: Color,
     pub on_primary: Color,
     pub primary_container: Color,
-    pub on_primary_container: Color,
-    pub inverse_primary: Color,
     pub secondary: Color,
     pub on_secondary: Color,
     pub secondary_container: Color,
     pub on_secondary_container: Color,
-    pub tertiary: Color,
-    pub on_tertiary: Color,
-    pub tertiary_container: Color,
-    pub on_tertiary_container: Color,
     pub error: Color,
-    pub on_error: Color,
-    pub error_container: Color,
-    pub on_error_container: Color,
     pub surface: Color,
-    pub surface_dim: Color,
-    pub surface_bright: Color,
-    pub surface_container_lowest: Color,
     pub surface_container_low: Color,
     pub surface_container: Color,
     pub surface_container_high: Color,
@@ -58,8 +44,6 @@ pub struct Scheme {
     pub outline_variant: Color,
     pub inverse_surface: Color,
     pub inverse_on_surface: Color,
-    pub scrim: Color,
-    pub shadow: Color,
     /// The window's own chrome: its toolbars, side panels, and Start bars.
     pub chrome: Color,
     /// Filled CTA buttons' background and text, plus hover/pressed darkened steps.
@@ -425,20 +409,6 @@ fn derive_accent(seed: Color, dark: bool, cove: bool, neutrals: &Neutrals) -> Ac
     }
 }
 
-fn color(argb: Argb) -> Color {
-    Color::from_rgba8(
-        argb.red,
-        argb.green,
-        argb.blue,
-        f32::from(argb.alpha) / 255.0,
-    )
-}
-
-fn argb(color: Color) -> Argb {
-    let [red, green, blue, _] = color.into_rgba8();
-    Argb::new(255, red, green, blue)
-}
-
 impl Scheme {
     pub fn new(seed: Color, dark: bool, cove: bool) -> Self {
         Self::new_with_tone(seed, dark, cove, CoveTone::WarmCream)
@@ -454,49 +424,23 @@ impl Scheme {
             (false, true, _) => &NEUTRAL_DARK,
         };
         let roles = derive_accent(seed, dark, cove, neutrals);
-
-        let [red, green, blue, _] = seed.into_rgba8();
-        let grey = red.max(green).max(blue) - red.min(green).min(blue) <= 8;
-        let variant = if grey {
-            Variant::Monochrome
-        } else {
-            Variant::Fidelity
-        };
-        let m3 = DynamicScheme::by_variant(argb(seed), &variant, dark, None);
         let error = if dark {
             rgb(0xFF, 0x8A, 0x7A)
         } else {
             rgb(0xC4, 0x28, 0x1C)
         };
-        let on_error = if dark { neutrals.surface } else { Color::WHITE };
 
         Self {
             dark,
             primary: roles.primary,
             on_primary: roles.on_primary,
             primary_container: roles.secondary_container,
-            on_primary_container: roles.primary,
-            inverse_primary: color(m3.inverse_primary()),
             secondary: roles.secondary,
             on_secondary: roles.on_secondary,
             secondary_container: roles.secondary_container,
             on_secondary_container: roles.on_secondary_container,
-            tertiary: color(m3.tertiary()),
-            on_tertiary: color(m3.on_tertiary()),
-            tertiary_container: color(m3.tertiary_container()),
-            on_tertiary_container: color(m3.on_tertiary_container()),
             error,
-            on_error,
-            error_container: color(m3.error_container()),
-            on_error_container: color(m3.on_error_container()),
             surface: neutrals.surface,
-            surface_dim: neutrals.tab_well,
-            surface_bright: neutrals.surface,
-            surface_container_lowest: if dark {
-                neutrals.tab_well
-            } else {
-                Color::WHITE
-            },
             surface_container_low: neutrals.low,
             surface_container: neutrals.bars,
             surface_container_high: neutrals.high,
@@ -511,8 +455,6 @@ impl Scheme {
                 rgb(0x1C, 0x1E, 0x21)
             },
             inverse_on_surface: rgb(0xF7, 0xF8, 0xF9),
-            scrim: color(m3.scrim()),
-            shadow: color(m3.shadow()),
             chrome: neutrals.bars,
             filled: roles.filled,
             on_filled: roles.on_filled,
@@ -575,10 +517,25 @@ impl Scheme {
         let pair = Pair::new;
         let base = self.palette();
         let generated = Extended::generate(base);
+        let (lowest, on_error, error_container, on_error_container) = if self.dark {
+            (
+                self.tab_well,
+                self.surface,
+                rgb(0x93, 0x00, 0x0A),
+                rgb(0xFF, 0xDA, 0xD6),
+            )
+        } else {
+            (
+                Color::WHITE,
+                Color::WHITE,
+                rgb(0xFF, 0xDA, 0xD6),
+                rgb(0x41, 0x00, 0x02),
+            )
+        };
         Extended {
             background: palette::Background {
                 base: pair(self.surface, self.on_surface),
-                weakest: pair(self.surface_container_lowest, self.on_surface),
+                weakest: pair(lowest, self.on_surface),
                 weaker: pair(self.surface_container_low, self.on_surface),
                 weak: pair(self.surface_container, self.on_surface),
                 neutral: pair(self.surface_container_high, self.on_surface),
@@ -588,8 +545,8 @@ impl Scheme {
             },
             primary: palette::Primary {
                 base: pair(self.primary, self.on_primary),
-                weak: pair(self.primary_container, self.on_primary_container),
-                strong: pair(self.on_primary_container, self.primary_container),
+                weak: pair(self.primary_container, self.primary),
+                strong: pair(self.primary, self.primary_container),
             },
             secondary: palette::Secondary {
                 base: pair(self.secondary_container, self.on_secondary_container),
@@ -597,9 +554,9 @@ impl Scheme {
                 strong: pair(self.secondary, self.on_secondary),
             },
             danger: palette::Danger {
-                base: pair(self.error, self.on_error),
-                weak: pair(self.error_container, self.on_error_container),
-                strong: pair(self.on_error_container, self.error_container),
+                base: pair(self.error, on_error),
+                weak: pair(error_container, on_error_container),
+                strong: pair(on_error_container, error_container),
             },
             is_dark: self.dark,
             ..generated
@@ -691,7 +648,6 @@ mod tests {
         assert!(luminance(dark.on_surface) > 0.7);
         // Containers step away from the surface in order.
         let steps = [
-            light.surface_container_lowest,
             light.surface_container_low,
             light.surface_container,
             light.surface_container_high,

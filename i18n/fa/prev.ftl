@@ -29,13 +29,9 @@ settings-colors = رنگ‌ها
 settings-windows = پنجره‌ها
 settings-default-app = برنامهٔ پیش‌فرض
 settings-default-app-label = باز کردن فایل‌ها با prev
-settings-default-app-note = prev را برنامه‌ای کنید که PDFها، تصاویر، طرح‌های SVG و فایل‌های Markdown را باز می‌کند.
-settings-default-app-note-windows = Windows انتخاب برنامه‌های پیش‌فرض را فقط در تنظیمات خودش ممکن می‌کند. این کار صفحهٔ prev را آنجا باز می‌کند.
 settings-default-app-note-macos = macOS برای هر نوع تأیید می‌خواهد: PDF، PNG، JPEG، HEIC، GIF، TIFF، WebP و AVIF.
 settings-default-app-status = { $set } از { $total } نوع فایل با prev باز می‌شوند.
 settings-default-app-button = پیش‌فرض کردن
-settings-default-app-button-windows = باز کردن تنظیمات
-settings-default-app-no-entry = ورودی میزکار prev نصب نشده است، پس سیستم نمی‌تواند فایل‌ها را با آن باز کند. prev را از یک بسته یا با scripts/install.sh نصب کنید.
 settings-default-app-no-bundle = برای پیش‌فرض کردن prev، آن را از prev.app باز کنید.
 settings-default-app-failed = نمی‌توان prev را پیش‌فرض کرد: { $error }
 settings-storage = ذخیره‌سازی
@@ -214,15 +210,8 @@ pdf-unlock = باز کردن قفل
 pdf-sidebar = نوار کناری
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = از { $count }
-pdf-zoom-out = کوچک‌نمایی
-pdf-zoom-in = بزرگ‌نمایی
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = متناسب با صفحه
 pdf-fit-width = متناسب با عرض
-pdf-actual-size = اندازهٔ واقعی
-pdf-view-continuous = پیمایش پیوسته
-pdf-view-single-page = تک‌صفحه‌ای
 pdf-view-two-pages = دوصفحه‌ای
 pdf-undo = واگرد
 pdf-redo = ازنو
@@ -230,9 +219,6 @@ pdf-rotate-left = چرخش به چپ
 pdf-rotate-right = چرخش به راست
 pdf-inspector = بازرس
 pdf-markup = حاشیه‌نویسی
-# Tooltip of the button that opens the export dialog.
-pdf-export = صادر کردن
-pdf-settings = تنظیمات
 
 # Search field.
 pdf-search = جستجو
@@ -284,8 +270,6 @@ pdf-remove-bookmark = حذف نشانک
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = صفحه‌ها
 pages-insert-blank = درج صفحهٔ خالی
 pages-insert-file = درج از پرونده…
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = تنظیمات
 
 ## Toolbar
 
-app-toolbar-keep-shown = نمایش همیشگی نوار ابزار
-app-toolbar-auto-hide = پنهان کردن نوار ابزار هنگام خروج نشانگر
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = بیشتر
 
@@ -416,34 +398,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = پیوند نامعتبر { $uri }: { $error }
 app-link-open-failed = باز کردن { $uri } ممکن نشد: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = برای چسباندن تصویرها wl-clipboard را نصب کنید
-app-copy-needs-wl-clipboard = برای کپی تصویرها wl-clipboard را نصب کنید
 app-copy-no-pixels = ناحیه هیچ پیکسلی ندارد
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy ورودی ندارد
-app-copy-failed = wl-copy ناموفق بود
-app-clipboard-open-failed = باز کردن کلیپ‌بورد ممکن نشد: { $error }
-app-copy-image-failed = کپی تصویر ممکن نشد: { $error }
+app-copy-failed = کپی در کلیپ‌بورد انجام نشد
 
 ## Printing
 
 print-failed = چاپ ممکن نشد: { $error }
 print-stopped = چاپ متوقف شد
 print-unavailable = چاپ هنوز در این سیستم در دسترس نیست.
-print-no-window = چاپ ممکن نشد: پنجره‌ای برای نمایش پنجرهٔ گفتگوی چاپ روی آن وجود ندارد
-print-dialog-failed = نمایش پنجرهٔ گفتگوی چاپ ممکن نشد: { $error }
-# Shown after "Could not print:".
-print-job-not-started = چاپگر کار را شروع نکرد
-# Shown after "Could not print:".
-print-printer-stopped = چاپگر متوقف شد
-print-no-dialog = برای چاپ، پنجرهٔ چاپ میز کار لازم است که همراه یک درگاه میز کار XDG مانند xdg-desktop-portal-gtk می‌آید.
-print-no-cups = فقط چاپ در فایل کار می‌کند: چاپگرها به CUPS نیاز دارند که نصب نیست.
-print-cups-stopped = تا وقتی CUPS، سرویس چاپ، اجرا نشود، فقط چاپ در فایل کار می‌کند.
-print-no-printer = هیچ چاپگری راه‌اندازی نشده است، پس فقط چاپ در فایل کار می‌کند. یکی را در تنظیمات چاپگر یا در localhost:631 اضافه کنید.
-print-not-set-up = { $printer } در شبکه پیدا شد اما راه‌اندازی نشده است، پس ممکن است پنجرهٔ چاپ به آن نرسد. آن را در تنظیمات چاپگر یا در localhost:631 اضافه کنید.
 
 ## File dialogs
 
@@ -489,26 +452,15 @@ settings-input-language-note = تعیین می‌کند کادر متن خالی
 settings-appearance-system = سیستم
 settings-appearance-light = روشن
 settings-appearance-dark = تیره
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = رنگ‌ها از رنگ تأکیدی پوستهٔ «{ $theme }» ساخته می‌شوند.
 settings-system-accent-note = رنگ‌ها از رنگ تأکیدی سیستم ساخته می‌شوند.
 settings-system-accent-none = سیستم رنگ تأکیدی ندارد، پس prev از رنگ انتخاب‌شده در پایین استفاده می‌کند.
 settings-accent-chosen-note = رنگ‌ها از رنگ انتخاب‌شده در پایین ساخته می‌شوند.
-settings-auto-hide = پنهان کردن نوار ابزار هنگام خروج نشانگر
-settings-auto-hide-note = نوار ابزار روی سند شناور است و وقتی نشانگر بیرون از پنجره باشد، کنار می‌رود.
 settings-animations = پویانمایی‌ها
 settings-animations-note = نوارها و پنل‌های لغزان، صفحه‌های روان، و منوها و پنجره‌های گفتگویی که به‌نرمی پدیدار و محو می‌شوند.
 settings-animations-reduced = وقتی سیستم کاهش حرکت را درخواست کند، خاموش است.
 settings-recent-previews = نمایش پیش‌نمایش فایل‌های اخیر
 settings-recent-previews-note = تصویری کوچک از هر PDF یا تصویر اخیر در پنجرهٔ شروع. در حالت خاموش، ردیف‌ها کاشی نوع خود را نشان می‌دهند و هیچ فایل اخیری خوانده نمی‌شود.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = شعاع گوشه‌ها
-settings-corner-radius-note = برای پنجره‌های گفتگو و نوار ابزار شناور.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } پیکسل
-settings-overlay = شفافیت روکش
-settings-overlay-note = چه مقدار از صفحه از پشت نوار ابزار شناور دیده شود.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = پوشهٔ امضاها
 settings-storage-versions = پوشهٔ تاریخچهٔ نسخه‌ها
 settings-storage-bookmarks = پروندهٔ نشانک‌ها

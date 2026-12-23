@@ -28,13 +28,9 @@ settings-colors = رنگ
 settings-windows = ونڈوز
 settings-default-app = ڈیفالٹ ایپ
 settings-default-app-label = فائلیں prev سے کھولیں
-settings-default-app-note = prev کو وہ ایپ بنائیں جو PDF، تصاویر، SVG ڈرائنگز اور Markdown فائلیں کھولتی ہے۔
-settings-default-app-note-windows = Windows ڈیفالٹ ایپس صرف اپنی ترتیبات میں منتخب کرنے دیتا ہے۔ یہ بٹن وہاں prev کا صفحہ کھولتا ہے۔
 settings-default-app-note-macos = macOS ہر قسم کی الگ تصدیق مانگتا ہے: PDF، PNG، JPEG، HEIC، GIF، TIFF، WebP اور AVIF۔
 settings-default-app-status = { $total } میں سے { $set } اقسام کی فائلیں prev سے کھلتی ہیں۔
 settings-default-app-button = ڈیفالٹ بنائیں
-settings-default-app-button-windows = ترتیبات کھولیں
-settings-default-app-no-entry = prev کا ڈیسک ٹاپ اندراج انسٹال نہیں ہے، اس لیے سسٹم اس سے فائلیں نہیں کھول سکتا۔ prev کو کسی پیکیج سے یا scripts/install.sh سے انسٹال کریں۔
 settings-default-app-no-bundle = prev کو ڈیفالٹ بنانے کے لیے اسے prev.app سے کھولیں۔
 settings-default-app-failed = prev کو ڈیفالٹ نہیں بنایا جا سکا: { $error }
 settings-storage = اسٹوریج
@@ -172,14 +168,8 @@ pdf-unlock = غیر مقفل کریں
 
 pdf-sidebar = سائڈ بار
 pdf-page-of = / { $count }
-pdf-zoom-out = زوم آؤٹ
-pdf-zoom-in = زوم ان
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = صفحہ فٹ کریں
 pdf-fit-width = چوڑائی فٹ کریں
-pdf-actual-size = اصل سائز
-pdf-view-continuous = مسلسل اسکرول
-pdf-view-single-page = واحد صفحہ
 pdf-view-two-pages = دو صفحات
 pdf-undo = کالعدم کریں
 pdf-redo = دوبارہ کریں
@@ -187,8 +177,6 @@ pdf-rotate-left = بائیں گھمائیں
 pdf-rotate-right = دائیں گھمائیں
 pdf-inspector = انسپکٹر
 pdf-markup = مارک اپ
-pdf-export = برآمد کریں
-pdf-settings = ترتیبات
 
 pdf-search = تلاش کریں
 pdf-searching = تلاش جاری ہے…
@@ -231,7 +219,6 @@ pdf-remove-bookmark = بک مارک ہٹائیں
 
 ## Page editing
 
-pages-menu = صفحات
 pages-insert-blank = خالی صفحہ داخل کریں
 pages-insert-file = فائل سے داخل کریں…
 pages-copy = { $count ->
@@ -330,8 +317,6 @@ action-settings = ترتیبات
 
 ## Toolbar
 
-app-toolbar-keep-shown = ٹول بار دکھاتے رہیں
-app-toolbar-auto-hide = پوائنٹر ہٹنے پر ٹول بار چھپائیں
 app-toolbar-more = مزید
 
 ## File facts
@@ -348,30 +333,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = غلط لنک { $uri }: { $error }
 app-link-open-failed = { $uri } نہیں کھولا جا سکا: { $error }
-app-paste-needs-wl-clipboard = تصاویر چسپاں کرنے کے لیے wl-clipboard انسٹال کریں
-app-copy-needs-wl-clipboard = تصاویر کاپی کرنے کے لیے wl-clipboard انسٹال کریں
 app-copy-no-pixels = اس حصے میں کوئی پکسل نہیں
-app-copy-no-input = wl-copy کو کوئی ان پٹ نہیں ملا
-app-copy-failed = wl-copy ناکام ہو گیا
-app-clipboard-open-failed = کلپ بورڈ نہیں کھولا جا سکا: { $error }
-app-copy-image-failed = تصویر کاپی نہیں کی جا سکی: { $error }
+app-copy-failed = کلپ بورڈ پر کاپی نہیں کیا جا سکا
 
 ## Printing
 
 print-failed = پرنٹ نہیں کیا جا سکا: { $error }
 print-stopped = پرنٹنگ رک گئی
 print-unavailable = اس سسٹم پر ابھی پرنٹنگ دستیاب نہیں ہے۔
-print-no-window = پرنٹ نہیں کیا جا سکا: پرنٹ ڈائیلاگ دکھانے کے لیے کوئی ونڈو نہیں
-print-dialog-failed = پرنٹ ڈائیلاگ نہیں دکھایا جا سکا: { $error }
-print-job-not-started = پرنٹر نے کام شروع نہیں کیا
-print-printer-stopped = پرنٹر رک گیا
-print-no-dialog = پرنٹ کرنے کے لیے ڈیسک ٹاپ کا پرنٹ ڈائیلاگ درکار ہے، جو xdg-desktop-portal-gtk جیسے XDG ڈیسک ٹاپ پورٹل کے ساتھ آتا ہے۔
-print-no-cups = صرف فائل میں پرنٹ کرنا کام کرتا ہے: پرنٹرز کو CUPS درکار ہے، جو انسٹال نہیں ہے۔
-print-cups-stopped = جب تک پرنٹنگ سروس CUPS نہیں چل رہی، صرف فائل میں پرنٹ کرنا کام کرتا ہے۔
-print-no-printer = کوئی پرنٹر سیٹ اپ نہیں ہے، اس لیے صرف فائل میں پرنٹ کرنا کام کرتا ہے۔ پرنٹر کی سیٹنگز میں یا localhost:631 پر ایک شامل کریں۔
-print-not-set-up = { $printer } نیٹ ورک پر ملا لیکن سیٹ اپ نہیں ہے، اس لیے ممکن ہے پرنٹ ڈائیلاگ اس تک نہ پہنچ سکے۔ اسے پرنٹر کی سیٹنگز میں یا localhost:631 پر شامل کریں۔
 
 ## File dialogs
 
@@ -411,24 +381,15 @@ settings-input-language-note = طے کرتا ہے کہ خالی ٹیکسٹ فی�
 settings-appearance-system = سسٹم
 settings-appearance-light = روشن
 settings-appearance-dark = تاریک
-settings-omarchy-note = رنگ “{ $theme }” کے ایکسنٹ رنگ سے بنائے جاتے ہیں۔
 settings-system-accent-note = رنگ سسٹم کے ایکسنٹ رنگ سے بنائے جاتے ہیں۔
 settings-system-accent-none = سسٹم میں کوئی ایکسنٹ رنگ نہیں ہے، اس لیے prev نیچے منتخب کیا گیا رنگ استعمال کرتا ہے۔
 settings-accent-chosen-note = رنگ نیچے منتخب کیے گئے رنگ سے بنائے جاتے ہیں۔
-settings-auto-hide = پوائنٹر ہٹنے پر ٹول بار چھپائیں
-settings-auto-hide-note = ٹول بار دستاویز کے اوپر تیرتا ہے اور جب پوائنٹر ونڈو سے باہر ہو تو کھسک کر ہٹ جاتا ہے۔
 settings-animations = اینیمیشنز
 settings-animations-note = کھسکتی بارز، پینلز اور صفحات، اور نرمی سے ابھرتے مینیو اور ڈائیلاگز۔
 settings-animations-reduced = جب سسٹم کم حرکت کا تقاضا کرے تو بند رہتی ہیں۔
 settings-recent-previews = حالیہ فائلوں کے پیش منظر دکھائیں
 settings-recent-previews-note = آغاز کی ونڈو میں ہر حالیہ PDF یا تصویر کی ایک چھوٹی تصویر۔ بند ہونے پر قطاریں اپنی قسم کا ٹائل دکھاتی ہیں اور کوئی حالیہ فائل نہیں پڑھی جاتی۔
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = کونوں کی گولائی
-settings-corner-radius-note = ڈائیلاگز اور تیرتے ٹول بار کے لیے۔
-settings-corner-radius-value = { $radius } پکسل
-settings-overlay = اوورلے کی شفافیت
-settings-overlay-note = تیرتے ٹول بار میں سے صفحہ کتنا نظر آئے۔
-settings-overlay-value = { $percent }%
 settings-storage-signatures = دستخطوں کا فولڈر
 settings-storage-versions = ورژن ہسٹری کا فولڈر
 settings-storage-bookmarks = بک مارکس کی فائل

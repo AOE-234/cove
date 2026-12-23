@@ -145,7 +145,7 @@ impl PdfViewer {
                 self.touch_display(page);
                 let copy_text = if self
                     .pending_copy
-                    .is_some_and(|copy| copy.includes_page(page))
+                    .is_some_and(|copy| copy.pages().contains(&page))
                 {
                     self.request_text(page, &display)
                 } else {
@@ -220,13 +220,12 @@ impl PdfViewer {
             PdfMessage::SearchOcrPage {
                 generation,
                 page,
-                read_from,
                 text,
                 matches,
                 scanned,
                 total,
             } => {
-                self.search_ocr_page(generation, page, &read_from, text, matches, scanned, total);
+                self.search_ocr_page(generation, page, text, matches, scanned, total);
                 Task::none()
             }
             PdfMessage::SearchOcrPatch {
@@ -275,11 +274,18 @@ impl PdfViewer {
                 }
                 Task::none()
             }
-            PdfMessage::SearchOcrSkipped { generation, page } => {
+            PdfMessage::SearchOcrSkipped {
+                generation,
+                page,
+                failed,
+            } => {
                 if generation == self.search.generation
                     && let Some((done, _)) = &mut self.search.ocr_scanning
                 {
                     self.search.ocr_done.insert(page);
+                    if failed {
+                        self.search.unread.push(page);
+                    }
                     *done = self.search.ocr_done.len();
                 }
                 Task::none()
@@ -289,6 +295,9 @@ impl PdfViewer {
                     self.search.ocr_scanning = None;
                     self.select_first_when_settled();
                     self.settle_resume();
+                    if let Some(warning) = self.search.unread_warning() {
+                        self.requests.push(Request::Notice(warning));
+                    }
                 }
                 Task::none()
             }
@@ -483,27 +492,20 @@ impl PdfViewer {
     /// Whether `view` is a stale pre-scroll report arriving before an
     /// in-flight zoom `Request::ScrollTo` has been applied by the scroller.
     fn is_stale_pre_scroll(&mut self, view: &Area) -> bool {
-        let Some((from, to)) = self.pending_scroll_to else {
+        let Some((_, to)) = self.pending_scroll_to else {
             return false;
         };
-        let resized = (view.width, view.height) != (self.view.width, self.view.height);
-        if resized {
-            self.pending_scroll_to = None;
-            self.zoom_anchor = None;
-            return false;
-        }
-        let at_target = (view.x - to.0).abs() <= 1.5 && (view.y - to.1).abs() <= 1.5;
-        if at_target {
-            self.pending_scroll_to = None;
-            return false;
-        }
-        let at_old = (view.x - from.0).abs() <= 1.5 && (view.y - from.1).abs() <= 1.5;
-        if at_old && ((from.0 - to.0).abs() > 1.5 || (from.1 - to.1).abs() > 1.5) {
+        let at_target = (view.width, view.height) == (self.view.width, self.view.height)
+            && (view.x - to.0).abs() <= 1.5
+            && (view.y - to.1).abs() <= 1.5;
+        if !at_target && self.has_stale_canvas_view(view) {
             return true;
         }
-        // Any other position came from an explicit scroll or test fixture.
         self.pending_scroll_to = None;
-        self.zoom_anchor = None;
+        if !at_target {
+            // A resize, an explicit scroll or a test fixture.
+            self.zoom_anchor = None;
+        }
         false
     }
 

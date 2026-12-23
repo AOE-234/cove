@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use crate::dir::row;
 use crate::{column, row};
-use iced::widget::{Space, container, opaque, rule, space, stack, text, text_input, tooltip};
+use iced::widget::{Space, container, opaque, stack, text, text_input, tooltip};
 use iced::{Center, Element, Fill, Length, Padding, Theme};
 
-use super::button::{self, Button, Kind, Position, Shape};
+use super::button::{self, Button, Kind};
 use super::font::{self, Type};
 use super::icon::{self, Icon};
 use super::{Scheme, fade, shape, style};
@@ -76,47 +76,6 @@ pub fn floating_room(bar: bool) -> f32 {
 
 /// Width of an icon button in a toolbar.
 pub const TOOL_WIDTH: f32 = 40.0;
-/// A standard button group: related buttons with a small gap.
-pub fn group<'a, Message: Clone + 'a>(
-    buttons: impl IntoIterator<Item = Element<'a, Message>>,
-) -> Element<'a, Message> {
-    row(buttons).spacing(4).align_y(Center).into()
-}
-
-/// A connected button group, where one choice is selected, as M3
-/// Expressive uses in place of segmented buttons.
-pub fn connected<'a, Message: Clone + 'a>(
-    buttons: Vec<Button<'a, Message>>,
-) -> Element<'a, Message> {
-    connected_with_tips(buttons.into_iter().map(|button| (button, None)).collect())
-}
-
-/// A connected button group where each button has its own tooltip.
-pub fn connected_with_tips<'a, Message: Clone + 'a>(
-    buttons: Vec<(Button<'a, Message>, Option<text::Fragment<'a>>)>,
-) -> Element<'a, Message> {
-    let count = buttons.len();
-    row(buttons
-        .into_iter()
-        .enumerate()
-        .map(|(index, (button, label))| {
-            let position = match (index, count) {
-                (_, 1) => Position::Alone,
-                (0, _) => Position::First,
-                (index, count) if index + 1 == count => Position::Last,
-                _ => Position::Middle,
-            };
-            let button = button.position(position);
-            match label {
-                Some(label) => tip(button, label),
-                None => button.into(),
-            }
-        }))
-    .spacing(2)
-    .align_y(Center)
-    .into()
-}
-
 thread_local! {
     static SUPPRESS_TOOLTIPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -146,19 +105,7 @@ pub fn tip<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
-    if tooltips_suppressed() {
-        return content.into();
-    }
-    tooltip(
-        content,
-        container(font::styled(label, Type::BodySmall))
-            .padding([4, 8])
-            .style(style::tooltip),
-        tooltip::Position::Bottom,
-    )
-    .gap(4)
-    .delay(TOOLTIP_DELAY)
-    .into()
+    tip_at(content, label, tooltip::Position::Bottom)
 }
 
 /// A plain tooltip above `content`, for controls over something the
@@ -167,6 +114,14 @@ pub fn tip_above<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    tip_at(content, label, tooltip::Position::Top)
+}
+
+fn tip_at<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+) -> Element<'a, Message> {
     if tooltips_suppressed() {
         return content.into();
     }
@@ -175,82 +130,11 @@ pub fn tip_above<'a, Message: 'a>(
         container(font::styled(label, Type::BodySmall))
             .padding([4, 8])
             .style(style::tooltip),
-        tooltip::Position::Top,
+        position,
     )
     .gap(4)
     .delay(TOOLTIP_DELAY)
     .into()
-}
-
-/// An icon button with a tooltip naming it.
-pub fn tool<'a, Message: Clone + 'a>(
-    glyph: Icon,
-    label: impl text::IntoFragment<'a>,
-    message: Option<Message>,
-) -> Element<'a, Message> {
-    tip(button::icon_button(glyph).on_press_maybe(message), label)
-}
-
-/// A toggle icon button with a tooltip.
-pub fn toggle_tool<'a, Message: Clone + 'a>(
-    glyph: Icon,
-    label: impl text::IntoFragment<'a>,
-    selected: bool,
-    message: Message,
-) -> Element<'a, Message> {
-    tip(
-        button::icon_button(glyph)
-            .selected(selected)
-            .on_press(message),
-        label,
-    )
-}
-
-pub struct Tab<'a, Message> {
-    pub label: &'a str,
-    /// Shows the icon instead of the label, which becomes a tooltip.
-    pub icon: Option<Icon>,
-    pub selected: bool,
-    pub on_press: Message,
-}
-
-/// Primary tabs with an indicator under the selected one.
-pub fn tabs<'a, Message: Clone + 'a>(tabs: Vec<Tab<'a, Message>>) -> Element<'a, Message> {
-    let tabs = row(tabs.into_iter().map(|tab| {
-        let selected = tab.selected;
-        let label: Element<'a, Message> = match tab.icon {
-            Some(glyph) if selected => icon::filled(glyph, 22).into(),
-            Some(glyph) => icon::icon(glyph, 22).into(),
-            None => font::styled(tab.label, Type::TitleSmall).into(),
-        };
-        let indicator = container(space().height(3))
-            .width(Fill)
-            .padding([0, 12])
-            .style(move |theme: &Theme| {
-                let scheme = Scheme::of(theme);
-                if selected {
-                    iced::widget::container::Style {
-                        background: Some(scheme.primary.into()),
-                        border: iced::border::rounded(iced::border::top(3)),
-                        ..Default::default()
-                    }
-                } else {
-                    Default::default()
-                }
-            });
-        let body = button::custom(Kind::Tab, label)
-            .shape(Shape::Flat)
-            .selected(selected)
-            .height(45.0)
-            .width(Fill)
-            .on_press(tab.on_press);
-        let body: Element<'a, Message> = match tab.icon {
-            Some(_) => tip(body, tab.label),
-            None => body.into(),
-        };
-        column![body, indicator].width(Fill).into()
-    }));
-    column![tabs, rule::horizontal(1).style(style::divider)].into()
 }
 
 /// A heading for a group of controls in a sheet.
@@ -456,9 +340,6 @@ pub fn prompt_bar<'a, Message: Clone + 'a>(
     input: text_input::TextInput<'a, Message>,
     width: impl Into<Length>,
 ) -> Element<'a, Message> {
-    // A text input reads in the interface's direction even inside a bar:
-    // the icon at its start, the placeholder on the interface's side.
-    let _reading = super::dir::reading();
     let input = input
         .style(style::bare_field)
         .padding([0, 4])
@@ -541,19 +422,34 @@ pub fn swatch<'a, Message: Clone + 'a>(
         .into()
 }
 
-/// A navigation style list row with `badge`, a small icon in the accent
-/// color right after its label, marking what kind of item it is.
-pub(crate) fn list_row_badged<'a, Message: Clone + 'a>(
+/// A row of a menu: an icon, if any, then its label.
+pub(crate) fn list_row<'a, Message: Clone + 'a>(
     leading: Option<Icon>,
-    label: impl text::IntoFragment<'a>,
-    badge: Option<Icon>,
-    indent: f32,
+    label: String,
     selected: bool,
-    on_press: Option<Message>,
+    message: Message,
 ) -> Button<'a, Message> {
-    let label = label.into_fragment();
-    let children = list_row_children(leading, label, badge, indent);
-    list_row_button(super::dir::row(children), selected, on_press)
+    let mut children = Vec::new();
+    if let Some(glyph) = leading {
+        children.push(icon::icon(glyph, 20).into());
+    }
+    // The row's order places the label; iced's right alignment would move
+    // it out of view.
+    children.push(
+        font::styled(label, Type::LabelLarge)
+            .wrapping(text::Wrapping::None)
+            .into(),
+    );
+    // Keeps them at the start.
+    children.push(Space::new().width(Fill).into());
+    button::custom(
+        Kind::Row,
+        row(children).spacing(12).align_y(Center).width(Fill),
+    )
+    .selected(selected)
+    .height(40.0)
+    .width(Fill)
+    .on_press(message)
 }
 
 /// A compact Contents row. The caller fits explicit lines to the available
@@ -612,54 +508,6 @@ pub fn outline_row<'a, Message: Clone + 'a>(
     iced::widget::Row::with_children(parts).width(Fill).into()
 }
 
-/// A list row's parts in reading order: indent, icon, label, badge, then a
-/// space that keeps them at the start.
-fn list_row_children<'a, Message: 'a>(
-    leading: Option<Icon>,
-    label: text::Fragment<'a>,
-    badge: Option<Icon>,
-    indent: f32,
-) -> Vec<Element<'a, Message>> {
-    let mut children = Vec::new();
-    if indent > 0.0 {
-        children.push(Space::new().width(indent).into());
-    }
-    if let Some(glyph) = leading {
-        children.push(icon::icon(glyph, 20).into());
-    }
-    // The row's order places the label; iced's right alignment would move
-    // it out of view.
-    children.push(
-        font::styled(label, Type::LabelLarge)
-            .wrapping(text::Wrapping::None)
-            .into(),
-    );
-    if let Some(glyph) = badge {
-        children.push(
-            icon::icon(glyph, BADGE_SIZE)
-                .style(super::style::primary_text)
-                .into(),
-        );
-    }
-    children.push(Space::new().width(Fill).into());
-    children
-}
-
-/// The size of a list row's badge.
-pub(crate) const BADGE_SIZE: u32 = 18;
-
-fn list_row_button<'a, Message: Clone + 'a>(
-    row: iced::widget::Row<'a, Message>,
-    selected: bool,
-    on_press: Option<Message>,
-) -> Button<'a, Message> {
-    button::custom(Kind::Row, row.spacing(12).align_y(Center).width(Fill))
-        .selected(selected)
-        .height(40.0)
-        .width(Fill)
-        .on_press_maybe(on_press)
-}
-
 /// A vertical scrollable with a thin M3 style scrollbar.
 pub fn scroll<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
@@ -715,12 +563,12 @@ pub fn empty_state_with<'a, Message: 'a>(
 mod tests {
     use super::*;
 
-    /// Content that zooms with Ctrl and the wheel, as a document view
-    /// does: it takes the wheel only with Ctrl held, and leaves it to the
+    /// Content that zooms with Command and the wheel, as a document view
+    /// does: it takes the wheel only with Command held, and leaves it to the
     /// scrollable otherwise.
     #[derive(Default)]
     struct Zoomable {
-        ctrl: std::cell::Cell<bool>,
+        command: std::cell::Cell<bool>,
     }
 
     impl iced::advanced::Widget<&'static str, Theme, iced::Renderer> for Zoomable {
@@ -766,9 +614,11 @@ mod tests {
         ) {
             match event {
                 iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
-                    self.ctrl.set(modifiers.command());
+                    self.command.set(modifiers.command());
                 }
-                iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) if self.ctrl.get() => {
+                iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. })
+                    if self.command.get() =>
+                {
                     shell.publish("zoom");
                     shell.capture_event();
                 }
@@ -778,7 +628,7 @@ mod tests {
     }
 
     /// A scrollable just scrolled keeps the wheel from its content for a
-    /// moment; a modifier pressed in between hands it back, so Ctrl and
+    /// moment; a modifier pressed in between hands it back, so Command and
     /// the wheel reach a view that zooms with them.
     #[test]
     fn a_modifier_hands_the_wheel_back_to_the_content() {
@@ -796,7 +646,7 @@ mod tests {
         });
         // A plain notch scrolls, starting the scrollable's transaction.
         let _ = simulator.simulate([wheel.clone()]);
-        // Command/Ctrl pressed, then the wheel: the content zooms.
+        // Command pressed, then the wheel: the content zooms.
         let _ = simulator.simulate([
             Event::Keyboard(keyboard::Event::ModifiersChanged(
                 keyboard::Modifiers::COMMAND,

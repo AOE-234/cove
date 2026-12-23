@@ -1,14 +1,13 @@
 //! `Engine` implementation backed by MuPDF.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mupdf::pdf::{PdfDocument, PdfObject};
-use mupdf::text_page::{TextBlockType, TextPageFlags};
-use mupdf::{
-    Colorspace, DestinationKind, Device, DisplayList, IRect, Matrix, MetadataName, Pixmap,
-};
+use mupdf::{Colorspace, Device, DisplayList, IRect, Matrix, MetadataName, Pixmap};
 
 use crate::annotation::{Annotation, Field, Removed, StampContent};
 use crate::engine::{
@@ -17,13 +16,9 @@ use crate::engine::{
 };
 use crate::geometry::{PixelRect, Point, Quad, Rect, Size};
 use crate::mupdf_visibility::Visibility;
-use crate::text::{Hit, TextChar, TextLayout, TextLine};
+use crate::text::{TextChar, TextLayout, TextLine};
 use crate::worker::FileStamp;
 use crate::{mupdf_annotations, mupdf_pages};
-
-fn engine_error(error: mupdf::Error) -> Error {
-    Error::Engine(error.to_string())
-}
 
 mod photo;
 pub use photo::{PhotoEngine, ScreenColours};
@@ -65,6 +60,12 @@ struct MupdfDocument {
     /// The page and id of the annotation being dragged, and a copy of the
     /// page with it alone, which each step of the drag changes.
     draft: Option<(usize, String, PdfDocument)>,
+    /// The order of a tagged form's fields, worked out when first needed.
+    tagged: OnceCell<HashMap<i32, usize>>,
+    /// Every field has been drawn since the file that asked for it was read.
+    all_drawn: bool,
+    /// The bytes of what is kept for undo, shared between removed pages.
+    streams: mupdf_pages::KeptStreams,
 }
 
 impl MupdfDocument {
@@ -91,6 +92,9 @@ impl MupdfDocument {
             left_out: None,
             carried: None,
             draft: None,
+            tagged: OnceCell::new(),
+            all_drawn: false,
+            streams: Default::default(),
         }
     }
 
@@ -108,19 +112,25 @@ impl MupdfDocument {
     }
 
     fn load_pdf_page(&self, index: usize) -> Result<mupdf::pdf::PdfPage> {
-        if index >= self.page_count()? {
-            return Err(Error::PageOutOfRange(index));
-        }
-        self.document
-            .load_pdf_page(index as i32)
-            .map_err(engine_error)
+        Ok(self.document.load_pdf_page(self.number(index)?)?)
     }
 
     fn load_page(&self, index: usize) -> Result<mupdf::Page> {
+        Ok(self.document.load_page(self.number(index)?)?)
+    }
+
+    fn number(&self, index: usize) -> Result<i32> {
         if index >= self.page_count()? {
             return Err(Error::PageOutOfRange(index));
         }
-        self.document.load_page(index as i32).map_err(engine_error)
+        Ok(index as i32)
+    }
+
+    fn fields_on(&self, page: &mupdf::pdf::PdfPage) -> Result<Vec<Field>> {
+        mupdf_annotations::read_fields(page, || {
+            self.tagged
+                .get_or_init(|| mupdf_annotations::structure_order(&self.document))
+        })
     }
 
     /// Converts a destination to a target in top-left page space. MuPDF
@@ -133,19 +143,9 @@ impl MupdfDocument {
     ) -> Option<LinkTarget> {
         match dest {
             Some(dest) => {
-                let index = usize::try_from(dest.loc.page_number).ok()?;
-                if index >= page_count {
-                    return None;
-                }
-                let point = match dest.kind {
-                    DestinationKind::XYZ { left, top, .. } => {
-                        Some(Point::new(left.unwrap_or(0.0), top.unwrap_or(0.0)))
-                    }
-                    DestinationKind::FitH { top: Some(top) }
-                    | DestinationKind::FitBH { top: Some(top) } => Some(Point::new(0.0, top)),
-                    _ => None,
-                };
-                Some(LinkTarget::Page { index, point })
+                let index = dest.page as usize;
+                let point = dest.point.map(|point| Point::new(point.x, point.y));
+                (index < page_count).then_some(LinkTarget::Page { index, point })
             }
             None if !uri.is_empty() => Some(LinkTarget::Uri(uri.to_owned())),
             None => None,
@@ -202,14 +202,9 @@ impl MupdfDocument {
     }
 
     fn contents_page(&self, index: usize, page_count: usize) -> Result<ContentsPage> {
-        let page = self
-            .document
-            .load_page(index as i32)
-            .map_err(engine_error)?;
-        let origin = page.bounds().map_err(engine_error)?;
-        let text = page
-            .to_text_page(TextPageFlags::empty())
-            .map_err(engine_error)?;
+        let page = self.document.load_page(index as i32)?;
+        let origin = page.bounds()?;
+        let text = page.to_text_page()?;
         let layout = text_layout(text, origin, None);
         let lines: Vec<_> = layout
             .lines
@@ -227,8 +222,8 @@ impl MupdfDocument {
                 .any(|word| word == "contents")
         });
         let mut links: Vec<_> = page
-            .links()
-            .map_err(engine_error)?
+            .links()?
+            .into_iter()
             .filter_map(|link| {
                 let target = Self::target(link.dest, &link.uri, page_count)?;
                 matches!(target, LinkTarget::Page { index: target, .. } if target > index)
@@ -292,11 +287,11 @@ impl Document for MupdfDocument {
         self.document
             .page_count()
             .map(|count| count.max(0) as usize)
-            .map_err(engine_error)
+            .map_err(Error::from)
     }
 
     fn page_size(&self, index: usize) -> Result<Size> {
-        let bounds = self.load_page(index)?.bounds().map_err(engine_error)?;
+        let bounds = self.load_page(index)?.bounds()?;
         Ok(Size::new(bounds.width(), bounds.height()))
     }
 
@@ -355,7 +350,7 @@ impl Document for MupdfDocument {
     }
 
     fn outline(&self) -> Result<Vec<OutlineItem>> {
-        let outlines = self.document.outlines().map_err(engine_error)?;
+        let outlines = self.document.outlines()?;
         let page_count = self.page_count()?;
         if outlines.is_empty() {
             Ok(self.linked_contents(page_count))
@@ -366,10 +361,11 @@ impl Document for MupdfDocument {
 
     fn links(&self, index: usize) -> Result<Vec<Link>> {
         let page = self.load_page(index)?;
-        let origin = page.bounds().map_err(engine_error)?;
-        let links = page.links().map_err(engine_error)?;
+        let origin = page.bounds()?;
         let page_count = self.page_count()?;
-        Ok(links
+        Ok(page
+            .links()?
+            .into_iter()
             .filter_map(|link| {
                 let target = Self::target(link.dest, &link.uri, page_count)?;
                 let bounds = offset_rect(link.bounds, origin);
@@ -391,18 +387,14 @@ impl Document for MupdfDocument {
         {
             return page_display(&copy, false);
         }
-        let bounds = page.bounds().map_err(engine_error)?;
+        let bounds = page.bounds()?;
         let list = crate::sharpen::page_list(&page, bounds)?;
         let mut display = MupdfPage::new(list, bounds, false);
         display.page_transparency = Some(page.has_transparency());
         if let Some(photo) = &self.photo {
-            let marks = Device::recording(bounds).map_err(engine_error)?;
-            page.run_annotations(&marks, &Matrix::IDENTITY)
-                .map_err(engine_error)?;
-            display.photo = Some((
-                Arc::clone(photo),
-                marks.finish_recording().map_err(engine_error)?,
-            ));
+            let marks = Device::recording(bounds)?;
+            page.run_annotations(&marks, &Matrix::IDENTITY)?;
+            display.photo = Some((Arc::clone(photo), marks.finish_recording()?));
         }
         Ok(Arc::new(display))
     }
@@ -419,7 +411,7 @@ impl Document for MupdfDocument {
     ) -> Result<()> {
         let mut pdf_page = self.load_pdf_page(page)?;
         mupdf_annotations::add_annotation(&mut self.document, &mut pdf_page, annotation, content)?;
-        pdf_page.update().map_err(engine_error)?;
+        pdf_page.update()?;
         Ok(())
     }
 
@@ -436,14 +428,14 @@ impl Document for MupdfDocument {
             annotation,
             content,
         )?;
-        pdf_page.update().map_err(engine_error)?;
+        pdf_page.update()?;
         Ok(())
     }
 
     fn remove_annotation(&mut self, page: usize, id: &str) -> Result<Removed> {
         let mut pdf_page = self.load_pdf_page(page)?;
         let removed = mupdf_annotations::remove_annotation(&mut pdf_page, id)?;
-        pdf_page.update().map_err(engine_error)?;
+        pdf_page.update()?;
         Ok(removed)
     }
 
@@ -470,7 +462,7 @@ impl Document for MupdfDocument {
             mupdf_annotations::restore_annotation(&self.document, &mut pdf_page, removed)?;
         }
         // Loading the page again picks up the restored entry.
-        self.load_pdf_page(page)?.update().map_err(engine_error)?;
+        self.load_pdf_page(page)?.update()?;
         Ok(())
     }
 
@@ -485,12 +477,24 @@ impl Document for MupdfDocument {
     }
 
     fn fields(&self, page: usize) -> Result<Vec<Field>> {
-        mupdf_annotations::read_fields(&self.document, &self.load_pdf_page(page)?)
+        self.fields_on(&self.load_pdf_page(page)?)
+    }
+
+    fn marks_and_fields(&self, page: usize) -> Result<(Result<Vec<Annotation>>, Vec<Field>)> {
+        let page = self.load_pdf_page(page)?;
+        let marks = mupdf_annotations::read_annotations(&page);
+        Ok((marks, self.fields_on(&page)?))
     }
 
     fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>> {
         let pdf_page = self.load_pdf_page(page)?;
-        mupdf_annotations::set_field(&mut self.document, &pdf_page, id, value)
+        mupdf_annotations::set_field(
+            &mut self.document,
+            &pdf_page,
+            id,
+            value,
+            &mut self.all_drawn,
+        )
     }
 
     fn has_changes(&self) -> bool {
@@ -518,9 +522,7 @@ impl Document for MupdfDocument {
             self.left_out = self.carried.clone();
             options.set_incremental(true);
             let mut bytes = Vec::new();
-            self.document
-                .write_to_with_options(&mut bytes, options)
-                .map_err(engine_error)?;
+            self.document.write_to_with_options(&mut bytes, options)?;
             return Ok(bytes);
         }
         // Whole, from a copy, with only what the document still uses: no
@@ -531,8 +533,10 @@ impl Document for MupdfDocument {
         // stays in memory for undo.
         // An outline or structure tree can still refer to a deleted page.
         // Reserve its objects after cutting those links, before collection.
-        let copy = mupdf_pages::clean_copy(&self.document, true, self.password.as_deref())?;
-        self.left_out = mupdf_pages::left_out(&copy, self.carried.as_ref())?;
+        let (copy, in_use) =
+            mupdf_pages::clean_copy(&self.document, true, self.password.as_deref())?;
+        self.left_out =
+            mupdf_pages::left_out(&copy, &in_use, self.carried.as_ref(), &mut self.streams)?;
         options
             .set_garbage_level(1)
             .set_compress(true)
@@ -558,7 +562,7 @@ impl Document for MupdfDocument {
     }
 
     fn remove_page(&mut self, page: usize) -> Result<RemovedPage> {
-        let removed = mupdf_pages::remove_page(&mut self.document, page)?;
+        let removed = mupdf_pages::remove_page(&mut self.document, page, &mut self.streams)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
         // or as objects nothing leads to.
@@ -571,6 +575,7 @@ impl Document for MupdfDocument {
         objects.extend(removed.kept.0.iter().map(|object| object.number));
         objects.extend(removed.fields.iter().map(|field| field.object));
         self.bring_back(&objects)?;
+        self.all_drawn = false;
         mupdf_pages::restore_page(&mut self.document, at, removed)
     }
 
@@ -583,6 +588,7 @@ impl Document for MupdfDocument {
     }
 
     fn insert_document(&mut self, at: usize, bytes: &[u8]) -> Result<usize> {
+        self.all_drawn = false;
         mupdf_pages::insert_document(&mut self.document, at, bytes)
     }
 
@@ -617,8 +623,8 @@ impl Document for MupdfDocument {
     fn lift_annotation(&self, page: usize, id: &str) -> Result<Lifted> {
         let (without, alone) = mupdf_pages::lift(&self.document, page, id)?;
         Ok(Lifted {
-            without: first_page_display(without, false)?,
-            alone: first_page_display(alone, true)?,
+            without: page_display(&without, false)?,
+            alone: page_display(&alone, true)?,
         })
     }
 
@@ -643,25 +649,21 @@ impl Document for MupdfDocument {
         let Some((_, _, copy)) = self.draft.as_mut() else {
             return Err(Error::Engine("no draft".into()));
         };
-        let mut pdf_page = copy.load_pdf_page(0).map_err(engine_error)?;
+        let mut pdf_page = copy.load_pdf_page(0)?;
         mupdf_annotations::update_annotation(copy, &mut pdf_page, annotation, None)?;
-        pdf_page.update().map_err(engine_error)?;
+        pdf_page.update()?;
         page_display(copy, !text_markup)
     }
 
     fn annotation_layer(&self, page: usize) -> Result<Arc<dyn PageDisplay>> {
-        first_page_display(mupdf_pages::annotations_alone(&self.document, page)?, true)
+        page_display(&mupdf_pages::annotations_alone(&self.document, page)?, true)
     }
-}
-
-fn first_page_display(document: PdfDocument, transparent: bool) -> Result<Arc<dyn PageDisplay>> {
-    page_display(&document, transparent)
 }
 
 /// The first page of `document`, to render.
 fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn PageDisplay>> {
-    let page = document.load_page(0).map_err(engine_error)?;
-    let bounds = page.bounds().map_err(engine_error)?;
+    let page = document.load_page(0)?;
+    let bounds = page.bounds()?;
     let list = crate::sharpen::page_list(&page, bounds)?;
     Ok(Arc::new(MupdfPage::new(list, bounds, transparent)))
 }
@@ -676,7 +678,7 @@ struct MupdfPage {
     bounds: mupdf::Rect,
     /// Renders on a transparent background instead of white paper.
     transparent: bool,
-    /// The text a reader can see, worked out once (see `visible_text`).
+    /// The text a reader can see, worked out once (see `shared_text`).
     text: OnceLock<std::result::Result<Arc<TextLayout>, String>>,
     original_colors: OnceLock<Option<Vec<crate::engine::OriginalColorArea>>>,
 }
@@ -705,8 +707,7 @@ impl MupdfPage {
             x1: area.x + area.width as i32,
             y1: area.y + area.height as i32,
         };
-        let mut pixmap = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, self.transparent)
-            .map_err(engine_error)?;
+        let mut pixmap = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, self.transparent)?;
         let clip = mupdf::Rect::new(
             rect.x0 as f32,
             rect.y0 as f32,
@@ -718,46 +719,24 @@ impl MupdfPage {
             marks
         } else {
             if self.transparent {
-                pixmap.clear().map_err(engine_error)?;
+                pixmap.clear()?;
             } else {
-                pixmap.clear_with(0xff).map_err(engine_error)?;
+                pixmap.clear_with(0xff)?;
             }
             &self.list
         };
         {
-            let device = Device::from_pixmap(&pixmap).map_err(engine_error)?;
+            let device = Device::from_pixmap(&pixmap)?;
             if screen {
                 drawing.run_for_display(&device, &ctm, clip)
             } else {
                 drawing.run(&device, &ctm, clip)
-            }
-            .map_err(engine_error)?;
+            }?;
         }
         if self.transparent {
             return Ok(premultiplied_to_rgba(&pixmap, area.width, area.height));
         }
         Ok(rgb_to_rgba(&pixmap, area.width, area.height))
-    }
-
-    /// The page's text in reading order, leaving out letters nobody can see
-    /// (covered over, clipped away, transparent, or the colour beneath
-    /// them), so Find and selection only meet text that is on show.
-    fn visible_text(&self) -> Result<Arc<TextLayout>> {
-        self.text
-            .get_or_init(|| {
-                let page = self
-                    .list
-                    .to_text_page(TextPageFlags::empty())
-                    .map_err(|error| error.to_string())?;
-                let visibility = Visibility::of(&self.list, !self.transparent);
-                Ok(Arc::new(text_layout(
-                    page,
-                    self.bounds,
-                    visibility.as_ref(),
-                )))
-            })
-            .clone()
-            .map_err(Error::Engine)
     }
 }
 
@@ -798,9 +777,6 @@ impl PageDisplay for MupdfPage {
     ) -> Result<Bitmap> {
         crate::sharpen::pixels(&self.list, self.bounds, image, strength)
     }
-    fn image_at(&self, point: Point) -> Option<crate::sharpen::ImageId> {
-        crate::sharpen::hit(&self.list, self.bounds, point)
-    }
 
     fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
         self.enhanced.get(edits, || {
@@ -832,16 +808,25 @@ impl PageDisplay for MupdfPage {
             .as_deref()
     }
 
-    fn text(&self) -> Result<TextLayout> {
-        Ok(TextLayout::clone(&*self.visible_text()?))
-    }
-
-    fn search(&self, needle: &str) -> Result<Vec<Hit>> {
-        Ok(self.visible_text()?.search(needle))
-    }
-
-    fn needs_reading(&self, matched: bool) -> Result<bool> {
-        Ok(self.visible_text()?.needs_reading(matched))
+    /// The page's text in reading order, leaving out letters nobody can see
+    /// (covered over, clipped away, transparent, or the colour beneath
+    /// them), so Find and selection only meet text that is on show.
+    fn shared_text(&self) -> Result<Arc<TextLayout>> {
+        self.text
+            .get_or_init(|| {
+                let page = self
+                    .list
+                    .to_text_page()
+                    .map_err(|error| error.to_string())?;
+                let visibility = Visibility::of(&self.list, !self.transparent);
+                Ok(Arc::new(text_layout(
+                    page,
+                    self.bounds,
+                    visibility.as_ref(),
+                )))
+            })
+            .clone()
+            .map_err(Error::Engine)
     }
 }
 
@@ -895,10 +880,7 @@ fn text_layout(
     visibility: Option<&Visibility>,
 ) -> TextLayout {
     let mut lines = Vec::new();
-    for block in page
-        .blocks()
-        .filter(|block| block.r#type() == TextBlockType::Text)
-    {
+    for block in page.blocks() {
         for line in block.lines() {
             // A space shows nothing either way, so it is never dropped:
             // dropping one would only split a phrase in two.
@@ -1015,23 +997,25 @@ fn page_dictionary_size(page: &PdfObject) -> Option<Size> {
 
 /// A pixmap with premultiplied alpha, as MuPDF draws them, to straight
 /// RGBA.
-fn premultiplied_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
+pub(crate) fn premultiplied_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
     let stride = pixmap.stride() as usize;
     let samples = pixmap.samples();
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
     for row in 0..height as usize {
         let start = row * stride;
-        let (row_pixels, _) = samples[start..start + width as usize * 4].as_chunks::<4>();
-        for [red, green, blue, alpha] in row_pixels {
-            let straight = |channel: u8| {
-                if *alpha == 0 {
-                    0
-                } else {
-                    ((u32::from(channel) * 255 + u32::from(*alpha) / 2) / u32::from(*alpha))
-                        .min(255) as u8
+        pixels.extend_from_slice(&samples[start..start + width as usize * 4]);
+    }
+    for [red, green, blue, alpha] in pixels.as_chunks_mut::<4>().0 {
+        // Nearly every pixel is empty or solid.
+        match *alpha {
+            0 => [*red, *green, *blue] = [0; 3],
+            255 => {}
+            alpha => {
+                let alpha = u32::from(alpha);
+                for channel in [red, green, blue] {
+                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
                 }
-            };
-            pixels.extend_from_slice(&[straight(*red), straight(*green), straight(*blue), *alpha]);
+            }
         }
     }
     Bitmap {

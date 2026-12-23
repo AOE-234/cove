@@ -169,7 +169,8 @@ pub fn area([x0, y0, x1, y1]: [f32; 4]) -> Rect {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Route {
-    Pdf,
+    /// With the page order the mark's page number belongs to.
+    Pdf(u64),
     Image(usize),
 }
 
@@ -203,14 +204,30 @@ impl Prev {
             });
         }
         let viewer = self.shown_pdf(window, tool)?;
+        let route = Route::Pdf(viewer.page_map());
+        self.pages_settled(id, route)?;
         let page = page_num(page, viewer.page_count())?;
         Ok(Target {
             id,
             viewer,
             page,
-            route: Route::Pdf,
+            route,
             unit: 1.0,
         })
+    }
+
+    /// Refuses a mark whose page number may now belong to another page. The
+    /// viewer would drop it during a page change, so never answer that it was made.
+    fn pages_settled(&self, id: DocId, route: Route) -> Result<(), Error> {
+        if let Route::Pdf(order) = route {
+            let viewer = self.shown_pdf(Some(id), "markup")?;
+            if viewer.page_change_pending() || viewer.page_map() != order {
+                return Err(invalid(
+                    "The pages are changing. Wait for the page change to finish, check the page number, then add this again.",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::app) fn agent_markup(
@@ -221,7 +238,10 @@ impl Prev {
         edits: Vec<AgentEdit>,
         output: Output,
     ) -> Task<Message> {
-        if let Err(error) = self.require_active_doc(id) {
+        if let Err(error) = self
+            .require_active_doc(id)
+            .and_then(|()| self.pages_settled(id, route))
+        {
             answer.send(Err(error));
             return Task::none();
         }
@@ -230,7 +250,7 @@ impl Prev {
             .map(|edit| {
                 let edit = pdf_window::Message::Edit(EditMessage::Agent(Box::new(edit)));
                 self.update(match route {
-                    Route::Pdf => Message::Pdf(id, edit),
+                    Route::Pdf(_) => Message::Pdf(id, edit),
                     Route::Image(index) => {
                         Message::Image(id, prev::image::window::Message::Markup(index, edit))
                     }
@@ -346,7 +366,8 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Result<Task<M
     if input.text.is_some() == input.area.is_some() {
         return Err(invalid("Give either text or box."));
     }
-    let (id, page, handle) = (target.id, target.page, target.viewer.handle.clone());
+    let (id, page, route) = (target.id, target.page, target.route);
+    let handle = target.viewer.handle.clone();
     let (text, given, occurrence, whole_words) = (
         input.text,
         input.area,
@@ -397,9 +418,7 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Result<Task<M
             Ok((vec![AgentEdit::Add { page, annotation }], output))
         },
         move |result| match result {
-            Ok((edits, output)) => {
-                Message::ToolMarkup(id, Route::Pdf, answer.clone(), edits, output)
-            }
+            Ok((edits, output)) => Message::ToolMarkup(id, route, answer.clone(), edits, output),
             Err(error) => Message::ToolAnswer(answer.clone(), Err(error)),
         },
     ))

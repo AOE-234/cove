@@ -155,13 +155,7 @@ impl Prev {
         // while a window shows it. So do they when a start window shows
         // other rows, or closes.
         let task = {
-            let seen = self.documents_seen.iter().map(PathBuf::as_path);
-            let documents_changed = !shown_documents(&self.windows).eq(seen);
-            if documents_changed {
-                self.documents_seen = shown_documents(&self.windows)
-                    .map(Path::to_path_buf)
-                    .collect();
-            }
+            let documents_changed = self.note_open_files();
             // A start window opened, closed, resized, scrolled or searched:
             // a look at its rows' files under way is let go, and the
             // previews wanted change.
@@ -203,7 +197,7 @@ impl Prev {
                     .active_tab()
                     .content
                     .share_path(self.keyboard_layer(id, window) != KeyboardLayer::Reader)?,
-                document.share_status(),
+                document.held_share_status(),
             ))
         }));
         for window in self.windows.values_mut() {

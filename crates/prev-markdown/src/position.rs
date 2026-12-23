@@ -2,7 +2,8 @@
 
 use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
 use iced::widget::Id;
-use iced::{Rectangle, Vector};
+use iced::widget::markdown::{Bullet, Item};
+use iced::{Rectangle, Size, Vector};
 
 #[derive(Debug, Clone, Default)]
 pub struct Geometry {
@@ -10,6 +11,47 @@ pub struct Geometry {
     pub extent: f32,
     pub y: f32,
     pub blocks: Vec<Option<(f32, f32)>>,
+}
+
+/// What decides where each block sits on the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub page: Size,
+    pub window: Size,
+    pub font_size: u8,
+    pub revision: u64,
+}
+
+/// Adds the words `items` start with, enough to know them again after the
+/// file changes.
+pub fn opening_words(items: &[Item], words: &mut String) {
+    for item in items {
+        if words.len() >= 160 {
+            return;
+        }
+        match item {
+            Item::Heading(_, text) | Item::Paragraph(text) => words.push_str(&text.plain_text()),
+            Item::CodeBlock { code: text, .. }
+            | Item::Image { url: text, .. }
+            | Item::DisplayMath(text) => words.push_str(text),
+            Item::Quote(items) => opening_words(items, words),
+            Item::List { bullets, .. } => {
+                for bullet in bullets {
+                    let (Bullet::Point { items } | Bullet::Task { items, .. }) = bullet;
+                    opening_words(items, words);
+                }
+            }
+            Item::Table { columns, rows } => {
+                for column in columns {
+                    opening_words(&column.header, words);
+                }
+                for cell in rows.iter().flat_map(|row| row.cells()) {
+                    opening_words(cell, words);
+                }
+            }
+            Item::Rule => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

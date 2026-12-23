@@ -101,9 +101,9 @@ mod tests {
         let start = Content::Start(Default::default());
         assert_eq!(
             window_sizes(&start, 0),
-            (start::window_size(0), start::min_size(0))
+            (start::WINDOW_SIZE, Some(start::min_size(0)))
         );
-        assert_eq!(window_sizes(&start, 4).1, start::min_size(4));
+        assert_eq!(window_sizes(&start, 4).1, Some(start::min_size(4)));
     }
 
     #[test]
@@ -170,9 +170,8 @@ mod tests {
     fn populate_recent_files(prev: &mut Prev, dir: &Path) {
         for (path, meta) in recent_samples(dir) {
             prev.recent_files.push(start::RecentFile {
-                modified: None,
                 preview: start::preview::Key::of(&path, &meta),
-                path,
+                ..start::RecentFile::at(path)
             });
         }
     }
@@ -189,21 +188,21 @@ mod tests {
         prev.recent_reads = 2;
         let _ = prev.update(Message::RecentFilesRead(
             1,
-            Some(recent_samples(dir.path())),
+            Some(start::RecentFile::list(recent_samples(dir.path()))),
         ));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(2, None));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(
             2,
-            Some(recent_samples(dir.path())),
+            Some(start::RecentFile::list(recent_samples(dir.path()))),
         ));
         assert_eq!(prev.recent_files.len(), 2);
         let _ = prev.update(Message::External(External::RecentsCleared));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(
             2,
-            Some(recent_samples(dir.path())),
+            Some(start::RecentFile::list(recent_samples(dir.path()))),
         ));
         assert!(prev.recent_files.is_empty());
 
@@ -214,7 +213,7 @@ mod tests {
         assert_eq!((prev.recent_reads, prev.recent_again), (reads, true));
         let _ = prev.update(Message::RecentFilesRead(
             reads,
-            Some(recent_samples(dir.path())),
+            Some(start::RecentFile::list(recent_samples(dir.path()))),
         ));
         assert_eq!((prev.recent_files.len(), prev.recent_again), (2, false));
         assert!(prev.recent_reads > reads);
@@ -526,6 +525,38 @@ printing = true
         assert!(prev.pictures().of(&prev.recent_files[0]).is_some());
     }
 
+    /// Start asks which files are open for every row it draws, up to 50 of
+    /// them 120 times a second. It must know without asking the disk again.
+    #[test]
+    fn start_knows_an_open_file_by_its_other_name_without_asking_the_disk() {
+        let dir = crate::app::test_folder();
+        let root = dir.path().canonicalize().unwrap();
+        let (real, alias) = (root.join("Graded"), root.join("Shortcut"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let (open, listed) = (real.join("essay.md"), alias.join("essay.md"));
+        std::fs::write(&open, "# Essay").unwrap();
+        let mut driver = save_tests::Driver::new();
+        let _ = start_window(&mut driver.prev);
+        let listing = driver
+            .prev
+            .set_recent_files(vec![(listed.clone(), listed.metadata().unwrap())]);
+        driver.add(listing);
+        let pictured = |d: &save_tests::Driver| {
+            let row = &d.prev.recent_files.iter().find(|f| f.path == listed);
+            d.prev.pictures().of(row.unwrap()).is_some()
+        };
+        assert!(driver.run_until(std::time::Duration::from_secs(5), pictured));
+        let (window, _) = driver.open_markdown(&open, std::time::Duration::from_secs(5));
+        assert!(!pictured(&driver), "an open file keeps its tile");
+        // Now the disk can no longer tell that the two names are one file.
+        std::fs::remove_file(&alias).unwrap();
+        assert!(!pictured(&driver), "a redraw asked the disk");
+        driver.prev.windows.remove(&window);
+        driver.send(Message::Nothing);
+        assert!(pictured(&driver));
+    }
+
     #[test]
     fn settings_switch_clears_and_reloads_the_visible_start_picture() {
         let dir = crate::app::test_folder();
@@ -562,9 +593,8 @@ printing = true
             let id = start_window(&mut prev);
             let key = start::preview::Key::now(&path).unwrap();
             prev.recent_files.push(start::RecentFile {
-                path: path.clone(),
-                modified: None,
                 preview: Some(key.clone()),
+                ..start::RecentFile::at(path.clone())
             });
             let picture = start::preview::thumbnail(&path).unwrap();
             prev.previews.insert(key, Some(picture));
@@ -705,7 +735,8 @@ printing = true
                     files[3].clone(),
                 ]
             };
-            let _ = app.update(Message::RecentFilesRead(2, Some(changed)));
+            let changed = Some(start::RecentFile::list(changed));
+            let _ = app.update(Message::RecentFilesRead(2, changed));
             assert!(
                 frame(&app, &mut cache, &[release], y).is_empty(),
                 "{case}: stale release opened file"

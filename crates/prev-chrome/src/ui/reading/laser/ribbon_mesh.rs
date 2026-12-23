@@ -3,11 +3,9 @@ use super::*;
 /// One resampled point along the moving translucent orb wake trailing behind
 /// the solid laser dot.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WakeSample {
+pub(super) struct WakeSample {
     pub pos: Point,
-    pub t: f32,
     pub soft_half_width: f32,
-    pub soft_alpha: f32,
     pub body_half_width: f32,
     pub body_alpha: f32,
 }
@@ -180,16 +178,7 @@ fn resample_from_front(
 
 /// Computes the dot-anchored, centripetal Catmull-Rom smoothed moving orb wake
 /// behind the laser dot from recent pointer samples (`<= 160 ms` old).
-#[cfg(test)]
-pub fn build_wake_ribbon(
-    wake: &[(Point, Instant)],
-    cursor: Option<Point>,
-    now: Instant,
-) -> Vec<WakeSample> {
-    build_wake_ribbon_scaled(wake, cursor, now, 1.0)
-}
-
-fn build_wake_ribbon_scaled(
+pub(super) fn build_wake_ribbon(
     wake: &[(Point, Instant)],
     cursor: Option<Point>,
     now: Instant,
@@ -238,9 +227,7 @@ fn build_wake_ribbon_scaled(
         let body_half_width = body_base * taper;
         rev_samples.push(WakeSample {
             pos,
-            t,
             soft_half_width: body_half_width + feather,
-            soft_alpha: 0.0,
             body_half_width,
             body_alpha: WAKE_BODY_ALPHA * fade,
         });
@@ -581,7 +568,7 @@ pub fn benchmark_frame_mesh(
     clippy::too_many_arguments,
     reason = "The benchmark supplies independent trail, style and clock inputs"
 )]
-pub fn build_frame_mesh(
+pub(super) fn build_frame_mesh(
     trail_src: &[(Point, Instant)],
     wake_src: &[(Point, Instant)],
     cursor_pos: Option<Point>,
@@ -687,7 +674,7 @@ pub(super) fn build_strokes_mesh<'a>(
     }
 
     // 2. Moving translucent orb wake ribbon (4 vertices per sample).
-    let wake_samples = build_wake_ribbon_scaled(wake_src, cursor_pos, now, size_scale);
+    let wake_samples = build_wake_ribbon(wake_src, cursor_pos, now, size_scale);
     if wake_samples.len() >= 2 {
         let profiles: Vec<Profile<4>> = wake_samples
             .iter()

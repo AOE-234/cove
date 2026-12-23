@@ -323,12 +323,16 @@ impl Prev {
         }
     }
 
-    pub(super) fn pair_drop(&self, id: window::Id, doc: DocId, at: iced::Point) -> Option<Edge> {
+    pub(super) fn own_split_edge(
+        &self,
+        id: window::Id,
+        doc: DocId,
+        at: iced::Point,
+    ) -> Option<Edge> {
         self.settings.edge_split_delay.duration()?;
         let win = self.windows.get(&id)?;
         win.edge_companion(doc)?;
-        self.over_own_page(id, doc, at)
-            .then(|| win.split_edge(at, false))?
+        win.split_edge(at, false)
     }
 
     pub(super) fn compare(&mut self, id: window::Id, doc: DocId, left: bool) -> Task<Message> {

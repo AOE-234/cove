@@ -348,11 +348,7 @@ mod tests {
                 .insert(id, Window::new(tab, Size::new(1100.0, 760.0)));
             driver.prev.recent_files = recent
                 .iter()
-                .map(|path| start::RecentFile {
-                    path: path.clone(),
-                    preview: None,
-                    modified: None,
-                })
+                .map(|path| start::RecentFile::at(path.clone()))
                 .collect();
             for path in picked {
                 driver.send(Message::StartPick(id, (*path).clone(), start::Pick::Toggle));

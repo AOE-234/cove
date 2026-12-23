@@ -1,11 +1,10 @@
 //! Shared cascading "Open File" submenu for the `…` (More) menu across PDF,
 //! Markdown, Photo, and SVG windows.
 //!
-//! Mirrors the `Page tools` hover/pin flyout interaction:
 //! `Open File` -> `Open in New Tab` / `Open in New Window` -> Recent Files + `Open from Finder…`.
 use std::path::{Path, PathBuf};
 
-use iced::widget::{Column, Row, button, container, mouse_area, space, text};
+use iced::widget::{Column, button, container, mouse_area, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use crate::ui::{self, Icon, icon, reading as bar};
@@ -77,26 +76,15 @@ fn flyout_row<'a, M: Clone + 'a>(
     trailing: impl Into<Element<'a, M>>,
     active: bool,
 ) -> iced::widget::Button<'a, M> {
-    let icon_slot = container(leading.into()).width(15).center_x(15);
-    button(
-        Row::new()
-            .push(icon_slot)
-            .push(
-                text(label_text)
-                    .size(12)
-                    .shaping(text::Shaping::Advanced)
-                    .wrapping(text::Wrapping::None),
-            )
-            .push(space::horizontal())
-            .push(trailing.into())
-            .align_y(Center)
-            .height(Fill)
-            .spacing(7),
+    bar::more::row_button(
+        container(leading.into()).width(15).center_x(15),
+        text(label_text)
+            .size(12)
+            .shaping(text::Shaping::Advanced)
+            .wrapping(text::Wrapping::None),
+        trailing,
+        active,
     )
-    .width(Fill)
-    .height(26.)
-    .padding([0, 7])
-    .style(move |t, s| bar::menu_row_style(t, s, active))
 }
 
 /// Keep the two existing row sizes. The tab menu has a little more space.

@@ -224,21 +224,18 @@ impl Prev {
                         .push(Entry::Problem(prev::fl!("assistant-no-model")));
                     return Task::none();
                 }
+                if !panel.attachments.is_empty()
+                    && self
+                        .panel_model(panel)
+                        .and_then(choice_of)
+                        .is_some_and(|m| m.vision == Some(false))
                 {
-                    if !panel.attachments.is_empty()
-                        && self
-                            .panel_model(panel)
-                            .and_then(choice_of)
-                            .is_some_and(|m| m.vision == Some(false))
-                    {
-                        panel.entries.push(Entry::Problem(
-                            "Choose a model that can read images before sending this selection."
-                                .into(),
-                        ));
-                        return Task::none();
-                    }
-                    panel.unsent_images = panel.attachments.drain(..).map(|(_, png)| png).collect();
+                    panel.entries.push(Entry::Problem(
+                        "Choose a model that can read images before sending this selection.".into(),
+                    ));
+                    return Task::none();
                 }
+                panel.unsent_images = panel.attachments.drain(..).map(|(_, png)| png).collect();
                 let captured = std::mem::take(&mut panel.captured);
                 panel.input.clear();
                 panel.editor = None;
@@ -296,9 +293,7 @@ impl Prev {
             }
             PanelMessage::Stop => {
                 if let Some(chat) = &panel.chat {
-                    {
-                        panel.pending_stops += 1;
-                    }
+                    panel.pending_stops += 1;
                     chat.stop();
                 } else if panel.unsent.is_some() {
                     panel.chat_number += 1;

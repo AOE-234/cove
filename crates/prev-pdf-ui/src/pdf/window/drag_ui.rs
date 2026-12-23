@@ -209,12 +209,42 @@ pub fn drop_cards_stacked(canvas: iced::Rectangle) -> bool {
     canvas.width < 2.0 * (DROP_SIDE_ROOM + DROP_CARD_MIN) + DROP_CARD_GAP
 }
 
-/// Pages this window is dragging out, until the drag ends.
+/// The order of the pages changed while some were dragged to another PDF.
+const PAGES_KEPT: &str =
+    "The pages were copied, not moved, because this PDF’s pages changed during the drag.";
+/// The same, for a drag that stayed in this document.
+const PAGES_NOT_MOVED: &str =
+    "The pages were not moved, because this PDF’s pages changed during the drag. Try again.";
+
+/// Pages being dragged out of a view of this document, until the drag ends.
 #[derive(Debug, Clone)]
 pub struct OutgoingPages {
     pages: Vec<usize>,
-    /// Dropped back on this window, which moved or copied them itself.
+    order: PageOrder,
+    /// Dropped back on this document, which moved or copied them itself.
     handled: bool,
+}
+
+/// The page order that page numbers were taken in. Another view of the same
+/// document can change it during a drag, and the numbers then name other pages.
+#[derive(Debug, Clone)]
+pub(super) struct PageOrder {
+    viewer: prev_pdf::worker::Ticket,
+    map: u64,
+}
+
+impl PageOrder {
+    pub(super) fn of(viewer: &PdfViewer) -> Self {
+        Self {
+            viewer: viewer.alive.clone(),
+            map: viewer.page_map(),
+        }
+    }
+
+    /// A reload or a closed view cancels the ticket, and ends the order too.
+    fn still_in(&self, viewer: &PdfViewer) -> bool {
+        !self.viewer.is_cancelled() && self.map == viewer.page_map()
+    }
 }
 
 /// A checked PDF written to a file that a file manager can copy.
@@ -222,6 +252,8 @@ pub struct OutgoingPages {
 pub struct PagesDragFile {
     pub(super) path: PathBuf,
     pub(super) bytes: Vec<u8>,
+    /// The order the dragged page numbers were taken in.
+    pub(super) order: PageOrder,
 }
 
 #[cfg(test)]

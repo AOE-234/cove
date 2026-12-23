@@ -12,13 +12,13 @@ use iced::keyboard::{self, key};
 use iced::mouse::{self, Cursor};
 use iced::{
     Background, Border, Color, Element, Event, Length, Padding, Rectangle, Shadow, Theme, Vector,
-    border, touch, window,
+    window,
 };
 
 use super::font::Type;
 use super::icon::{self, Icon};
 use super::motion::{Motion, Spring};
-use super::{Scheme, elevation, state_layer};
+use super::{Scheme, state_layer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -26,7 +26,6 @@ pub enum Kind {
     Tonal,
     Outlined,
     Text,
-    Elevated,
     /// Icon buttons without a container.
     Standard,
     /// A list row: no container until selected.
@@ -103,15 +102,6 @@ pub enum Shape {
     Flat,
 }
 
-/// Where a button sits in a connected button group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Position {
-    Alone,
-    First,
-    Middle,
-    Last,
-}
-
 /// Side padding of tab labels, kept small so fixed tabs fit narrow panels.
 const TAB_PADDING: f32 = 4.0;
 
@@ -120,10 +110,6 @@ const PLACE_CORNER: f32 = 8.0;
 pub const SEGMENT_CORNER: f32 = 7.0;
 /// The least room on each side of a switch's labels.
 const SEGMENT_PADDING: f32 = 6.0;
-
-/// Inner corner radius of connected buttons.
-const INNER_CORNER: f32 = 8.0;
-const INNER_CORNER_PRESSED: f32 = 4.0;
 
 enum Content<'a, Message> {
     Icon(Icon),
@@ -136,7 +122,6 @@ pub struct Button<'a, Message> {
     kind: Kind,
     size: Size,
     shape: Shape,
-    position: Position,
     icon_only: bool,
     selected: Option<bool>,
     width: Length,
@@ -181,7 +166,6 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
             kind,
             size,
             shape: Shape::Round,
-            position: Position::Alone,
             icon_only,
             selected: None,
             width: Length::Shrink,
@@ -218,7 +202,6 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
                 kind: self.kind,
                 size: self.size,
                 shape: self.shape,
-                position: self.position,
                 icon_only: self.icon_only,
                 selected: self.selected,
                 width: self.width,
@@ -240,11 +223,6 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
 
     pub fn shape(mut self, shape: Shape) -> Self {
         self.shape = shape;
-        self
-    }
-
-    pub fn position(mut self, position: Position) -> Self {
-        self.position = position;
         self
     }
 
@@ -289,7 +267,6 @@ struct Look {
     kind: Kind,
     size: Size,
     shape: Shape,
-    position: Position,
     icon_only: bool,
     selected: Option<bool>,
     width: Length,
@@ -310,51 +287,27 @@ impl<Message> Built<'_, Message> {
 }
 
 impl Look {
-    /// Corner radii (top left, top right, bottom right, bottom left) for
-    /// the current state.
-    fn corners(&self, height: f32, pressed: bool) -> [f32; 4] {
-        if self.shape == Shape::Flat {
-            return [0.0; 4];
-        }
-        match self.kind {
-            Kind::Place => return [PLACE_CORNER; 4],
-            Kind::Segment => return [SEGMENT_CORNER; 4],
-            _ => {}
-        }
-        let full = height / 2.0;
+    /// The corner radius for the current state.
+    fn corner(&self, height: f32, pressed: bool) -> f32 {
         let selected = self.selected == Some(true);
-        let outer = if pressed {
-            self.size.pressed()
-        } else {
-            match (self.shape, selected, self.position) {
-                // Toggle buttons trade shapes when selected.
-                (Shape::Round, true, Position::Alone) => self.size.square(),
-                (_, true, _) | (Shape::Round, false, _) => full,
-                (_, false, _) => self.size.square(),
-            }
-        };
-        let inner = if pressed {
-            INNER_CORNER_PRESSED
-        } else if selected {
-            full
-        } else {
-            INNER_CORNER
-        };
-        match self.position {
-            Position::Alone => [outer; 4],
-            Position::First => [outer, inner, inner, outer],
-            Position::Middle => [inner; 4],
-            Position::Last => [inner, outer, outer, inner],
+        match (self.shape, self.kind) {
+            (Shape::Flat, _) => 0.0,
+            (_, Kind::Place) => PLACE_CORNER,
+            (_, Kind::Segment) => SEGMENT_CORNER,
+            _ if pressed => self.size.pressed(),
+            // Toggle buttons trade shapes when selected.
+            (Shape::Round, _) if selected => self.size.square(),
+            (Shape::Square, _) if !selected => self.size.square(),
+            _ => height / 2.0,
         }
     }
 }
 
-/// Container, content and outline colors, and elevation level.
+/// Container, content and outline colors.
 struct Colors {
     container: Option<Color>,
     content: Color,
     outline: Option<Color>,
-    level: u8,
 }
 
 fn colors(scheme: &Scheme, kind: Kind, selected: Option<bool>, enabled: bool) -> Colors {
@@ -363,19 +316,17 @@ fn colors(scheme: &Scheme, kind: Kind, selected: Option<bool>, enabled: bool) ->
             a: alpha,
             ..scheme.on_surface
         };
-        let contained = matches!(kind, Kind::Filled | Kind::Tonal | Kind::Elevated);
+        let contained = matches!(kind, Kind::Filled | Kind::Tonal);
         return Colors {
             container: contained.then(|| faded(0.1)),
             content: faded(0.38),
             outline: (kind == Kind::Outlined).then(|| faded(0.12)),
-            level: 0,
         };
     }
     let plain = |container, content| Colors {
         container,
         content,
         outline: None,
-        level: 0,
     };
     match (kind, selected) {
         (Kind::Filled, None | Some(true)) => plain(Some(scheme.filled), scheme.on_filled),
@@ -395,17 +346,11 @@ fn colors(scheme: &Scheme, kind: Kind, selected: Option<bool>, enabled: bool) ->
                 scheme.primary
             },
             outline: Some(scheme.outline_variant),
-            level: 0,
         },
         (Kind::Outlined, Some(true)) => {
             plain(Some(scheme.inverse_surface), scheme.inverse_on_surface)
         }
         (Kind::Text, _) => plain(None, scheme.primary),
-        (Kind::Elevated, None | Some(false)) => Colors {
-            level: 1,
-            ..plain(Some(scheme.surface_container_low), scheme.primary)
-        },
-        (Kind::Elevated, Some(true)) => plain(Some(scheme.filled), scheme.on_filled),
         (Kind::Standard, None | Some(false)) => plain(None, scheme.on_surface_variant),
         // Selected toolbar tools get a tonal container, as in M3 toolbars.
         (Kind::Standard, Some(true)) => plain(
@@ -434,7 +379,7 @@ struct State {
     focused: bool,
     /// Focus came from the keyboard, so the focus ring shows.
     focus_visible: bool,
-    corners: [Spring; 4],
+    corner: Spring,
     layer: Spring,
     started: bool,
 }
@@ -445,14 +390,14 @@ impl State {
             pressed: false,
             focused: false,
             focus_visible: false,
-            corners: [Spring::new(0.0, Motion::FAST_SPATIAL).precision(0.1); 4],
+            corner: Spring::new(0.0, Motion::FAST_SPATIAL).precision(0.1),
             layer: Spring::new(0.0, Motion::FAST_EFFECTS).precision(0.002),
             started: false,
         }
     }
 
     fn moving(&self) -> bool {
-        self.corners.iter().any(|spring| !spring.is_settled()) || !self.layer.is_settled()
+        !self.corner.is_settled() || !self.layer.is_settled()
     }
 }
 
@@ -579,16 +524,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         let state = tree.state.downcast_mut::<State>();
         if !shell.is_event_captured() {
             match event {
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                     if enabled && cursor.is_over(bounds) {
                         state.pressed = true;
                         state.focus_visible = false;
                         shell.capture_event();
                     }
                 }
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                | Event::Touch(touch::Event::FingerLifted { .. }) => {
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                     if state.pressed {
                         state.pressed = false;
                         if cursor.is_over(bounds)
@@ -599,7 +542,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
                         shell.capture_event();
                     }
                 }
-                Event::Touch(touch::Event::FingerLost { .. }) => state.pressed = false,
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(key::Named::Enter | key::Named::Space),
                     ..
@@ -623,7 +565,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
 
         // Aim the springs at the current state.
         let hovered = enabled && cursor.is_over(bounds);
-        let corners = self.look.corners(bounds.height, state.pressed);
+        let corner = self.look.corner(bounds.height, state.pressed);
         let layer = if !enabled {
             0.0
         } else if state.pressed {
@@ -639,22 +581,13 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         };
         // A look that changed needs drawing again, even with reduced
         // motion, where the springs jump and so never ask for a frame.
-        let changed = state.layer.target != layer
-            || state
-                .corners
-                .iter()
-                .zip(corners)
-                .any(|(spring, radius)| spring.target != radius);
+        let changed = state.layer.target != layer || state.corner.target != corner;
         if !state.started {
             state.started = true;
-            for (spring, radius) in state.corners.iter_mut().zip(corners) {
-                spring.jump_to(radius);
-            }
+            state.corner.jump_to(corner);
             state.layer.jump_to(layer);
         } else {
-            for (spring, radius) in state.corners.iter_mut().zip(corners) {
-                spring.go_to(radius);
-            }
+            state.corner.go_to(corner);
             state.layer.go_to(layer);
             if changed {
                 shell.request_redraw();
@@ -664,10 +597,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 let now: Instant = *now;
-                let mut moving = false;
-                for spring in &mut state.corners {
-                    moving |= spring.advance(now);
-                }
+                let mut moving = state.corner.advance(now);
                 moving |= state.layer.advance(now);
                 if moving {
                     shell.request_redraw();
@@ -693,27 +623,18 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         let scheme = Scheme::of(theme);
         let bounds = layout.bounds();
         let colors = colors(&scheme, self.look.kind, self.look.selected, self.enabled());
-        let [top_left, top_right, bottom_right, bottom_left] = state
-            .corners
-            .map(|spring| spring.value.clamp(0.0, bounds.height / 2.0));
-        let radius = border::Radius {
-            top_left,
-            top_right,
-            bottom_right,
-            bottom_left,
-        };
+        let radius = state.corner.value.clamp(0.0, bounds.height / 2.0);
         let border = Border {
             color: colors.outline.unwrap_or(Color::TRANSPARENT),
             width: if colors.outline.is_some() { 1.0 } else { 0.0 },
-            radius,
+            radius: radius.into(),
         };
-        let shadow = elevation::shadow(&scheme, colors.level);
-        if colors.container.is_some() || colors.outline.is_some() || colors.level > 0 {
+        if colors.container.is_some() || colors.outline.is_some() {
             renderer.fill_quad(
                 Quad {
                     bounds,
                     border,
-                    shadow,
+                    shadow: Shadow::default(),
                     snap: true,
                 },
                 Background::Color(colors.container.unwrap_or(Color::TRANSPARENT)),
@@ -723,9 +644,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             // Accent-filled pills darken on hover/press like being pressed
             // rather than washing white text out with a white tint.
             let layer_color = match (self.look.kind, self.look.selected) {
-                (Kind::Filled, None | Some(true))
-                | (Kind::Tonal, Some(true))
-                | (Kind::Elevated, Some(true)) => Color::BLACK,
+                (Kind::Filled, None | Some(true)) | (Kind::Tonal, Some(true)) => Color::BLACK,
                 _ => colors.content,
             };
             renderer.fill_quad(
@@ -757,7 +676,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
                     border: Border {
                         color: scheme.secondary,
                         width,
-                        radius: grow(radius, out),
+                        radius: (radius + out).into(),
                     },
                     shadow: Shadow::default(),
                     snap: true,
@@ -818,15 +737,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
 
 /// M3 focus indicator thickness.
 const FOCUS_RING: f32 = 3.0;
-
-fn grow(radius: border::Radius, amount: f32) -> border::Radius {
-    border::Radius {
-        top_left: radius.top_left + amount,
-        top_right: radius.top_right + amount,
-        bottom_right: radius.bottom_right + amount,
-        bottom_left: radius.bottom_left + amount,
-    }
-}
 
 impl<'a, Message: Clone + 'a> From<Button<'a, Message>> for Element<'a, Message> {
     fn from(button: Button<'a, Message>) -> Self {

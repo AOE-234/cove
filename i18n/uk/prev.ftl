@@ -29,13 +29,9 @@ settings-colors = Кольори
 settings-windows = Вікна
 settings-default-app = Застосунок за замовчуванням
 settings-default-app-label = Відкривати файли в prev
-settings-default-app-note = Зробити prev застосунком, що відкриває PDF, зображення, рисунки SVG і файли Markdown.
-settings-default-app-note-windows = У Windows застосунки за замовчуванням вибирають лише в її власних параметрах. Кнопка відкриває там сторінку prev.
 settings-default-app-note-macos = macOS просить підтвердити кожен тип: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP і AVIF.
 settings-default-app-status = Типи файлів, що відкриваються в prev: { $set } з { $total }.
 settings-default-app-button = Зробити за замовчуванням
-settings-default-app-button-windows = Відкрити параметри
-settings-default-app-no-entry = Ярлик робочого столу prev не встановлено, тому система не може відкривати ним файли. Установіть prev з пакета або за допомогою scripts/install.sh.
 settings-default-app-no-bundle = Відкрийте prev з prev.app, щоб зробити його застосунком за замовчуванням.
 settings-default-app-failed = Не вдалося зробити prev застосунком за замовчуванням: { $error }
 settings-storage = Зберігання
@@ -214,15 +210,8 @@ pdf-unlock = Розблокувати
 pdf-sidebar = Бічна панель
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = з { $count }
-pdf-zoom-out = Зменшити
-pdf-zoom-in = Збільшити
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = За розміром сторінки
 pdf-fit-width = За шириною
-pdf-actual-size = Справжній розмір
-pdf-view-continuous = Безперервне прокручування
-pdf-view-single-page = Одна сторінка
 pdf-view-two-pages = Дві сторінки
 pdf-undo = Відмінити
 pdf-redo = Повторити
@@ -230,9 +219,6 @@ pdf-rotate-left = Повернути ліворуч
 pdf-rotate-right = Повернути праворуч
 pdf-inspector = Інспектор
 pdf-markup = Розмітка
-# Tooltip of the button that opens the export dialog.
-pdf-export = Експорт
-pdf-settings = Параметри
 
 # Search field.
 pdf-search = Пошук
@@ -286,8 +272,6 @@ pdf-remove-bookmark = Видалити закладку
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Сторінки
 pages-insert-blank = Вставити порожню сторінку
 pages-insert-file = Вставити з файлу…
 pages-copy = { $count ->
@@ -416,8 +400,6 @@ action-settings = Параметри
 
 ## Toolbar
 
-app-toolbar-keep-shown = Завжди показувати панель інструментів
-app-toolbar-auto-hide = Ховати панель інструментів, коли вказівник поза вікном
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Ще
 
@@ -442,34 +424,15 @@ app-size-tb = { $size } ТБ
 
 ## Links and clipboard
 
-app-link-invalid = Недійсне посилання { $uri }: { $error }
 app-link-open-failed = Не вдалося відкрити { $uri }: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = установіть wl-clipboard, щоб вставляти зображення
-app-copy-needs-wl-clipboard = установіть wl-clipboard, щоб копіювати зображення
 app-copy-no-pixels = в області немає пікселів
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy не отримав даних
-app-copy-failed = збій wl-copy
-app-clipboard-open-failed = Не вдалося відкрити буфер обміну: { $error }
-app-copy-image-failed = Не вдалося скопіювати зображення: { $error }
+app-copy-failed = Не вдалося скопіювати до буфера обміну
 
 ## Printing
 
 print-failed = Не вдалося надрукувати: { $error }
 print-stopped = Друк перервано
 print-unavailable = Друк у цій системі поки недоступний.
-print-no-window = Не вдалося надрукувати: немає вікна для діалогу друку
-print-dialog-failed = Не вдалося показати діалог друку: { $error }
-# Shown after "Could not print:".
-print-job-not-started = принтер не почав завдання
-# Shown after "Could not print:".
-print-printer-stopped = принтер зупинився
-print-no-dialog = Для друку потрібне вікно друку робочого столу, яке входить до порталу робочого столу XDG, наприклад xdg-desktop-portal-gtk.
-print-no-cups = Працює лише друк у файл: принтерам потрібен CUPS, а його не встановлено.
-print-cups-stopped = Поки служба друку CUPS не запущена, працює лише друк у файл.
-print-no-printer = Жоден принтер не налаштовано, тому працює лише друк у файл. Додайте принтер у налаштуваннях принтерів або на localhost:631.
-print-not-set-up = Принтер { $printer } знайдено в мережі, але його не налаштовано, тому вікно друку може до нього не дістатися. Додайте його в налаштуваннях принтерів або на localhost:631.
 
 ## File dialogs
 
@@ -515,26 +478,15 @@ settings-input-language-note = Визначає, з якого боку почи
 settings-appearance-system = Як у системі
 settings-appearance-light = Світле
 settings-appearance-dark = Темне
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Кольори побудовано на основі акцентного кольору теми «{ $theme }».
 settings-system-accent-note = Кольори побудовано на основі акцентного кольору системи.
 settings-system-accent-none = У системі немає акцентного кольору, тому prev використовує колір, вибраний нижче.
 settings-accent-chosen-note = Кольори побудовано на основі кольору, вибраного нижче.
-settings-auto-hide = Ховати панель інструментів, коли вказівник поза вікном
-settings-auto-hide-note = Панель інструментів розташовується над документом і ховається, поки вказівник поза вікном.
 settings-animations = Анімація
 settings-animations-note = Висувні панелі, плавний рух сторінок і м’яка поява меню та діалогів.
 settings-animations-reduced = Вимкнено, поки в системі ввімкнено зменшення руху.
 settings-recent-previews = Показувати мініатюри недавніх файлів
 settings-recent-previews-note = Маленьке зображення кожного недавнього PDF або зображення у стартовому вікні. Якщо вимкнено, рядки показують плитку свого типу і недавні файли не читаються.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Радіус заокруглення
-settings-corner-radius-note = Для діалогів і плаваючої панелі інструментів.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Прозорість панелі
-settings-overlay-note = Наскільки сторінка просвічує крізь плаваючу панель інструментів.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Папка підписів
 settings-storage-versions = Папка історії версій
 settings-storage-bookmarks = Файл закладок

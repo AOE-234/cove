@@ -46,12 +46,7 @@ typedef struct fz_stream fz_stream;
 /**
 	Open the named file and wrap it in a stream.
 
-	filename: Path to a file. On non-Windows machines the filename
-	should be exactly as it would be passed to fopen(2). On Windows
-	machines, the path should be UTF-8 encoded so that non-ASCII
-	characters can be represented. Other platforms do the encoding
-	as standard anyway (and in most cases, particularly for MacOS
-	and Linux, the encoding they use is UTF-8 anyway).
+	filename: The path as passed to fopen(2).
 */
 fz_stream *fz_open_file(fz_context *ctx, const char *filename);
 
@@ -69,17 +64,6 @@ fz_stream *fz_open_file_autodelete(fz_context *ctx, const char *filename);
 */
 fz_stream *fz_try_open_file(fz_context *ctx, const char *name);
 
-#ifdef _WIN32
-/**
-	Open the named file and wrap it in a stream.
-
-	This function is only available when compiling for Win32.
-
-	filename: Wide character path to the file as it would be given
-	to _wfopen().
-*/
-fz_stream *fz_open_file_w(fz_context *ctx, const wchar_t *filename);
-#endif /* _WIN32 */
 
 /**
 	Return the filename (UTF-8 encoded) from which a stream was opened.

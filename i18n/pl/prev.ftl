@@ -29,13 +29,9 @@ settings-colors = Kolory
 settings-windows = Okna
 settings-default-app = Domyślna aplikacja
 settings-default-app-label = Otwieraj pliki w prev
-settings-default-app-note = Ustaw prev jako aplikację otwierającą pliki PDF, obrazy, rysunki SVG i pliki Markdown.
-settings-default-app-note-windows = Windows pozwala wybierać domyślne aplikacje tylko we własnych Ustawieniach. Ten przycisk otwiera tam stronę prev.
 settings-default-app-note-macos = macOS prosi o potwierdzenie każdego typu: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP i AVIF.
 settings-default-app-status = Typy plików otwierane w prev: { $set } z { $total }.
 settings-default-app-button = Ustaw jako domyślną
-settings-default-app-button-windows = Otwórz Ustawienia
-settings-default-app-no-entry = Wpis pulpitu prev nie jest zainstalowany, więc system nie może nim otwierać plików. Zainstaluj prev z pakietu lub za pomocą scripts/install.sh.
 settings-default-app-no-bundle = Otwórz prev z prev.app, aby ustawić ją jako domyślną.
 settings-default-app-failed = Nie można ustawić prev jako domyślnej: { $error }
 settings-storage = Przechowywanie
@@ -214,15 +210,8 @@ pdf-unlock = Odblokuj
 pdf-sidebar = Pasek boczny
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = z { $count }
-pdf-zoom-out = Pomniejsz
-pdf-zoom-in = Powiększ
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Dopasuj stronę
 pdf-fit-width = Dopasuj szerokość
-pdf-actual-size = Rzeczywisty rozmiar
-pdf-view-continuous = Przewijanie ciągłe
-pdf-view-single-page = Jedna strona
 pdf-view-two-pages = Dwie strony
 pdf-undo = Cofnij
 pdf-redo = Powtórz
@@ -230,9 +219,6 @@ pdf-rotate-left = Obróć w lewo
 pdf-rotate-right = Obróć w prawo
 pdf-inspector = Inspektor
 pdf-markup = Oznaczenia
-# Tooltip of the button that opens the export dialog.
-pdf-export = Eksportuj
-pdf-settings = Ustawienia
 
 # Search field.
 pdf-search = Szukaj
@@ -286,8 +272,6 @@ pdf-remove-bookmark = Usuń zakładkę
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Strony
 pages-insert-blank = Wstaw pustą stronę
 pages-insert-file = Wstaw z pliku…
 pages-copy = { $count ->
@@ -411,8 +395,6 @@ action-settings = Ustawienia
 
 ## Toolbar
 
-app-toolbar-keep-shown = Zawsze pokazuj pasek narzędzi
-app-toolbar-auto-hide = Ukrywaj pasek narzędzi, gdy wskaźnik opuści okno
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Więcej
 
@@ -437,34 +419,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Nieprawidłowy link { $uri }: { $error }
 app-link-open-failed = Nie można otworzyć { $uri }: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = zainstaluj wl-clipboard, aby wklejać obrazy
-app-copy-needs-wl-clipboard = zainstaluj wl-clipboard, aby kopiować obrazy
 app-copy-no-pixels = obszar nie zawiera pikseli
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy nie otrzymał danych
-app-copy-failed = błąd wl-copy
-app-clipboard-open-failed = Nie można otworzyć schowka: { $error }
-app-copy-image-failed = Nie można skopiować obrazu: { $error }
+app-copy-failed = Nie udało się skopiować do schowka
 
 ## Printing
 
 print-failed = Nie można wydrukować: { $error }
 print-stopped = Drukowanie przerwane
 print-unavailable = Drukowanie nie jest jeszcze dostępne w tym systemie.
-print-no-window = Nie można wydrukować: brak okna, nad którym można pokazać okno drukowania
-print-dialog-failed = Nie można wyświetlić okna drukowania: { $error }
-# Shown after "Could not print:".
-print-job-not-started = drukarka nie rozpoczęła zadania
-# Shown after "Could not print:".
-print-printer-stopped = drukarka się zatrzymała
-print-no-dialog = Drukowanie wymaga okna drukowania pulpitu, które dostarcza portal pulpitu XDG, taki jak xdg-desktop-portal-gtk.
-print-no-cups = Działa tylko drukowanie do pliku: drukarki wymagają CUPS, który nie jest zainstalowany.
-print-cups-stopped = Dopóki usługa drukowania CUPS nie działa, działa tylko drukowanie do pliku.
-print-no-printer = Nie skonfigurowano żadnej drukarki, więc działa tylko drukowanie do pliku. Dodaj drukarkę w ustawieniach drukarek lub pod adresem localhost:631.
-print-not-set-up = Drukarkę { $printer } znaleziono w sieci, ale nie jest skonfigurowana, więc okno drukowania może do niej nie dotrzeć. Dodaj ją w ustawieniach drukarek lub pod adresem localhost:631.
 
 ## File dialogs
 
@@ -510,26 +473,15 @@ settings-input-language-note = Określa, po której stronie zaczyna się puste p
 settings-appearance-system = Systemowy
 settings-appearance-light = Jasny
 settings-appearance-dark = Ciemny
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Kolory są tworzone na podstawie akcentu motywu „{ $theme }”.
 settings-system-accent-note = Kolory są tworzone na podstawie koloru akcentu systemu.
 settings-system-accent-none = System nie ma koloru akcentu, więc prev używa koloru wybranego poniżej.
 settings-accent-chosen-note = Kolory są tworzone na podstawie koloru wybranego poniżej.
-settings-auto-hide = Ukrywaj pasek narzędzi, gdy wskaźnik opuści okno
-settings-auto-hide-note = Pasek narzędzi unosi się nad dokumentem i chowa się, gdy wskaźnik jest poza oknem.
 settings-animations = Animacje
 settings-animations-note = Wysuwane paski i panele, płynnie przesuwane strony oraz łagodnie pojawiające się menu i okna dialogowe.
 settings-animations-reduced = Wyłączone, gdy system prosi o ograniczenie ruchu.
 settings-recent-previews = Pokazuj podglądy ostatnich plików
 settings-recent-previews-note = Mały obraz każdego ostatniego pliku PDF lub obrazu w oknie startowym. Po wyłączeniu wiersze pokazują kafelek swojego typu i żaden ostatni plik nie jest odczytywany.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Promień narożników
-settings-corner-radius-note = Dla okien dialogowych i pływającego paska narzędzi.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Przezroczystość paska
-settings-overlay-note = Na ile strona prześwituje przez pływający pasek narzędzi.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Folder podpisów
 settings-storage-versions = Folder historii wersji
 settings-storage-bookmarks = Plik zakładek

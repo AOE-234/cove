@@ -17,9 +17,19 @@ fn taps(n: usize, size: usize) -> (usize, [f32; 4]) {
 pub(super) fn resize(pixels: &[u8], width: u32, height: u32) -> Option<Handle> {
     let parallel = u64::from(width) * u64::from(height) >= super::LARGE_STILL;
     resize_with(pixels, width, height, parallel)
+        .map(|out| rgba_handle(width / 2, height / 2, out.into()))
 }
 
-fn resize_with(pixels: &[u8], width: u32, height: u32, parallel: bool) -> Option<Handle> {
+pub(in super::super) fn preview(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    resize_with(
+        pixels,
+        width,
+        height,
+        u64::from(width) * u64::from(height) >= 1_000_000,
+    )
+}
+
+fn resize_with(pixels: &[u8], width: u32, height: u32, parallel: bool) -> Option<Vec<u8>> {
     if width < 4 || height < 4 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
         return None;
     }
@@ -52,7 +62,7 @@ fn resize_with(pixels: &[u8], width: u32, height: u32, parallel: bool) -> Option
     if !done {
         rows(&mut out, 0);
     }
-    Some(rgba_handle(width / 2, height / 2, out.into()))
+    Some(out)
 }
 
 fn resize_rows(pixels: &[u8], w: usize, h: usize, out: &mut [u8], offset: usize) {
@@ -111,16 +121,39 @@ mod tests {
     }
 
     #[test]
+    fn large_thumbnail_matches_one_pass_with_transparency() {
+        let image = image::RgbaImage::from_fn(2400, 1800, |x, y| {
+            image::Rgba([x as u8, y as u8, x.wrapping_mul(y) as u8, (x ^ y) as u8])
+        });
+        let expected = image::imageops::thumbnail(&image, 480, 360);
+        let photo = prev_image::decode::Frame {
+            width: 2400,
+            height: 1800,
+            pixels: image.into_raw(),
+            delay: std::time::Duration::ZERO,
+        };
+        let Handle::Rgba { pixels, .. } = super::super::thumbnail_of(&photo) else {
+            panic!("missing thumbnail")
+        };
+        assert!(pixels.as_ref() == expected.as_raw());
+    }
+
+    #[test]
     fn quarter_size_reuses_the_half_size_filter() {
-        let large = std::env::var_os("PREV_SPEED_48MP").is_some();
-        let (w, h) = if large { (8064, 6048) } else { (96, 64) };
+        compare_quarter(96, 64);
+    }
+
+    #[test]
+    #[ignore = "large photo memory check"]
+    fn quarter_size_on_a_48mp_photo() {
+        compare_quarter(8064, 6048);
+    }
+
+    fn compare_quarter(w: u32, h: u32) {
         let image = image::RgbaImage::from_fn(w, h, |x, y| {
             image::Rgba([(x % 256) as u8, (y % 256) as u8, 63, 255])
         });
-        let start = std::time::Instant::now();
         let old = reference(&image, w / 4, h / 4, FilterType::Triangle);
-        let direct = start.elapsed();
-        let start = std::time::Instant::now();
         let Handle::Rgba {
             pixels,
             width,
@@ -130,7 +163,6 @@ mod tests {
         else {
             unreachable!()
         };
-        let pyramid = start.elapsed();
         assert_eq!((width, height), old.dimensions());
         let error: u64 = pixels
             .iter()
@@ -138,9 +170,6 @@ mod tests {
             .map(|(x, y)| u64::from(x.abs_diff(*y)))
             .sum();
         assert!(error < pixels.len() as u64);
-        if large {
-            println!("BENCH 48 MP to quarter size: direct {direct:?}, pyramid {pyramid:?}");
-        }
     }
 
     #[test]
@@ -153,11 +182,7 @@ mod tests {
             });
             let expected = reference(&image, w / 2, h / 2, FilterType::Triangle);
             for parallel in [false, true] {
-                let Handle::Rgba { pixels, .. } =
-                    resize_with(image.as_raw(), w, h, parallel).unwrap()
-                else {
-                    unreachable!()
-                };
+                let pixels = resize_with(image.as_raw(), w, h, parallel).unwrap();
                 assert_eq!(pixels.len(), expected.len());
                 assert_eq!(
                     pixels

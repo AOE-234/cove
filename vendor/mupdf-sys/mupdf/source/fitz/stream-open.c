@@ -31,22 +31,13 @@
 #include <errno.h>
 #include <stdio.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <wchar.h>
-#else
 #include <unistd.h>
-#endif
 
 int
 fz_file_exists(fz_context *ctx, const char *path)
 {
 	FILE *file;
-#ifdef _WIN32
-	file = fz_fopen_utf8(path, "rb");
-#else
 	file = fopen(path, "rb");
-#endif
 	if (file)
 		fclose(file);
 	return !!file;
@@ -106,16 +97,12 @@ fz_drop_stream(fz_context *ctx, fz_stream *stm)
 
 /* File stream */
 
-// TODO: WIN32: HANDLE CreateFileW(), etc.
 // TODO: POSIX: int creat(), read(), write(), lseeko, etc.
 
 typedef struct
 {
 	FILE *file;
 	char *filename;
-#ifdef _WIN32
-	wchar_t *filename_w;
-#endif
 	int del_on_drop;
 	unsigned char buffer[4096];
 } fz_file_stream;
@@ -140,18 +127,10 @@ static int next_file(fz_context *ctx, fz_stream *stm, size_t n)
 static void seek_file(fz_context *ctx, fz_stream *stm, int64_t offset, int whence)
 {
 	fz_file_stream *state = stm->state;
-#ifdef _WIN32
-	int64_t n = _fseeki64(state->file, offset, whence);
-#else
 	int64_t n = fseeko(state->file, offset, whence);
-#endif
 	if (n < 0)
 		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot seek: %s", strerror(errno));
-#ifdef _WIN32
-	stm->pos = _ftelli64(state->file);
-#else
 	stm->pos = ftello(state->file);
-#endif
 	stm->rp = state->buffer;
 	stm->wp = state->buffer;
 }
@@ -161,16 +140,8 @@ static void drop_file(fz_context *ctx, void *state_)
 	fz_file_stream *state = state_;
 	if (state->filename && state->del_on_drop)
 	{
-#ifdef _WIN32
-		if (state->filename_w)
-			_wunlink(state->filename_w);
-		else
-#endif
 		unlink(state->filename);
 	}
-#ifdef _WIN32
-	fz_free(ctx, state->filename_w);
-#endif
 	fz_free(ctx, state->filename);
 	fz_free(ctx, state);
 }
@@ -195,23 +166,11 @@ fz_open_file_ptr(fz_context *ctx, FILE *file, const char *name, int wide, int de
 
 	fz_var(state);
 
-#ifndef _WIN32
 	assert(!wide);
-#endif
 	fz_try(ctx)
 	{
 		state = fz_malloc_struct(ctx, fz_file_stream);
 		state->file = file;
-#ifdef _WIN32
-		if (wide)
-		{
-			size_t z = wcslen((const wchar_t *)name)+1;
-			state->filename_w = fz_malloc(ctx, z*2);
-			memcpy(state->filename_w, name, z*2);
-			state->filename = fz_utf8_from_wchar(ctx, (const wchar_t *)name);
-		}
-		else
-#endif
 		state->filename = fz_strdup(ctx, name);
 		state->del_on_drop = del_on_drop;
 
@@ -223,11 +182,6 @@ fz_open_file_ptr(fz_context *ctx, FILE *file, const char *name, int wide, int de
 		if (state == NULL && del_on_drop)
 		{
 			fclose(file);
-#ifdef _WIN32
-			if (wide)
-				_wunlink((const wchar_t *)name);
-			else
-#endif
 				unlink(name);
 		}
 		else
@@ -255,11 +209,7 @@ fz_stream *
 fz_open_file(fz_context *ctx, const char *name)
 {
 	FILE *file;
-#ifdef _WIN32
-	file = fz_fopen_utf8(name, "rb");
-#else
 	file = fopen(name, "rb");
-#endif
 	if (file == NULL)
 		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot open %s: %s", name, strerror(errno));
 	return fz_open_file_ptr(ctx, file, name, 0, 0);
@@ -269,11 +219,7 @@ fz_stream *
 fz_open_file_autodelete(fz_context *ctx, const char *name)
 {
 	FILE *file;
-#ifdef _WIN32
-	file = fz_fopen_utf8(name, "rb");
-#else
 	file = fopen(name, "rb");
-#endif
 	if (file == NULL)
 		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot open %s: %s", name, strerror(errno));
 	return fz_open_file_ptr(ctx, file, name, 0, 1);
@@ -283,27 +229,12 @@ fz_stream *
 fz_try_open_file(fz_context *ctx, const char *name)
 {
 	FILE *file;
-#ifdef _WIN32
-	file = fz_fopen_utf8(name, "rb");
-#else
 	file = fopen(name, "rb");
-#endif
 	if (file == NULL)
 		return NULL;
 	return fz_open_file_ptr(ctx, file, name, 0, 0);
 }
 
-#ifdef _WIN32
-fz_stream *
-fz_open_file_w(fz_context *ctx, const wchar_t *name)
-{
-	FILE *file = _wfopen(name, L"rb");
-	if (file == NULL)
-		fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot open file %ls: %s", name, strerror(errno));
-
-	return fz_open_file_ptr(ctx, file, (const char *)name, 1, 0);
-}
-#endif
 
 const char *
 fz_stream_filename(fz_context *ctx, fz_stream *stm)

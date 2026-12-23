@@ -62,7 +62,7 @@ pub fn fill(status: button::Status, hover: Color, pressed: Color) -> Option<Colo
         button::Status::Hovered => (1.0, 0.0),
         _ => (0.0, 0.0),
     });
-    let mix = |from: f32, to: f32| from + (to - from) * down;
+    let mix = |from, to| crate::ui::mix(from, to, down);
     (over > 0.0).then(|| {
         Color {
             r: mix(hover.r, pressed.r),

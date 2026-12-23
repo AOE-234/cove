@@ -269,30 +269,28 @@ impl Prev {
         if *pictured != source {
             return Task::none();
         }
-        {
-            let flight = prev::drag_preview_macos::fly(
-                &picture.rgba,
-                (picture.width, picture.height),
-                (
-                    f64::from(from.x),
-                    f64::from(from.y),
-                    f64::from(from.width),
-                    f64::from(from.height),
-                ),
-                alpha.0,
-            );
-            let Some(flight) = flight else {
-                return Task::none();
-            };
-            self.start_motion(window_motion::Motion {
-                mover: window_motion::Mover::Flight(flight),
-                alpha,
-                rect: Some((from, to)),
-                start: Instant::now(),
-                seconds: prev::drag_preview_macos::FLIGHT_SECONDS,
-                instant: self.motion_off(),
-            })
-        }
+        let flight = prev::drag_preview_macos::fly(
+            &picture.rgba,
+            (picture.width, picture.height),
+            (
+                f64::from(from.x),
+                f64::from(from.y),
+                f64::from(from.width),
+                f64::from(from.height),
+            ),
+            alpha.0,
+        );
+        let Some(flight) = flight else {
+            return Task::none();
+        };
+        self.start_motion(window_motion::Motion {
+            mover: window_motion::Mover::Flight(flight),
+            alpha,
+            rect: Some((from, to)),
+            start: Instant::now(),
+            seconds: prev::drag_preview_macos::FLIGHT_SECONDS,
+            instant: self.motion_off(),
+        })
     }
 
     /// The screenshot of the window moved by its top bar, for its picture.
@@ -313,20 +311,9 @@ impl Prev {
             anchor: iced::Vector::ZERO,
             cut: None,
         };
-        let edge = [128, 128, 128, 96];
-        Task::perform(
-            prev::bg::spawn(move || {
-                drag_preview::thumbnail(
-                    &shot.rgba,
-                    shot.size.width,
-                    shot.size.height,
-                    shot.scale_factor,
-                    frame,
-                    edge,
-                )
-            }),
-            move |picture| Message::WindowDropPicture(source, serial, picture.ok().flatten()),
-        )
+        drag_preview::shrink(shot, frame, move |picture| {
+            Message::WindowDropPicture(source, serial, picture)
+        })
     }
 
     /// The picture of the window moved by its top bar is ready: if it is

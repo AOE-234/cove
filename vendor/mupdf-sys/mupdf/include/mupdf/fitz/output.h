@@ -143,9 +143,6 @@ fz_output *fz_new_output(fz_context *ctx, int bufsiz, void *state, fz_output_wri
 	Open an output stream that writes to a
 	given path. This stream will always be a binary stream.
 
-	On Windows, if this stream is stdout or stderr, these will
-	be set to binary.
-
 	filename: The filename to write to (specified in UTF-8).
 
 	append: non-zero if we should append to the file, rather than
@@ -184,14 +181,6 @@ fz_output *fz_stdout(fz_context *ctx);
 */
 fz_output *fz_stderr(fz_context *ctx);
 
-#ifdef _WIN32
-/**
-	Retrieve an fz_output that directs to OutputDebugString.
-
-	Optionally may be fz_dropped when finished with.
-*/
-fz_output *fz_stdods(fz_context *ctx);
-#endif
 
 /**
 	Set the output stream to be used for fz_stddbg. Set to NULL to
@@ -200,9 +189,7 @@ fz_output *fz_stdods(fz_context *ctx);
 void fz_set_stddbg(fz_context *ctx, fz_output *out);
 
 /**
-	Retrieve an fz_output for the default debugging stream. On
-	Windows this will be OutputDebugString for non-console apps.
-	Otherwise, it is always fz_stderr.
+	Retrieve an fz_output for the default debugging stream (stderr).
 
 	Optionally may be fz_dropped when finished with.
 */

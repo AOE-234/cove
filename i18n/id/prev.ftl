@@ -29,13 +29,9 @@ settings-colors = Warna
 settings-windows = Jendela
 settings-default-app = Aplikasi bawaan
 settings-default-app-label = Buka berkas dengan prev
-settings-default-app-note = Jadikan prev sebagai aplikasi yang membuka PDF, gambar, grafik SVG, dan berkas Markdown.
-settings-default-app-note-windows = Windows hanya mengizinkan pemilihan aplikasi bawaan di Pengaturannya sendiri. Tombol ini membuka halaman prev di sana.
 settings-default-app-note-macos = macOS meminta Anda mengonfirmasi setiap jenis: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, dan AVIF.
 settings-default-app-status = { $set } dari { $total } jenis berkas dibuka dengan prev.
 settings-default-app-button = Jadikan Bawaan
-settings-default-app-button-windows = Buka Pengaturan
-settings-default-app-no-entry = Entri desktop prev belum terpasang, sehingga sistem tidak dapat membuka berkas dengannya. Pasang prev dari paket atau dengan scripts/install.sh.
 settings-default-app-no-bundle = Buka prev dari prev.app untuk menjadikannya aplikasi bawaan.
 settings-default-app-failed = Tidak dapat menjadikan prev sebagai aplikasi bawaan: { $error }
 settings-storage = Penyimpanan
@@ -172,14 +168,8 @@ pdf-unlock = Buka Kunci
 
 pdf-sidebar = Bilah samping
 pdf-page-of = dari { $count }
-pdf-zoom-out = Perkecil
-pdf-zoom-in = Perbesar
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Paskan halaman
 pdf-fit-width = Paskan lebar
-pdf-actual-size = Ukuran sebenarnya
-pdf-view-continuous = Gulir bersambung
-pdf-view-single-page = Satu halaman
 pdf-view-two-pages = Dua halaman
 pdf-undo = Urungkan
 pdf-redo = Ulangi
@@ -187,8 +177,6 @@ pdf-rotate-left = Putar ke kiri
 pdf-rotate-right = Putar ke kanan
 pdf-inspector = Inspektur
 pdf-markup = Markah
-pdf-export = Ekspor
-pdf-settings = Pengaturan
 
 pdf-search = Cari
 pdf-searching = Mencari…
@@ -230,7 +218,6 @@ pdf-remove-bookmark = Hapus penanda
 
 ## Page editing
 
-pages-menu = Halaman
 pages-insert-blank = Sisipkan Halaman Kosong
 pages-insert-file = Sisipkan dari Berkas…
 pages-copy = { $count ->
@@ -319,8 +306,6 @@ action-settings = Pengaturan
 
 ## Toolbar
 
-app-toolbar-keep-shown = Selalu tampilkan bilah alat
-app-toolbar-auto-hide = Sembunyikan bilah alat saat penunjuk keluar
 app-toolbar-more = Lainnya
 
 ## File facts
@@ -337,30 +322,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Tautan tidak valid { $uri }: { $error }
 app-link-open-failed = Tidak dapat membuka { $uri }: { $error }
-app-paste-needs-wl-clipboard = pasang wl-clipboard untuk menempel gambar
-app-copy-needs-wl-clipboard = pasang wl-clipboard untuk menyalin gambar
 app-copy-no-pixels = area tidak memiliki piksel
-app-copy-no-input = wl-copy tidak menerima masukan
-app-copy-failed = wl-copy gagal
-app-clipboard-open-failed = Tidak dapat membuka papan klip: { $error }
-app-copy-image-failed = Tidak dapat menyalin gambar: { $error }
+app-copy-failed = Tidak dapat menyalin ke papan klip
 
 ## Printing
 
 print-failed = Tidak dapat mencetak: { $error }
 print-stopped = Pencetakan terhenti
 print-unavailable = Pencetakan belum tersedia di sistem ini.
-print-no-window = Tidak dapat mencetak: tidak ada jendela untuk menampilkan dialog cetak
-print-dialog-failed = Tidak dapat menampilkan dialog cetak: { $error }
-print-job-not-started = printer tidak memulai pekerjaan cetak
-print-printer-stopped = printer berhenti
-print-no-dialog = Pencetakan memerlukan dialog cetak desktop, yang disertakan oleh portal desktop XDG seperti xdg-desktop-portal-gtk.
-print-no-cups = Hanya mencetak ke file yang berfungsi: printer memerlukan CUPS, yang belum terpasang.
-print-cups-stopped = Hanya mencetak ke file yang berfungsi selama CUPS, layanan pencetakan, tidak berjalan.
-print-no-printer = Belum ada printer yang disiapkan, jadi hanya mencetak ke file yang berfungsi. Tambahkan printer di pengaturan printer atau di localhost:631.
-print-not-set-up = { $printer } ditemukan di jaringan tetapi belum disiapkan, jadi dialog cetak mungkin tidak dapat menjangkaunya. Tambahkan di pengaturan printer atau di localhost:631.
 
 ## File dialogs
 
@@ -400,24 +370,15 @@ settings-input-language-note = Menentukan sisi awal kolom teks yang kosong. Teks
 settings-appearance-system = Sistem
 settings-appearance-light = Terang
 settings-appearance-dark = Gelap
-settings-omarchy-note = Warna dibuat dari aksen “{ $theme }”.
 settings-system-accent-note = Warna dibuat dari warna aksen sistem.
 settings-system-accent-none = Sistem tidak memiliki warna aksen, sehingga prev memakai warna yang dipilih di bawah.
 settings-accent-chosen-note = Warna dibuat dari warna yang dipilih di bawah.
-settings-auto-hide = Sembunyikan bilah alat saat penunjuk keluar
-settings-auto-hide-note = Bilah alat melayang di atas dokumen dan bergeser menyingkir saat penunjuk berada di luar jendela.
 settings-animations = Animasi
 settings-animations-note = Bilah, panel, dan halaman yang bergeser, serta menu dan dialog yang memudar dengan lembut.
 settings-animations-reduced = Nonaktif selama sistem meminta gerakan dikurangi.
 settings-recent-previews = Tampilkan pratinjau file terbaru
 settings-recent-previews-note = Gambar kecil setiap PDF atau gambar terbaru di jendela mulai. Jika mati, baris menampilkan ubin jenisnya dan tidak ada file terbaru yang dibaca.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Radius sudut
-settings-corner-radius-note = Untuk dialog dan bilah alat melayang.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparansi lapisan
-settings-overlay-note = Seberapa banyak halaman yang terlihat menembus bilah alat melayang.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Folder tanda tangan
 settings-storage-versions = Folder riwayat versi
 settings-storage-bookmarks = Berkas penanda

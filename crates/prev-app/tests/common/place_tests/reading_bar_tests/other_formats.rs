@@ -471,7 +471,6 @@ fn a_marked_photo_shares_the_same_pixels_as_export_and_never_its_neighbour() {
 fn opening_a_new_photo_after_rename_shows_the_new_photo() {
     let dir = crate::app::test_folder();
     let scan = dir.path().join("scan.png");
-    let graded = dir.path().join("graded.png");
     let first = ::image::RgbaImage::from_pixel(140, 100, ::image::Rgba([20, 80, 200, 255]));
     first.save(&scan).unwrap();
 
@@ -531,7 +530,6 @@ fn opening_a_new_photo_after_rename_shows_the_new_photo() {
         prev_store::paths::canonical(&scan_path)
     );
     assert_eq!((shown.width, shown.height), (35, 26));
-    let _ = graded;
 }
 
 #[test]

@@ -28,9 +28,6 @@
 #include <float.h>
 #include <stdlib.h>
 
-#ifdef _WIN32
-#include <windows.h> /* for MultiByteToWideChar etc. */
-#endif
 
 #include "utfdata.h"
 
@@ -248,33 +245,12 @@ fz_basename(const char *path)
 	return name + 1;
 }
 
-#ifdef _WIN32
-
-char *fz_realpath(const char *path, char *buf)
-{
-	wchar_t wpath[PATH_MAX];
-	wchar_t wbuf[PATH_MAX];
-	int i;
-	if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, PATH_MAX))
-		return NULL;
-	if (!GetFullPathNameW(wpath, PATH_MAX, wbuf, NULL))
-		return NULL;
-	if (!WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, buf, PATH_MAX, NULL, NULL))
-		return NULL;
-	for (i=0; buf[i]; ++i)
-		if (buf[i] == '\\')
-			buf[i] = '/';
-	return buf;
-}
-
-#else
 
 char *fz_realpath(const char *path, char *buf)
 {
 	return realpath(path, buf);
 }
 
-#endif
 
 static inline int ishex(int a)
 {
@@ -1102,69 +1078,6 @@ void *fz_memmem(const void *h0, size_t k, const void *n0, size_t l)
 	if (l==4) return fourbyte_memmem(h, k, n);
 
 	return twoway_memmem(h, h+k, n, l);
-}
-
-char *
-fz_utf8_from_wchar(fz_context *ctx, const wchar_t *s)
-{
-	const wchar_t *src = s;
-	char *d;
-	char *dst;
-	int len = 1;
-
-	while (*src)
-	{
-		len += fz_runelen(*src++);
-	}
-
-	d = Memento_label(fz_malloc(ctx, len), "utf8_from_wchar");
-	dst = d;
-	src = s;
-	while (*src)
-	{
-		dst += fz_runetochar(dst, *src++);
-	}
-	*dst = 0;
-
-	return d;
-}
-
-wchar_t *
-fz_wchar_from_utf8(fz_context *ctx, const char *path)
-{
-	size_t z = 0;
-	const char *p = path;
-	wchar_t *wpath, *w;
-
-	if (!path)
-		return NULL;
-
-	while (*p)
-	{
-		int c;
-		p += fz_chartorune(&c, p);
-		z++;
-		if (c >= 0x10000)
-			z++;
-	}
-
-	w = wpath = fz_malloc(ctx, 2*(z+1));
-	while (*path)
-	{
-		int c;
-		path += fz_chartorune(&c, path);
-		if (c >= 0x10000)
-		{
-			c -= 0x10000;
-			*w++ = 0xd800 + (c>>10);
-			*w++ = 0xdc00 + (c&1023);
-		}
-		else
-			*w++ = c;
-	}
-	*w = 0;
-
-	return wpath;
 }
 
 const char *

@@ -64,7 +64,7 @@ pub struct Place {
 }
 
 impl Place {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.x.is_finite() && self.y.is_finite() && self.zoom.is_finite() && self.zoom > 0.0
     }
 }

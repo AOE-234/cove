@@ -220,7 +220,7 @@ impl MarkdownWindow {
     }
 
     pub(crate) fn edit_body<'a>(&'a self, theme: &Theme, width: f32) -> Element<'a, Message> {
-        use crate::edit::{EditPane, HighlightSettings, MarkdownHighlighter, format_token};
+        use crate::edit::{EditPane, MarkdownHighlighter, format_token};
         let pane = if width < 900.0
             && self.edit.pane == EditPane::Split
             && self.split_orientation == prev_store::settings::SplitOrientation::Vertical
@@ -233,9 +233,9 @@ impl MarkdownWindow {
             return self.document(theme, width);
         }
         let editor_font_size = (f32::from(self.font_size) * 0.875).clamp(11.0, 28.0);
-        let hl_settings = HighlightSettings::from_theme(theme);
-        let content = self.edit.content.as_ref().expect("active Markdown editor");
-        let editor = iced::widget::text_editor(content)
+        let hl_settings = ui::Scheme::of(theme);
+        let buffer = self.edit.content.as_ref().expect("active Markdown editor");
+        let editor = iced::widget::text_editor(&buffer.editor)
             .id(self.edit.editor_id.clone())
             .font(iced::Font::MONOSPACE)
             .size(editor_font_size)
@@ -469,17 +469,13 @@ impl MarkdownWindow {
     }
 
     pub(crate) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {
-        if self.tips {
-            let tips = bar::modal::Tips {
-                sheet: tips_sheet(),
-                more: self.tips_more,
-                toggle_more: Message::MoreTips(!self.tips_more),
-                body_height: None,
-            };
-            bar::modal::tips(base, tips, Message::Tips(false))
-        } else {
-            base
-        }
+        let tips = bar::modal::Tips {
+            sheet: tips_sheet(),
+            more: self.tips_more,
+            toggle_more: Message::MoreTips(!self.tips_more),
+            body_height: None,
+        };
+        bar::modal::tips(base, tips, Message::Tips(false))
     }
 }
 

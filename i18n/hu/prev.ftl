@@ -28,13 +28,9 @@ settings-colors = Színek
 settings-windows = Ablakok
 settings-default-app = Alapértelmezett alkalmazás
 settings-default-app-label = A fájlokat a prev nyissa meg
-settings-default-app-note = A prev legyen az az alkalmazás, amely a PDF-eket, képeket, SVG-rajzokat és Markdown-fájlokat megnyitja.
-settings-default-app-note-windows = A Windowsban az alapértelmezett alkalmazások csak a rendszer saját Beállítások alkalmazásában választhatók ki. Ez ott megnyitja a prev oldalát.
 settings-default-app-note-macos = A macOS minden típushoz megerősítést kér: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP és AVIF.
 settings-default-app-status = { $total } fájltípusból { $set } nyílik meg a prevvel.
 settings-default-app-button = Beállítás alapértelmezettként
-settings-default-app-button-windows = Beállítások megnyitása
-settings-default-app-no-entry = A prev asztali bejegyzése (desktop entry) nincs telepítve, így a rendszer nem tud vele fájlokat megnyitni. Telepítse a prevet csomagból vagy a scripts/install.sh segítségével.
 settings-default-app-no-bundle = Ahhoz, hogy a prev alapértelmezett legyen, a prev.app-ból indítsa el.
 settings-default-app-failed = Nem sikerült a prevet alapértelmezetté tenni: { $error }
 settings-storage = Tárolás
@@ -172,14 +168,8 @@ pdf-unlock = Feloldás
 
 pdf-sidebar = Oldalsáv
 pdf-page-of = / { $count }
-pdf-zoom-out = Kicsinyítés
-pdf-zoom-in = Nagyítás
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Oldalhoz igazítás
 pdf-fit-width = Szélességhez igazítás
-pdf-actual-size = Tényleges méret
-pdf-view-continuous = Folyamatos görgetés
-pdf-view-single-page = Egy oldal
 pdf-view-two-pages = Két oldal
 pdf-undo = Visszavonás
 pdf-redo = Ismétlés
@@ -187,8 +177,6 @@ pdf-rotate-left = Forgatás balra
 pdf-rotate-right = Forgatás jobbra
 pdf-inspector = Felügyelő
 pdf-markup = Jelölés
-pdf-export = Exportálás
-pdf-settings = Beállítások
 
 pdf-search = Keresés
 pdf-searching = Keresés…
@@ -231,7 +219,6 @@ pdf-remove-bookmark = Könyvjelző eltávolítása
 
 ## Page editing
 
-pages-menu = Oldalak
 pages-insert-blank = Üres oldal beszúrása
 pages-insert-file = Beszúrás fájlból…
 pages-copy = { $count ->
@@ -327,8 +314,6 @@ action-settings = Beállítások
 
 ## Toolbar
 
-app-toolbar-keep-shown = Az eszköztár mindig látható
-app-toolbar-auto-hide = Az eszköztár elrejtése, amikor a mutató elhagyja az ablakot
 app-toolbar-more = Továbbiak
 
 ## File facts
@@ -345,30 +330,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Érvénytelen hivatkozás ({ $uri }): { $error }
 app-link-open-failed = Nem sikerült megnyitni a hivatkozást ({ $uri }): { $error }
-app-paste-needs-wl-clipboard = képek beillesztéséhez telepítse a wl-clipboard csomagot
-app-copy-needs-wl-clipboard = képek másolásához telepítse a wl-clipboard csomagot
 app-copy-no-pixels = a területen nincsenek képpontok
-app-copy-no-input = a wl-copy nem kapott bemenetet
-app-copy-failed = a wl-copy hibát jelzett
-app-clipboard-open-failed = Nem sikerült megnyitni a vágólapot: { $error }
-app-copy-image-failed = Nem sikerült másolni a képet: { $error }
+app-copy-failed = Nem sikerült a vágólapra másolni
 
 ## Printing
 
 print-failed = Nem sikerült nyomtatni: { $error }
 print-stopped = A nyomtatás leállt
 print-unavailable = A nyomtatás ezen a rendszeren még nem érhető el.
-print-no-window = Nem sikerült nyomtatni: nincs ablak, amely fölött a nyomtatási párbeszédpanel megjelenhetne
-print-dialog-failed = Nem sikerült megjeleníteni a nyomtatási párbeszédpanelt: { $error }
-print-job-not-started = a nyomtató nem indította el a feladatot
-print-printer-stopped = a nyomtató leállt
-print-no-dialog = A nyomtatáshoz az asztali környezet nyomtatási párbeszédablaka kell, amely egy XDG asztali portállal érkezik, például az xdg-desktop-portal-gtk csomaggal.
-print-no-cups = Csak fájlba nyomtatás működik: a nyomtatókhoz CUPS kell, amely nincs telepítve.
-print-cups-stopped = Csak fájlba nyomtatás működik, amíg a CUPS nyomtatási szolgáltatás nem fut.
-print-no-printer = Nincs beállított nyomtató, így csak fájlba nyomtatás működik. Adjon hozzá egyet a nyomtatóbeállításokban vagy a localhost:631 címen.
-print-not-set-up = A(z) { $printer } nyomtató megtalálható a hálózaton, de nincs beállítva, így a nyomtatási párbeszédablak talán nem éri el. Adja hozzá a nyomtatóbeállításokban vagy a localhost:631 címen.
 
 ## File dialogs
 
@@ -408,24 +378,15 @@ settings-input-language-note = Meghatározza, melyik oldalon kezdődik egy üres
 settings-appearance-system = Rendszer
 settings-appearance-light = Világos
 settings-appearance-dark = Sötét
-settings-omarchy-note = A színek az Omarchy-téma („{ $theme }”) kiemelőszínéből készülnek.
 settings-system-accent-note = A színek a rendszer kiemelőszínéből készülnek.
 settings-system-accent-none = A rendszernek nincs kiemelőszíne, ezért a prev az alább kiválasztott színt használja.
 settings-accent-chosen-note = A színek az alább kiválasztott színből készülnek.
-settings-auto-hide = Az eszköztár elrejtése, amikor a mutató elhagyja az ablakot
-settings-auto-hide-note = Az eszköztár a dokumentum fölött lebeg, és eltűnik, amíg a mutató az ablakon kívül van.
 settings-animations = Animációk
 settings-animations-note = Becsúszó sávok és panelek, sikló oldalak, valamint lágyan áttűnő menük és párbeszédpanelek.
 settings-animations-reduced = Kikapcsolva, amíg a rendszer csökkentett mozgást kér.
 settings-recent-previews = Előnézet mutatása a legutóbbi fájlokról
 settings-recent-previews-note = Kis kép minden legutóbbi PDF-ről vagy képről a kezdőablakban. Kikapcsolva a sorok a típusuk csempéjét mutatják, és egyetlen legutóbbi fájl sem kerül beolvasásra.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Sarkok lekerekítése
-settings-corner-radius-note = A párbeszédpanelekhez és a lebegő eszköztárhoz.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Átfedés átlátszósága
-settings-overlay-note = Mennyire látszik át az oldal a lebegő eszköztáron.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Aláírások mappája
 settings-storage-versions = Verzióelőzmények mappája
 settings-storage-bookmarks = Könyvjelzőfájl

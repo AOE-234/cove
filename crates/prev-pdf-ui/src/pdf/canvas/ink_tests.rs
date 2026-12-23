@@ -53,6 +53,15 @@ impl Rig {
         event: mouse::Event,
         pos: Option<iced::Point>,
     ) -> (UiState, usize) {
+        self.send(v, Event::Mouse(event), pos)
+    }
+
+    fn send(
+        &mut self,
+        v: &mut PdfViewer,
+        event: Event,
+        pos: Option<iced::Point>,
+    ) -> (UiState, usize) {
         let mut ui = UserInterface::build(
             Element::new(PageCanvas::new(v, |m| m, false)),
             Size::new(700., 600.),
@@ -61,7 +70,7 @@ impl Rig {
         );
         let mut messages = vec![];
         let (state, _) = ui.update(
-            &[Event::Mouse(event)],
+            &[event],
             pos.map_or(Cursor::Unavailable, Cursor::Available),
             &mut self.renderer,
             &mut iced::advanced::clipboard::Null,
@@ -253,6 +262,16 @@ fn live_ink_long_stroke_and_window_exit_redraw() {
         0
     );
     assert_eq!(v.pending_overlays(0).count(), 1);
+
+    // 3. Another window coming up mid-stroke keeps what was drawn.
+    let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+    rig.input(&mut v, press, Some(p));
+    rig.input(&mut v, mouse::Event::CursorMoved { position: q }, Some(q));
+    assert!(v.live_ink().is_some());
+    let unfocused = Event::Window(window::Event::Unfocused);
+    assert_eq!(rig.send(&mut v, unfocused, Some(q)).1, 1);
+    assert!(v.live_ink().is_none());
+    assert_eq!(v.pending_overlays(0).count(), 2);
 }
 
 type Trace = Vec<(f32, f32)>;

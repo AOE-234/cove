@@ -38,7 +38,7 @@ pub struct Page {
 }
 
 /// The paper pages are made for: Letter where it is the usual paper, A4
-/// elsewhere. The print dialogs fit them to the paper chosen.
+/// elsewhere. The print dialog fits them to the paper chosen.
 pub fn paper() -> Size {
     match region() {
         Some(region) if LETTER_REGIONS.contains(&region.as_str()) => LETTER,
@@ -46,26 +46,11 @@ pub fn paper() -> Size {
     }
 }
 
-/// The region of the system's paper setting, where it has one, or of its
-/// language.
+/// The region of the Mac's language.
 fn region() -> Option<String> {
-    // The first one set wins, as POSIX looks them up.
-    ["LC_ALL", "LC_PAPER", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
-        .and_then(|locale| posix_region(&locale))
-        .or_else(|| {
-            i18n_embed::DesktopLanguageRequester::requested_languages()
-                .into_iter()
-                .find_map(|language| language.region.map(|region| region.as_str().to_owned()))
-        })
-}
-
-/// The region of a POSIX locale such as `en_US.UTF-8` or `de_DE@euro`.
-fn posix_region(locale: &str) -> Option<String> {
-    let name = locale.split(['.', '@']).next()?;
-    let (_, region) = name.split_once('_')?;
-    Some(region.to_ascii_uppercase())
+    i18n_embed::DesktopLanguageRequester::requested_languages()
+        .into_iter()
+        .find_map(|language| language.region.map(|region| region.as_str().to_owned()))
 }
 
 /// A page of `frame` alone, `width` by `height` pixels of the screen's
@@ -155,7 +140,7 @@ fn plain(row: &[u8]) -> bool {
 /// as they come, so they need not all be held at once.
 pub struct Printout {
     pages: mpsc::Sender<Page>,
-    written: iced::futures::channel::oneshot::Receiver<Result<(Vec<u8>, usize), String>>,
+    written: iced::futures::channel::oneshot::Receiver<Result<Vec<u8>, String>>,
 }
 
 impl Default for Printout {
@@ -170,17 +155,12 @@ impl Printout {
         let written = spawn(move || {
             let failed = |error: String| crate::fl!("print-failed", error = error);
             let mut document = PictureDocument::new();
-            let mut count = 0;
             for page in received {
                 document
                     .add(&page.picture, page.size, page.place)
                     .map_err(|error| failed(error.describe()))?;
-                count += 1;
             }
-            let bytes = document
-                .finish()
-                .map_err(|error| failed(error.describe()))?;
-            Ok((bytes, count))
+            document.finish().map_err(|error| failed(error.describe()))
         });
         Self { pages, written }
     }
@@ -190,40 +170,19 @@ impl Printout {
         let _ = self.pages.send(page);
     }
 
-    /// The printout's PDF and how many pages it has, once every page is
-    /// added.
-    async fn finish(self) -> Result<(Vec<u8>, usize), String> {
-        let Self { pages, written } = self;
-        drop(pages);
-        written
-            .await
-            .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))
-    }
-
     /// Shows the print dialog for the pages added, named `title` in the
     /// print queue. The file is gone once the dialog is done with it.
     pub async fn print(self, title: String) -> Result<(), String> {
-        let (bytes, _) = self.finish().await?;
+        let Self { pages, written } = self;
+        // The PDF is finished once no more pages can come.
+        drop(pages);
+        let bytes = written
+            .await
+            .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))?;
         let file = temporary(bytes).await?;
         let result = crate::portal::print(file.path().to_owned(), title).await;
         drop(file);
         result
-    }
-
-    /// Prints the pages added without the dialog: `job`'s pages and
-    /// copies, to its printer.
-    pub async fn send(self, title: String, job: Job) -> Result<crate::portal::Sent, String> {
-        let (bytes, count) = self.finish().await?;
-        let sheets = sheets(count, job.pages.as_deref(), job.copies)?;
-        let bytes = if sheets.iter().copied().eq(0..count) {
-            bytes
-        } else {
-            spawn(move || prev_pdf::select_pages(&bytes, &sheets))
-                .await
-                .unwrap_or(Err(prev_pdf::engine::Error::NoPages))
-                .map_err(|error| error.describe())?
-        };
-        send_pdf(bytes, title, job.printer).await
     }
 }
 
@@ -236,52 +195,6 @@ pub fn print_page(
     let printout = Printout::new();
     printout.add(page);
     printout.print(title)
-}
-
-/// What a print without the dialog prints: some pages, from 1, or all;
-/// how many copies; and the printer, or the default one.
-#[derive(Debug, Clone, Default)]
-pub struct Job {
-    pub pages: Option<Vec<usize>>,
-    pub copies: u32,
-    pub printer: Option<String>,
-}
-
-/// The pages a print sends, from 0: `pages`, from 1, in their order, or
-/// all `count`; the lot `copies` times over, so copies come collated.
-pub fn sheets(count: usize, pages: Option<&[usize]>, copies: u32) -> Result<Vec<usize>, String> {
-    if count == 0 {
-        return Err("There is nothing to print.".to_owned());
-    }
-    let chosen: Vec<usize> = match pages {
-        Some([]) => return Err("Give at least one page.".to_owned()),
-        Some(pages) => pages
-            .iter()
-            .map(|&page| {
-                (1..=count)
-                    .contains(&page)
-                    .then(|| page - 1)
-                    .ok_or_else(|| {
-                        format!("Page {page} is not in the document, which has {count} pages.")
-                    })
-            })
-            .collect::<Result<_, _>>()?,
-        None => (0..count).collect(),
-    };
-    Ok(chosen.repeat(copies.max(1) as usize))
-}
-
-/// Prints PDF `bytes` without the dialog, named `title` in the print
-/// queue, to `printer` or the default one.
-pub async fn send_pdf(
-    bytes: Vec<u8>,
-    title: String,
-    printer: Option<String>,
-) -> Result<crate::portal::Sent, String> {
-    let file = temporary(bytes).await?;
-    let sent = crate::portal::send(file.path().to_owned(), title, printer).await;
-    drop(file);
-    sent
 }
 
 /// `bytes` in a private temporary PDF, deleted when dropped.
@@ -322,13 +235,6 @@ mod tests {
                 })
             })
             .collect()
-    }
-
-    #[test]
-    fn locales_name_their_region() {
-        assert_eq!(posix_region("en_US.UTF-8").as_deref(), Some("US"));
-        assert_eq!(posix_region("de_DE@euro").as_deref(), Some("DE"));
-        assert_eq!(posix_region("C"), None);
     }
 
     #[test]
@@ -386,15 +292,6 @@ mod tests {
         let pixels = rows(b"\xff\xffxx\xff", 3);
         assert_eq!(plain_rows(&pixels, 3, 4), 2);
         assert_eq!(plain_rows(&pixels, 3, 1), 1);
-    }
-
-    #[test]
-    fn prints_send_the_pages_chosen_once_a_copy() {
-        assert_eq!(sheets(3, None, 1).unwrap(), [0, 1, 2]);
-        assert_eq!(sheets(3, Some(&[3, 1]), 2).unwrap(), [2, 0, 2, 0]);
-        assert!(sheets(3, Some(&[4]), 1).is_err());
-        assert!(sheets(3, Some(&[]), 1).is_err());
-        assert!(sheets(0, None, 1).is_err());
     }
 
     #[test]

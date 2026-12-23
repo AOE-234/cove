@@ -44,13 +44,16 @@ impl MarkdownWindow {
                 self.update(Message::Loaded(result))
             }
             Message::Loaded(Ok((source, disk_id))) => {
-                // A watcher can echo our own save. Refresh the preview but preserve the editor.
+                // A brief read failure is not a conflict once the exact revision is readable again.
                 let same = self.edit.disk_identity.as_ref() == Some(&disk_id)
                     && *self.edit.saved_text == source
                     && !self.edit.confirm_show_theirs;
+                self.edit.external_change = !same;
                 if self.edit.is_dirty() && !self.edit.confirm_show_theirs {
-                    self.edit.external_change |= !same;
                     return Task::none();
+                }
+                if same && *self.source == source && self.pending_place.is_none() {
+                    return self.refresh_linked_images();
                 }
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
@@ -80,6 +83,7 @@ impl MarkdownWindow {
                 self.highlights.clear();
                 self.rich_show_source.clear();
                 self.rich_requested.clear();
+                self.rich_batch = Arc::new(());
                 let mut urls = Vec::new();
                 image_urls(&self.items, &mut urls);
                 let wanted: std::collections::HashSet<_> = urls.iter().collect();
@@ -116,18 +120,24 @@ impl MarkdownWindow {
                     // Do not touch buffer; show banner under edit strip.
                     if file_signature(&self.path) != self.edit.disk_identity {
                         self.edit.external_change = true;
+                    } else if self.edit.external_change {
+                        return self.reload_from_disk();
                     }
                     return Task::none();
                 }
                 self.reload_from_disk()
             }
             Message::RichReady(generation, key, output) => {
-                if generation != self.load_generation {
+                if generation != self.edit.load {
                     return Task::none();
                 }
                 if self.rich_requested.remove(&key) {
                     if let rich::RichOutput::Ready { picture, .. } = &output {
                         crate::memory_budget::incoming(picture.bytes());
+                    }
+                    if key.kind == rich::RichKind::Math {
+                        self.rich
+                            .retain(|old, _| old.kind != key.kind || old.source != key.source);
                     }
                     self.rich.insert(key, output);
                 }
@@ -147,7 +157,7 @@ impl MarkdownWindow {
             }
             Message::RichTheme(dark) => self.request_rich_for(dark),
             Message::ImageLoaded(generation, url, picture) => {
-                if generation != self.load_generation {
+                if generation != self.edit.load {
                     return Task::none();
                 }
                 if !self.images_requested.contains(&url) {
@@ -197,7 +207,7 @@ impl MarkdownWindow {
                         self.effects.push(Effect::OpenPath(path));
                         Task::none()
                     }
-                    None if url.starts_with('#') => Task::none(),
+
                     None => Task::perform(portal::open_uri(url), Message::UriOpened),
                 }
             }
@@ -292,59 +302,79 @@ impl MarkdownWindow {
                 }
                 self.start_save()
             }
-            Message::SaveFinished(outcome) => {
+            Message::SaveFinished(edit::SaveOutcome::NotSaved { path, load, why }) => {
+                if load == self.edit.load {
+                    return self.update(Message::SaveFinished(*why));
+                }
+                // The window shows another text now, which this must not
+                // mark unsaved. Name the file that still lacks its edits.
+                let error = match *why {
+                    edit::SaveOutcome::Failed(error) => error,
+                    _ => "another program changed it.".to_owned(),
+                };
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                self.notice = Some(crate::fl!(
+                    "image-save-failed",
+                    path = name.to_string_lossy().into_owned(),
+                    error = error
+                ));
+                Task::none()
+            }
+            // Written to the file the window showed before, not this one.
+            Message::SaveFinished(edit::SaveOutcome::Saved {
+                load: Some(load), ..
+            }) if load != self.edit.load => Task::none(),
+            Message::SaveFinished(edit::SaveOutcome::Saved {
+                saved_text,
+                identity,
+                ..
+            }) => {
                 self.edit.saving = false;
-                match outcome {
-                    edit::SaveOutcome::Saved {
-                        saved_text,
-                        identity,
-                    } => {
-                        // The save went through: a failed save's notice,
-                        // still showing, no longer holds.
-                        if let Some(failed) = self.edit.save_failed_notice.take()
-                            && self.notice.as_ref() == Some(&failed)
-                        {
-                            self.notice = None;
-                        }
-                        if self.file_edits.shared() {
-                            self.file_edits
-                                .publish((saved_text.clone(), identity.clone()));
-                        }
-                        self.edit.saved_text = Arc::new(saved_text);
-                        self.edit.disk_identity = Some(identity);
-                        self.release_if_clean();
-                        self.edit.external_change = false;
-                        self.edit.last_save_failed = false;
-                        self.edit.conflict_sheet = false;
-                        self.edit.confirm_show_theirs = false;
-                        let preview = self.sync_preview_from_buffer();
-                        if self.edit.finish_leave_after_save {
-                            if self.edit.is_dirty() {
-                                return Task::batch([preview, self.start_save()]);
-                            }
-                            self.edit.finish_leave_after_save = false;
-                            if let Some(leave) = self.edit.pending_leave.take() {
-                                let next = self.perform_pending_leave(leave);
-                                return Task::batch([preview, next]);
-                            }
-                        }
-                        preview
+                // The save went through: a failed save's notice,
+                // still showing, no longer holds.
+                if let Some(failed) = self.edit.save_failed_notice.take()
+                    && self.notice.as_ref() == Some(&failed)
+                {
+                    self.notice = None;
+                }
+                if self.file_edits.shared() {
+                    self.file_edits
+                        .publish((saved_text.clone(), identity.clone()));
+                }
+                self.edit.saved(saved_text, identity);
+                self.release_if_clean();
+                self.edit.external_change = false;
+                self.edit.last_save_failed = false;
+                self.edit.conflict_sheet = false;
+                self.edit.confirm_show_theirs = false;
+                let preview = self.sync_preview_from_buffer();
+                if self.edit.finish_leave_after_save {
+                    if self.edit.is_dirty() {
+                        return Task::batch([preview, self.start_save()]);
                     }
-                    edit::SaveOutcome::ExternalConflict => {
-                        self.edit.finish_leave_after_save = false;
-                        self.edit.external_change = true;
-                        self.edit.last_save_failed = true;
-                        self.edit.conflict_sheet = true;
-                        Task::none()
-                    }
-                    edit::SaveOutcome::Failed(error) => {
-                        self.edit.finish_leave_after_save = false;
-                        self.edit.last_save_failed = true;
-                        self.edit.save_failed_notice = Some(error.clone());
-                        self.notice = Some(error);
-                        Task::none()
+                    self.edit.finish_leave_after_save = false;
+                    if let Some(leave) = self.edit.pending_leave.take() {
+                        let next = self.perform_pending_leave(leave);
+                        return Task::batch([preview, next]);
                     }
                 }
+                preview
+            }
+            Message::SaveFinished(edit::SaveOutcome::ExternalConflict) => {
+                self.edit.saving = false;
+                self.edit.finish_leave_after_save = false;
+                self.edit.external_change = true;
+                self.edit.last_save_failed = true;
+                self.edit.conflict_sheet = true;
+                Task::none()
+            }
+            Message::SaveFinished(edit::SaveOutcome::Failed(error)) => {
+                self.edit.saving = false;
+                self.edit.finish_leave_after_save = false;
+                self.edit.last_save_failed = true;
+                self.edit.save_failed_notice = Some(error.clone());
+                self.notice = Some(error);
+                Task::none()
             }
             Message::SaveAsCopy => {
                 self.edit.conflict_sheet = false;
@@ -373,7 +403,7 @@ impl MarkdownWindow {
                     self.notice = Some(SAME_FILE_COPY_ERROR.to_owned());
                     return Task::none();
                 }
-                let text = self.edit.current_text();
+                let text = Arc::clone(self.edit.text());
                 let original = self.path.clone();
                 Task::perform(
                     crate::bg::spawn(move || {
@@ -401,7 +431,6 @@ impl MarkdownWindow {
                     edit::SaveCopyOutcome::Saved(target) => {
                         self.notice = Some(format!("Saved copy to {}", target.display()));
                     }
-                    edit::SaveCopyOutcome::Cancelled => {}
                     edit::SaveCopyOutcome::Failed(err) => {
                         self.notice = Some(err);
                     }
@@ -523,7 +552,6 @@ impl MarkdownWindow {
             | Message::CopySelected
             | Message::PillCopy
             | Message::PillCopiedDone(_)
-            | Message::TogglePan
             | Message::SetPanMode(_)
             | Message::HistoryMenu(_)
             | Message::Tips(_)
@@ -636,34 +664,58 @@ impl MarkdownWindow {
             Message::Export => {
                 self.dismiss_sheets();
                 self.overflow = false;
-                let preview = self.prepare_output();
-                if !self.has_content() {
-                    return preview;
-                }
-                self.export_height = self
-                    .picture_layout()
-                    .map_or(0.0, |layout| layout.bounds.height);
-                let choice = self.export.get_or_insert_with(|| ExportChoice {
-                    format: "png".to_owned(),
-                    quality: crate::picture_export::DEFAULT_QUALITY_CHOICE.to_owned(),
-                    size: PICTURE_SIZES[1].0.to_owned(),
-                    open: false,
-                });
-                choice.open = true;
-                preview
+                self.start_output(false)
             }
-            msg @ (Message::ExportFormat(_)
-            | Message::ExportQuality(_)
-            | Message::ExportSize(_)
-            | Message::ExportCancel) => {
-                if let Some(choice) = &mut self.export {
-                    match msg {
-                        Message::ExportFormat(v) => choice.format = v.to_owned(),
-                        Message::ExportQuality(v) => choice.quality = v.to_owned(),
-                        Message::ExportSize(v) => choice.size = v.to_owned(),
-                        Message::ExportCancel => choice.open = false,
-                        _ => {}
+            Message::OutputReady {
+                print,
+                load,
+                source,
+                font_size,
+                pictures,
+            } => {
+                // A delayed job must never open a sheet or send a printout for
+                // a different document or an earlier version of the text.
+                if self.edit.load != load
+                    || !Arc::ptr_eq(&source, &self.source)
+                    || *self.edit.text() != source
+                    || self.font_size != font_size
+                {
+                    return Task::none();
+                }
+                let Some(pictures) = pictures else {
+                    self.notice = Some(crate::fl!("markdown-draw-failed"));
+                    return Task::none();
+                };
+                for (key, output) in pictures {
+                    if let rich::RichOutput::Ready { picture, .. } = &output {
+                        crate::memory_budget::incoming(picture.bytes());
                     }
+                    self.rich_requested.remove(&key);
+                    self.rich.insert(key, output);
+                }
+                self.finish_output(print)
+            }
+            Message::ExportFormat(value) => {
+                if let Some(choice) = &mut self.export {
+                    choice.format = value.to_owned();
+                }
+                Task::none()
+            }
+            Message::ExportQuality(value) => {
+                if let Some(choice) = &mut self.export {
+                    choice.quality = value.to_owned();
+                }
+                Task::none()
+            }
+            Message::ExportSize(value) => {
+                if let Some(choice) = &mut self.export {
+                    choice.size = value.to_owned();
+                }
+                Task::none()
+            }
+            Message::ExportCancel => {
+                if let Some(choice) = &mut self.export {
+                    choice.open = false;
                 }
                 Task::none()
             }
@@ -696,7 +748,7 @@ impl MarkdownWindow {
             Message::Print => {
                 self.overflow = false;
                 self.chrome.context = None;
-                self.print()
+                self.start_output(true)
             }
             Message::PrintFinished(result) => {
                 if let Err(error) = result {

@@ -46,6 +46,12 @@ pub enum WriteStop {
     Failed,
 }
 
+impl From<mupdf::Error> for Error {
+    fn from(error: mupdf::Error) -> Self {
+        Self::Engine(error.to_string())
+    }
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -141,6 +147,10 @@ pub trait Document {
         false
     }
     fn fields(&self, page: usize) -> Result<Vec<Field>>;
+    /// Both of the above from one read of the page.
+    fn marks_and_fields(&self, page: usize) -> Result<(Result<Vec<Annotation>>, Vec<Field>)> {
+        Ok((self.annotations(page), self.fields(page)?))
+    }
     /// Returns the pages of any widgets sharing the field.
     fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>>;
     fn has_changes(&self) -> bool;
@@ -272,7 +282,7 @@ pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
 pub(crate) struct KeptObject {
     pub(crate) number: i32,
     pub(crate) text: String,
-    pub(crate) stream: Option<Vec<u8>>,
+    pub(crate) stream: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 impl std::fmt::Debug for KeptObjects {
@@ -370,8 +380,8 @@ pub trait PageDisplay: Send + Sync {
     }
     /// Reuse the reader's text for panel titles even after the page display
     /// was evicted. Don't extract a text layer on the interface thread.
-    fn figure_at(&self, point: Point, _text: Option<&TextLayout>) -> Option<Figure> {
-        self.image_at(point).map(Figure::Image)
+    fn figure_at(&self, _point: Point, _text: Option<&TextLayout>) -> Option<Figure> {
+        None
     }
     fn diagram_pixels(&self, _area: Rect) -> Result<Bitmap> {
         Err(Error::Engine(
@@ -384,9 +394,6 @@ pub trait PageDisplay: Send + Sync {
         _strength: Option<crate::sharpen::Strength>,
     ) -> Result<Bitmap> {
         Err(Error::Engine("This page has no extractable image.".into()))
-    }
-    fn image_at(&self, _point: Point) -> Option<crate::sharpen::ImageId> {
-        None
     }
     /// Read-only display variant. Called off the interface thread.
     fn sharpened(&self, _changes: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
@@ -406,15 +413,15 @@ pub trait PageDisplay: Send + Sync {
     fn original_color_areas(&self) -> Option<&[OriginalColorArea]> {
         None
     }
-    fn text(&self) -> Result<TextLayout>;
+    /// The page's text in reading order, one copy for all who ask.
+    fn shared_text(&self) -> Result<Arc<TextLayout>>;
+    fn text(&self) -> Result<TextLayout> {
+        self.shared_text().map(Arc::unwrap_or_clone)
+    }
     /// Every match of `needle` in reading order, matched as Find matches
     /// (ignoring case and accents; see [`crate::find`]).
     fn search(&self, needle: &str) -> Result<Vec<Hit>> {
-        Ok(self.text()?.search(needle))
-    }
-    /// Whether reading the picture can still add matches to this search.
-    fn needs_reading(&self, matched: bool) -> Result<bool> {
-        Ok(self.text()?.needs_reading(matched))
+        Ok(self.shared_text()?.search(needle))
     }
 }
 

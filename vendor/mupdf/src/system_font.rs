@@ -1,265 +1,106 @@
-//! The `extern "C"` shims installed via `fz_install_load_system_font_funcs`.
-//!
-//! Each shim translates MuPDF's raw callback arguments into safe types and
-//! dispatches to the [`FontLoader`](crate::FontLoader) chain (the registered
-//! user loader first, then the built-in loaders). On non-Android, non-wasm
-//! targets, `SystemFontLoader` is the built-in loader backed by `font-kit` for
-//! fonts installed on the system.
+//! The fonts of the Mac, for PDFs that name one without carrying it.
 
-use std::ffi::CStr;
-use std::os::raw::{c_char, c_int};
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::mem::ManuallyDrop;
 use std::ptr;
+use std::sync::{Arc, OnceLock};
 
+use font_kit::family_name::FamilyName;
+use font_kit::handle::Handle;
+use font_kit::properties::{Properties, Style, Weight};
+use font_kit::source::SystemSource;
 use mupdf_sys::*;
 
-use crate::font_loader::{self, FontHints};
-use crate::{CjkFontOrdering, Font};
-
-/// Hand a `Font` over to MuPDF: return a pointer carrying one owned
-/// reference for the caller, releasing our own when `font` drops.
-fn font_into_mupdf(ctx: *mut fz_context, font: Font) -> *mut fz_font {
-    // SAFETY: `ctx` and `font.inner` are valid; font reference counting in
-    // MuPDF is thread-safe across cloned contexts.
-    unsafe { fz_keep_font(ctx, font.inner) };
-    font.inner
-}
-
-/// Font lookups run arbitrary user `FontLoader` code inside an `extern "C"`
-/// callback, where unwinding would abort the process. Treat a panic as a
-/// failed lookup instead so MuPDF can fall back to its built-in handling.
-fn catch_panic(f: impl FnOnce() -> Option<Font>) -> Option<Font> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
-}
+use crate::Font;
 
 pub(crate) unsafe extern "C" fn load_system_font(
-    ctx: *mut fz_context,
+    _: *mut fz_context,
     name: *const c_char,
     bold: c_int,
     italic: c_int,
     needs_exact_metrics: c_int,
 ) -> *mut fz_font {
-    if name.is_null() {
-        return ptr::null_mut();
-    }
-
-    let Ok(name) = unsafe { CStr::from_ptr(name) }.to_str() else {
-        return ptr::null_mut();
-    };
-
-    let hints = FontHints {
-        bold: bold != 0,
-        italic: italic != 0,
-        serif: false,
-        needs_exact_metrics: needs_exact_metrics != 0,
-    };
-    match catch_panic(|| font_loader::dispatch(|loader| loader.load_font(name, hints))) {
-        Some(font) => font_into_mupdf(ctx, font),
-        None => ptr::null_mut(),
-    }
+    // SAFETY: MuPDF passes a C string.
+    let name = unsafe { CStr::from_ptr(name) };
+    found(|| by_name(name, bold != 0, italic != 0, needs_exact_metrics != 0))
 }
 
 pub(crate) unsafe extern "C" fn load_system_cjk_font(
-    ctx: *mut fz_context,
+    _: *mut fz_context,
     name: *const c_char,
     ordering: c_int,
     serif: c_int,
 ) -> *mut fz_font {
-    let name = if name.is_null() {
-        ""
-    } else {
-        // SAFETY: MuPDF passes a valid NUL-terminated string.
-        unsafe { CStr::from_ptr(name) }.to_str().unwrap_or("")
-    };
+    // SAFETY: MuPDF passes a C string.
+    let name = unsafe { CStr::from_ptr(name) };
+    found(|| by_name(name, false, false, false).or_else(|| east_asian(ordering, serif != 0)))
+}
 
-    let ordering = CjkFontOrdering::try_from(ordering).ok();
-    match catch_panic(|| font_loader::dispatch_cjk(name, ordering, serif != 0)) {
-        Some(font) => font_into_mupdf(ctx, font),
-        None => ptr::null_mut(),
+/// Hands MuPDF the font, or null. A panic must not reach its C code, which
+/// would end the program: it counts as no font.
+fn found(find: impl FnOnce() -> Option<Font> + std::panic::UnwindSafe) -> *mut fz_font {
+    match std::panic::catch_unwind(find) {
+        Ok(Some(font)) => ManuallyDrop::new(font).inner,
+        _ => ptr::null_mut(),
     }
 }
 
-pub(crate) unsafe extern "C" fn load_system_fallback_font(
-    ctx: *mut fz_context,
-    script: c_int,
-    language: c_int,
-    serif: c_int,
-    bold: c_int,
-    italic: c_int,
-) -> *mut fz_font {
-    let hints = FontHints {
-        bold: bold != 0,
-        italic: italic != 0,
-        serif: serif != 0,
-        needs_exact_metrics: false,
-    };
-    match catch_panic(|| {
-        font_loader::dispatch(|loader| {
-            loader.load_fallback_font(script as u32, language as u32, hints)
+fn by_name(name: &CStr, bold: bool, italic: bool, needs_exact_metrics: bool) -> Option<Font> {
+    let mut name = name.to_str().ok().filter(|name| !name.is_empty())?;
+    let source = SystemSource::new();
+    let handle = source
+        .select_by_postscript_name(name)
+        .or_else(|_| {
+            for suffix in ["MT", "PS", "IdentityH"] {
+                name = name.strip_suffix(suffix).unwrap_or(name);
+            }
+            let mut looks = Properties::new();
+            if bold {
+                looks.weight(Weight::BOLD);
+            }
+            if italic {
+                looks.style(Style::Italic);
+            }
+            source.select_best_match(&[FamilyName::Title(name.to_owned())], &looks)
         })
-    }) {
-        Some(font) => font_into_mupdf(ctx, font),
-        None => ptr::null_mut(),
-    }
+        .ok()?;
+    let (Handle::Path { font_index, .. } | Handle::Memory { font_index, .. }) = handle;
+    let loaded = handle.load().ok()?;
+    let family = CString::new(loaded.family_name()).ok()?;
+    let data = loaded.copy_font_data()?;
+    let font = Font::from_bytes(&family, font_index as i32, &data).ok()?;
+    let exact = (!bold || font.is_bold()) && (!italic || font.is_italic());
+    (exact || !needs_exact_metrics).then_some(font)
 }
 
-/// Looks up fonts installed on the system via `font-kit`.
-// `font-kit` is only a dependency on non-Android, non-wasm targets.
-#[cfg(all(
-    feature = "system-fonts",
-    not(target_arch = "wasm32"),
-    not(target_os = "android")
-))]
-pub(crate) struct SystemFontLoader;
-
-#[cfg(all(
-    feature = "system-fonts",
-    not(target_arch = "wasm32"),
-    not(target_os = "android")
-))]
-impl font_loader::FontLoader for SystemFontLoader {
-    fn load_font(&self, name: &str, hints: FontHints) -> Option<Font> {
-        use font_kit::family_name::FamilyName;
-        use font_kit::handle::Handle;
-        use font_kit::properties::{Properties, Style, Weight};
-        use font_kit::source::SystemSource;
-
-        let mut name = name;
-        let font_source = SystemSource::new();
-        let handle = match font_source.select_by_postscript_name(name) {
-            Ok(handle) => handle,
-            Err(_) => {
-                for suffix in &["MT", "PS", "IdentityH"] {
-                    if name.ends_with(suffix) {
-                        name = name.strip_suffix(suffix).unwrap_or(name);
-                    }
+/// Songti and Heiti do not load here. Hiragino Sans GB has the simplified and
+/// the traditional characters, in a smaller file.
+fn east_asian(ordering: c_int, serif: bool) -> Option<Font> {
+    // MuPDF asks again for every font a PDF names, and wants a font of its own
+    // each time. The files are up to 55 MB, so all share one copy.
+    static FILES: [OnceLock<Option<(Arc<Vec<u8>>, u32)>>; 5] = [const { OnceLock::new() }; 5];
+    const TRADITIONAL: c_int = FZ_ADOBE_CNS as c_int;
+    const SIMPLIFIED: c_int = FZ_ADOBE_GB as c_int;
+    const JAPANESE: c_int = FZ_ADOBE_JAPAN as c_int;
+    const KOREAN: c_int = FZ_ADOBE_KOREA as c_int;
+    let (file, name) = match (ordering, serif) {
+        (TRADITIONAL | SIMPLIFIED, _) => (0, c"HiraginoSansGB-W3"),
+        (JAPANESE, true) => (1, c"HiraMinProN-W3"),
+        (JAPANESE, false) => (2, c"HiraginoSans-W3"),
+        (KOREAN, true) => (3, c"AppleMyungjo"),
+        (KOREAN, false) => (4, c"AppleSDGothicNeo-Regular"),
+        _ => return None,
+    };
+    let (data, index) = FILES[file]
+        .get_or_init(|| {
+            let source = SystemSource::new();
+            match source.select_by_postscript_name(name.to_str().ok()?).ok()? {
+                Handle::Path { path, font_index } => {
+                    Some((Arc::new(std::fs::read(path).ok()?), font_index))
                 }
-                let mut properties = Properties::new();
-                let properties = properties
-                    .weight(if hints.bold {
-                        Weight::BOLD
-                    } else {
-                        Weight::NORMAL
-                    })
-                    .style(if hints.italic {
-                        Style::Italic
-                    } else {
-                        Style::Normal
-                    });
-                font_source
-                    .select_best_match(&[FamilyName::Title(name.to_string())], properties)
-                    .ok()?
+                Handle::Memory { bytes, font_index } => Some((bytes, font_index)),
             }
-        };
-
-        let font_index = match handle {
-            Handle::Path { font_index, .. } => font_index,
-            Handle::Memory { font_index, .. } => font_index,
-        };
-        let loaded = handle.load().ok()?;
-        let font_data = loaded.copy_font_data()?;
-        let font =
-            Font::from_bytes_with_index(&loaded.family_name(), font_index as i32, &font_data)
-                .ok()?;
-
-        if hints.needs_exact_metrics
-            && ((hints.bold && !font.is_bold()) || (hints.italic && !font.is_italic()))
-        {
-            return None;
-        }
-        Some(font)
-    }
-
-    #[cfg(target_os = "macos")]
-    fn load_cjk_font(&self, _name: &str, ordering: CjkFontOrdering, serif: bool) -> Option<Font> {
-        use std::ffi::CString;
-        use std::sync::{Arc, OnceLock};
-
-        use font_kit::handle::Handle;
-        use font_kit::source::SystemSource;
-
-        // MuPDF asks again for every font a PDF names, and wants a font of
-        // its own each time. The files are up to 55 MB, so all share one copy.
-        static FILES: [OnceLock<Option<(Arc<Vec<u8>>, u32)>>; 5] = [const { OnceLock::new() }; 5];
-
-        // Songti and Heiti do not load here. Hiragino Sans GB has the
-        // simplified and the traditional characters, in a smaller file.
-        let (file, name) = match (ordering, serif) {
-            (CjkFontOrdering::AdobeCns | CjkFontOrdering::AdobeGb, _) => (0, "HiraginoSansGB-W3"),
-            (CjkFontOrdering::AdobeJapan, true) => (1, "HiraMinProN-W3"),
-            (CjkFontOrdering::AdobeJapan, false) => (2, "HiraginoSans-W3"),
-            (CjkFontOrdering::AdobeKorea, true) => (3, "AppleMyungjo"),
-            (CjkFontOrdering::AdobeKorea, false) => (4, "AppleSDGothicNeo-Regular"),
-        };
-        let (data, index) = FILES[file]
-            .get_or_init(
-                || match SystemSource::new().select_by_postscript_name(name).ok()? {
-                    Handle::Path { path, font_index } => {
-                        Some((Arc::new(std::fs::read(path).ok()?), font_index))
-                    }
-                    Handle::Memory { bytes, font_index } => Some((bytes, font_index)),
-                },
-            )
-            .as_ref()?;
-        let name = CString::new(name).ok()?;
-        // SAFETY: `name` is a C string and `data` is never freed or changed.
-        let font = unsafe {
-            ffi_try!(mupdf_new_font_from_memory(
-                crate::context(),
-                name.as_ptr(),
-                *index as c_int,
-                data.as_ptr(),
-                data.len() as c_int
-            ))
-        };
-        // SAFETY: the font just made is ours to drop.
-        font.ok().map(|font| unsafe { Font::from_raw(font) })
-    }
-
-    #[cfg(windows)]
-    fn load_cjk_font(&self, _name: &str, ordering: CjkFontOrdering, serif: bool) -> Option<Font> {
-        let names: &[&str] = if serif {
-            match ordering {
-                CjkFontOrdering::AdobeCns => &["MingLiU"],
-                CjkFontOrdering::AdobeGb => &["SimSun"],
-                CjkFontOrdering::AdobeJapan => &["MS-Mincho"],
-                CjkFontOrdering::AdobeKorea => &["Batang"],
-            }
-        } else {
-            match ordering {
-                CjkFontOrdering::AdobeCns => &["DFKaiShu-SB-Estd-BF"],
-                CjkFontOrdering::AdobeGb => &["KaiTi", "KaiTi_GB2312"],
-                CjkFontOrdering::AdobeJapan => &["MS-Gothic"],
-                CjkFontOrdering::AdobeKorea => &["Gulim"],
-            }
-        };
-        names
-            .iter()
-            .find_map(|name| self.load_font(name, FontHints::default()))
-    }
-}
-
-#[cfg(all(test, feature = "bundled-fonts-droid", feature = "bundled-fonts-noto"))]
-mod tests {
-    use std::ffi::{CStr, CString};
-
-    use super::*;
-
-    #[test]
-    fn bundled_cjk_hook_prefers_explicit_font_name() {
-        let name = CString::new("Noto Sans").unwrap();
-        let ctx = crate::context();
-        // SAFETY: `ctx` is the process-global MuPDF context and `name` is a valid C string.
-        let font = unsafe { load_system_cjk_font(ctx, name.as_ptr(), FZ_ADOBE_JAPAN as c_int, 0) };
-        assert!(!font.is_null());
-
-        // SAFETY: `font` is non-null and owned by this test until it is dropped below.
-        let actual = unsafe { CStr::from_ptr(fz_font_name(ctx, font)) }
-            .to_str()
-            .unwrap()
-            .to_owned();
-        // SAFETY: `font` was returned with an owned reference from the system CJK hook.
-        unsafe { fz_drop_font(ctx, font) };
-
-        assert_eq!(actual, "Noto Sans");
-    }
+        })
+        .as_ref()?;
+    Font::from_static(name, *index as i32, data).ok()
 }

@@ -135,6 +135,17 @@ impl Stage {
         )
     }
 
+    /// The window at 200%, drawn at the stage's own clock, so that taking a
+    /// picture moves nothing.
+    pub(super) fn image(&mut self) -> ::image::RgbaImage {
+        let (clock, theme, height) = (self.clock, cove_theme(false), self.app.size.height);
+        let (w, h, rgba) = self.app.probe(|p| {
+            p.redraw(clock, &theme, theme.palette().text);
+            p.render_rgba(&theme, height)
+        });
+        ::image::RgbaImage::from_raw(w, h, rgba).unwrap()
+    }
+
     pub(super) fn pdf(&mut self, message: P) {
         let d = self.app.doc();
         self.app.deliver(vec![Message::Pdf(d, message)]);

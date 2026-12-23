@@ -24,10 +24,6 @@ pub(crate) use appearance::*;
 pub(crate) use read::*;
 pub(crate) use write::*;
 
-fn engine_error(error: mupdf::Error) -> Error {
-    Error::Engine(error.to_string())
-}
-
 /// Converts between prev's page space (origin at the page's top-left) and
 /// MuPDF's, which is offset by the page bounds' origin.
 #[derive(Clone, Copy)]
@@ -38,7 +34,7 @@ pub(crate) struct Space {
 
 impl Space {
     pub fn of(page: &PdfPage) -> Result<Self> {
-        let bounds = page.bounds().map_err(engine_error)?;
+        let bounds = page.bounds()?;
         Ok(Self {
             x0: bounds.x0,
             y0: bounds.y0,
@@ -151,9 +147,9 @@ fn string_entry(object: &PdfObject, key: &str) -> Option<String> {
 }
 
 /// The id prev uses: `/NM` when present, otherwise the object number.
-fn annotation_id(annot: &PdfAnnotation) -> String {
-    string_entry(&annot.object(), "NM")
-        .unwrap_or_else(|| format!("object-{}", annot.xref().unwrap_or(0)))
+pub(crate) fn annotation_id(object: &PdfObject) -> String {
+    string_entry(object, "NM")
+        .unwrap_or_else(|| format!("object-{}", object.as_indirect().unwrap_or(0)))
 }
 
 fn hidden_type(kind: PdfAnnotationType) -> bool {
@@ -165,6 +161,6 @@ fn hidden_type(kind: PdfAnnotationType) -> bool {
 
 fn find(page: &PdfPage, id: &str) -> Result<PdfAnnotation> {
     page.annotations()
-        .find(|annot| annotation_id(annot) == id)
+        .find(|annot| annotation_id(&annot.object()) == id)
         .ok_or_else(|| Error::Engine(format!("no annotation {id}")))
 }

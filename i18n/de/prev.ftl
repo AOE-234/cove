@@ -29,13 +29,9 @@ settings-colors = Farben
 settings-windows = Fenster
 settings-default-app = Standard-App
 settings-default-app-label = Dateien mit prev öffnen
-settings-default-app-note = prev zur App machen, die PDFs, Bilder, SVG-Zeichnungen und Markdown-Dateien öffnet.
-settings-default-app-note-windows = Windows lässt Standard-Apps nur in seinen eigenen Einstellungen wählen. Dies öffnet dort die Seite von prev.
 settings-default-app-note-macos = macOS fragt bei jedem Typ nach: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP und AVIF.
 settings-default-app-status = { $set } von { $total } Dateitypen werden mit prev geöffnet.
 settings-default-app-button = Als Standard festlegen
-settings-default-app-button-windows = Einstellungen öffnen
-settings-default-app-no-entry = Der Desktop-Eintrag von prev ist nicht installiert, daher kann das System keine Dateien damit öffnen. Installieren Sie prev aus einem Paket oder mit scripts/install.sh.
 settings-default-app-no-bundle = Öffnen Sie prev aus prev.app, um es als Standard festzulegen.
 settings-default-app-failed = prev konnte nicht als Standard festgelegt werden: { $error }
 settings-storage = Speicherort
@@ -214,15 +210,8 @@ pdf-unlock = Entsperren
 pdf-sidebar = Seitenleiste
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = von { $count }
-pdf-zoom-out = Verkleinern
-pdf-zoom-in = Vergrößern
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Ganze Seite
 pdf-fit-width = Seitenbreite
-pdf-actual-size = Originalgröße
-pdf-view-continuous = Fortlaufend scrollen
-pdf-view-single-page = Einzelseite
 pdf-view-two-pages = Zwei Seiten
 pdf-undo = Rückgängig
 pdf-redo = Wiederholen
@@ -230,9 +219,6 @@ pdf-rotate-left = Nach links drehen
 pdf-rotate-right = Nach rechts drehen
 pdf-inspector = Informationen
 pdf-markup = Markierungen
-# Tooltip of the button that opens the export dialog.
-pdf-export = Exportieren
-pdf-settings = Einstellungen
 
 # Search field.
 pdf-search = Suchen
@@ -284,8 +270,6 @@ pdf-remove-bookmark = Lesezeichen entfernen
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Seiten
 pages-insert-blank = Leere Seite einfügen
 pages-insert-file = Aus Datei einfügen …
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = Einstellungen
 
 ## Toolbar
 
-app-toolbar-keep-shown = Symbolleiste immer anzeigen
-app-toolbar-auto-hide = Symbolleiste ausblenden, wenn der Zeiger das Fenster verlässt
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Mehr
 
@@ -416,34 +398,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ungültiger Link { $uri }: { $error }
 app-link-open-failed = { $uri } konnte nicht geöffnet werden: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = installieren Sie wl-clipboard, um Bilder einzufügen
-app-copy-needs-wl-clipboard = installieren Sie wl-clipboard, um Bilder zu kopieren
 app-copy-no-pixels = der Bereich enthält keine Pixel
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy hat keine Eingabe erhalten
-app-copy-failed = wl-copy ist fehlgeschlagen
-app-clipboard-open-failed = Die Zwischenablage konnte nicht geöffnet werden: { $error }
-app-copy-image-failed = Das Bild konnte nicht kopiert werden: { $error }
+app-copy-failed = Kopieren in die Zwischenablage fehlgeschlagen
 
 ## Printing
 
 print-failed = Drucken fehlgeschlagen: { $error }
 print-stopped = Drucken abgebrochen
 print-unavailable = Drucken ist auf diesem System noch nicht verfügbar.
-print-no-window = Drucken fehlgeschlagen: kein Fenster für den Druckdialog
-print-dialog-failed = Der Druckdialog konnte nicht angezeigt werden: { $error }
-# Shown after "Could not print:".
-print-job-not-started = der Drucker hat den Auftrag nicht gestartet
-# Shown after "Could not print:".
-print-printer-stopped = der Drucker wurde angehalten
-print-no-dialog = Zum Drucken wird der Druckdialog der Arbeitsumgebung benötigt, den ein XDG-Desktop-Portal wie xdg-desktop-portal-gtk mitbringt.
-print-no-cups = Nur das Drucken in eine Datei funktioniert: Drucker brauchen CUPS, das nicht installiert ist.
-print-cups-stopped = Solange CUPS, der Druckdienst, nicht läuft, funktioniert nur das Drucken in eine Datei.
-print-no-printer = Es ist kein Drucker eingerichtet, daher funktioniert nur das Drucken in eine Datei. Fügen Sie einen in den Druckereinstellungen oder unter localhost:631 hinzu.
-print-not-set-up = { $printer } wurde im Netzwerk gefunden, ist aber nicht eingerichtet, daher erreicht der Druckdialog ihn möglicherweise nicht. Fügen Sie ihn in den Druckereinstellungen oder unter localhost:631 hinzu.
 
 ## File dialogs
 
@@ -489,26 +452,15 @@ settings-input-language-note = Legt fest, auf welcher Seite ein leeres Textfeld 
 settings-appearance-system = System
 settings-appearance-light = Hell
 settings-appearance-dark = Dunkel
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Die Farben werden aus der Akzentfarbe von „{ $theme }“ abgeleitet.
 settings-system-accent-note = Die Farben werden aus der Akzentfarbe des Systems abgeleitet.
 settings-system-accent-none = Das System hat keine Akzentfarbe, daher verwendet prev die unten gewählte.
 settings-accent-chosen-note = Die Farben werden aus der unten gewählten Farbe abgeleitet.
-settings-auto-hide = Symbolleiste ausblenden, wenn der Zeiger das Fenster verlässt
-settings-auto-hide-note = Die Symbolleiste schwebt über dem Dokument und gleitet weg, solange der Zeiger außerhalb des Fensters ist.
 settings-animations = Animationen
 settings-animations-note = Gleitende Leisten und Bereiche, gleitende Seiten und sanft ein- und ausgeblendete Menüs und Dialoge.
 settings-animations-reduced = Aus, solange im System „Bewegung reduzieren“ aktiv ist.
 settings-recent-previews = Vorschauen zuletzt verwendeter Dateien zeigen
 settings-recent-previews-note = Ein kleines Bild jedes zuletzt verwendeten PDFs oder Bildes im Startfenster. Aus: Die Zeilen zeigen die Kachel ihres Typs, und keine Datei wird gelesen.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Eckenradius
-settings-corner-radius-note = Für Dialoge und die schwebende Symbolleiste.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparenz der Überlagerung
-settings-overlay-note = Wie viel von der Seite durch die schwebende Symbolleiste scheint.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Ordner für Signaturen
 settings-storage-versions = Ordner für den Versionsverlauf
 settings-storage-bookmarks = Lesezeichendatei

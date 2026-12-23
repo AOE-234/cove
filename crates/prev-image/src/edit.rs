@@ -1,9 +1,9 @@
 //! Non-destructive edits: a list of operations applied in order to the
 //! decoded image, with undo and redo.
 
-use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use image::metadata::Orientation;
+use image::{ImageBuffer, Luma, Rgba, RgbaImage};
 
 use crate::decode::Frame;
 
@@ -87,32 +87,56 @@ impl Operation {
     }
 
     pub fn apply(&self, image: RgbaImage) -> RgbaImage {
-        let (w, h) = (image.width() as usize, image.height() as usize);
+        if let Some(moved) = self.moved(&view(image.width(), image.height(), &image)) {
+            return moved;
+        }
         match self {
+            Self::Color(adjust) => adjust_color(image, adjust),
+            _ => image,
+        }
+    }
+
+    /// The new picture an operation that moves pixels makes from `image`,
+    /// which it only reads. `None` for one that changes pixels in place.
+    fn moved(&self, image: &View<'_>) -> Option<RgbaImage> {
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        Some(match self {
             Self::Rotate(turns) => match turns % 4 {
-                1 => arrange(&image, (h, w), |x, y| (h - 1 - x) * w + y),
-                2 => arrange(&image, (w, h), |x, y| (h - 1 - y) * w + w - 1 - x),
-                3 => arrange(&image, (h, w), |x, y| x * w + w - 1 - y),
-                _ => image,
+                1 => arrange(image, (h, w), |x, y| (h - 1 - x) * w + y),
+                2 => arrange(image, (w, h), |x, y| (h - 1 - y) * w + w - 1 - x),
+                3 => arrange(image, (h, w), |x, y| x * w + w - 1 - y),
+                _ => return None,
             },
-            Self::FlipHorizontal => arrange(&image, (w, h), |x, y| y * w + w - 1 - x),
-            Self::FlipVertical => arrange(&image, (w, h), |x, y| (h - 1 - y) * w + x),
+            Self::FlipHorizontal => arrange(image, (w, h), |x, y| y * w + w - 1 - x),
+            Self::FlipVertical => arrange(image, (w, h), |x, y| (h - 1 - y) * w + x),
             Self::Crop(rect) => {
                 let x = rect.x.min(image.width().saturating_sub(1));
                 let y = rect.y.min(image.height().saturating_sub(1));
                 let width = rect.width.clamp(1, image.width() - x);
                 let height = rect.height.clamp(1, image.height() - y);
-                imageops::crop_imm(&image, x, y, width, height).to_image()
+                let (left, across) = (x as usize * 4, width as usize * 4);
+                let mut pixels = Vec::with_capacity(across * height as usize);
+                for row in (y as usize..).take(height as usize) {
+                    pixels.extend_from_slice(&image.as_raw()[row * w * 4 + left..][..across]);
+                }
+                RgbaImage::from_raw(width, height, pixels).expect("whole rows")
             }
             Self::Resize { width, height } => imageops::resize(
-                &image,
+                image,
                 (*width).max(1),
                 (*height).max(1),
                 FilterType::Lanczos3,
             ),
-            Self::Color(adjust) => adjust_color(image, adjust),
-        }
+            Self::Color(_) => return None,
+        })
     }
+}
+
+/// Pixels an operation reads where they are.
+type View<'a> = ImageBuffer<Rgba<u8>, &'a [u8]>;
+
+fn view(width: u32, height: u32, pixels: &[u8]) -> View<'_> {
+    View::from_raw(width, height, pixels).expect("frame pixels match its size")
 }
 
 /// `image` turned the way its file says to hold it.
@@ -134,7 +158,7 @@ pub(crate) fn upright(image: RgbaImage, orientation: Orientation) -> RgbaImage {
 /// An image of `width` by `height` whose pixel (x, y) is the one at index
 /// `from(x, y)` of `image`. Squares keep both images' rows in the cache.
 fn arrange(
-    image: &RgbaImage,
+    image: &View<'_>,
     (width, height): (usize, usize),
     from: impl Fn(usize, usize) -> usize + Sync,
 ) -> RgbaImage {
@@ -268,16 +292,71 @@ fn adjust_pixels(
 /// Stay inside both the local brightness range and the headroom shared by
 /// all three channels, so ink cannot ring into paper or change hue.
 fn sharpen(image: &mut RgbaImage, strength: f32) {
+    let bands = crate::threads_for(image.len() / 4);
+    sharpen_in_bands(image, strength, bands);
+}
+
+/// The bands blur 8 rows of their neighbours too. The blur reaches 3 rows,
+/// so where one band ends and the next begins cannot be told from the result.
+fn sharpen_in_bands(image: &mut RgbaImage, strength: f32, bands: usize) {
+    const REACH: usize = 8;
     let (w, h) = (image.width() as usize, image.height() as usize);
-    let luma = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
-        let [r, g, b, _] = image[(x, y)].0.map(u32::from);
-        image::Luma([((54 * r + 183 * g + 19 * b + 128) >> 8) as u8])
+    if w == 0 || h == 0 {
+        return;
+    }
+    let rows = h.div_ceil(bands.max(1));
+    let mut luma = vec![0; w * h];
+    std::thread::scope(|scope| {
+        for (luma, pixels) in luma.chunks_mut(rows * w).zip(image.chunks(rows * w * 4)) {
+            scope.spawn(move || {
+                for (luma, &[r, g, b, _]) in luma.iter_mut().zip(pixels.as_chunks::<4>().0) {
+                    let [r, g, b] = [r, g, b].map(u32::from);
+                    *luma = ((54 * r + 183 * g + 19 * b + 128) >> 8) as u8;
+                }
+            });
+        }
     });
-    let blur = imageops::blur(&luma, 1.35);
-    let samples = luma.as_raw();
-    for (i, p) in image.pixels_mut().enumerate() {
+    let luma = &luma;
+    std::thread::scope(|scope| {
+        for (band, pixels) in image.chunks_mut(rows * w * 4).enumerate() {
+            scope.spawn(move || {
+                let first = band * rows;
+                let top = first.saturating_sub(REACH);
+                let bottom = (first + rows + REACH).min(h);
+                let near = ImageBuffer::<Luma<u8>, &[u8]>::from_raw(
+                    w as u32,
+                    (bottom - top) as u32,
+                    &luma[top * w..bottom * w],
+                )
+                .expect("whole rows");
+                let blur = imageops::blur(&near, 1.35);
+                let blur = &blur.as_raw()[(first - top) * w..];
+                sharpen_rows(
+                    pixels.as_chunks_mut().0,
+                    first * w,
+                    (w, h),
+                    luma,
+                    blur,
+                    strength,
+                );
+            });
+        }
+    });
+}
+
+/// Sharpen `pixels`, which start at `start` in the whole picture that
+/// `samples` holds the brightness of. `blur` starts where they do.
+fn sharpen_rows(
+    pixels: &mut [[u8; 4]],
+    start: usize,
+    (w, h): (usize, usize),
+    samples: &[u8],
+    blur: &[u8],
+    strength: f32,
+) {
+    for ((i, p), &blur) in (start..).zip(pixels).zip(blur) {
         let center = samples[i];
-        let detail = i16::from(center) - i16::from(blur.as_raw()[i]);
+        let detail = i16::from(center) - i16::from(blur);
         if detail == 0 || p[3] != 255 {
             continue;
         }
@@ -290,14 +369,14 @@ fn sharpen(image: &mut RgbaImage, strength: f32) {
                 hi = hi.max(neighbor);
             }
         }
-        let [r, g, b, _] = p.0;
+        let [r, g, b, _] = *p;
         let darker = (center - lo).min(r.min(g).min(b)).min(32);
         let lighter = (hi - center).min(255 - r.max(g).max(b)).min(32);
         // Fade the correction in above typical paper-grain contrast.
         let edge = (f32::from(hi - lo) - 8.).clamp(0., 24.) / 24.;
         let boost = f32::from(detail) * edge * strength * 2.4;
         let shift = (boost.round() as i16).clamp(-i16::from(darker), i16::from(lighter));
-        for channel in &mut p.0[..3] {
+        for channel in &mut p[..3] {
             *channel = (i16::from(*channel) + shift) as u8;
         }
     }
@@ -385,9 +464,7 @@ impl EditStack {
         pixels: &[u8],
         delay: std::time::Duration,
     ) -> Frame {
-        let image = RgbaImage::from_raw(width, height, pixels.to_vec())
-            .expect("frame pixels match its size");
-        let image = self
+        let mut operations = self
             .operations()
             .iter()
             .enumerate()
@@ -399,7 +476,18 @@ impl EditStack {
                     (Operation::Color(_), Some(Operation::Color(_)))
                 )
             })
-            .fold(image, |image, (_, operation)| operation.apply(image));
+            .map(|(_, operation)| operation)
+            .peekable();
+        let source = view(width, height, pixels);
+        // A first turn, flip, crop or resize reads the original where it is.
+        let image = match operations.peek().and_then(|first| first.moved(&source)) {
+            Some(moved) => {
+                operations.next();
+                moved
+            }
+            None => RgbaImage::from_raw(width, height, pixels.to_vec()).expect("checked above"),
+        };
+        let image = operations.fold(image, |image, operation| operation.apply(image));
         Frame {
             width: image.width(),
             height: image.height(),
@@ -612,6 +700,40 @@ mod tests {
         assert!(stack.sharpen());
         assert_eq!(stack.current_color().sharpness, 1.);
         assert!(!stack.sharpen());
+    }
+
+    /// A photo-like picture with soft ramps, hard edges and see-through pixels.
+    fn textured(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_fn(width, height, |x, y| {
+            let noise = x.wrapping_mul(2_654_435_761).wrapping_add(y * 7919) >> 27;
+            let edge = if (x / 9 + y / 7) % 2 == 0 { 60 } else { 0 };
+            let alpha = if x % 41 == 0 { 128 } else { 255 };
+            Rgba([
+                (x / 5 % 150 + edge + noise) as u8,
+                (y / 3 % 150 + edge) as u8,
+                ((x + y) % 190 + noise) as u8,
+                alpha,
+            ])
+        })
+    }
+
+    #[test]
+    fn sharpening_shared_among_cores_is_the_same_picture() {
+        for (width, height) in [(1, 1), (97, 5), (64, 100), (251, 333)] {
+            let mut whole = textured(width, height);
+            sharpen_in_bands(&mut whole, 0.8, 1);
+            if width > 1 {
+                assert!(
+                    whole != textured(width, height),
+                    "{width}x{height} was sharpened"
+                );
+            }
+            for bands in [2, 3, 7, 12, 40] {
+                let mut banded = textured(width, height);
+                sharpen_in_bands(&mut banded, 0.8, bands);
+                assert!(banded == whole, "{width}x{height} in {bands} bands");
+            }
+        }
     }
 
     #[test]

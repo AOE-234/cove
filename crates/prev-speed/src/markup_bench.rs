@@ -4,14 +4,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use iced::futures::executor::block_on;
+use crate::scroll::memory::Gpu;
 use iced::mouse::{self, Button::Left, Event::*};
-use iced::{Event, Point, Size};
-use iced_wgpu::{
-    Engine as WgpuEngine,
-    graphics::{Shell, Viewport},
-    wgpu,
-};
+use iced::{Event, Point};
 use prev::pdf::markup::{Shape, Tool};
 use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
 use prev::pdf::viewer::{PdfMessage, Zoom};
@@ -20,87 +15,8 @@ use prev_pdf::annotation::{Annotation, Kind, Rgb};
 use prev_pdf::geometry::{Point as PdfPoint, Rect as PdfRect};
 use prev_store::settings::EraserMode;
 
-use crate::scroll::{
-    self, DEVICE_SCALE, FRAME, WINDOW, Window, ms, open, open_with_renderer, settle,
-};
+use crate::scroll::{self, WINDOW, Window, ms, open, open_with_renderer, settle};
 use crate::stats;
-
-struct OffscreenGpu {
-    engine: WgpuEngine,
-    device: wgpu::Device,
-    target: wgpu::TextureView,
-    viewport: Viewport,
-    format: wgpu::TextureFormat,
-}
-
-impl OffscreenGpu {
-    fn new() -> Self {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
-            ..Default::default()
-        });
-        let adapter =
-            block_on(instance.request_adapter(&Default::default())).expect("metal adapter");
-        let (device, queue) =
-            block_on(adapter.request_device(&Default::default())).expect("metal device");
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let engine = WgpuEngine::new(
-            &adapter,
-            device.clone(),
-            queue,
-            format,
-            Some(iced_wgpu::graphics::Antialiasing::MSAAx4),
-            Shell::headless(),
-        );
-        let size = Size::new(
-            (WINDOW.0 * DEVICE_SCALE) as u32,
-            (WINDOW.1 * DEVICE_SCALE) as u32,
-        );
-        let viewport = Viewport::with_physical_size(size, DEVICE_SCALE);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen markup benchmark"),
-            size: wgpu::Extent3d {
-                width: size.width,
-                height: size.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let target = texture.create_view(&Default::default());
-        Self {
-            engine,
-            device,
-            target,
-            viewport,
-            format,
-        }
-    }
-
-    fn renderer(&self) -> iced::Renderer {
-        iced::Renderer::Primary(iced_wgpu::Renderer::new(
-            self.engine.clone(),
-            prev::ui::font::TEXT,
-            iced::Pixels(16.0),
-        ))
-    }
-
-    fn present(&self, window: &mut Window) {
-        if let iced::Renderer::Primary(r) = &mut window.renderer {
-            r.present(
-                Some(iced::Color::WHITE),
-                self.format,
-                &self.target,
-                &self.viewport,
-            );
-            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        }
-    }
-}
 
 fn send(window: &mut Window, event: Event, point: Point) {
     let messages = window.events(&[event], mouse::Cursor::Available(point));
@@ -112,7 +28,7 @@ fn send(window: &mut Window, event: Event, point: Point) {
 /// returning (total_ms, build_ms, draw_and_present_ms).
 fn step_frame_gpu(
     window: &mut Window,
-    gpu: Option<&OffscreenGpu>,
+    gpu: Option<&Gpu>,
     event: Option<Event>,
     point: Point,
 ) -> (f64, f64, f64) {
@@ -142,7 +58,7 @@ fn step_frame(window: &mut Window, event: Option<Event>, point: Point) -> (f64, 
 }
 
 /// Ensures page 0 text layout and markup are loaded before interacting (using real Metal wgpu).
-fn open_settled_gpu(dir: &Path, file: &str, gpu: &OffscreenGpu) -> Window {
+fn open_settled_gpu(dir: &Path, file: &str, gpu: &Gpu) -> Window {
     let cursor = mouse::Cursor::Available(Point::new(WINDOW.0 / 2.0, WINDOW.1 / 2.0));
     let mut window = open_with_renderer(&dir.join(file), cursor, gpu.renderer());
     window.apply(vec![Message::ToggleMarkupBar]);
@@ -190,7 +106,7 @@ pub fn run(dir: &Path, rounds: usize) {
 
 /// Production Metal `iced_wgpu` offscreen renderer probe (Lyon CPU tessellation + Metal submit).
 pub fn run_gpu(dir: &Path, rounds: usize) {
-    let gpu = OffscreenGpu::new();
+    let gpu = Gpu::new();
     println!("=== Metal iced_wgpu offscreen markup (real Lyon tessellation + Metal present) ===");
 
     // 1. Pen: 120pt and 600pt (solid — real user Pen tool)
@@ -754,6 +670,5 @@ pub fn deep_zoom_edited(dir: &Path) {
             scroll::timings(&pan_post_edit.total),
             pan_post_edit.late,
         );
-        let _ = (DEVICE_SCALE, FRAME);
     }
 }

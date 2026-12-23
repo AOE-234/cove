@@ -5,6 +5,8 @@
 //! dirties the document on disk. Can be toggled cleanly even while the Markup
 //! toolbar is open.
 
+#[cfg(any(test, feature = "test-support"))]
+mod demo;
 mod options_card;
 mod overlay;
 mod ribbon_mesh;
@@ -61,8 +63,6 @@ pub const PRESETS: [([u8; 3], &str); 7] = [
 pub const DEFAULT_COLOR: [u8; 3] = PRESETS[0].0;
 const MAX_TRAIL_POINTS: usize = 768;
 const MIN_STEP: f32 = 1.25;
-#[cfg(test)]
-pub const DOT_RADIUS: f32 = 6.0;
 const WAKE_LIFETIME: Duration = Duration::from_millis(160);
 const WAKE_MAX_POINTS: usize = 48;
 const WAKE_MIN_STEP: f32 = 0.75;
@@ -92,10 +92,12 @@ pub enum Event {
     SetGravity(bool),
     SetDuration(LaserTrailDuration),
     SetSize(LaserSize),
+    #[cfg(any(test, feature = "test-support"))]
     Press(Point),
+    #[cfg(any(test, feature = "test-support"))]
     Move(Point),
+    #[cfg(any(test, feature = "test-support"))]
     Release,
-    Leave,
 }
 
 /// Oldest stroke first. A press always adds its own first point, even if it
@@ -167,16 +169,12 @@ pub struct LaserState {
     pub gravity: bool,
     pub duration: LaserTrailDuration,
     pub size: LaserSize,
-    pub cursor: Option<Point>,
-    pub dragging: bool,
-    trail: Trail,
-    /// Deterministic moving orb wake samples for screenshot captures and tests.
-    demo_wake: Vec<(Point, Instant)>,
-    /// Incremented whenever programmatic state resets (clear/deactivate/tail off)
-    /// so widget-local `LaserOverlayState` stays in sync without message overhead.
+    /// Incremented whenever the Laser is cleared or put away, so
+    /// `LaserOverlayState` lets go of what it drew without a message.
     clear_seq: u64,
-    /// Optional fixed timestamp used only for deterministic screenshot renders.
-    frozen_now: Option<Instant>,
+    /// What the picture tests show in place of the live dot and trail.
+    #[cfg(any(test, feature = "test-support"))]
+    demo: Option<demo::Demo>,
     /// From a press on a scroll bar or split control to its release:
     /// the Laser draws nothing and `veil` shows the arrow, wherever the
     /// pointer goes. Set by the Laser layer as it sees the press.

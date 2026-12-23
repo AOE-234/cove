@@ -238,15 +238,18 @@ impl ImageWindow {
                 spawn(move || {
                     let frame = preview.draw()?;
                     editor::markup_document_at_size(
-                        &frame,
+                        (frame.width, frame.height),
+                        &frame.pixels,
                         prev_pdf::geometry::Size::new(w / scale, h / scale),
                     )
                 }),
             )
-        } else if let Some(frame) = shown.current_frame() {
+        } else if let Some(pixels) = shown.image.full.clone() {
+            // The newest edits are in: checked above.
+            let size = (shown.image.width, shown.image.height);
             (
-                editor::markup_scale(frame.width, frame.height),
-                spawn(move || editor::markup_document(&frame)),
+                editor::markup_scale(size.0, size.1),
+                spawn(move || editor::markup_document(size, &pixels)),
             )
         } else {
             return Task::none();
@@ -601,7 +604,7 @@ impl ImageWindow {
                 let layer = display
                     .render(scale, area)
                     .map_err(|error| error.describe())?;
-                Ok(editor::burn_in(&frame, &layer.pixels))
+                Ok(editor::burn_in(Arc::unwrap_or_clone(frame), &layer.pixels))
             })
             .await
             .unwrap_or(Err(stopped))

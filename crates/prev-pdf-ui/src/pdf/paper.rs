@@ -61,8 +61,8 @@ impl PageDisplay for Enhanced {
     fn size(&self) -> Size {
         self.source.size()
     }
-    fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
-        self.source.text()
+    fn shared_text(&self) -> prev_pdf::engine::Result<Arc<TextLayout>> {
+        self.source.shared_text()
     }
     fn original_color_areas(&self) -> Option<&[OriginalColorArea]> {
         self.source.original_color_areas()
@@ -134,8 +134,8 @@ impl PageDisplay for Paper {
         Ok(image)
     }
 
-    fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
-        self.source.text()
+    fn shared_text(&self) -> prev_pdf::engine::Result<Arc<TextLayout>> {
+        self.source.shared_text()
     }
 }
 

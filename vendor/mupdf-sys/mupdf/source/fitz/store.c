@@ -1070,7 +1070,19 @@ void fz_filter_store(fz_context *ctx, fz_store_filter_fn *fn, void *arg, const f
 		item->next = remove;
 		remove = item;
 	}
-	fz_unlock(ctx, FZ_LOCK_ALLOC);
+	/* The value refs dropped above bypass fz_drop_key_storable, so key
+	 * storables (e.g. fz_image) whose remaining references are all store
+	 * key references would never be reaped. Flag or run a reap pass so
+	 * the store entries keyed on them get collected. */
+	if (remove != NULL && store->defer_reap_count > 0)
+	{
+		store->needs_reaping = 1;
+		fz_unlock(ctx, FZ_LOCK_ALLOC);
+	}
+	else if (remove != NULL)
+		do_reap(ctx); /* Drops FZ_LOCK_ALLOC */
+	else
+		fz_unlock(ctx, FZ_LOCK_ALLOC);
 
 	/* Now drop the remove chain */
 	for (item = remove; item != NULL; item = remove)

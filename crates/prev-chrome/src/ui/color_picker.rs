@@ -88,20 +88,15 @@ impl State {
                 self.finish_hsv(commit)
             }
             Action::HexChanged(draft) => {
-                self.hex_draft = draft.clone();
-                if let Some(rgb) = parse_hex(&draft) {
-                    self.hex_invalid = false;
-                    let (h, s, v) = rgb_to_hsv(rgb);
-                    if s > 0.001 {
-                        self.hue = h;
-                    }
-                    self.sat = s;
-                    self.val = v;
+                let outcome = if let Some(rgb) = parse_hex(&draft) {
+                    self.set_rgb(rgb);
                     Outcome::Preview(rgb)
                 } else {
                     self.hex_invalid = !draft.trim().is_empty();
                     Outcome::None
-                }
+                };
+                self.hex_draft = draft;
+                outcome
             }
             Action::HexSubmitted => {
                 if let Some(rgb) = parse_hex(&self.hex_draft) {
@@ -378,21 +373,22 @@ pub fn popover_card<'a, M: Clone + 'a>(
             style
         });
 
-    let mut controls = Row::new().spacing(8).align_y(Center);
-    {
-        let dropper_glyph = iced::widget::canvas(EyedropperGlyph).width(16).height(16);
-        let dropper = bar::hover(
-            button(container(dropper_glyph).center(30))
-                .width(30)
-                .height(30)
-                .padding(0)
-                .on_press(wrap(Action::StartEyedropper))
-                .style(|theme, status| bar::choice_style(theme, status, false)),
-            crate::fl!("color-picker-eyedropper"),
-        );
-        controls = controls.push(dropper);
-    }
-    controls = controls.push(preview).push(hex_input);
+    let dropper_glyph = iced::widget::canvas(EyedropperGlyph).width(16).height(16);
+    let dropper = bar::hover(
+        button(container(dropper_glyph).center(30))
+            .width(30)
+            .height(30)
+            .padding(0)
+            .on_press(wrap(Action::StartEyedropper))
+            .style(|theme, status| bar::choice_style(theme, status, false)),
+        crate::fl!("color-picker-eyedropper"),
+    );
+    let controls = Row::new()
+        .spacing(8)
+        .align_y(Center)
+        .push(dropper)
+        .push(preview)
+        .push(hex_input);
 
     let mut body = Column::new()
         .spacing(10)
@@ -503,7 +499,7 @@ pub fn popover_card<'a, M: Clone + 'a>(
         .width(POPOVER_WIDTH)
         .padding(12)
         .style(|theme: &Theme| {
-            let s = crate::ui::Scheme::of(theme);
+            let s = Scheme::of(theme);
             container::Style {
                 background: Some(s.surface_container_low.into()),
                 border: iced::Border {

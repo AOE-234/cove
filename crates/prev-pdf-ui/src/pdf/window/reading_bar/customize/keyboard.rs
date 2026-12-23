@@ -112,7 +112,7 @@ impl Customizing {
                 }
             }
             TargetBar::FullScreen => {
-                if let Some(layout) = self.key_full(key, full) {
+                if let Some(layout) = self.key(key, full) {
                     *full = layout;
                     return true;
                 }
@@ -141,10 +141,6 @@ impl Customizing {
                             | Named::Space
                     )
                 ))
-    }
-
-    pub fn key_full(&mut self, key: &Key, layout: &FullLayout) -> Option<FullLayout> {
-        self.key(key, layout)
     }
 
     pub fn key<const WIDE: bool>(

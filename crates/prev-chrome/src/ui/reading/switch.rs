@@ -9,10 +9,11 @@ use iced::mouse::{self, Cursor};
 use iced::widget::{button, container, text};
 use iced::{Center, Color, Element, Event, Fill, Length, Point, Rectangle, Size, Theme, Vector};
 
+use super::find_marks::mix;
 use crate::ui::button::{Kind, SEGMENT_CORNER};
 use crate::ui::{self, Icon, Type};
 
-/// How tall a switch is, for each row of choices in it.
+/// How tall a switch is.
 pub const HEIGHT: f32 = 32.0;
 /// The track's edge and the room around the pill.
 const INSET: f32 = 2.0;
@@ -57,35 +58,27 @@ impl<M> Choice<M> {
     }
 }
 
-/// A switch of one row.
+/// A switch between `choices`.
 pub fn switch<'a, M: Clone + 'a>(choices: impl IntoIterator<Item = Choice<M>>) -> Element<'a, M> {
-    build(vec![choices.into_iter().collect()], false)
-}
-
-/// One choice spread over several rows of one track.
-pub fn rows<'a, M: Clone + 'a>(rows: Vec<Vec<Choice<M>>>) -> Element<'a, M> {
-    build(rows, false)
+    build(choices.into_iter().collect(), false)
 }
 
 /// A switch whose choice does not show for now. It is dimmed, but still
 /// changes it.
 pub fn quiet<'a, M: Clone + 'a>(choices: impl IntoIterator<Item = Choice<M>>) -> Element<'a, M> {
-    build(vec![choices.into_iter().collect()], true)
+    build(choices.into_iter().collect(), true)
 }
 
-fn build<'a, M: Clone + 'a>(rows: Vec<Vec<Choice<M>>>, quiet: bool) -> Element<'a, M> {
-    let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
-    let choices: Vec<Choice<M>> = rows.into_iter().flatten().collect();
+fn build<'a, M: Clone + 'a>(choices: Vec<Choice<M>>, quiet: bool) -> Element<'a, M> {
     let count = choices.len();
     let chosen = choices.iter().position(|choice| choice.chosen);
     let track = super::pill::track(
-        Shares {
-            segments: choices
+        Shares(
+            choices
                 .into_iter()
                 .map(|choice| segment(choice, quiet))
                 .collect(),
-            counts,
-        },
+        ),
         count,
         chosen,
     )
@@ -131,10 +124,6 @@ fn segment<'a, M: Clone + 'a>(choice: Choice<M>, quiet: bool) -> Element<'a, M> 
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    super::find_marks::mix(a, b, t)
-}
-
 /// The dimmed switch's pill: its own colours, nearly sunk into the track.
 fn quiet_pill(theme: &Theme) -> button::Style {
     let track = super::tab_well(theme);
@@ -170,12 +159,9 @@ fn quiet_ink(theme: &Theme) -> Color {
         .unwrap_or(scheme.on_surface_variant)
 }
 
-/// The choices of each row share its width: equally, or, where one is too
-/// long for that, by how long they are.
-struct Shares<'a, M> {
-    segments: Vec<Element<'a, M>>,
-    counts: Vec<usize>,
-}
+/// The choices share the row's width: equally, or, where one is too long
+/// for that, by how long they are.
+struct Shares<'a, M>(Vec<Element<'a, M>>);
 
 fn shares(natural: &[f32], width: f32) -> Vec<f32> {
     let count = natural.len() as f32;
@@ -197,11 +183,11 @@ fn shares(natural: &[f32], width: f32) -> Vec<f32> {
 
 impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
     fn children(&self) -> Vec<Tree> {
-        self.segments.iter().map(Tree::new).collect()
+        self.0.iter().map(Tree::new).collect()
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(&self.segments);
+        tree.diff_children(&self.0);
     }
 
     fn size(&self) -> Size<Length> {
@@ -218,7 +204,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         let segment = HEIGHT - 2.0 * INSET;
         let free = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, segment));
         let natural: Vec<f32> = self
-            .segments
+            .0
             .iter_mut()
             .zip(&mut tree.children)
             .map(|(child, tree)| {
@@ -229,33 +215,20 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
                     .width
             })
             .collect();
-        let mut nodes = Vec::with_capacity(self.segments.len());
-        let mut children = self.segments.iter_mut().zip(&mut tree.children);
-        let mut first = 0;
-        for (row, &count) in self.counts.iter().enumerate() {
-            let widths = shares(&natural[first..first + count], width);
-            first += count;
-            let mut x = 0.0;
-            for share in widths {
-                let Some((child, tree)) = children.next() else {
-                    break;
-                };
-                let size = Size::new(share, segment);
-                let node =
-                    child
-                        .as_widget_mut()
-                        .layout(tree, renderer, &layout::Limits::new(size, size));
-                let left = if ui::dir::mirrored() {
-                    width - x - share
-                } else {
-                    x
-                };
-                nodes.push(node.move_to(Point::new(left, row as f32 * HEIGHT)));
-                x += share;
-            }
+        let mut nodes = Vec::with_capacity(self.0.len());
+        let mut x = 0.0;
+        let children = self.0.iter_mut().zip(&mut tree.children);
+        for ((child, tree), share) in children.zip(shares(&natural, width)) {
+            let size = Size::new(share, segment);
+            let node =
+                child
+                    .as_widget_mut()
+                    .layout(tree, renderer, &layout::Limits::new(size, size));
+            let left = if ui::dir::rtl() { width - x - share } else { x };
+            nodes.push(node.move_to(Point::new(left, 0.0)));
+            x += share;
         }
-        let height = self.counts.len() as f32 * HEIGHT - 2.0 * INSET;
-        layout::Node::with_children(Size::new(width, height), nodes)
+        layout::Node::with_children(Size::new(width, segment), nodes)
     }
 
     fn operate(
@@ -268,7 +241,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
             for ((child, tree), layout) in self
-                .segments
+                .0
                 .iter_mut()
                 .zip(&mut tree.children)
                 .zip(layout.children())
@@ -292,7 +265,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         viewport: &Rectangle,
     ) {
         for ((child, tree), layout) in self
-            .segments
+            .0
             .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
@@ -313,12 +286,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         cursor: Cursor,
         viewport: &Rectangle,
     ) {
-        for ((child, tree), layout) in self
-            .segments
-            .iter()
-            .zip(&tree.children)
-            .zip(layout.children())
-        {
+        for ((child, tree), layout) in self.0.iter().zip(&tree.children).zip(layout.children()) {
             child
                 .as_widget()
                 .draw(tree, renderer, theme, style, layout, cursor, viewport);
@@ -333,7 +301,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.segments
+        self.0
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
@@ -354,14 +322,7 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Shares<'a, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, iced::Renderer>> {
-        overlay::from_children(
-            &mut self.segments,
-            tree,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
+        overlay::from_children(&mut self.0, tree, layout, renderer, viewport, translation)
     }
 }
 

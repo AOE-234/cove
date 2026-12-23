@@ -144,7 +144,7 @@ pub(super) fn compare(base: &dyn Document, output: &dyn Document, pages: usize) 
             || base.links(page)? != output.links(page)?
             || base.annotations(page)? != output.annotations(page)?
             || fields(base)? != fields(output)?
-            || base.display(page)?.text()? != output.display(page)?.text()?
+            || base.display(page)?.shared_text()? != output.display(page)?.shared_text()?
         {
             return Err(Error::Engine(format!(
                 "The image edit changed other content on page {}.",
@@ -169,6 +169,7 @@ impl DocumentThread {
     }
 
     pub(super) fn extract_visible(&self, pages: &[usize]) -> Result<Vec<u8>> {
+        self.require_page_order()?;
         if self.figures.active.is_empty() {
             self.document.extract_pages(pages)
         } else {

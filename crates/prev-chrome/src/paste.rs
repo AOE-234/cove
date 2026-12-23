@@ -30,17 +30,11 @@ pub(crate) const IMAGE_TYPES: [(&str, ImageFormat); 7] = [
     ("image/gif", ImageFormat::Gif),
 ];
 
-pub(crate) const TEXT_TYPES: [&str; 5] = [
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "STRING",
-    "TEXT",
-];
+pub(crate) const TEXT_TYPE: &str = "text/plain;charset=utf-8";
 
 /// Picks what to paste from the offered `types`, fetching contents with
-/// `fetch`: prev's pages, then an image, an image file copied in a file
-/// manager, then text.
+/// `fetch`: prev's pages, then an image, an image file copied in Finder,
+/// then text.
 fn choose(types: &[&str], fetch: impl Fn(&str) -> Vec<u8>) -> Clip {
     if types.contains(&PAGES_TYPE) {
         return Clip::Pages;
@@ -57,12 +51,10 @@ fn choose(types: &[&str], fetch: impl Fn(&str) -> Vec<u8>) -> Clip {
     {
         return Clip::Image(bitmap);
     }
-    for kind in TEXT_TYPES {
-        if types.contains(&kind) {
-            let text = String::from_utf8_lossy(&fetch(kind)).into_owned();
-            if !text.trim().is_empty() {
-                return Clip::Text(text);
-            }
+    if types.contains(&TEXT_TYPE) {
+        let text = String::from_utf8_lossy(&fetch(TEXT_TYPE)).into_owned();
+        if !text.trim().is_empty() {
+            return Clip::Text(text);
         }
     }
     Clip::Nothing
@@ -182,7 +174,7 @@ mod mac {
     use objc2_foundation::{NSArray, NSData, NSString, NSURL};
     use prev_pdf::engine::Bitmap;
 
-    use super::{Clip, PAGES_TYPE, choose, png_bytes};
+    use super::{Clip, PAGES_TYPE, TEXT_TYPE, choose, png_bytes};
 
     /// Pasteboard types and the names `choose` knows them by.
     const TYPES: [(&str, &str); 10] = [
@@ -195,7 +187,7 @@ mod mac {
         ("com.microsoft.bmp", "image/bmp"),
         ("com.compuserve.gif", "image/gif"),
         ("public.file-url", "text/uri-list"),
-        ("public.utf8-plain-text", "text/plain;charset=utf-8"),
+        ("public.utf8-plain-text", TEXT_TYPE),
     ];
 
     /// The pasteboard to use: the person's general pasteboard in the app,
@@ -332,8 +324,7 @@ mod mac {
         board().types().is_some_and(|types| {
             types.iter().any(|kind| {
                 pasteboard_type(&kind.to_string()).is_some_and(|name| {
-                    super::TEXT_TYPES.contains(&name)
-                        || super::IMAGE_TYPES.iter().any(|(image, _)| *image == name)
+                    name == TEXT_TYPE || super::IMAGE_TYPES.iter().any(|(image, _)| *image == name)
                 })
             })
         })
@@ -562,13 +553,13 @@ mod tests {
 
     #[test]
     fn copied_pages_come_first() {
-        let clip = choose(&[PAGES_TYPE, "text/plain"], |_| b"pages".to_vec());
+        let clip = choose(&[PAGES_TYPE, TEXT_TYPE], |_| b"pages".to_vec());
         assert!(matches!(clip, Clip::Pages));
     }
 
     #[test]
     fn images_come_before_text() {
-        let clip = choose(&["text/plain", "image/png"], |kind| match kind {
+        let clip = choose(&[TEXT_TYPE, "image/png"], |kind| match kind {
             "image/png" => png(),
             _ => b"caption".to_vec(),
         });
@@ -580,9 +571,9 @@ mod tests {
 
     #[test]
     fn text_is_pasted_as_text() {
-        let clip = choose(&["UTF8_STRING", "TEXT"], |_| b"Hello there".to_vec());
+        let clip = choose(&[TEXT_TYPE], |_| b"Hello there".to_vec());
         assert!(matches!(clip, Clip::Text(text) if text == "Hello there"));
-        let clip = choose(&["text/plain"], |_| b"   ".to_vec());
+        let clip = choose(&[TEXT_TYPE], |_| b"   ".to_vec());
         assert!(matches!(clip, Clip::Nothing));
         assert!(matches!(choose(&[], |_| Vec::new()), Clip::Nothing));
     }
@@ -593,7 +584,7 @@ mod tests {
         let path = dir.path().join("copied.png");
         std::fs::write(&path, png()).unwrap();
         let uris = String::from_utf8(crate::drag::uri_list(&path)).unwrap();
-        let clip = choose(&["text/uri-list", "text/plain"], |kind| match kind {
+        let clip = choose(&["text/uri-list", TEXT_TYPE], |kind| match kind {
             "text/uri-list" => uris.clone().into_bytes(),
             _ => path.display().to_string().into_bytes(),
         });

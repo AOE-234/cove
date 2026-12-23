@@ -59,7 +59,7 @@ impl Glyph {
             Self::More => window_mask!("more"),
             Self::RotateLeft => window_mask!("prev.rotate-left-crisp"),
             Self::Laser => Some(laser_glyph_mask(scale)),
-            // Runtime macOS SF Symbols; fall back to bundled Material Symbols Rounded otherwise.
+            // SF Symbols, or `fallback_image` on a macOS too old to have one.
             _ => symbols_macos::glyph_mask(self, scale),
         }
     }
@@ -242,7 +242,6 @@ pub enum SymbolTint {
     Hint,
     Error,
     Disabled,
-    AlphaInk(f32),
 }
 
 impl SymbolTint {
@@ -254,12 +253,11 @@ impl SymbolTint {
             Self::Hint => s.hint,
             Self::Error => s.error,
             Self::Disabled => s.disabled,
-            Self::AlphaInk(a) => ink(theme).scale_alpha(a),
         }
     }
 }
 
-/// A 2× Retina macOS SF Symbol tinted from the live theme.
+/// A 2× Retina macOS SF Symbol, or its bundled icon if AppKit lacks it.
 pub fn sf_symbol<'a, M: 'a>(
     sf_name: &'static str,
     fallback: crate::ui::Icon,
@@ -268,16 +266,16 @@ pub fn sf_symbol<'a, M: 'a>(
     medium: bool,
     tint: SymbolTint,
 ) -> Element<'a, M> {
-    let _ = fallback;
-    sf_symbol_tinted(
-        sf_name,
+    Element::new(SymbolBox {
+        name: sf_name,
+        medium,
+        fallback: Some(fallback),
         point,
         side_pt,
-        side_pt as f32,
-        medium,
-        move |theme| tint.color(theme),
-        || 1.0,
-    )
+        box_side: side_pt as f32,
+        tint: Box::new(move |theme| tint.color(theme)),
+        opacity: Box::new(|| 1.0),
+    })
 }
 
 /// Renders the Stroke Eraser composite icon (SF Symbol `eraser` + crisp × badge)
@@ -288,14 +286,15 @@ pub fn stroke_eraser_icon<'a, M: 'a>(
     side_pt: usize,
     tint: SymbolTint,
 ) -> Element<'a, M> {
-    Element::new(SymbolBox {
-        kind: SymbolKind::StrokeEraser,
+    sf_symbol_tinted(
+        symbols_macos::STROKE_ERASER,
         point,
         side_pt,
-        box_side: side_pt as f32,
-        tint: Box::new(move |theme| tint.color(theme)),
-        opacity: Box::new(|| 1.0),
-    })
+        side_pt as f32,
+        false,
+        move |theme| tint.color(theme),
+        || 1.0,
+    )
 }
 
 /// Renders a tinted macOS SF Symbol centred in a `box_side` square with a live
@@ -310,10 +309,9 @@ pub fn sf_symbol_tinted<'a, M: 'a>(
     opacity: impl Fn() -> f32 + 'a,
 ) -> Element<'a, M> {
     Element::new(SymbolBox {
-        kind: SymbolKind::Sf {
-            name: sf_name,
-            medium,
-        },
+        name: sf_name,
+        medium,
+        fallback: None,
         point,
         side_pt,
         box_side,
@@ -322,14 +320,10 @@ pub fn sf_symbol_tinted<'a, M: 'a>(
     })
 }
 
-#[derive(Clone, Copy)]
-enum SymbolKind {
-    Sf { name: &'static str, medium: bool },
-    StrokeEraser,
-}
-
 struct SymbolBox<'a> {
-    kind: SymbolKind,
+    name: &'static str,
+    medium: bool,
+    fallback: Option<crate::ui::Icon>,
     point: f64,
     side_pt: usize,
     box_side: f32,
@@ -363,21 +357,6 @@ impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for SymbolBox<'_> {
     ) {
         use iced::advanced::image::Renderer as _;
         let color = (self.tint)(theme);
-        let handle = match self.kind {
-            SymbolKind::StrokeEraser => {
-                symbols_macos::tinted_stroke_eraser_symbol(self.point, self.side_pt, color)
-            }
-            SymbolKind::Sf { name, medium: true } => {
-                symbols_macos::tinted_sf_symbol_medium(name, self.point, self.side_pt, color)
-            }
-            SymbolKind::Sf {
-                name,
-                medium: false,
-            } => symbols_macos::tinted_sf_symbol(name, self.point, self.side_pt, color),
-        };
-        let Some(handle) = handle else {
-            return;
-        };
         let bounds = layout.bounds();
         let side = self.side_pt as f32;
         let rect = Rectangle::new(
@@ -392,6 +371,34 @@ impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for SymbolBox<'_> {
         let (Some(clip), Some(layer)) =
             (rect.intersection(viewport), bounds.intersection(viewport))
         else {
+            return;
+        };
+        let Some(handle) = symbols_macos::tinted_sf_symbol(
+            self.name,
+            self.point,
+            self.side_pt,
+            self.medium,
+            color,
+        ) else {
+            if let Some(icon) = self.fallback {
+                use iced::advanced::text::{self, Renderer as _};
+                renderer.fill_text(
+                    text::Text {
+                        content: icon.codepoint().to_string(),
+                        bounds: rect.size(),
+                        size: iced::Pixels(side),
+                        line_height: text::LineHeight::Absolute(iced::Pixels(side)),
+                        font: crate::ui::font::ICONS,
+                        align_x: text::Alignment::Center,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: text::Shaping::Advanced,
+                        wrapping: text::Wrapping::None,
+                    },
+                    rect.center(),
+                    color,
+                    layer,
+                );
+            }
             return;
         };
         use iced::advanced::Renderer as _;
@@ -448,7 +455,9 @@ impl<M> iced::widget::canvas::Program<M> for EraserIcon {
     }
 }
 
+/// A mask, and how strongly it shows: as the text around it does for `None`.
 struct Mask(&'static [u8], Option<f32>);
+
 pub fn mask_image<'a, M: 'a>(mask: &'static [u8]) -> Element<'a, M> {
     Element::new(Mask(mask, Some(1.)))
 }
@@ -506,7 +515,7 @@ fn laser_glyph_mask(scale: BarScale) -> &'static [u8] {
 /// the Light SF Symbols beside the Laser.
 const LASER_STROKE: f32 = 0.062;
 
-fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+pub(super) fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let (vx, vy) = (bx - ax, by - ay);
     let (wx, wy) = (px - ax, py - ay);
     let len2 = vx * vx + vy * vy;
@@ -605,6 +614,7 @@ pub fn laser_icon<'a, M: 'a>(side_pt: usize, tint: SymbolTint) -> Element<'a, M>
         .style(move |theme| container::Style::default().color(tint.color(theme)))
         .into()
 }
+
 thread_local! { static MASKS: RefCell<HashMap<(usize, [u8; 4]), Handle>> = RefCell::default(); }
 impl<M> Widget<M, Theme, iced::Renderer> for Mask {
     fn size(&self) -> Size<Length> {

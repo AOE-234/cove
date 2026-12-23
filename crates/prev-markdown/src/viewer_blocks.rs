@@ -11,7 +11,7 @@ impl MarkdownWindow {
         if !query.is_empty() {
             self.unmatched
                 .extend(self.items.iter().map(|item| match item {
-                    markdown::Item::Paragraph(text) => {
+                    markdown::Item::Paragraph(text) | markdown::Item::Heading(_, text) => {
                         find::find_all(&text.plain_text(), query).is_empty()
                     }
                     _ => false,
@@ -88,6 +88,7 @@ impl MarkdownWindow {
                 .flatten(),
             selection_fill: bar::selection_fill(theme),
             interactive,
+            cache: interactive && query.trim().is_empty(),
         };
         let preferences = settings(theme, f32::from(self.font_size));
         if interactive {
@@ -97,43 +98,19 @@ impl MarkdownWindow {
                     .zip(&self.blocks)
                     .enumerate()
                     .map(|(i, (item, id))| {
-                        let block = if (query.trim().is_empty()
-                            || self.unmatched.get(i) == Some(&true))
-                            && let markdown::Item::Paragraph(text) = item
+                        let block = if !viewer.cache
+                            && query.trim() == self.query.trim()
+                            && self.unmatched.get(i) == Some(&true)
                         {
-                            // Reserve the same selection index on cache hits and misses.
-                            let index = viewer.next_text_block();
-                            let key = (
-                                id,
-                                self.content_revision,
-                                index,
-                                width.to_bits(),
-                                self.font_size,
-                                self.paper,
-                                [
-                                    viewer.foreground.into_rgba8(),
-                                    viewer.selection_fill.into_rgba8(),
-                                    theme.palette().primary.into_rgba8(),
-                                    code_fill(theme).into_rgba8(),
-                                    chrome_style::link(theme).into_rgba8(),
-                                ],
-                                viewer
-                                    .selected
-                                    .filter(|s| s.block == index)
-                                    .map(|s| s.range.clone()),
-                                viewer.hovered_link.filter(|(at, _)| *at == index),
-                            );
-                            let mut paragraph = viewer.clone();
-                            paragraph.text_index = std::rc::Rc::new(Cell::new(index));
-                            iced::widget::lazy(key, move |_| -> Element<'static, Message> {
-                                paragraph.text_index.set(index);
-                                paragraph.text(
-                                    &text.spans(preferences.style),
-                                    preferences.text_size,
-                                    None,
-                                )
-                            })
-                            .into()
+                            markdown::item(
+                                &Viewer {
+                                    cache: true,
+                                    ..viewer.clone()
+                                },
+                                preferences,
+                                item,
+                                i,
+                            )
                         } else {
                             markdown::item(&viewer, preferences, item, i)
                         };
@@ -172,6 +149,7 @@ struct Viewer<'a> {
     code_hover: Option<usize>,
     copied: bool,
     interactive: bool,
+    cache: bool,
 }
 
 fn floating_pill_style(
@@ -208,11 +186,20 @@ impl<'a> Viewer<'a> {
     fn render_code_surface(
         &self,
         settings: markdown::Settings,
-        language: Option<&'a str>,
-        code: &'a str,
-    ) -> Element<'a, Message> {
+        language: Option<&str>,
+        code: &str,
+    ) -> Element<'static, Message> {
         let font = settings.style.code_block_font;
-        let lines = self.highlights.lines(language, code, self.dark);
+        // Lines that are only indented are mostly writing: they keep the text's
+        // color and wrap, so none runs off a printed page.
+        let indented = language == Some("");
+        let lines = if indented {
+            code.lines()
+                .map(|line| vec![text::Span::new(line.to_owned())])
+                .collect()
+        } else {
+            self.highlights.lines(language, code, self.dark)
+        };
         let lines = column(lines.iter().map(|line| {
             let first = self.finder.count();
             let (mut spans, _) = self.finder.mark(line);
@@ -231,30 +218,65 @@ impl<'a> Viewer<'a> {
                 .on_link_click(Message::LinkClicked);
             self.finder.track(first, text)
         }));
+        let lines = container(lines).padding([13, 16]);
         // Code keeps its own line breaks, so long lines are never wrapped:
         // they scroll sideways inside the block, under a thin bar that sits in
         // the block's bottom padding and shows whenever a line runs past.
-        container(
-            scrollable(container(lines).padding([13, 16]))
+        let lines: Element<'static, Message> = if indented {
+            lines.into()
+        } else {
+            scrollable(lines)
                 .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::default()
                         .width(5)
                         .scroller_width(5)
                         .margin(3),
                 ))
-                .style(ui::reading::reading_scroll::style),
-        )
-        .width(Fill)
-        .style(|theme| {
-            container::Style::default()
-                .background(code_fill(theme))
-                .border(
-                    iced::border::rounded(10)
-                        .width(1)
-                        .color(chrome_style::content_rule(theme)),
-                )
-        })
-        .into()
+                .style(ui::reading::reading_scroll::style)
+                .into()
+        };
+        container(lines)
+            .width(Fill)
+            .style(|theme| {
+                container::Style::default()
+                    .background(code_fill(theme))
+                    .border(
+                        iced::border::rounded(10)
+                            .width(1)
+                            .color(chrome_style::content_rule(theme)),
+                    )
+            })
+            .into()
+    }
+
+    fn ordinary_code(
+        &self,
+        settings: markdown::Settings,
+        language: Option<&str>,
+        code: &str,
+        index: usize,
+    ) -> Element<'static, Message> {
+        use iced::widget::{mouse_area, row, space, stack};
+        let content = self.render_code_surface(settings, language, code);
+        if !self.interactive {
+            return content;
+        }
+        let copy: Element<'static, Message> = if self.code_hover == Some(index) {
+            row![
+                space().width(Fill),
+                self.copy_pill(code.to_owned()),
+                space().width(8)
+            ]
+            .padding(padding::top(8))
+            .into()
+        } else {
+            space().into()
+        };
+        mouse_area(stack![content, copy])
+            .on_enter(Message::HoverCode(Some(index)))
+            .on_exit(Message::HoverCode(None))
+            .on_right_press(Message::CodeContext(code.to_owned()))
+            .into()
     }
 
     fn copy_pill<'b>(&self, payload: String) -> Element<'b, Message> {
@@ -323,8 +345,13 @@ impl<'a> Viewer<'a> {
                     if self.interactive
                         && let Some(labels) = labels
                     {
-                        content =
-                            diagram::selectable(content, labels, block, self.selected, picture.id);
+                        content = diagram::selectable(
+                            content,
+                            labels,
+                            block,
+                            self.selected,
+                            picture.id.clone(),
+                        );
                     }
                     let diagram = container(content).id(PICTURE);
                     let body: Element<'a, Message> = if scroll {
@@ -436,32 +463,40 @@ impl<'a> Viewer<'a> {
         let first = self.finder.count();
         let (has_match, current) = self.finder.count_block(source);
         let key = rich::RichKey::math(source, self.dark, self.font_size);
-        let content: Element<'a, Message> = match self.lookup_rich(&key) {
+        let mut ratio = 1.;
+        let output = self.lookup_rich(&key).or_else(|| {
+            if self.extra_rich.is_some() {
+                return None;
+            }
+            let (old, picture) = self.rich.iter().find(|(old, _)| {
+                old.kind == key.kind && old.dark == key.dark && old.source == key.source
+            })?;
+            ratio = f32::from(key.font_size.clamp(10, 40)) / f32::from(old.font_size.clamp(10, 40));
+            Some(picture)
+        });
+        let content: Element<'a, Message> = match output {
             Some(rich::RichOutput::Ready {
                 picture, height, ..
             }) => {
+                let (width, height) = (picture.width * ratio, *height * ratio);
                 let avail = self.table_width.max(160.0);
-                let inner: Element<'a, Message> = if !self.interactive && picture.width > avail {
+                let inner: Element<'a, Message> = if !self.interactive && width > avail {
                     let draw_w = avail;
-                    let draw_h = height * (draw_w / picture.width.max(1.0));
+                    let draw_h = height * (draw_w / width.max(1.0));
                     container(picture.view(self.extra_rich.is_none(), Some((draw_w, draw_h))))
                         .id(PICTURE)
                         .center_x(Fill)
                         .into()
-                } else if picture.width <= avail {
-                    container(
-                        picture.view(self.extra_rich.is_none(), Some((picture.width, *height))),
-                    )
-                    .id(PICTURE)
-                    .center_x(Fill)
-                    .into()
+                } else if width <= avail {
+                    container(picture.view(self.extra_rich.is_none(), Some((width, height))))
+                        .id(PICTURE)
+                        .center_x(Fill)
+                        .into()
                 } else {
                     scrollable(
-                        container(
-                            picture.view(self.extra_rich.is_none(), Some((picture.width, *height))),
-                        )
-                        .id(PICTURE)
-                        .padding([0, 4]),
+                        container(picture.view(self.extra_rich.is_none(), Some((width, height))))
+                            .id(PICTURE)
+                            .padding([0, 4]),
                     )
                     .direction(scrollable::Direction::Horizontal(
                         scrollable::Scrollbar::default().width(6).scroller_width(6),
@@ -534,17 +569,60 @@ impl<'a> Viewer<'a> {
 
     /// Text with its matches marked, wrapped so the current match can be
     /// scrolled to.
-    fn text<'b>(
+    fn text(
         &self,
+        spans: Arc<[text::Span<'static, markdown::Uri>]>,
+        size: iced::Pixels,
+        weight: Option<iced::font::Weight>,
+    ) -> Element<'a, Message> {
+        let block = self.next_text_block();
+        if !self.cache {
+            return self.draw_text(block, &spans, size, weight);
+        }
+        // Hash the formatted words, including the destination of a link
+        // whose label stayed the same. Edits elsewhere don't invalidate it.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for span in spans.iter() {
+            (
+                &span.text,
+                &span.link,
+                span.font,
+                span.size.map(|n| n.0.to_bits()),
+                span.color.map(|c| c.into_rgba8()),
+                span.strikethrough,
+                span.highlight.is_some(),
+            )
+                .hash(&mut hash);
+        }
+        let key = (
+            block,
+            hash.finish(),
+            size.0.to_bits(),
+            weight,
+            self.foreground.into_rgba8(),
+            self.selection_fill.into_rgba8(),
+            self.dark,
+            self.selected
+                .filter(|s| s.block == block)
+                .map(|s| s.range.clone()),
+            self.hovered_link.filter(|(at, _)| *at == block),
+        );
+        let viewer = self.clone();
+        iced::widget::lazy(key, move |_| viewer.draw_text(block, &spans, size, weight)).into()
+    }
+
+    fn draw_text(
+        &self,
+        block: usize,
         spans: &[text::Span<'static, markdown::Uri>],
         size: iced::Pixels,
         weight: Option<iced::font::Weight>,
-    ) -> Element<'b, Message> {
+    ) -> Element<'static, Message> {
         let first = self.finder.count();
         #[cfg(test)]
         TEXT_BUILDS.set(TEXT_BUILDS.get() + 1);
         let (mut spans, _) = self.finder.mark(spans);
-        let block = self.next_text_block();
         let mut has_links = false;
         for span in &mut spans {
             has_links |= span.link.is_some();
@@ -657,7 +735,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             foreground: self.title,
             ..self.clone()
         };
-        container(heading.text(&text.spans(settings.style), size, Some(weight)))
+        container(heading.text(text.spans(settings.style), size, Some(weight)))
             .padding(
                 iced::Padding::default()
                     .top(top)
@@ -672,7 +750,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         text: &markdown::Text,
     ) -> Element<'a, Message> {
         self.text(
-            &text.spans(settings.style),
+            text.spans(settings.style),
             settings.text_size,
             self.table_header.then_some(iced::font::Weight::Semibold),
         )
@@ -685,7 +763,6 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         code: &'a str,
         _lines: &'a [markdown::Text],
     ) -> Element<'a, Message> {
-        use iced::widget::{mouse_area, row, space, stack};
         let index = self.code_index.get();
         self.code_index.set(index + 1);
         if rich::is_mermaid_lang(language) {
@@ -694,26 +771,24 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         if rich::is_math_fence(language, code) {
             return self.render_display_math(code);
         }
-        let content = self.render_code_surface(settings, language, code);
-        if !self.interactive {
-            return content;
+        if self.cache {
+            let hovered = self.code_hover == Some(index);
+            let key = (
+                index,
+                language,
+                code,
+                self.dark,
+                self.font_size,
+                hovered,
+                hovered && self.copied,
+            );
+            let viewer = self.clone();
+            return iced::widget::lazy(key, move |_| {
+                viewer.ordinary_code(settings, language, code, index)
+            })
+            .into();
         }
-        let copy: Element<'a, Message> = if self.code_hover == Some(index) {
-            row![
-                space().width(Fill),
-                self.copy_pill(code.to_owned()),
-                space().width(8)
-            ]
-            .padding(padding::top(8))
-            .into()
-        } else {
-            space().into()
-        };
-        mouse_area(stack![content, copy])
-            .on_enter(Message::HoverCode(Some(index)))
-            .on_exit(Message::HoverCode(None))
-            .on_right_press(Message::CodeContext(code.to_owned()))
-            .into()
+        self.ordinary_code(settings, language, code, index)
     }
 
     fn display_math(&self, _settings: markdown::Settings, source: &'a str) -> Element<'a, Message> {

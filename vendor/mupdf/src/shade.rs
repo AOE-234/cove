@@ -1,18 +1,7 @@
-use mupdf_sys::*;
+use mupdf_sys::fz_shade;
 
-use crate::context;
-
+/// A gradient, borrowed from MuPDF while it calls a [`NativeDevice`](crate::NativeDevice).
 #[derive(Debug)]
 pub struct Shade {
     pub(crate) inner: *mut fz_shade,
-}
-
-impl Drop for Shade {
-    fn drop(&mut self) {
-        if !self.inner.is_null() {
-            unsafe {
-                fz_drop_shade(context(), self.inner);
-            }
-        }
-    }
 }

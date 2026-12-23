@@ -172,14 +172,7 @@ impl Prev {
                 Task::none()
             }
             ui::color_picker::Outcome::Commit(rgb) => {
-                let hex = ui::color_picker::format_hex(rgb);
-                self.settings.accent_color = Some(hex.clone());
-                self.settings
-                    .custom_swatches
-                    .insert("accent".to_owned(), hex.clone());
-                push_recent_color(&mut self.settings.recent_colors, hex);
-                self.save_settings();
-                self.refresh_theme();
+                self.keep_accent(rgb);
                 Task::none()
             }
             ui::color_picker::Outcome::StartEyedropper => {
@@ -197,19 +190,23 @@ impl Prev {
         }
     }
 
+    fn keep_accent(&mut self, rgb: [u8; 3]) {
+        let hex = ui::color_picker::format_hex(rgb);
+        self.settings.accent_color = Some(hex.clone());
+        self.settings
+            .custom_swatches
+            .insert("accent".to_owned(), hex.clone());
+        push_recent_color(&mut self.settings.recent_colors, hex);
+        self.save_settings();
+        self.refresh_theme();
+    }
+
     pub(super) fn on_accent_eyedropper_picked(&mut self, picked: Option<[u8; 3]>) -> Task<Message> {
         if let Some(picker) = self.accent_picker.as_mut() {
             picker.sampling = false;
             if let Some(rgb) = picked {
                 picker.set_rgb(rgb);
-                let hex = ui::color_picker::format_hex(rgb);
-                self.settings.accent_color = Some(hex.clone());
-                self.settings
-                    .custom_swatches
-                    .insert("accent".to_owned(), hex.clone());
-                push_recent_color(&mut self.settings.recent_colors, hex);
-                self.save_settings();
-                self.refresh_theme();
+                self.keep_accent(rgb);
             }
         }
         Task::none()

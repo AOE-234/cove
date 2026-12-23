@@ -1,5 +1,53 @@
 use super::*;
 
+#[test]
+fn an_unavailable_mac_symbol_draws_the_requested_icon_instead_of_a_blank() {
+    use crate::ui::Icon;
+    use iced::advanced::renderer::Headless;
+    use iced_runtime::user_interface::UserInterface;
+
+    for font in fonts() {
+        font_system().write().unwrap().load_font(font);
+    }
+    let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+        crate::ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut render = |name, fallback| {
+        let mut ui = UserInterface::build(
+            sf_symbol::<()>(name, fallback, 14., 16, false, SymbolTint::Ink),
+            Size::new(16., 16.),
+            Default::default(),
+            &mut renderer,
+        );
+        ui.draw(
+            &mut renderer,
+            &Theme::Light,
+            &renderer::Style::default(),
+            mouse::Cursor::Unavailable,
+        );
+        renderer.screenshot(Size::new(32, 32), 2., Color::WHITE)
+    };
+    let missing = "prev.nonexistent.symbol.test";
+    let plus = render(missing, Icon::Add);
+    let minus = render(missing, Icon::Remove);
+    for pixels in [&plus, &minus] {
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] < 180)
+                .count()
+                > 10
+        );
+    }
+    assert!(plus != minus);
+    assert!(render("checkmark", Icon::Add) == render("checkmark", Icon::Remove));
+}
+
 fn line(mask: &[u8]) -> f32 {
     let (w, h) = (mask[0] as usize, mask[1] as usize);
     let at = |x: usize, y: usize| mask[2 + y * w + x] as f32;

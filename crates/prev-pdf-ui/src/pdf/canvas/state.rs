@@ -78,8 +78,13 @@ impl Outline {
         pointed: Option<&(usize, String)>,
         now: std::time::Instant,
     ) -> bool {
-        let chosen = match viewer.typing_box() {
-            Some((page, draft)) => Some((page, draft.id)),
+        let chosen = match viewer
+            .edit
+            .text
+            .as_ref()
+            .filter(|e| e.annotation.kind == Kind::FreeText)
+        {
+            Some(edit) => Some((edit.page, edit.annotation.id.clone())),
             None => viewer
                 .selected_annotation()
                 .filter(|(_, mark)| mark.kind == Kind::FreeText)

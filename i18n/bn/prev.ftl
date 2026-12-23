@@ -29,13 +29,9 @@ settings-colors = রং
 settings-windows = উইন্ডো
 settings-default-app = ডিফল্ট অ্যাপ
 settings-default-app-label = prev দিয়ে ফাইল খুলুন
-settings-default-app-note = PDF, ছবি, SVG অঙ্কন এবং Markdown ফাইল খোলার অ্যাপ হিসেবে prev-কে সেট করুন।
-settings-default-app-note-windows = Windows শুধু নিজের সেটিংসেই ডিফল্ট অ্যাপ বেছে নিতে দেয়। এটি সেখানে prev-এর পৃষ্ঠা খোলে।
 settings-default-app-note-macos = macOS প্রতিটি ধরনের জন্য আপনার নিশ্চিতকরণ চায়: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP এবং AVIF।
 settings-default-app-status = { $total }টির মধ্যে { $set }টি ফাইলের ধরন prev দিয়ে খোলে।
 settings-default-app-button = ডিফল্ট করুন
-settings-default-app-button-windows = সেটিংস খুলুন
-settings-default-app-no-entry = prev-এর ডেস্কটপ এন্ট্রি ইনস্টল করা নেই, তাই সিস্টেম এটি দিয়ে ফাইল খুলতে পারে না। কোনো প্যাকেজ থেকে বা scripts/install.sh দিয়ে prev ইনস্টল করুন।
 settings-default-app-no-bundle = prev-কে ডিফল্ট করতে এটি prev.app থেকে খুলুন।
 settings-default-app-failed = prev-কে ডিফল্ট করা যায়নি: { $error }
 settings-storage = স্টোরেজ
@@ -173,14 +169,8 @@ pdf-unlock = আনলক করুন
 
 pdf-sidebar = সাইডবার
 pdf-page-of = / { $count }
-pdf-zoom-out = জুম কমান
-pdf-zoom-in = জুম বাড়ান
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = পৃষ্ঠায় মানানসই
 pdf-fit-width = প্রস্থে মানানসই
-pdf-actual-size = প্রকৃত আকার
-pdf-view-continuous = একটানা স্ক্রল
-pdf-view-single-page = একক পৃষ্ঠা
 pdf-view-two-pages = দুই পৃষ্ঠা
 pdf-undo = পূর্বাবস্থায় ফেরান
 pdf-redo = পুনরায় করুন
@@ -188,8 +178,6 @@ pdf-rotate-left = বাঁয়ে ঘোরান
 pdf-rotate-right = ডানে ঘোরান
 pdf-inspector = পরিদর্শক
 pdf-markup = মার্কআপ
-pdf-export = রপ্তানি করুন
-pdf-settings = সেটিংস
 
 pdf-search = অনুসন্ধান
 pdf-searching = অনুসন্ধান করা হচ্ছে…
@@ -232,7 +220,6 @@ pdf-remove-bookmark = বুকমার্ক সরান
 
 ## Page editing
 
-pages-menu = পৃষ্ঠা
 pages-insert-blank = ফাঁকা পৃষ্ঠা যোগ করুন
 pages-insert-file = ফাইল থেকে যোগ করুন…
 pages-copy = { $count ->
@@ -328,8 +315,6 @@ action-settings = সেটিংস
 
 ## Toolbar
 
-app-toolbar-keep-shown = টুলবার সবসময় দেখান
-app-toolbar-auto-hide = পয়েন্টার সরে গেলে টুলবার লুকান
 app-toolbar-more = আরও
 
 ## File facts
@@ -346,30 +331,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = অবৈধ লিঙ্ক { $uri }: { $error }
 app-link-open-failed = { $uri } খোলা যায়নি: { $error }
-app-paste-needs-wl-clipboard = ছবি পেস্ট করতে wl-clipboard ইনস্টল করুন
-app-copy-needs-wl-clipboard = ছবি কপি করতে wl-clipboard ইনস্টল করুন
 app-copy-no-pixels = এলাকাটিতে কোনো পিক্সেল নেই
-app-copy-no-input = wl-copy কোনো ইনপুট পায়নি
-app-copy-failed = wl-copy ব্যর্থ হয়েছে
-app-clipboard-open-failed = ক্লিপবোর্ড খোলা যায়নি: { $error }
-app-copy-image-failed = ছবিটি কপি করা যায়নি: { $error }
+app-copy-failed = ক্লিপবোর্ডে কপি করা যায়নি
 
 ## Printing
 
 print-failed = প্রিন্ট করা যায়নি: { $error }
 print-stopped = প্রিন্ট করা থেমে গেছে
 print-unavailable = এই সিস্টেমে এখনও প্রিন্ট করা যায় না।
-print-no-window = প্রিন্ট করা যায়নি: প্রিন্ট ডায়ালগ দেখানোর মতো কোনো উইন্ডো নেই
-print-dialog-failed = প্রিন্ট ডায়ালগ দেখানো যায়নি: { $error }
-print-job-not-started = প্রিন্টার কাজটি শুরু করেনি
-print-printer-stopped = প্রিন্টার থেমে গেছে
-print-no-dialog = প্রিন্ট করতে ডেস্কটপের প্রিন্ট ডায়ালগ দরকার, যা xdg-desktop-portal-gtk-এর মতো একটি XDG ডেস্কটপ পোর্টালের সঙ্গে আসে।
-print-no-cups = শুধু ফাইলে প্রিন্ট করা যায়: প্রিন্টারের জন্য CUPS দরকার, যা ইনস্টল করা নেই।
-print-cups-stopped = প্রিন্টিং পরিষেবা CUPS চালু না থাকা পর্যন্ত শুধু ফাইলে প্রিন্ট করা যায়।
-print-no-printer = কোনো প্রিন্টার সেট আপ করা নেই, তাই শুধু ফাইলে প্রিন্ট করা যায়। প্রিন্টার সেটিংসে বা localhost:631-এ একটি যোগ করুন।
-print-not-set-up = নেটওয়ার্কে { $printer } পাওয়া গেছে, কিন্তু এটি সেট আপ করা নেই, তাই প্রিন্ট ডায়ালগ হয়তো এটিতে পৌঁছাতে পারবে না। প্রিন্টার সেটিংসে বা localhost:631-এ এটি যোগ করুন।
 
 ## File dialogs
 
@@ -409,24 +379,15 @@ settings-input-language-note = খালি টেক্সট ফিল্ড �
 settings-appearance-system = সিস্টেম
 settings-appearance-light = হালকা
 settings-appearance-dark = গাঢ়
-settings-omarchy-note = রংগুলো “{ $theme }”-এর অ্যাকসেন্ট থেকে তৈরি।
 settings-system-accent-note = রংগুলো সিস্টেমের অ্যাকসেন্ট রং থেকে তৈরি।
 settings-system-accent-none = সিস্টেমে কোনো অ্যাকসেন্ট রং নেই, তাই prev নিচে বেছে নেওয়া রং ব্যবহার করে।
 settings-accent-chosen-note = রংগুলো নিচে বেছে নেওয়া রং থেকে তৈরি।
-settings-auto-hide = পয়েন্টার সরে গেলে টুলবার লুকান
-settings-auto-hide-note = টুলবার নথির উপরে ভেসে থাকে এবং পয়েন্টার উইন্ডোর বাইরে থাকলে সরে যায়।
 settings-animations = অ্যানিমেশন
 settings-animations-note = সরে যাওয়া বার ও প্যানেল, মসৃণভাবে সরা পৃষ্ঠা এবং আলতো করে ফুটে ওঠা মেনু ও ডায়ালগ।
 settings-animations-reduced = সিস্টেম কম গতি চাইলে বন্ধ থাকে।
 settings-recent-previews = সাম্প্রতিক ফাইলের প্রিভিউ দেখান
 settings-recent-previews-note = শুরুর উইন্ডোতে প্রতিটি সাম্প্রতিক PDF বা ছবির একটি ছোট ছবি। বন্ধ থাকলে সারিগুলো তাদের ধরনের টাইল দেখায় এবং কোনো সাম্প্রতিক ফাইল পড়া হয় না।
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = কোণের ব্যাসার্ধ
-settings-corner-radius-note = ডায়ালগ ও ভাসমান টুলবারের জন্য।
-settings-corner-radius-value = { $radius } px
-settings-overlay = ওভারলের স্বচ্ছতা
-settings-overlay-note = ভাসমান টুলবারের ভেতর দিয়ে পৃষ্ঠার কতটা দেখা যায়।
-settings-overlay-value = { $percent }%
 settings-storage-signatures = স্বাক্ষরের ফোল্ডার
 settings-storage-versions = সংস্করণ ইতিহাসের ফোল্ডার
 settings-storage-bookmarks = বুকমার্ক ফাইল

@@ -58,55 +58,53 @@ impl Prev {
         .spacing(12)
     }
 
-    pub(super) fn assistant_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
-        {
-            let choice = |label, detail, mode| {
-                assistant_choice(label, detail, self.settings.assistant_mode == mode, mode)
-            };
-            let modes = column![
-                styled_note(
-                    prev::fl!("settings-assistant-lead"),
-                    Type::BodyMedium,
-                    false
-                ),
-                choice(
-                    prev::fl!("settings-assistant-panel"),
-                    prev::fl!("settings-assistant-panel-detail"),
-                    AssistantMode::SidePanel,
-                ),
-                choice(
-                    prev::fl!("settings-assistant-external"),
-                    prev::fl!("settings-assistant-external-detail"),
-                    AssistantMode::ExternalApp,
-                ),
+    pub(super) fn assistant_settings(&self, id: window::Id) -> iced::widget::Column<'_, Message> {
+        let choice = |label, detail, mode| {
+            assistant_choice(label, detail, self.settings.assistant_mode == mode, mode)
+        };
+        let modes = column![
+            styled_note(
+                prev::fl!("settings-assistant-lead"),
+                Type::BodyMedium,
+                false
+            ),
+            choice(
+                prev::fl!("settings-assistant-panel"),
+                prev::fl!("settings-assistant-panel-detail"),
+                AssistantMode::SidePanel,
+            ),
+            choice(
+                prev::fl!("settings-assistant-external"),
+                prev::fl!("settings-assistant-external-detail"),
+                AssistantMode::ExternalApp,
+            ),
+        ]
+        .spacing(8);
+        let section = if self.settings.uses_assistant_panel() {
+            self.assistant_models_settings()
+        } else {
+            let app = self.settings.reading_assistant_app.as_ref();
+            let chosen = app
+                .and_then(|p| p.file_stem())
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| prev::fl!("reading-no-app"));
+            let mut picker = row![
+                ui::styled(chosen, Type::BodyMedium),
+                space::horizontal(),
+                ui::button(Kind::Text, prev::fl!("settings-assistant-choose"))
+                    .on_press_maybe(self.active(id).map(Message::ChooseReadingApp)),
             ]
-            .spacing(8);
-            let section = if self.settings.uses_assistant_panel() {
-                self.assistant_models_settings()
-            } else {
-                let app = self.settings.reading_assistant_app.as_ref();
-                let chosen = app
-                    .and_then(|p| p.file_stem())
-                    .and_then(|n| n.to_str())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| prev::fl!("reading-no-app"));
-                let mut picker = row![
-                    ui::styled(chosen, Type::BodyMedium),
-                    space::horizontal(),
-                    ui::button(Kind::Text, prev::fl!("settings-assistant-choose"))
-                        .on_press_maybe(self.active(_id).map(Message::ChooseReadingApp)),
-                ]
-                .align_y(Center);
-                if app.is_some() {
-                    picker = picker.push(
-                        ui::button(Kind::Text, prev::fl!("settings-assistant-clear"))
-                            .on_press(Message::ClearReadingApp),
-                    );
-                }
-                column![picker]
-            };
-            column![modes, section].spacing(12)
-        }
+            .align_y(Center);
+            if app.is_some() {
+                picker = picker.push(
+                    ui::button(Kind::Text, prev::fl!("settings-assistant-clear"))
+                        .on_press(Message::ClearReadingApp),
+                );
+            }
+            column![picker]
+        };
+        column![modes, section].spacing(12)
     }
 
     fn assistant_models_settings(&self) -> iced::widget::Column<'_, Message> {

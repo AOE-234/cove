@@ -1,95 +1,36 @@
 #include "internal.h"
 
-/* Put the fz_context in thread-local storage */
+#include <os/lock.h>
 
 /* The Mac's pthread mutex hands itself over through the kernel when threads
  * meet. MuPDF holds these for a few instructions at a time, which is what
  * the unfair lock is for. See vendor/PATCHES.md. */
-#ifdef _WIN32
-static CRITICAL_SECTION mutexes[FZ_LOCK_MAX];
-#elif defined(__APPLE__)
-#include <os/lock.h>
-static os_unfair_lock mutexes[FZ_LOCK_MAX];
-#else
-static pthread_mutex_t mutexes[FZ_LOCK_MAX];
-#endif
+static os_unfair_lock locks[FZ_LOCK_MAX];
 
-static void lock(void *user, int lock)
+static void lock(void *user, int which)
 {
-    // suppress unused variable warning
     (void)user;
-#ifdef _WIN32
-    EnterCriticalSection(&mutexes[lock]);
-#elif defined(__APPLE__)
-    os_unfair_lock_lock(&mutexes[lock]);
-#else
-    (void)pthread_mutex_lock(&mutexes[lock]);
-#endif
+    os_unfair_lock_lock(&locks[which]);
 }
 
-static void unlock(void *user, int lock)
+static void unlock(void *user, int which)
 {
-    // suppress unused variable warning
     (void)user;
-#ifdef _WIN32
-    LeaveCriticalSection(&mutexes[lock]);
-#elif defined(__APPLE__)
-    os_unfair_lock_unlock(&mutexes[lock]);
-#else
-    (void)pthread_mutex_unlock(&mutexes[lock]);
-#endif
+    os_unfair_lock_unlock(&locks[which]);
 }
 
-static const fz_locks_context locks =
-    {
-        NULL, /* user */
-        lock,
-        unlock};
+static const fz_locks_context lock_functions = { NULL, lock, unlock };
 
-/* Context */
-void mupdf_drop_base_context(fz_context *ctx)
+/* The context every thread clones, or NULL. It has no document handlers:
+ * pdf_open_document_with_stream needs none, and nothing but a PDF can open. */
+fz_context *mupdf_new_base_context(void)
 {
-    int i;
-    for (i = 0; i < FZ_LOCK_MAX; i++)
+    fz_context *ctx = fz_new_context(NULL, &lock_functions, FZ_STORE_DEFAULT);
+    if (ctx)
     {
-#ifdef _WIN32
-        DeleteCriticalSection(&mutexes[i]);
-#elif !defined(__APPLE__)
-        (void)pthread_mutex_destroy(&mutexes[i]);
-#endif
+        /* Nobody reads what MuPDF would print. */
+        fz_set_warning_callback(ctx, NULL, NULL);
+        fz_set_error_callback(ctx, NULL, NULL);
     }
-
-    fz_drop_context(ctx);
-    ctx = NULL;
-}
-
-fz_context *mupdf_new_base_context()
-{
-    int i;
-    for (i = 0; i < FZ_LOCK_MAX; i++)
-    {
-#ifdef _WIN32
-        InitializeCriticalSection(&mutexes[i]);
-#elif defined(__APPLE__)
-        mutexes[i] = OS_UNFAIR_LOCK_INIT;
-#else
-        (void)pthread_mutex_init(&mutexes[i], NULL);
-#endif
-    }
-    fz_context *ctx = fz_new_context(NULL, &locks, FZ_STORE_DEFAULT);
-    if (!ctx)
-    {
-        mupdf_drop_base_context(ctx);
-        return NULL;
-    }
-    fz_try(ctx) {
-        fz_register_document_handlers(ctx);
-    }
-    fz_catch(ctx) {
-        mupdf_drop_base_context(ctx);
-    }
-    // Disable default warning & error printing
-    fz_set_warning_callback(ctx, NULL, NULL);
-    fz_set_error_callback(ctx, NULL, NULL);
     return ctx;
 }

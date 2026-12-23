@@ -192,7 +192,7 @@ pub fn page<'a>(
     pictures: Pictures<'a>,
     start: &'a Start,
     view: StartView,
-    (title_bar, fullscreen): (f32, bool),
+    fullscreen: bool,
     modifiers: keyboard::Modifiers,
 ) -> Element<'a, Message> {
     responsive(move |size| {
@@ -208,7 +208,7 @@ pub fn page<'a>(
             fullscreen,
         );
         let body = if recent.is_empty() {
-            welcome(id, start.cleared_here, size.height + title_bar, size.width)
+            welcome(start.cleared_here, size.width)
         } else {
             let heading = row![
                 label(prev::fl!("app-start-heading"), 28.0, Weight::Semibold)
@@ -231,7 +231,8 @@ pub fn page<'a>(
                 });
                 for group in files.chunks(layout.columns) {
                     let tiles = group.iter().map(|file| {
-                        let target = Target::new(file, pictures.of(file));
+                        let picture = pictures.of(file);
+                        let target = Target::new(file, picture);
                         let pressed = start.pressed.as_deref() == Some(&file.path);
                         let hover = !pressed && start.hovered.as_deref() == Some(&file.path);
                         // The files picked show the selection ring; with
@@ -261,7 +262,7 @@ pub fn page<'a>(
                         let tile = match view {
                             StartView::Grid => cover_tile(
                                 file,
-                                pictures.of(file),
+                                picture,
                                 layout,
                                 (chosen, returns),
                                 (hover, pressed),
@@ -270,7 +271,7 @@ pub fn page<'a>(
                             ),
                             StartView::List => list_row(
                                 file,
-                                pictures.of(file),
+                                picture,
                                 layout.width,
                                 (chosen, returns),
                                 circle,
@@ -344,7 +345,6 @@ pub fn page<'a>(
             .on_press(Message::StartLetGo(id))
             .into()
         };
-        let _ = title_bar;
         container(
             column![
                 top,

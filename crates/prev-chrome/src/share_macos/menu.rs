@@ -41,7 +41,7 @@ impl ShareMenu {
                 }
                 let pref_rank = preferred
                     .iter()
-                    .position(|s| s == &service)
+                    .position(|(_, known)| *known == service)
                     .unwrap_or(preferred.len() + idx);
                 items.push(ItemTarget::Service(id, service, pref_rank));
             }
@@ -309,9 +309,6 @@ pub fn share_menu_origin(
 /// `bar_bottom` is the height of the window's top bar: a press on the bar
 /// opens the menu below it, inside the window (see [`share_menu_origin`]).
 pub fn present_share_menu(surface: usize, bar_bottom: Option<f32>) {
-    use objc2::{MainThreadMarker, rc::Retained};
-    use objc2_app_kit::NSApplication;
-    use objc2_foundation::{NSPoint, NSString};
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -332,7 +329,7 @@ pub fn present_share_menu(surface: usize, bar_bottom: Option<f32>) {
     };
     // List the services now, as AppKit would on opening, so the menu's
     // width is known before it is placed.
-    crate::share_macos::refresh_menu(&menu);
+    refresh_menu(&menu);
     let point = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
     let bounds = view.bounds();
     let flipped = view.isFlipped();

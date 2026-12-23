@@ -68,7 +68,6 @@ use crate::core::overlay;
 use crate::core::renderer;
 use crate::core::text::paragraph;
 use crate::core::text::{self, Text};
-use crate::core::touch;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
@@ -302,19 +301,6 @@ where
         self
     }
 
-    /// Sets the style of the [`Menu`].
-    #[must_use]
-    pub fn menu_style(
-        mut self,
-        style: impl Fn(&Theme) -> menu::Style + 'a,
-    ) -> Self
-    where
-        <Theme as menu::Catalog>::Class<'a>: From<menu::StyleFn<'a, Theme>>,
-    {
-        self.menu_class = (Box::new(style) as menu::StyleFn<'a, Theme>).into();
-        self
-    }
-
     /// Sets the style class of the [`PickList`].
     #[cfg(feature = "advanced")]
     #[must_use]
@@ -323,17 +309,6 @@ where
         class: impl Into<<Theme as Catalog>::Class<'a>>,
     ) -> Self {
         self.class = class.into();
-        self
-    }
-
-    /// Sets the style class of the [`Menu`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn menu_class(
-        mut self,
-        class: impl Into<<Theme as menu::Catalog>::Class<'a>>,
-    ) -> Self {
-        self.menu_class = class.into();
         self
     }
 }
@@ -457,8 +432,7 @@ where
         let state = tree.state.downcast_mut::<State<Renderer::Paragraph>>();
 
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if state.is_open {
                     // Event wasn't processed by overlay, so cursor was clicked either outside its
                     // bounds or on the drop-down, either way we close the overlay.

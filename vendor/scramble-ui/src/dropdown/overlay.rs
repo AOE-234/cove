@@ -11,7 +11,6 @@ pub(super) struct Menu<'a, 'b, Message> {
     /// The width the widest entry needs.
     pub(super) natural: f32,
     pub(super) anchor: Rectangle,
-    pub(super) mirrored: bool,
 }
 
 impl<Message> Menu<'_, '_, Message> {
@@ -46,7 +45,7 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
             .layout(self.tree, renderer, &limits);
         let size = node.size();
         // Lined up with the button's start.
-        let x = if self.mirrored {
+        let x = if dir::rtl() {
             self.anchor.x + self.anchor.width - size.width
         } else {
             self.anchor.x
@@ -101,7 +100,6 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
         match event {
             // A press on the button closes the menu through the button.
             Event::Mouse(mouse::Event::ButtonPressed(_))
-            | Event::Touch(touch::Event::FingerPressed { .. })
                 if !cursor.is_over(bounds) && !cursor.is_over(self.anchor) =>
             {
                 self.close(shell);

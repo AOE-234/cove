@@ -23,15 +23,8 @@ use serde::{Deserialize, Serialize};
 /// This is `Send + Sync`, meaning that it can be freely used from other
 /// threads.
 ///
-/// However, some platforms (macOS, Web and iOS) only allow user interface
-/// interactions on the main thread, so on those platforms, if you use the
-/// window from a thread other than the main, the code is scheduled to run on
-/// the main thread, and your thread may be blocked until that completes.
-///
-/// ## Platform-specific
-///
-/// **Web:** The [`Window`], which is represented by a `HTMLElementCanvas`, can
-/// not be closed by dropping the [`Window`].
+/// macOS requires user interface interactions on the main thread.
+/// Calls from other threads are scheduled there and may block until they finish.
 pub struct Window {
     pub(crate) window: platform_impl::Window,
 }
@@ -124,8 +117,6 @@ pub struct WindowAttributes {
     #[cfg(feature = "rwh_06")]
     pub(crate) parent_window: Option<SendSyncRawWindowHandle>,
     pub fullscreen: Option<Fullscreen>,
-    // Platform-specific configuration.
-    #[allow(dead_code)]
     pub(crate) platform_specific: PlatformSpecificWindowAttributes,
 }
 
@@ -239,11 +230,6 @@ impl WindowAttributes {
     ///   that it fits on screen, maintaining set `inner_size` if any. If you need to precisely
     ///   position the top left corner of the whole window you have to use
     ///   [`Window::set_outer_position`] after creating the window.
-    /// - **Windows:** The top left corner position of the window title bar, the window's "outer"
-    ///   position. There may be a small gap between this position and the window due to the
-    ///   specifics of the Window Manager.
-    /// - **X11:** The top left corner of the window, the window's "outer" position.
-    /// - **Others:** Ignored.
     #[inline]
     pub fn with_position<P: Into<Position>>(mut self, position: P) -> Self {
         self.position = Some(position.into());
@@ -387,13 +373,6 @@ impl WindowAttributes {
     /// If `None` is provided, the window will use the system theme.
     ///
     /// The default is `None`.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland:** This controls only CSD. When using `None` it'll try to use dbus to get the
-    ///   system preference. When explicit theme is used, this will avoid dbus all together.
-    /// - **x11:** Build window with `_GTK_THEME_VARIANT` hint set to `dark` or `light`.
-    /// - **iOS / Android / Web / x11 / Orbital:** Ignored.
     #[inline]
     pub fn with_theme(mut self, theme: Option<Theme>) -> Self {
         self.preferred_theme = theme;
@@ -419,7 +398,6 @@ impl WindowAttributes {
     ///
     /// - **macOS**: if `false`, [`NSWindowSharingNone`] is used but doesn't completely prevent all
     ///   apps from reading the window content, for instance, QuickTime.
-    /// - **iOS / Android / Web / x11 / Orbital:** Ignored.
     ///
     /// [`NSWindowSharingNone`]: https://developer.apple.com/documentation/appkit/nswindowsharingtype/nswindowsharingnone
     #[inline]
@@ -432,10 +410,6 @@ impl WindowAttributes {
     ///
     /// The window should be assumed as not focused by default
     /// following by the [`WindowEvent::Focused`].
-    ///
-    /// ## Platform-specific:
-    ///
-    /// **Android / iOS / X11 / Wayland / Orbital:** Unsupported.
     ///
     /// [`WindowEvent::Focused`]: crate::event::WindowEvent::Focused.
     #[inline]
@@ -462,14 +436,6 @@ impl WindowAttributes {
     /// ## Safety
     ///
     /// `parent_window` must be a valid window handle.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Windows** : A child window has the WS_CHILD style and is confined
-    ///   to the client area of its parent window. For more information, see
-    ///   <https://docs.microsoft.com/en-us/windows/win32/winmsg/window-features#child-windows>
-    /// - **X11**: A child window is confined to the client area of its parent window.
-    /// - **Android / iOS / Wayland / Web:** Unsupported.
     #[cfg(feature = "rwh_06")]
     #[inline]
     pub unsafe fn with_parent_window(
@@ -511,54 +477,12 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// The scale factor is calculated differently on different platforms:
-    ///
-    /// - **Windows:** On Windows 8 and 10, per-monitor scaling is readily configured by users from
-    ///   the display settings. While users are free to select any option they want, they're only
-    ///   given a selection of "nice" scale factors, i.e. 1.0, 1.25, 1.5... on Windows 7. The scale
-    ///   factor is global and changing it requires logging out. See [this article][windows_1] for
-    ///   technical details.
     /// - **macOS:** Recent macOS versions allow the user to change the scaling factor for specific
     ///   displays. When available, the user may pick a per-monitor scaling factor from a set of
     ///   pre-defined settings. All "retina displays" have a scaling factor above 1.0 by default,
     ///   but the specific value varies across devices.
-    /// - **X11:** Many man-hours have been spent trying to figure out how to handle DPI in X11.
-    ///   Winit currently uses a three-pronged approach:
-    ///   + Use the value in the `WINIT_X11_SCALE_FACTOR` environment variable if present.
-    ///   + If not present, use the value set in `Xft.dpi` in Xresources.
-    ///   + Otherwise, calculate the scale factor based on the millimeter monitor dimensions
-    ///     provided by XRandR.
-    ///
-    ///   If `WINIT_X11_SCALE_FACTOR` is set to `randr`, it'll ignore the `Xft.dpi` field and use
-    ///   the   XRandR scaling method. Generally speaking, you should try to configure the
-    ///   standard system   variables to do what you want before resorting to
-    ///   `WINIT_X11_SCALE_FACTOR`.
-    /// - **Wayland:** The scale factor is suggested by the compositor for each window individually
-    ///   by using the wp-fractional-scale protocol if available. Falls back to integer-scale
-    ///   factors otherwise.
-    ///
-    ///   The monitor scale factor may differ from the window scale factor.
-    /// - **iOS:** Scale factors are set by Apple to the value that best suits the device, and range
-    ///   from `1.0` to `3.0`. See [this article][apple_1] and [this article][apple_2] for more
-    ///   information.
-    ///
-    ///   This uses the underlying `UIView`'s [`contentScaleFactor`].
-    /// - **Android:** Scale factors are set by the manufacturer to the value that best suits the
-    ///   device, and range from `1.0` to `4.0`. See [this article][android_1] for more information.
-    ///
-    ///   This is currently unimplemented, and this function always returns 1.0.
-    /// - **Web:** The scale factor is the ratio between CSS pixels and the physical device pixels.
-    ///   In other words, it is the value of [`window.devicePixelRatio`][web_1]. It is affected by
-    ///   both the screen scaling and the browser zoom level and can go below `1.0`.
-    /// - **Orbital:** This is currently unimplemented, and this function always returns 1.0.
     ///
     /// [`WindowEvent::ScaleFactorChanged`]: crate::event::WindowEvent::ScaleFactorChanged
-    /// [windows_1]: https://docs.microsoft.com/en-us/windows/win32/hidpi/high-dpi-desktop-application-development-on-windows
-    /// [apple_1]: https://developer.apple.com/library/archive/documentation/DeviceInformation/Reference/iOSDeviceCompatibility/Displays/Displays.html
-    /// [apple_2]: https://developer.apple.com/design/human-interface-guidelines/macos/icons-and-images/image-size-and-resolution/
-    /// [android_1]: https://developer.android.com/training/multiscreen/screendensities
-    /// [web_1]: https://developer.mozilla.org/en-US/docs/Web/API/Window/devicePixelRatio
-    /// [`contentScaleFactor`]: https://developer.apple.com/documentation/uikit/uiview/1622657-contentscalefactor?language=objc
     #[inline]
     pub fn scale_factor(&self) -> f64 {
         let _span = tracing::debug_span!("winit::Window::scale_factor",).entered();
@@ -582,16 +506,6 @@ impl Window {
     /// However as the event aligns with the windowing system drawing loop, it may not arrive in
     /// same or even next event loop iteration.
     ///
-    /// ## Platform-specific
-    ///
-    /// - **Windows** This API uses `RedrawWindow` to request a `WM_PAINT` message and
-    ///   `RedrawRequested` is emitted in sync with any `WM_PAINT` messages.
-    /// - **iOS:** Can only be called on the main thread.
-    /// - **Wayland:** The events are aligned with the frame callbacks when
-    ///   [`Window::pre_present_notify`] is used.
-    /// - **Web:** [`WindowEvent::RedrawRequested`] will be aligned with the
-    ///   `requestAnimationFrame`.
-    ///
     /// [`WindowEvent::RedrawRequested`]: crate::event::WindowEvent::RedrawRequested
     #[inline]
     pub fn request_redraw(&self) {
@@ -600,38 +514,7 @@ impl Window {
         self.window.maybe_queue_on_main(|w| w.request_redraw())
     }
 
-    /// Notify the windowing system before presenting to the window.
-    ///
-    /// You should call this event after your drawing operations, but before you submit
-    /// the buffer to the display or commit your drawings. Doing so will help winit to properly
-    /// schedule and make assumptions about its internal state. For example, it could properly
-    /// throttle [`WindowEvent::RedrawRequested`].
-    ///
-    /// ## Example
-    ///
-    /// This example illustrates how it looks with OpenGL, but it applies to other graphics
-    /// APIs and software rendering.
-    ///
-    /// ```no_run
-    /// # use winit::window::Window;
-    /// # fn swap_buffers() {}
-    /// # fn scope(window: &Window) {
-    /// // Do the actual drawing with OpenGL.
-    ///
-    /// // Notify winit that we're about to submit buffer to the windowing system.
-    /// window.pre_present_notify();
-    ///
-    /// // Submit buffer to the windowing system.
-    /// swap_buffers();
-    /// # }
-    /// ```
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Android / iOS / X11 / Web / Windows / macOS / Orbital:** Unsupported.
-    /// - **Wayland:** Schedules a frame callback to throttle [`WindowEvent::RedrawRequested`].
-    ///
-    /// [`WindowEvent::RedrawRequested`]: crate::event::WindowEvent::RedrawRequested
+    /// Pre-presentation notification has no effect on macOS.
     #[inline]
     pub fn pre_present_notify(&self) {
         let _span = tracing::debug_span!("winit::Window::pre_present_notify",).entered();
@@ -646,7 +529,7 @@ impl Window {
     /// follow-up text input won't be affected by the dead key.
     ///
     /// ## Platform-specific
-    /// - **Web, macOS:** Does nothing
+    /// - **macOS:** Does nothing.
     // ---------------------------
     // Developers' Note: If this cannot be implemented on every desktop platform
     // at least, then this function should be provided through a platform specific
@@ -664,16 +547,6 @@ impl Window {
     /// top-left hand corner of the desktop.
     ///
     /// The same conditions that apply to [`Window::outer_position`] apply to this method.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread. Returns the top left coordinates of the
-    ///   window's [safe area] in the screen space coordinate system.
-    /// - **Web:** Returns the top-left coordinates relative to the viewport. _Note: this returns
-    ///   the same value as [`Window::outer_position`]._
-    /// - **Android / Wayland:** Always returns [`NotSupportedError`].
-    ///
-    /// [safe area]: https://developer.apple.com/documentation/uikit/uiview/2891103-safeareainsets?language=objc
     #[inline]
     pub fn inner_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
         let _span = tracing::debug_span!("winit::Window::inner_position",).entered();
@@ -690,13 +563,6 @@ impl Window {
     ///
     /// The coordinates can be negative if the top-left hand corner of the window is outside
     /// of the visible screen region.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread. Returns the top left coordinates of the
-    ///   window in the screen space coordinate system.
-    /// - **Web:** Returns the top-left coordinates relative to the viewport.
-    /// - **Android / Wayland:** Always returns [`NotSupportedError`].
     #[inline]
     pub fn outer_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
         let _span = tracing::debug_span!("winit::Window::outer_position",).entered();
@@ -720,16 +586,6 @@ impl Window {
     /// window.set_outer_position(PhysicalPosition::new(400, 200));
     /// # }
     /// ```
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread. Sets the top left coordinates of the
-    ///   window in the screen space coordinate system.
-    /// - **Web:** Sets the top-left coordinates relative to the viewport. Doesn't account for CSS
-    ///   [`transform`].
-    /// - **Android / Wayland:** Unsupported.
-    ///
-    /// [`transform`]: https://developer.mozilla.org/en-US/docs/Web/CSS/transform
     #[inline]
     pub fn set_outer_position<P: Into<Position>>(&self, position: P) {
         let position = position.into();
@@ -745,15 +601,6 @@ impl Window {
     /// Returns the physical size of the window's client area.
     ///
     /// The client area is the content of the window, excluding the title bar and borders.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread. Returns the `PhysicalSize` of the window's
-    ///   [safe area] in screen space coordinates.
-    /// - **Web:** Returns the size of the canvas element. Doesn't account for CSS [`transform`].
-    ///
-    /// [safe area]: https://developer.apple.com/documentation/uikit/uiview/2891103-safeareainsets?language=objc
-    /// [`transform`]: https://developer.mozilla.org/en-US/docs/Web/CSS/transform
     #[inline]
     pub fn inner_size(&self) -> PhysicalSize<u32> {
         let _span = tracing::debug_span!("winit::Window::inner_size",).entered();
@@ -789,12 +636,7 @@ impl Window {
     /// # }
     /// ```
     ///
-    /// ## Platform-specific
-    ///
-    /// - **Web:** Sets the size of the canvas element. Doesn't account for CSS [`transform`].
-    ///
     /// [`WindowEvent::Resized`]: crate::event::WindowEvent::Resized
-    /// [`transform`]: https://developer.mozilla.org/en-US/docs/Web/CSS/transform
     #[inline]
     #[must_use]
     pub fn request_inner_size<S: Into<Size>>(&self, size: S) -> Option<PhysicalSize<u32>> {
@@ -811,13 +653,6 @@ impl Window {
     ///
     /// These dimensions include the title bar and borders. If you don't want that (and you usually
     /// don't), use [`Window::inner_size`] instead.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread. Returns the [`PhysicalSize`] of the window
-    ///   in screen space coordinates.
-    /// - **Web:** Returns the size of the canvas element. _Note: this returns the same value as
-    ///   [`Window::inner_size`]._
     #[inline]
     pub fn outer_size(&self) -> PhysicalSize<u32> {
         let _span = tracing::debug_span!("winit::Window::outer_size",).entered();
@@ -837,10 +672,6 @@ impl Window {
     /// window.set_min_inner_size(Some(PhysicalSize::new(400, 200)));
     /// # }
     /// ```
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Orbital:** Unsupported.
     #[inline]
     pub fn set_min_inner_size<S: Into<Size>>(&self, min_size: Option<S>) {
         let min_size = min_size.map(|s| s.into());
@@ -865,10 +696,6 @@ impl Window {
     /// window.set_max_inner_size(Some(PhysicalSize::new(400, 200)));
     /// # }
     /// ```
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Orbital:** Unsupported.
     #[inline]
     pub fn set_max_inner_size<S: Into<Size>>(&self, max_size: Option<S>) {
         let max_size = max_size.map(|s| s.into());
@@ -881,10 +708,6 @@ impl Window {
     }
 
     /// Returns window resize increments if any were set.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web / Orbital:** Always returns [`None`].
     #[inline]
     pub fn resize_increments(&self) -> Option<PhysicalSize<u32>> {
         let _span = tracing::debug_span!("winit::Window::resize_increments",).entered();
@@ -900,7 +723,6 @@ impl Window {
     ///
     /// - **macOS:** Increments are converted to logical size and then macOS rounds them to whole
     ///   numbers.
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
     #[inline]
     pub fn set_resize_increments<S: Into<Size>>(&self, increments: Option<S>) {
         let increments = increments.map(Into::into);
@@ -916,10 +738,6 @@ impl Window {
 /// Misc. attribute functions.
 impl Window {
     /// Modifies the title of the window.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android:** Unsupported.
     #[inline]
     pub fn set_title(&self, title: &str) {
         let _span = tracing::debug_span!("winit::Window::set_title", title).entered();
@@ -938,9 +756,6 @@ impl Window {
     /// ## Platform-specific
     ///
     /// - **macOS:** This will reset the window's background color.
-    /// - **Web / iOS / Android:** Unsupported.
-    /// - **X11:** Can only be set while building the window, with
-    ///   [`WindowAttributes::with_transparent`].
     #[inline]
     pub fn set_transparent(&self, transparent: bool) {
         let _span = tracing::debug_span!("winit::Window::set_transparent", transparent).entered();
@@ -950,11 +765,6 @@ impl Window {
     /// Change the window blur state.
     ///
     /// If `true`, this will make the transparent window background blurry.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Android / iOS / X11 / Web / Windows:** Unsupported.
-    /// - **Wayland:** Only works with org_kde_kwin_blur_manager protocol.
     #[inline]
     pub fn set_blur(&self, blur: bool) {
         let _span = tracing::debug_span!("winit::Window::set_blur", blur).entered();
@@ -964,11 +774,6 @@ impl Window {
     /// Modifies the window's visibility.
     ///
     /// If `false`, this will hide the window. If `true`, this will show the window.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Android / Wayland / Web:** Unsupported.
-    /// - **iOS:** Can only be called on the main thread.
     #[inline]
     pub fn set_visible(&self, visible: bool) {
         let _span = tracing::debug_span!("winit::Window::set_visible", visible).entered();
@@ -979,11 +784,6 @@ impl Window {
     ///
     /// `None` means it couldn't be determined, so it is not recommended to use this to drive your
     /// rendering backend.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **X11:** Not implemented.
-    /// - **Wayland / iOS / Android / Web:** Unsupported.
     #[inline]
     pub fn is_visible(&self) -> Option<bool> {
         let _span = tracing::debug_span!("winit::Window::is_visible",).entered();
@@ -997,13 +797,6 @@ impl Window {
     /// fullscreen mode, etc. Also, the window could still be resized by calling
     /// [`Window::request_inner_size`].
     ///
-    /// ## Platform-specific
-    ///
-    /// This only has an effect on desktop platforms.
-    ///
-    /// - **X11:** Due to a bug in XFCE, this has no effect on Xfwm.
-    /// - **iOS / Android / Web:** Unsupported.
-    ///
     /// [`WindowEvent::Resized`]: crate::event::WindowEvent::Resized
     #[inline]
     pub fn set_resizable(&self, resizable: bool) {
@@ -1012,11 +805,6 @@ impl Window {
     }
 
     /// Gets the window's current resizable state.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **X11:** Not implemented.
-    /// - **iOS / Android / Web:** Unsupported.
     #[inline]
     pub fn is_resizable(&self) -> bool {
         let _span = tracing::debug_span!("winit::Window::is_resizable",).entered();
@@ -1024,11 +812,6 @@ impl Window {
     }
 
     /// Sets the enabled window buttons.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland / X11 / Orbital:** Not implemented.
-    /// - **Web / iOS / Android:** Unsupported.
     pub fn set_enabled_buttons(&self, buttons: WindowButtons) {
         let _span = tracing::debug_span!(
             "winit::Window::set_enabled_buttons",
@@ -1039,22 +822,12 @@ impl Window {
     }
 
     /// Gets the enabled window buttons.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland / X11 / Orbital:** Not implemented. Always returns [`WindowButtons::all`].
-    /// - **Web / iOS / Android:** Unsupported. Always returns [`WindowButtons::all`].
     pub fn enabled_buttons(&self) -> WindowButtons {
         let _span = tracing::debug_span!("winit::Window::enabled_buttons",).entered();
         self.window.maybe_wait_on_main(|w| w.enabled_buttons())
     }
 
     /// Sets the window to minimized or back
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
-    /// - **Wayland:** Un-minimize is unsupported.
     #[inline]
     pub fn set_minimized(&self, minimized: bool) {
         let _span = tracing::debug_span!("winit::Window::set_minimized", minimized).entered();
@@ -1068,11 +841,6 @@ impl Window {
     /// ## Note
     ///
     /// - You shouldn't stop rendering for minimized windows, however you could lower the fps.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland**: always `None`.
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
     #[inline]
     pub fn is_minimized(&self) -> Option<bool> {
         let _span = tracing::debug_span!("winit::Window::is_minimized",).entered();
@@ -1080,10 +848,6 @@ impl Window {
     }
 
     /// Sets the window to maximized or back.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web:** Unsupported.
     #[inline]
     pub fn set_maximized(&self, maximized: bool) {
         let _span = tracing::debug_span!("winit::Window::set_maximized", maximized).entered();
@@ -1091,10 +855,6 @@ impl Window {
     }
 
     /// Gets the window's current maximized state.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web:** Unsupported.
     #[inline]
     pub fn is_maximized(&self) -> bool {
         let _span = tracing::debug_span!("winit::Window::is_maximized",).entered();
@@ -1116,13 +876,6 @@ impl Window {
     ///   separate spaces are not preferred.
     ///
     ///   The dock and the menu bar are disabled in exclusive fullscreen mode.
-    /// - **iOS:** Can only be called on the main thread.
-    /// - **Wayland:** Does not support exclusive fullscreen mode and will no-op a request.
-    /// - **Windows:** Screen saver is disabled in fullscreen mode.
-    /// - **Android / Orbital:** Unsupported.
-    /// - **Web:** Does nothing without a [transient activation].
-    ///
-    /// [transient activation]: https://developer.mozilla.org/en-US/docs/Glossary/Transient_activation
     #[inline]
     pub fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
         let _span = tracing::debug_span!(
@@ -1134,13 +887,6 @@ impl Window {
     }
 
     /// Gets the window's current fullscreen state.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS:** Can only be called on the main thread.
-    /// - **Android / Orbital:** Will always return `None`.
-    /// - **Wayland:** Can return `Borderless(None)` when there are no monitors.
-    /// - **Web:** Can only return `None` or `Borderless(None)`.
     #[inline]
     pub fn fullscreen(&self) -> Option<Fullscreen> {
         let _span = tracing::debug_span!("winit::Window::fullscreen",).entered();
@@ -1150,12 +896,7 @@ impl Window {
     /// Turn window decorations on or off.
     ///
     /// Enable/disable window decorations provided by the server or Winit.
-    /// By default this is enabled. Note that fullscreen windows and windows on
-    /// mobile and web platforms naturally do not have decorations.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web:** No effect.
+    /// By default this is enabled. Fullscreen windows have no decorations.
     #[inline]
     pub fn set_decorations(&self, decorations: bool) {
         let _span = tracing::debug_span!("winit::Window::set_decorations", decorations).entered();
@@ -1165,11 +906,6 @@ impl Window {
     /// Gets the window's current decorations state.
     ///
     /// Returns `true` when windows are decorated (server-side or by Winit).
-    /// Also returns `true` when no decorations are required (mobile, web).
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web:** Always returns `true`.
     #[inline]
     pub fn is_decorated(&self) -> bool {
         let _span = tracing::debug_span!("winit::Window::is_decorated",).entered();
@@ -1190,20 +926,7 @@ impl Window {
         self.window.maybe_queue_on_main(move |w| w.set_window_level(level))
     }
 
-    /// Sets the window icon.
-    ///
-    /// On Windows and X11, this is typically the small icon in the top-left
-    /// corner of the titlebar.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web / Wayland / macOS / Orbital:** Unsupported.
-    ///
-    /// - **Windows:** Sets `ICON_SMALL`. The base size for a window icon is 16x16, but it's
-    ///   recommended to account for screen scaling and pick a multiple of that, i.e. 32x32.
-    ///
-    /// - **X11:** Has no universal guidelines for icon sizes, so you're at the whims of the WM.
-    ///   That said, it's usually in the same ballpark as on Windows.
+    /// Setting a window icon has no effect on macOS.
     #[inline]
     pub fn set_window_icon(&self, window_icon: Option<Icon>) {
         let _span = tracing::debug_span!("winit::Window::set_window_icon",).entered();
@@ -1237,11 +960,6 @@ impl Window {
     /// # }
     /// ```
     ///
-    /// ## Platform-specific
-    ///
-    /// - **X11:** - area is not supported, only position.
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
-    ///
     /// [chinese]: https://support.apple.com/guide/chinese-input-method/use-the-candidate-window-cim12992/104/mac/12.0
     /// [japanese]: https://support.apple.com/guide/japanese-input-method/use-the-candidate-window-jpim10262/6.3/mac/12.0
     #[inline]
@@ -1273,9 +991,6 @@ impl Window {
     ///
     /// - **macOS:** IME must be enabled to receive text-input where dead-key sequences are
     ///   combined.
-    /// - **iOS / Android:** This will show / hide the soft keyboard.
-    /// - **Web / Orbital:** Unsupported.
-    /// - **X11**: Enabling IME will disable dead keys reporting during compose.
     ///
     /// [`Ime`]: crate::event::WindowEvent::Ime
     /// [`KeyboardInput`]: crate::event::WindowEvent::KeyboardInput
@@ -1289,7 +1004,7 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// - **iOS / Android / Web / Windows / X11 / macOS / Orbital:** Unsupported.
+    /// - **macOS:** Unsupported.
     #[inline]
     pub fn set_ime_purpose(&self, purpose: ImePurpose) {
         let _span = tracing::debug_span!(
@@ -1306,10 +1021,6 @@ impl Window {
     /// This method steals input focus from other applications. Do not use this method unless
     /// you are certain that's what the user wants. Focus stealing can cause an extremely disruptive
     /// user experience.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Wayland / Orbital:** Unsupported.
     #[inline]
     pub fn focus_window(&self) {
         let _span = tracing::debug_span!("winit::Window::focus_window",).entered();
@@ -1336,10 +1047,7 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
     /// - **macOS:** `None` has no effect.
-    /// - **X11:** Requests for user attention must be manually cleared.
-    /// - **Wayland:** Requires `xdg_activation_v1` protocol, `None` has no effect.
     #[inline]
     pub fn request_user_attention(&self, request_type: Option<UserAttentionType>) {
         let _span = tracing::debug_span!(
@@ -1353,14 +1061,6 @@ impl Window {
     /// Set or override the window theme.
     ///
     /// Specify `None` to reset the theme to the system default.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland:** Sets the theme for the client side decorations. Using `None` will use dbus to
-    ///   get the system preference.
-    /// - **X11:** Sets `_GTK_THEME_VARIANT` hint to `dark` or `light` and if `None` is used, it
-    ///   will default to  [`Theme::Dark`].
-    /// - **iOS / Android / Web / Orbital:** Unsupported.
     #[inline]
     pub fn set_theme(&self, theme: Option<Theme>) {
         let _span = tracing::debug_span!(
@@ -1374,11 +1074,6 @@ impl Window {
     /// Returns the current window theme.
     ///
     /// Returns `None` if it cannot be determined on the current platform.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / x11 / Orbital:** Unsupported.
-    /// - **Wayland:** Only returns theme overrides.
     #[inline]
     pub fn theme(&self) -> Option<Theme> {
         let _span = tracing::debug_span!("winit::Window::theme",).entered();
@@ -1391,7 +1086,6 @@ impl Window {
     ///
     /// - **macOS**: if `false`, [`NSWindowSharingNone`] is used but doesn't completely prevent all
     ///   apps from reading the window content, for instance, QuickTime.
-    /// - **iOS / Android / x11 / Wayland / Web / Orbital:** Unsupported.
     ///
     /// [`NSWindowSharingNone`]: https://developer.apple.com/documentation/appkit/nswindowsharingtype/nswindowsharingnone
     pub fn set_content_protected(&self, protected: bool) {
@@ -1401,10 +1095,6 @@ impl Window {
     }
 
     /// Gets the current title of the window.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / x11 / Wayland / Web:** Unsupported. Always returns an empty string.
     #[inline]
     pub fn title(&self) -> String {
         let _span = tracing::debug_span!("winit::Window::title",).entered();
@@ -1453,12 +1143,6 @@ mod shown_cursor_tests {
 /// Cursor functions.
 impl Window {
     /// Modifies the cursor icon of the window.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Orbital:** Unsupported.
-    /// - **Web:** Custom cursors have to be loaded and decoded first, until then the previous
-    ///   cursor is shown.
     #[inline]
     pub fn set_cursor(&self, cursor: impl Into<Cursor>) {
         let cursor = shown_cursor(cursor.into());
@@ -1486,11 +1170,6 @@ impl Window {
     /// window.set_cursor_position(PhysicalPosition::new(400, 200));
     /// # }
     /// ```
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **Wayland**: Cursor must be in [`CursorGrabMode::Locked`].
-    /// - **iOS / Android / Web / Orbital:** Always returns an [`ExternalError::NotSupported`].
     #[inline]
     pub fn set_cursor_position<P: Into<Position>>(&self, position: P) -> Result<(), ExternalError> {
         let position = position.into();
@@ -1533,12 +1212,8 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// - **Windows:** The cursor is only hidden within the confines of the window.
-    /// - **X11:** The cursor is only hidden within the confines of the window.
-    /// - **Wayland:** The cursor is only hidden within the confines of the window.
     /// - **macOS:** The cursor is hidden as long as the window has input focus, even if the cursor
     ///   is outside of the window.
-    /// - **iOS / Android:** Unsupported.
     #[inline]
     pub fn set_cursor_visible(&self, visible: bool) {
         let _span = tracing::debug_span!("winit::Window::set_cursor_visible", visible).entered();
@@ -1552,10 +1227,7 @@ impl Window {
     ///
     /// ## Platform-specific
     ///
-    /// - **X11:** Un-grabs the cursor.
-    /// - **Wayland:** Requires the cursor to be inside the window to be dragged.
     /// - **macOS:** May prevent the button release event to be triggered.
-    /// - **iOS / Android / Web:** Always returns an [`ExternalError::NotSupported`].
     #[inline]
     pub fn drag_window(&self) -> Result<(), ExternalError> {
         let _span = tracing::debug_span!("winit::Window::drag_window",).entered();
@@ -1570,7 +1242,6 @@ impl Window {
     /// ## Platform-specific
     ///
     /// - **macOS:** Always returns an [`ExternalError::NotSupported`]
-    /// - **iOS / Android / Web:** Always returns an [`ExternalError::NotSupported`].
     #[inline]
     pub fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
         let _span = tracing::debug_span!(
@@ -1581,15 +1252,7 @@ impl Window {
         self.window.maybe_wait_on_main(|w| w.drag_resize_window(direction))
     }
 
-    /// Show [window menu] at a specified position .
-    ///
-    /// This is the context menu that is normally shown when interacting with
-    /// the title bar. This is useful when implementing custom decorations.
-    ///
-    /// ## Platform-specific
-    /// **Android / iOS / macOS / Orbital / Wayland / Web / X11:** Unsupported.
-    ///
-    /// [window menu]: https://en.wikipedia.org/wiki/Common_menus_in_Microsoft_Windows#System_menu
+    /// Showing a window menu has no effect on macOS.
     pub fn show_window_menu(&self, position: impl Into<Position>) {
         let position = position.into();
         let _span = tracing::debug_span!(
@@ -1605,10 +1268,6 @@ impl Window {
     /// If `true`, the window will catch the cursor events. If `false`, events are passed through
     /// the window such that any other window behind it receives them. By default hittest is
     /// enabled.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **iOS / Android / Web / Orbital:** Always returns an [`ExternalError::NotSupported`].
     #[inline]
     pub fn set_cursor_hittest(&self, hittest: bool) -> Result<(), ExternalError> {
         let _span = tracing::debug_span!("winit::Window::set_cursor_hittest", hittest).entered();
@@ -1646,10 +1305,6 @@ impl Window {
     /// Returns `None` if it can't identify any monitor as a primary one.
     ///
     /// This is the same as [`ActiveEventLoop::primary_monitor`], and is provided for convenience.
-    ///
-    /// ## Platform-specific
-    ///
-    /// **Wayland / Web:** Always returns `None`.
     ///
     /// [`ActiveEventLoop::primary_monitor`]: crate::event_loop::ActiveEventLoop::primary_monitor
     #[inline]
@@ -1734,18 +1389,12 @@ pub enum CursorGrabMode {
     /// ## Platform-specific
     ///
     /// - **macOS:** Not implemented. Always returns [`ExternalError::NotSupported`] for now.
-    /// - **iOS / Android / Web:** Always returns an [`ExternalError::NotSupported`].
     Confined,
 
     /// The cursor is locked inside the window area to the certain position.
     ///
     /// There's no guarantee that the cursor will be hidden. You should hide it by yourself if you
     /// want to do so.
-    ///
-    /// ## Platform-specific
-    ///
-    /// - **X11:** Not implemented. Always returns [`ExternalError::NotSupported`] for now.
-    /// - **iOS / Android:** Always returns an [`ExternalError::NotSupported`].
     Locked,
 }
 
@@ -1798,26 +1447,17 @@ pub enum Theme {
     Dark,
 }
 
-/// ## Platform-specific
-///
-/// - **X11:** Sets the WM's `XUrgencyHint`. No distinction between [`Critical`] and
-///   [`Informational`].
-///
-/// [`Critical`]: Self::Critical
-/// [`Informational`]: Self::Informational
+/// How to request attention through the Dock.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UserAttentionType {
     /// ## Platform-specific
     ///
     /// - **macOS:** Bounces the dock icon until the application is in focus.
-    /// - **Windows:** Flashes both the window and the taskbar button until the application is in
-    ///   focus.
     Critical,
 
     /// ## Platform-specific
     ///
     /// - **macOS:** Bounces the dock icon once.
-    /// - **Windows:** Flashes the taskbar button until the application is in focus.
     #[default]
     Informational,
 }
@@ -1835,10 +1475,6 @@ bitflags::bitflags! {
 ///
 /// The relative ordering between windows in different window levels is fixed.
 /// The z-order of a window within the same window level may change dynamically on user interaction.
-///
-/// ## Platform-specific
-///
-/// - **iOS / Android / Web / Wayland:** Unsupported.
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 pub enum WindowLevel {
     /// The window will always be below normal windows.
@@ -1861,7 +1497,7 @@ pub enum WindowLevel {
 ///
 /// ## Platform-specific
 ///
-/// - **iOS / Android / Web / Windows / X11 / macOS / Orbital:** Unsupported.
+/// - **macOS:** Unsupported.
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 #[non_exhaustive]
 pub enum ImePurpose {
@@ -1871,44 +1507,5 @@ pub enum ImePurpose {
     /// The IME is used for password input.
     Password,
     /// The IME is used to input into a terminal.
-    ///
-    /// For example, that could alter OSK on Wayland to show extra buttons.
     Terminal,
-}
-
-/// An opaque token used to activate the [`Window`].
-///
-/// [`Window`]: crate::window::Window
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub struct ActivationToken {
-    pub(crate) token: String,
-}
-
-impl ActivationToken {
-    /// Make an [`ActivationToken`] from a string.
-    ///
-    /// This method should be used to wrap tokens passed by side channels to your application, like
-    /// dbus.
-    ///
-    /// The validity of the token is ensured by the windowing system. Using the invalid token will
-    /// only result in the side effect of the operation involving it being ignored (e.g. window
-    /// won't get focused automatically), but won't yield any errors.
-    ///
-    /// To obtain a valid token, use
-    #[cfg_attr(
-        any(x11_platform, wayland_platform, docsrs),
-        doc = " [`request_activation_token`](crate::platform::startup_notify::WindowExtStartupNotify::request_activation_token)."
-    )]
-    #[cfg_attr(
-        not(any(x11_platform, wayland_platform, docsrs)),
-        doc = " `request_activation_token`."
-    )]
-    pub fn from_raw(token: String) -> Self {
-        Self { token }
-    }
-
-    /// Convert the token to its string representation to later pass via IPC.
-    pub fn into_raw(self) -> String {
-        self.token
-    }
 }

@@ -1,6 +1,6 @@
 //! Saved versions of documents, for "Revert To". Each document gets a
 //! folder in the version history folder the settings name
-//! (`$XDG_DATA_HOME/prev/versions/` by default), named by a hash of its
+//! (`versions` in Cove's own folder by default), named by a hash of its
 //! path, holding copies of earlier contents and an index.
 
 use std::io;
@@ -234,14 +234,6 @@ impl VersionStore {
         index.holder = found.as_ref().map(mark);
         self.save_index(document, &index)?;
         Ok(version)
-    }
-
-    /// Replaces the document with `version`, keeping its current contents
-    /// as a version first so the revert can itself be undone.
-    pub fn restore(&self, document: &Path, version: &Version) -> io::Result<()> {
-        let contents = self.contents(document, version)?;
-        self.keep(document)?;
-        atomic::write(document, &contents)
     }
 
     // State is separate from the version root, which may be read-only or on
@@ -481,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_lists_and_restores() {
+    fn keeps_and_lists_versions() {
         let (_dir, store, document) = setup();
         let first = store.keep(&document).unwrap();
         std::fs::write(&document, b"second").unwrap();
@@ -497,13 +489,13 @@ mod tests {
         );
         assert!(first.file.ends_with(".jpg"));
 
-        store.restore(&document, &first).unwrap();
-        assert_eq!(std::fs::read(&document).unwrap(), b"first");
+        assert_eq!(store.contents(&document, &first).unwrap(), b"first");
+        store.keep(&document).unwrap();
         let versions = store.list(&document);
         assert_eq!(
             store.contents(&document, &versions[0]).unwrap(),
             b"third",
-            "the revert is undoable"
+            "what a revert replaces is kept too"
         );
     }
 

@@ -54,19 +54,24 @@ impl<Message> SignaturePad<'_, Message> {
 
 /// The ink as an image, and what it was drawn from.
 struct Ink {
-    key: (usize, usize, usize, u32, u32, [u8; 3]),
+    key: (Size, f32, f32, [u8; 3]),
+    strokes: Vec<Vec<(f32, f32)>>,
     handle: iced::widget::image::Handle,
 }
 
 #[derive(Default)]
 struct State {
     current: Option<Vec<(f32, f32)>>,
-    ink: std::cell::RefCell<Option<Ink>>,
+    finished: Layer,
+    live: Layer,
 }
 
-impl State {
-    /// The strokes, and the one being drawn, antialiased by tiny-skia at
-    /// device resolution: smoother than the canvas's multisampling.
+/// Moving the pen only redraws the unfinished stroke. The finished
+/// strokes keep their own image until the drawing or the pen changes.
+#[derive(Default)]
+struct Layer(std::cell::RefCell<Option<Ink>>);
+
+impl Layer {
     fn ink(
         &self,
         strokes: &[Vec<(f32, f32)>],
@@ -74,30 +79,26 @@ impl State {
         scale: f32,
         pen_width: f32,
         ink: [u8; 3],
+        live: bool,
     ) -> Option<iced::widget::image::Handle> {
-        let points: usize = strokes.iter().map(Vec::len).sum();
-        let current = self.current.as_ref().map_or(0, Vec::len);
-        let key = (
-            strokes.len(),
-            points,
-            current,
-            (scale * 1000.0) as u32,
-            (pen_width * 1000.0) as u32,
-            ink,
-        );
-        let mut cached = self.ink.borrow_mut();
-        if let Some(cached) = cached.as_ref().filter(|cached| cached.key == key) {
-            return Some(cached.handle.clone());
+        let mut cached = self.0.borrow_mut();
+        if strokes.is_empty() {
+            *cached = None;
+            return None;
+        }
+        let key = (size, scale, pen_width, ink);
+        if let Some(image) = cached.as_ref()
+            && image.key == key
+            && image.strokes == strokes
+        {
+            return Some(image.handle.clone());
         }
         let width = (size.width * scale).round().max(1.0) as u32;
         let height = (size.height * scale).round().max(1.0) as u32;
         let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
-        let all: Vec<Vec<(f32, f32)>> =
-            strokes.iter().chain(self.current.iter()).cloned().collect();
-        let live = self.current.is_some();
         crate::pdf::signature::draw_strokes(
             &mut pixmap,
-            &all,
+            strokes,
             pen_width * scale,
             ink,
             live,
@@ -116,6 +117,7 @@ impl State {
         let handle = iced::widget::image::Handle::from_rgba(width, height, pixels);
         *cached = Some(Ink {
             key,
+            strokes: strokes.to_vec(),
             handle: handle.clone(),
         });
         Some(handle)
@@ -272,13 +274,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for SignaturePad<'_, Messag
             renderer.with_translation(iced::Vector::new(bounds.x, bounds.y), |renderer| {
                 renderer.draw_geometry(geometry);
             });
-            if let Some(ink) = state.ink(
-                self.strokes,
-                bounds.size(),
-                self.scale,
-                self.width,
-                self.ink,
-            ) {
+            for (layer, strokes, live) in [
+                (&state.finished, self.strokes, false),
+                (&state.live, state.current.as_slice(), true),
+            ] {
+                let Some(ink) = layer.ink(
+                    strokes,
+                    bounds.size(),
+                    self.scale,
+                    self.width,
+                    self.ink,
+                    live,
+                ) else {
+                    continue;
+                };
                 use iced::advanced::image::Renderer as _;
                 renderer.draw_image(
                     iced::advanced::image::Image::new(ink)
@@ -294,5 +303,34 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for SignaturePad<'_, Messag
 impl<'a, Message: 'a> From<SignaturePad<'a, Message>> for Element<'a, Message> {
     fn from(pad: SignaturePad<'a, Message>) -> Self {
         Element::new(pad)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signature_pad_replacing_a_stroke_of_equal_length_draws_the_new_ink() {
+        let state = State::default();
+        let draw = |x| {
+            let ink = state
+                .finished
+                .ink(
+                    &[vec![(x, 4.), (x, 20.)]],
+                    Size::new(50., 30.),
+                    2.,
+                    2.,
+                    [0; 3],
+                    false,
+                )
+                .unwrap();
+            let iced::widget::image::Handle::Rgba { pixels, .. } = ink else {
+                unreachable!()
+            };
+            pixels[(20 * 100 + 20) * 4 + 3]
+        };
+        assert_eq!(draw(10.), 255);
+        assert_eq!(draw(40.), 0);
     }
 }

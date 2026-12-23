@@ -1,17 +1,21 @@
 use super::*;
 
+/// The overview is capped at 2048 pixels on each side (at most 4 MP).
+fn base_scale(svg: &Svg, wanted: f32) -> f32 {
+    let (w, h) = svg.size();
+    svg.effective_scale(wanted.min(2048. / w.max(h).max(1.)))
+}
+
 impl ImageWindow {
     /// Screen-fitted pixel target for neighbor prefetching.
     fn fitted_target_px(&self) -> u32 {
         let view_max = self.view.2.max(self.view.3) * self.device_scale;
-        let target = {
-            let display_max = prev_image::apple::main_display_pixels()
-                .map_or(0.0, |(w, h)| (w.max(h) as f32).min(3840.0));
-            if view_max >= 200.0 {
-                view_max
-            } else {
-                display_max.max(1600.0)
-            }
+        let target = if view_max >= 200.0 {
+            view_max
+        } else {
+            prev_image::apple::main_display_pixels()
+                .map_or(0.0, |(w, h)| (w.max(h) as f32).min(3840.0))
+                .max(1600.0)
         };
         target.round().clamp(512.0, 3840.0) as u32
     }
@@ -183,23 +187,8 @@ impl ImageWindow {
                                 }))))
             });
         for (position, &index) in self.order.iter().enumerate() {
+            let editing = self.must_keep(index);
             let item = &mut self.items[index];
-            let editing = item.save_failed
-                || item.reloading_after_revert
-                || item.markup_starting
-                || self.metadata_running > 0
-                || self.saves_running.iter().any(|&(i, ..)| i == index)
-                || self.restoring.is_some_and(|(i, _)| i == index)
-                || matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some())
-                || markup::keeps(item)
-                || self
-                    .chrome
-                    .filmstrip_context
-                    .is_some_and(|(target, _)| target == index)
-                || self
-                    .pending_edits
-                    .iter()
-                    .any(|(target, _, _)| *target == index);
             let ready_neighbor = index != self.current
                 && item.fitted.as_ref().is_some_and(|f| f.allocation.is_some())
                 && item
@@ -279,8 +268,21 @@ impl ImageWindow {
         // the original pixels for editing, and a ready-to-draw display level.
         let screen = (index == self.current && matches!(source, Source::Raster(_)))
             .then(|| self.screen_pixels());
+        let viewport = (self.view.2, self.view.3);
+        let (fit, bottom, device) = (self.fit, self.folder.clearance(), self.device_scale);
+        let selected = index == self.current;
         let decode = Task::perform(
-            spawn(move || load_for_display(&path, source, screen)),
+            spawn(move || {
+                load_for_display(&path, source, screen, |svg| {
+                    if !selected {
+                        return None;
+                    }
+                    let (w, h) = svg.size();
+                    let size = (w.round().max(1.), h.round().max(1.));
+                    let placement = view::placement(size, viewport, fit, true, bottom);
+                    Some(base_scale(svg, placement.zoom * device))
+                })
+            }),
             move |result| {
                 Message::Loaded(
                     index,
@@ -342,14 +344,8 @@ impl ImageWindow {
         };
         if let Some(svg) = shown.image.svg.clone() {
             let wanted = placement.zoom.max(secondary.map_or(0., |(p, _)| p.zoom)) * device_scale;
-            let (svg_w, svg_h) = svg.size();
-            // Tier-1 whole-artboard base texture capped at 4 MP / 2048 px a side.
-            let max_base_px: f64 = 4.0 * 1024.0 * 1024.0;
-            let base_cap_area = (max_base_px
-                / (f64::from(svg_w.max(1.0)) * f64::from(svg_h.max(1.0))))
-            .sqrt() as f32;
-            let base_cap_side = 2048.0 / svg_w.max(svg_h).max(1.0);
-            let base_wanted = svg.effective_scale(wanted.min(base_cap_area).min(base_cap_side));
+            let base_wanted = base_scale(&svg, wanted);
+            let opening = shown.image.opening_svg.take();
             let base_current = shown
                 .render_pending
                 .or_else(|| shown.render.as_ref().map(|(scale, _)| *scale));
@@ -362,14 +358,24 @@ impl ImageWindow {
                 shown.render_pending = Some(base_wanted);
                 // Keep the base and thumbnail in source orientation across turns.
                 // Detail tiles, like exports, render directly in the new axes.
-                let svg = svg.with_turns(0);
-                tasks.push(Task::perform(
-                    spawn(move || svg.render(base_wanted)),
-                    move |result| {
-                        let handle = result.ok().and_then(Result::ok).map(into_frame_handle);
-                        Message::SvgRendered(index, load, req, base_wanted, handle)
-                    },
-                ));
+                if let Some((_, handle)) = opening.filter(|(scale, _)| *scale == base_wanted) {
+                    tasks.push(Task::done(Message::SvgRendered(
+                        index,
+                        load,
+                        req,
+                        base_wanted,
+                        Some(handle),
+                    )));
+                } else {
+                    let svg = svg.with_turns(0);
+                    tasks.push(Task::perform(
+                        spawn(move || svg.render(base_wanted)),
+                        move |result| {
+                            let handle = result.ok().and_then(Result::ok).map(into_frame_handle);
+                            Message::SvgRendered(index, load, req, base_wanted, handle)
+                        },
+                    ));
+                }
             }
             // Tier-2 viewport-cropped Retina tile whenever zoomed deeper than Tier-1.
             if secondary.is_none() {
@@ -386,6 +392,7 @@ impl ImageWindow {
                     let vis_x1 = (view.0 + view.2).min(img.x + img.width);
                     let vis_y1 = (view.1 + view.3).min(img.y + img.height);
                     if vis_x1 > vis_x0 && vis_y1 > vis_y0 {
+                        let (svg_w, svg_h) = svg.size();
                         let art_w = (svg_w * wanted).ceil().max(1.0) as i32;
                         let art_h = (svg_h * wanted).ceil().max(1.0) as i32;
                         let raw_x0 = ((vis_x0 - img.x) * device_scale).floor() as i32;

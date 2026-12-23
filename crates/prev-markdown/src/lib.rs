@@ -85,8 +85,8 @@ pub enum Message {
     FileChanged,
     LinkClicked(String),
     ImageLoaded(u64, String, Option<Picture>),
-    WarmPicture(iced::advanced::image::Id),
-    WarmedPicture(iced::advanced::image::Id, Option<Handle>),
+    WarmPicture(Id),
+    WarmedPicture(Id, Option<Handle>),
     RichTheme(bool),
     UriOpened(Result<(), String>),
     DismissNotice,
@@ -133,6 +133,13 @@ pub enum Message {
         code_index: Option<usize>,
     },
     RichReady(u64, rich::RichKey, rich::RichOutput),
+    OutputReady {
+        print: bool,
+        load: u64,
+        source: Arc<String>,
+        font_size: u8,
+        pictures: Option<HashMap<rich::RichKey, rich::RichOutput>>,
+    },
     ToggleMermaidSource(usize),
     LinkHovered(usize, Option<String>),
     CopyLink(String),
@@ -147,7 +154,6 @@ pub enum Message {
     CopySelected,
     PillCopy,
     PillCopiedDone(u64),
-    TogglePan,
     SetPanMode(bool),
     Back,
     Forward,
@@ -294,6 +300,7 @@ pub struct MarkdownWindow {
     images_requested: std::collections::HashSet<String>,
     rich: HashMap<rich::RichKey, rich::RichOutput>,
     rich_requested: std::collections::HashSet<rich::RichKey>,
+    rich_batch: Arc<()>,
     rich_show_source: std::collections::HashSet<usize>,
     effects: Vec<Effect>,
     watching: Arc<AtomicBool>,
@@ -302,6 +309,8 @@ pub struct MarkdownWindow {
     chrome: chrome::State,
     blocks: Vec<Id>,
     geometry: position::Geometry,
+    /// The layout `geometry`'s blocks were last measured in.
+    measured: Option<position::Layout>,
     query: String,
     current: Option<usize>,
     /// When the current match became current, for its focus animation.
@@ -488,19 +497,30 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
     )
 }
 
-fn load_image(path: PathBuf) -> Option<Picture> {
+fn load_image(path: PathBuf, defer: bool) -> Option<Picture> {
     use pictures::Source;
+    let revision = file_signature(&path)?;
     let source = match filetype::detect_path(&path).ok()?? {
         FileKind::Image(format) => Source::Raster(Arc::new(std::fs::read(&path).ok()?), format),
         FileKind::Svg => Source::Vector(prev_image::svg::Svg::parse_file(&path).ok()?, 2.),
         _ => return None,
     };
-    let frame = source.render()?;
-    let width = match &source {
-        Source::Raster(..) => frame.width as f32,
-        Source::Vector(svg, _) => svg.size().0,
+    revision.require_at(&path).ok()?;
+    let mut picture = if defer
+        && let Source::Raster(bytes, format) = &source
+        && let Some(size) = prev_image::decode::still_size(bytes, *format)
+    {
+        Picture::deferred(source, size)
+    } else {
+        let frame = source.render()?;
+        let width = match &source {
+            Source::Raster(..) => frame.width as f32,
+            Source::Vector(svg, _) => svg.size().0,
+        };
+        Picture::new(source, frame, width)
     };
-    Some(Picture::new(source, frame, width))
+    picture.revision = Some(revision);
+    Some(picture)
 }
 
 impl MarkdownWindow {
@@ -561,6 +581,7 @@ impl MarkdownWindow {
             images_requested: Default::default(),
             rich: HashMap::new(),
             rich_requested: Default::default(),
+            rich_batch: Arc::new(()),
             rich_show_source: Default::default(),
             effects: Vec::new(),
             watching: Arc::clone(&watching),
@@ -569,6 +590,7 @@ impl MarkdownWindow {
             chrome: chrome::State::default(),
             blocks: Vec::new(),
             geometry: position::Geometry::default(),
+            measured: None,
             query: String::new(),
             current: None,
             focused_at: None,
@@ -761,7 +783,17 @@ impl MarkdownWindow {
         self.edit.last_save_failed || self.edit.external_change
     }
 
+    /// Confirm the file identity again at the time of sharing.
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
+        let mut status = self.held_share_status();
+        if status.permits(true) {
+            status.stale = file_signature(&self.path) != self.edit.disk_identity;
+        }
+        status
+    }
+
+    /// For repainting menus only. A transfer must call share_status.
+    pub fn held_share_status(&self) -> crate::share_macos::ShareStatus {
         if self.edit.external_change
             || self.edit.last_save_failed
             || self.file_edits.another_writer()
@@ -780,8 +812,7 @@ impl MarkdownWindow {
             };
         }
         crate::share_macos::ShareStatus {
-            stale: self.edit.disk_identity.is_none()
-                || file_signature(&self.path) != self.edit.disk_identity,
+            stale: self.edit.disk_identity.is_none(),
             ..Default::default()
         }
     }

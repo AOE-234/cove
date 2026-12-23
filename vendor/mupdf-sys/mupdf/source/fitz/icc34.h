@@ -159,26 +159,6 @@ typedef @INT16_T@	icInt16Number;
 typedef @INT32_T@	icInt32Number;
 typedef @INT32_T@	icInt64Number[2];
 
-#elif defined (__digital__) && defined (__unix__)
-
-/*
- *Apr-17-2002: Modified by Marti Maria in order to provide wider portability.
- */
-
-/* Tru64 */
-
-#include <inttypes.h>
-
-typedef uint8_t   icUInt8Number;
-typedef uint16_t  icUInt16Number;
-typedef uint32_t  icUInt32Number;
-typedef uint32_t  icUInt64Number[2];
-
-typedef int8_t     icInt8Number;
-typedef int16_t    icInt16Number;
-typedef int32_t    icInt32Number;
-typedef int32_t    icInt64Number[2];
-
 #elif defined(__sgi)
 #include "sgidefs.h"
 
@@ -202,11 +182,8 @@ typedef __int32_t       icInt64Number[2];
 
 #include <sys/types.h>
 
-#if defined(__sun) || defined(__hpux) || defined (__MINGW) || defined(__MINGW32__) || defined(HAVE_STDINT_H)
-
-#if defined (__MINGW) || defined(__MINGW32__) || defined(HAVE_STDINT_H)
+#if defined(HAVE_STDINT_H)
 #include <stdint.h>
-#endif
 
 typedef uint8_t   icUInt8Number;
 typedef uint16_t  icUInt16Number;
@@ -221,7 +198,7 @@ typedef u_int16_t  icUInt16Number;
 typedef u_int32_t  icUInt32Number;
 typedef u_int32_t  icUInt64Number[2];
 
-#endif /* defined(__sun) || defined(__hpux) || defined (__MINGW) || defined(__MINGW32__) || defined(HAVE_STDINT_H) */
+#endif
 
 /* Signed numbers */
 typedef int8_t     icInt8Number;

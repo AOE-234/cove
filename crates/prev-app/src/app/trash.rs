@@ -23,8 +23,6 @@ const NAMES_LISTED: usize = 5;
 /// A warning waiting for the person's answer.
 #[derive(Debug, Clone)]
 pub struct Question {
-    /// The window the sheet shows on.
-    window: window::Id,
     /// Each file, as it was when the person was asked.
     files: Vec<(PathBuf, Option<FileIdentity>)>,
     /// A photo window's own Move to Trash, for the photo it shows: it then
@@ -213,7 +211,6 @@ impl Prev {
             return Task::none();
         }
         let question = Question {
-            window,
             files: paths
                 .iter()
                 .map(|path| (path.clone(), prev_store::trash::identity(path)))
@@ -250,6 +247,7 @@ impl Prev {
         self.trash_questions.insert(ticket, question);
         #[cfg(headless)]
         {
+            let _ = window;
             self.trash_asked.push((title, detail));
             Task::none()
         }
@@ -337,7 +335,6 @@ impl Prev {
             }
             return task;
         }
-        let _ = question.window;
         let mut tasks = Vec::new();
         let mut batch = Batch::default();
         for (path, identity) in question.files {
@@ -417,7 +414,7 @@ impl Prev {
                     continue;
                 }
                 // A closed PDF may still be writing its last edits.
-                if self.pending_saves > 0 && !quitting {
+                if !self.pending_saves.is_empty() && !quitting {
                     still.push(file);
                     continue;
                 }

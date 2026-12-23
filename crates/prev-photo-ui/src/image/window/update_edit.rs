@@ -94,7 +94,7 @@ impl ImageWindow {
                 });
                 let save =
                     later.map_or_else(Task::none, |generation| self.autosave(index, generation));
-                return Task::batch([refresh, save]);
+                Task::batch([refresh, save])
             }
             Err(error) => {
                 self.save_failed_notice = self
@@ -102,9 +102,10 @@ impl ImageWindow {
                     .get(index)
                     .map(|item| (item.path.clone(), error.clone()));
                 self.notice = Some(error);
+                // A full-size drawing that stopped reports here too.
+                self.full_ended(index, generation)
             }
         }
-        Task::none()
     }
 
     pub(super) fn on_toggle_panel(&mut self, panel: Panel) -> Task<Message> {
@@ -467,6 +468,8 @@ impl ImageWindow {
         )
     }
 
+    /// Draws the edits at full size, for saving. Only one drawing runs at a
+    /// time: edits made meanwhile are drawn together once it ends.
     pub(super) fn render_full(&mut self, index: usize) -> Task<Message> {
         let Some(load) = self.items.get(index).map(|i| i.load) else {
             return Task::none();
@@ -478,6 +481,10 @@ impl ImageWindow {
             return Task::none();
         };
         let generation = editor.generation;
+        if let Some(drawing) = shown.full_rendering {
+            shown.full_wanted = drawing != generation;
+            return Task::none();
+        }
         let job = editor.render_full();
         let profile = shown.image.profile.clone();
         shown.full_rendering = Some(generation);
@@ -511,6 +518,23 @@ impl ImageWindow {
         )
     }
 
+    /// A full-size drawing ended, finished or not. Edits that waited for it
+    /// are drawn next, so none is ever left out of the file.
+    fn full_ended(&mut self, index: usize, generation: u64) -> Task<Message> {
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        if shown.full_rendering != Some(generation) {
+            return Task::none();
+        }
+        shown.full_rendering = None;
+        if std::mem::take(&mut shown.full_wanted) {
+            self.render_full(index)
+        } else {
+            Task::none()
+        }
+    }
+
     /// Keeps a finished full-size render as the edited image, which the
     /// autosave writes.
     pub(super) fn full_kept(
@@ -520,15 +544,13 @@ impl ImageWindow {
         frame: &Arc<Frame>,
         thumbnail: Handle,
     ) -> Task<Message> {
+        let next = self.full_ended(index, generation);
         let Some(shown) = self.shown_mut(index) else {
-            return Task::none();
+            return next;
         };
-        if shown.full_rendering == Some(generation) {
-            shown.full_rendering = None;
-        }
         let latest = shown.editor.as_ref().map_or(0, |editor| editor.generation);
         if generation != latest {
-            return Task::none();
+            return next;
         }
         shown.edited = Some(Arc::clone(frame));
         shown.kept_generation = generation;
@@ -733,7 +755,7 @@ impl ImageWindow {
                     .unwrap_or_default();
                 (
                     metadata::read(&bytes),
-                    metadata::supports_xmp(&bytes),
+                    metadata::supports_xmp(bytes),
                     versions,
                 )
             }),

@@ -217,3 +217,37 @@ fn share_hands_over_nothing_once_the_tab_shows_another_photo() {
         assert_eq!(image_size(&files[1].0), (60, 80));
     }
 }
+
+#[test]
+fn combine_names_skipped_pdfs_on_the_result() {
+    use crate::app::combine_ui::{CombineDialog, CombineMessage};
+    use prev::pdf::combine::probe_entry;
+
+    let (dir, path) = form_in_folder();
+    let locked = dir.path().join("Locked.pdf");
+    std::fs::write(&locked, protect_pdf(&form_pdf(), "secret")).unwrap();
+    let out = dir.path().join("Combined.pdf");
+    let (mut d, w) = Driver::new().with_file(&path);
+    let source = d.prev.doc(w);
+    d.prev.combine_dialog = Some(CombineDialog {
+        window: Some(w),
+        entries: vec![probe_entry(path), probe_entry(locked)],
+        ..Default::default()
+    });
+    d.send(Message::Combine(CombineMessage::SaveTarget(
+        0,
+        Ok(Some(out.clone())),
+    )));
+    assert!(d.run_until(LIMIT, |d| d.prev.tab_showing(&out).is_some()));
+    let result = d.prev.tab_showing(&out).unwrap();
+    assert_eq!(MupdfEngine.open(&out).unwrap().page_count().unwrap(), 1);
+    assert!(d.prev.tab(source).unwrap().notice.is_none());
+    assert!(
+        d.prev
+            .tab(result)
+            .unwrap()
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.contains("Locked.pdf"))
+    );
+}

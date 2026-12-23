@@ -23,9 +23,7 @@ pub fn ink(theme: &Theme) -> Color {
 pub fn muted(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).disabled
 }
-pub fn disabled_ink(theme: &Theme) -> Color {
-    muted(theme)
-}
+pub use muted as disabled_ink;
 /// Subtle informational text on the bar's chrome (page subtitle, menu heading),
 /// meeting WCAG AA (>= 4.5:1) in both light and dark modes.
 pub fn paper_hint(theme: &Theme) -> Color {
@@ -33,9 +31,7 @@ pub fn paper_hint(theme: &Theme) -> Color {
 }
 /// Subtle informational text on a search field (placeholder, ⌘F hint, match
 /// count), meeting WCAG AA (>= 4.5:1) on the recessed field well.
-pub fn field_hint(theme: &Theme) -> Color {
-    crate::ui::Scheme::of(theme).hint
-}
+pub use paper_hint as field_hint;
 pub fn title(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).on_surface
 }
@@ -52,9 +48,7 @@ pub fn rule<'a, M: 'a>() -> container::Container<'a, M> {
         .style(|t| container::Style::default().background(hairline(t)))
 }
 
-pub fn active_ink(theme: &Theme) -> Color {
-    crate::ui::Scheme::of(theme).primary
-}
+pub use accent as active_ink;
 pub fn cta_fill(theme: &Theme, status: button::Status) -> Color {
     let s = crate::ui::Scheme::of(theme);
     match status {

@@ -86,7 +86,9 @@ populate_destination(fz_context *ctx, pdf_document *doc, pdf_obj *dest, int is_r
 		page = pdf_array_get(ctx, dest, 0);
 		if (pdf_is_int(ctx, page))
 		{
-			pageno = pdf_to_int(ctx, page);
+			/* Cove: held to the pages there are before the lookup. A number
+			 * past them failed it, and with it every bookmark. */
+			pageno = fz_clampi(pdf_to_int(ctx, page), 0, pdf_count_pages(ctx, doc) - 1);
 			page = pdf_lookup_page_obj(ctx, doc, pageno);
 		}
 		else

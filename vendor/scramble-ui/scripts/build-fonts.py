@@ -18,6 +18,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from fontTools.pens.filterPen import DecomposingFilterPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.subset import Options, Subsetter
@@ -41,16 +42,6 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets/fonts"
 ICON_TABLE = ROOT / "src/icon.rs"
 
-# Glyphs the font lacks, drawn by transforming another glyph:
-# (made-up name in icon.rs, source codepoint, transform).
-DERIVED = {
-    "flip rotated a quarter turn": (0xE3E8, "quarter_turn"),
-    # Their arrows pointing left, in, and right, out, rather than up and
-    # down.
-    "input_circle rotated a quarter turn": (0xF71A, "quarter_turn"),
-    "output_circle rotated a quarter turn": (0xF70E, "quarter_turn"),
-}
-
 
 def fetch(url: str, into: Path) -> Path:
     path = into / url.rsplit("/", 1)[-1].replace("%5B", "[").replace("%5D", "]")
@@ -70,31 +61,29 @@ def icons() -> list[tuple[int, str]]:
 def rename(font: TTFont, family: str) -> None:
     postscript = family.replace(" ", "")
     for record in font["name"].names:
-        if record.nameID in (1, 16):
-            record.string = family
-        elif record.nameID == 4:
+        if record.nameID in (1, 4, 16):
             record.string = family
         elif record.nameID == 6:
             record.string = postscript
 
 
-def add_derived(font: TTFont, codepoint: int, source: int, transform: str) -> None:
+def add_vertical_flip(font: TTFont, codepoint: int) -> None:
     cmap = font.getBestCmap()
+    if not cmap or 0xE3E8 not in cmap:
+        sys.exit("the icon font lacks the horizontal flip symbol")
     if codepoint in cmap:
         sys.exit(f"U+{codepoint:X} is already used in the icon font")
     glyph_set = font.getGlyphSet()
-    source_name = cmap[source]
+    source_name = cmap[0xE3E8]
     width, _ = font["hmtx"][source_name]
     ascent = font["hhea"].ascent
     descent = font["hhea"].descent
-    if transform != "quarter_turn":
-        sys.exit(f"unknown transform {transform}")
     # Rotate 90 degrees about the centre of the icon's em box.
     centre_x = width / 2
     centre_y = (ascent + descent) / 2
     matrix = (0, 1, -1, 0, centre_x + centre_y, centre_y - centre_x)
-    pen = TTGlyphPen(glyph_set)
-    glyph_set[source_name].draw(TransformPen(pen, matrix))
+    pen = TTGlyphPen()
+    glyph_set[source_name].draw(DecomposingFilterPen(TransformPen(pen, matrix), glyph_set))
     name = f"derived{codepoint:x}"
     font["glyf"][name] = pen.glyph()
     font["hmtx"][name] = (width, 0)
@@ -108,22 +97,19 @@ def build_symbols(source: Path, fill: int, family: str, out: Path) -> None:
     instantiateVariableFont(font, {"FILL": fill, "GRAD": 0, "opsz": 24, "wght": 400}, inplace=True)
     wanted = []
     for codepoint, name in icons():
-        if name in DERIVED:
-            base, transform = DERIVED[name]
-            add_derived(font, codepoint, base, transform)
+        if name == "flip rotated a quarter turn":
+            add_vertical_flip(font, codepoint)
         wanted.append(codepoint)
     # Reload so the subsetter sees the added glyphs.
     buffer = io.BytesIO()
     font.save(buffer)
     buffer.seek(0)
     font = TTFont(buffer)
-    missing = [f"U+{c:X}" for c in wanted if c not in font.getBestCmap()]
+    cmap = font.getBestCmap() or {}
+    missing = [f"U+{c:X}" for c in wanted if c not in cmap]
     if missing:
         sys.exit(f"icons missing from the font: {', '.join(missing)}")
-    options = Options()
-    options.layout_features = []
-    options.name_IDs = ["*"]
-    options.notdef_outline = True
+    options = Options(layout_features=[], name_IDs=["*"], notdef_outline=True)
     subsetter = Subsetter(options)
     subsetter.populate(unicodes=wanted)
     subsetter.subset(font)
@@ -141,10 +127,11 @@ def build_roboto_flex(source: Path, out: Path) -> None:
 def build_roboto_flex_bold(variable: Path, out: Path) -> None:
     font = TTFont(variable)
     instantiateVariableFont(font, {"wght": 700}, inplace=True, updateFontNames=False)
-    font["OS/2"].usWeightClass = 700
-    # Bold, not regular, in the style bits.
-    font["OS/2"].fsSelection = (font["OS/2"].fsSelection & ~0x40) | 0x20
-    font["head"].macStyle |= 0x1
+    # FontTools unpacks these fields dynamically from the font tables.
+    os2 = vars(font["OS/2"])
+    os2["usWeightClass"] = 700
+    os2["fsSelection"] = (os2["fsSelection"] & ~0x40) | 0x20
+    vars(font["head"])["macStyle"] |= 0x1
     names = {2: "Bold", 4: "Roboto Flex Bold", 6: "RobotoFlex-Bold", 17: "Bold"}
     for record in font["name"].names:
         if record.nameID in names:

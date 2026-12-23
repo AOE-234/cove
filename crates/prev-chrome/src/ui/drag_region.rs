@@ -1,7 +1,7 @@
 //! Native macOS title-bar drag regions collected directly from iced's laid-out
 //! top-bar widgets.
 //!
-//! On macOS, AppKit / WindowServer moves a full-size-content window smoothly at
+//! AppKit / WindowServer moves a full-size-content window smoothly at
 //! 120 Hz when `WinitView::mouseDownCanMoveWindow` returns `true` and every
 //! interactive control in the top bar (plus the band below the bar) is excluded
 //! by a transparent non-draggable `NSView`. Wrapping interactive top-bar
@@ -39,15 +39,10 @@ impl Plan {
     }
 }
 
-struct Collector {
-    draggable: bool,
-    bar_height: f32,
-    suppressed: bool,
-    rects: Vec<[f32; 4]>,
-}
-
 thread_local! {
-    static ACTIVE: RefCell<Option<Collector>> = const { RefCell::new(None) };
+    /// The plan of the window being drawn.
+    static ACTIVE: RefCell<Option<Plan>> = const { RefCell::new(None) };
+    #[cfg(any(test, feature = "test-support"))]
     static LAST_PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
 }
 
@@ -55,8 +50,8 @@ thread_local! {
 /// example while an anchored popover or menu is open).
 pub fn suppress_bar() {
     ACTIVE.with(|slot| {
-        if let Some(collector) = slot.borrow_mut().as_mut() {
-            collector.suppressed = true;
+        if let Some(plan) = slot.borrow_mut().as_mut() {
+            plan.draggable = false;
         }
     });
 }
@@ -68,12 +63,11 @@ pub fn record_no_drag(bounds: Rectangle) {
         return;
     }
     ACTIVE.with(|slot| {
-        if let Some(collector) = slot.borrow_mut().as_mut()
-            && bounds.y < collector.bar_height
+        if let Some(plan) = slot.borrow_mut().as_mut()
+            && bounds.y < plan.bar_height
             && bounds.y + bounds.height > 0.0
         {
-            collector
-                .rects
+            plan.no_drag_rects
                 .push([bounds.x, bounds.y, bounds.width, bounds.height]);
         }
     });
@@ -94,7 +88,7 @@ pub fn no_drag<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> 
 }
 
 /// Wraps a window's root view to collect all [`no_drag`] control bounds during
-/// `draw` and publish the resulting plan to winit on macOS.
+/// `draw` and hand the resulting plan to winit.
 pub fn scope<'a, M: 'a>(
     draggable: bool,
     bar_height: f32,
@@ -174,11 +168,10 @@ where
         viewport: &Rectangle,
     ) {
         let prev = ACTIVE.with(|slot| {
-            slot.borrow_mut().replace(Collector {
+            slot.borrow_mut().replace(Plan {
                 draggable: self.draggable,
                 bar_height: self.bar_height,
-                suppressed: false,
-                rects: Vec::new(),
+                no_drag_rects: Vec::new(),
             })
         });
         self.content.as_widget().draw(
@@ -191,21 +184,17 @@ where
             viewport,
         );
         (self.after_draw)();
-        let collected = ACTIVE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), prev));
-        if let Some(collector) = collected {
-            let plan = Plan {
-                draggable: collector.draggable && !collector.suppressed,
-                bar_height: collector.bar_height,
-                no_drag_rects: collector.rects,
-            };
+        let drawn = ACTIVE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), prev));
+        if let Some(plan) = drawn {
+            #[cfg(any(test, feature = "test-support"))]
+            LAST_PLAN.with(|slot| *slot.borrow_mut() = Some(plan.clone()));
             winit::platform::macos::set_title_bar_drag_plan(
                 winit::platform::macos::TitleBarDragPlan {
                     draggable: plan.draggable,
                     bar_height: plan.bar_height,
-                    no_drag_rects: plan.no_drag_rects.clone(),
+                    no_drag_rects: plan.no_drag_rects,
                 },
             );
-            LAST_PLAN.with(|slot| *slot.borrow_mut() = Some(plan));
         }
     }
 }

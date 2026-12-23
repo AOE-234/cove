@@ -1,6 +1,6 @@
 //! Drag and drop, both ways: what drops onto prev bring, in the types
 //! Paste reads, and the drags prev starts, of pages, text and images.
-//! The platform side is in `dnd`.
+//! The AppKit side is in `dnd`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use crate::dnd;
 pub use crate::dnd::{Action, DragEvent, Icon};
 use prev_pdf::engine::Bitmap;
 
-use crate::paste::{IMAGE_TYPES, PAGES_TYPE, TEXT_TYPES};
+use crate::paste::{IMAGE_TYPES, PAGES_TYPE, TEXT_TYPE};
 
 /// Largest side of a drag's preview image, in pixels.
 const ICON_SIDE: u32 = 128;
@@ -33,23 +33,15 @@ pub fn watching_pointer() -> bool {
     WATCH_POINTER.load(Ordering::Relaxed)
 }
 
-/// Chromium's type for a dragged file's contents, with its name, as in
-/// `application/octet-stream;name="photo.png"`.
-const NAMED_BYTES: &str = "application/octet-stream;name=";
-
 /// Largest image fetched for a drop that brings only its web address.
 const MAX_DOWNLOAD: u64 = 64 << 20;
 
 /// The types drops are taken in, most preferred first: prev's pages,
-/// images, a file's contents from a browser, files, raw PDFs, then text.
+/// images, files, raw PDFs, then text.
 pub fn accepted_types() -> Vec<String> {
-    let named_bytes = format!("{NAMED_BYTES}*");
     std::iter::once(PAGES_TYPE)
         .chain(IMAGE_TYPES.iter().map(|(kind, _)| *kind))
-        .chain(std::iter::once(named_bytes.as_str()))
-        .chain(std::iter::once(dnd::URI_LIST_MIME))
-        .chain(std::iter::once("application/pdf"))
-        .chain(TEXT_TYPES)
+        .chain([dnd::URI_LIST_MIME, "application/pdf", TEXT_TYPE])
         .map(str::to_owned)
         .collect()
 }
@@ -74,13 +66,6 @@ pub fn decode(mime: &str, data: Vec<u8>) -> Dropped {
     if let Some((_, format)) = IMAGE_TYPES.iter().find(|(kind, _)| *kind == mime) {
         return crate::paste::decode(&data, *format).map_or(Dropped::Nothing, Dropped::Image);
     }
-    if let Some(name) = mime.strip_prefix(NAMED_BYTES) {
-        let name = name.trim_matches('"');
-        return file_contents(
-            data,
-            Path::new(name).extension().and_then(|ext| ext.to_str()),
-        );
-    }
     if mime == dnd::URI_LIST_MIME {
         let uris = dnd::parse_uri_list(&String::from_utf8_lossy(&data));
         let paths: Vec<PathBuf> = uris
@@ -97,11 +82,11 @@ pub fn decode(mime: &str, data: Vec<u8>) -> Dropped {
             return Dropped::Nothing;
         };
         return web_image(uri)
-            .map(|bytes| file_contents(bytes, None))
+            .map(file_contents)
             .filter(|dropped| !matches!(dropped, Dropped::Nothing))
             .unwrap_or_else(|| Dropped::Text(uri.clone()));
     }
-    if TEXT_TYPES.contains(&mime) {
+    if mime.starts_with("text/plain") {
         let text = String::from_utf8_lossy(&data).replace("\r\n", "\n");
         if !text.trim().is_empty() {
             return Dropped::Text(text);
@@ -122,13 +107,6 @@ fn decode_as_file_in(mime: &str, data: Vec<u8>, folder: &Path) -> Dropped {
     let saved = |name: &str, bytes: &[u8]| {
         save_in(folder, name, bytes).map_or(Dropped::Nothing, |path| Dropped::Files(vec![path]))
     };
-    if let Some(name) = mime.strip_prefix(NAMED_BYTES) {
-        let name = name.trim_matches('"');
-        return match file_contents(data.clone(), None) {
-            Dropped::Image(_) | Dropped::Pages(_) => saved(name, &data),
-            _ => Dropped::Nothing,
-        };
-    }
     if let Some((_, format)) = IMAGE_TYPES.iter().find(|(kind, _)| *kind == mime) {
         let extension = format.name().to_ascii_lowercase();
         return saved(&format!("Dropped image.{extension}"), &data);
@@ -145,7 +123,7 @@ fn decode_as_file_in(mime: &str, data: Vec<u8>, folder: &Path) -> Dropped {
             return Dropped::Text(uri.clone());
         };
         if !matches!(
-            file_contents(bytes.clone(), None),
+            file_contents(bytes.clone()),
             Dropped::Image(_) | Dropped::Pages(_)
         ) {
             return Dropped::Text(uri.clone());
@@ -217,10 +195,10 @@ fn save_in(folder: &Path, name: &str, bytes: &[u8]) -> Option<PathBuf> {
 /// How many numbered names `save_in` tries before it gives up.
 const MAX_NUMBERED_NAMES: usize = 10_000;
 
-/// What the contents of a dropped file are: an image, or a PDF's pages.
-fn file_contents(data: Vec<u8>, extension: Option<&str>) -> Dropped {
+/// What the contents of a fetched file are: an image, or a PDF's pages.
+fn file_contents(data: Vec<u8>) -> Dropped {
     let header = &data[..data.len().min(64)];
-    match crate::filetype::detect(header, extension) {
+    match crate::filetype::detect(header, None) {
         Some(crate::filetype::FileKind::Image(format)) => {
             crate::paste::decode(&data, format).map_or(Dropped::Nothing, Dropped::Image)
         }
@@ -249,7 +227,7 @@ fn web_image(uri: &str) -> Option<Vec<u8>> {
         .flatten()
 }
 
-/// Fetches `url` with curl, if it is installed, within a time and size.
+/// Fetches `url` with the Mac's own curl, within a time and size.
 fn download(url: &str) -> Option<Vec<u8>> {
     let output = std::process::Command::new("/usr/bin/curl")
         .args(["--disable", "--proto", "=http,https"])
@@ -272,13 +250,9 @@ pub fn start(data: Vec<(String, Vec<u8>)>, icon: Option<Icon>, allow_move: bool)
     })
 }
 
-/// `text` in the text types other apps read.
+/// `text` in the type other apps read.
 pub fn text_data(text: &str) -> Vec<(String, Vec<u8>)> {
-    TEXT_TYPES
-        .iter()
-        .take(3)
-        .map(|kind| ((*kind).to_owned(), text.as_bytes().to_vec()))
-        .collect()
+    vec![(TEXT_TYPE.to_owned(), text.as_bytes().to_vec())]
 }
 
 /// `bitmap` as a PNG, for dragging images out.
@@ -429,7 +403,7 @@ pub fn sanitize(name: &str) -> String {
 /// A `text/uri-list` naming `path`.
 pub fn uri_list(path: &Path) -> Vec<u8> {
     let mut uri = String::from("file://");
-    for byte in uri_path(path) {
+    for &byte in path.as_os_str().as_encoded_bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
                 uri.push(byte as char)
@@ -441,13 +415,8 @@ pub fn uri_list(path: &Path) -> Vec<u8> {
     uri.into_bytes()
 }
 
-/// The bytes of `path` as a URI writes them.
-fn uri_path(path: &Path) -> Vec<u8> {
-    path.as_os_str().as_encoded_bytes().to_vec()
-}
-
-/// The data for dragging a file: its path only, so file managers copy
-/// the file itself rather than saving its contents anew.
+/// The data for dragging a file: its path only, so Finder copies the
+/// file itself rather than saving its contents anew.
 pub fn file_data(path: &Path) -> Vec<(String, Vec<u8>)> {
     vec![(dnd::URI_LIST_MIME.to_owned(), uri_list(path))]
 }
@@ -486,35 +455,16 @@ mod tests {
     }
 
     #[test]
-    fn browser_file_contents_are_read_by_what_they_are() {
+    fn fetched_file_contents_are_read_by_what_they_are() {
         let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 8, 7, 255]));
         let mut png = Vec::new();
         image
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let dropped = decode("application/octet-stream;name=\"moon.png\"", png);
-        assert!(matches!(dropped, Dropped::Image(bitmap) if bitmap.width == 2));
-        let pdf = decode(
-            "application/octet-stream;name=\"report.pdf\"",
-            b"%PDF-1.7\n".to_vec(),
-        );
+        assert!(matches!(file_contents(png), Dropped::Image(bitmap) if bitmap.width == 2));
+        let pdf = file_contents(b"%PDF-1.7\n".to_vec());
         assert!(matches!(pdf, Dropped::Pages(_)));
-        assert!(matches!(
-            decode(
-                "application/octet-stream;name=\"notes.txt\"",
-                b"hello".to_vec()
-            ),
-            Dropped::Nothing
-        ));
-        let types = accepted_types();
-        let named = types.iter().position(|kind| kind.ends_with('*')).unwrap();
-        assert!(
-            named
-                < types
-                    .iter()
-                    .position(|kind| kind == dnd::URI_LIST_MIME)
-                    .unwrap()
-        );
+        assert!(matches!(file_contents(b"hello".to_vec()), Dropped::Nothing));
     }
 
     #[test]
@@ -525,17 +475,14 @@ mod tests {
         image
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let named = "application/octet-stream;name=\"moon.png\"";
-        let first = decode_as_file_in(named, png.clone(), folder.path());
-        let second = decode_as_file_in(named, png.clone(), folder.path());
+        let first = decode_as_file_in("image/png", png.clone(), folder.path());
+        let second = decode_as_file_in("image/png", png, folder.path());
         let path = |dropped: Dropped| match dropped {
             Dropped::Files(mut paths) => paths.remove(0),
             other => panic!("expected a file, got {other:?}"),
         };
-        assert_eq!(path(first), folder.path().join("moon.png"));
-        assert_eq!(path(second), folder.path().join("moon (2).png"));
-        let data = path(decode_as_file_in("image/png", png, folder.path()));
-        assert_eq!(data, folder.path().join("Dropped image.png"));
+        assert_eq!(path(first), folder.path().join("Dropped image.png"));
+        assert_eq!(path(second), folder.path().join("Dropped image (2).png"));
         // Files stay where they are; text and pages are as in `decode`.
         let local = decode_as_file_in(
             dnd::URI_LIST_MIME,
@@ -546,10 +493,6 @@ mod tests {
         assert!(matches!(
             decode_as_file_in("text/plain", b"hi".to_vec(), folder.path()),
             Dropped::Text(_)
-        ));
-        assert!(matches!(
-            decode_as_file_in(named, b"not an image".to_vec(), folder.path()),
-            Dropped::Nothing
         ));
         assert_eq!(
             web_name("https://example.com/a/My%20moon.png?size=2"),
@@ -601,7 +544,7 @@ mod tests {
             types.iter().position(|kind| kind == "image/png")
                 < types.iter().position(|kind| kind == dnd::URI_LIST_MIME)
         );
-        assert_eq!(types.last().map(String::as_str), Some("TEXT"));
+        assert_eq!(types.last().map(String::as_str), Some(TEXT_TYPE));
     }
 
     #[test]

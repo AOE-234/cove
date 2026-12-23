@@ -1,25 +1,14 @@
 #include "internal.h"
 
-/* Device */
-fz_device *mupdf_new_draw_device(fz_context *ctx, fz_pixmap *pixmap, fz_irect clip, mupdf_error_t **errptr)
+fz_device *mupdf_new_draw_device(fz_context *ctx, fz_pixmap *pixmap, mupdf_error_t **errptr)
 {
-    fz_device *device = NULL;
-    fz_try(ctx)
-    {
-        if (fz_is_infinite_irect(clip))
-        {
-            device = fz_new_draw_device(ctx, fz_identity, pixmap);
-        }
-        else
-        {
-            device = fz_new_draw_device_with_bbox(ctx, fz_identity, pixmap, &clip);
-        }
-    }
-    fz_catch(ctx)
-    {
-        mupdf_save_error(ctx, errptr);
-    }
-    return device;
+    TRY_CATCH(fz_device*, NULL, fz_new_draw_device(ctx, fz_identity, pixmap));
+}
+
+/* The device does not keep the list. */
+fz_device *mupdf_new_display_list_device(fz_context *ctx, fz_display_list *list, mupdf_error_t **errptr)
+{
+    TRY_CATCH(fz_device*, NULL, fz_new_list_device(ctx, list));
 }
 
 fz_device *mupdf_new_device_of_size(fz_context *ctx, int size, mupdf_error_t **errptr)
@@ -27,26 +16,10 @@ fz_device *mupdf_new_device_of_size(fz_context *ctx, int size, mupdf_error_t **e
     TRY_CATCH(fz_device*, NULL, fz_new_device_of_size(ctx, size));
 }
 
-fz_device *mupdf_new_display_list_device(fz_context *ctx, fz_display_list *list, mupdf_error_t **errptr)
+/* Fails when the drawing stopped partway, for example inside a clip. */
+void mupdf_close_device(fz_context *ctx, fz_device *device, mupdf_error_t **errptr)
 {
-    fz_device *device = NULL;
-    fz_try(ctx)
-    {
-        device = fz_new_list_device(ctx, list);
-        fz_keep_display_list(ctx, list);
-    }
-    fz_catch(ctx)
-    {
-        mupdf_save_error(ctx, errptr);
-    }
-    return device;
-}
-
-fz_device *mupdf_new_stext_device(fz_context *ctx, fz_stext_page *tp, int flags, mupdf_error_t **errptr)
-{
-    fz_stext_options opts = {0};
-    opts.flags = flags;
-    TRY_CATCH(fz_device*, NULL, fz_new_stext_device(ctx, tp, &opts));
+    TRY_CATCH_VOID(fz_close_device(ctx, device));
 }
 
 void mupdf_fill_path(fz_context *ctx, fz_device *device, fz_path *path, bool even_odd, fz_matrix ctm, fz_colorspace *cs, const float *color, float alpha, fz_color_params cp, mupdf_error_t **errptr)
@@ -169,9 +142,9 @@ void mupdf_end_group(fz_context *ctx, fz_device *device, mupdf_error_t **errptr)
     TRY_CATCH_VOID(fz_end_group(ctx, device));
 }
 
-int mupdf_begin_tile(fz_context *ctx, fz_device *device, fz_rect area, fz_rect view, float xstep, float ystep, fz_matrix ctm, int id, int doc_id, mupdf_error_t **errptr)
+void mupdf_begin_tile(fz_context *ctx, fz_device *device, fz_rect area, fz_rect view, float xstep, float ystep, fz_matrix ctm, mupdf_error_t **errptr)
 {
-    TRY_CATCH(int, 0, fz_begin_tile_tid(ctx, device, area, view, xstep, ystep, ctm, id, doc_id));
+    TRY_CATCH_VOID(fz_begin_tile(ctx, device, area, view, xstep, ystep, ctm));
 }
 
 void mupdf_end_tile(fz_context *ctx, fz_device *device, mupdf_error_t **errptr)

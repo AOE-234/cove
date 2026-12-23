@@ -29,13 +29,9 @@ settings-colors = Kleuren
 settings-windows = Vensters
 settings-default-app = Standaardapp
 settings-default-app-label = Bestanden openen met prev
-settings-default-app-note = Maak prev de app die pdf’s, afbeeldingen, SVG-tekeningen en Markdown-bestanden opent.
-settings-default-app-note-windows = In Windows kun je standaardapps alleen in de eigen Instellingen kiezen. Dit opent daar de pagina van prev.
 settings-default-app-note-macos = macOS vraagt je elk type te bevestigen: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP en AVIF.
 settings-default-app-status = { $set } van { $total } bestandstypen openen met prev.
 settings-default-app-button = Als standaard instellen
-settings-default-app-button-windows = Instellingen openen
-settings-default-app-no-entry = Het bureaubladbestand van prev is niet geïnstalleerd, dus het systeem kan er geen bestanden mee openen. Installeer prev uit een pakket of met scripts/install.sh.
 settings-default-app-no-bundle = Open prev vanuit prev.app om het als standaard in te stellen.
 settings-default-app-failed = Kan prev niet als standaard instellen: { $error }
 settings-storage = Opslag
@@ -214,15 +210,8 @@ pdf-unlock = Ontgrendelen
 pdf-sidebar = Navigatiekolom
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = van { $count }
-pdf-zoom-out = Uitzoomen
-pdf-zoom-in = Inzoomen
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Hele pagina
 pdf-fit-width = Paginabreedte
-pdf-actual-size = Ware grootte
-pdf-view-continuous = Doorlopend scrollen
-pdf-view-single-page = Eén pagina
 pdf-view-two-pages = Twee pagina's
 pdf-undo = Ongedaan maken
 pdf-redo = Opnieuw
@@ -230,9 +219,6 @@ pdf-rotate-left = Linksom draaien
 pdf-rotate-right = Rechtsom draaien
 pdf-inspector = Infovenster
 pdf-markup = Annotaties
-# Tooltip of the button that opens the export dialog.
-pdf-export = Exporteren
-pdf-settings = Instellingen
 
 # Search field.
 pdf-search = Zoeken
@@ -284,8 +270,6 @@ pdf-remove-bookmark = Bladwijzer verwijderen
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Pagina's
 pages-insert-blank = Lege pagina invoegen
 pages-insert-file = Invoegen uit bestand…
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = Instellingen
 
 ## Toolbar
 
-app-toolbar-keep-shown = Knoppenbalk altijd tonen
-app-toolbar-auto-hide = Knoppenbalk verbergen als de aanwijzer het venster verlaat
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Meer
 
@@ -419,34 +401,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ongeldige link { $uri }: { $error }
 app-link-open-failed = Kan { $uri } niet openen: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = installeer wl-clipboard om afbeeldingen te plakken
-app-copy-needs-wl-clipboard = installeer wl-clipboard om afbeeldingen te kopiëren
 app-copy-no-pixels = het gebied heeft geen pixels
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy heeft geen invoer
-app-copy-failed = wl-copy is mislukt
-app-clipboard-open-failed = Kan het klembord niet openen: { $error }
-app-copy-image-failed = Kan de afbeelding niet kopiëren: { $error }
+app-copy-failed = Kopiëren naar het klembord is mislukt
 
 ## Printing
 
 print-failed = Kan niet afdrukken: { $error }
 print-stopped = Afdrukken is gestopt
 print-unavailable = Afdrukken is nog niet beschikbaar op dit systeem.
-print-no-window = Kan niet afdrukken: geen venster om het afdrukvenster boven te tonen
-print-dialog-failed = Kan het afdrukvenster niet tonen: { $error }
-# Shown after "Could not print:".
-print-job-not-started = de printer is niet met de taak begonnen
-# Shown after "Could not print:".
-print-printer-stopped = de printer is gestopt
-print-no-dialog = Afdrukken heeft het afdrukvenster van de desktop nodig, dat bij een XDG-desktopportaal zoals xdg-desktop-portal-gtk hoort.
-print-no-cups = Alleen afdrukken naar een bestand werkt: printers hebben CUPS nodig, dat niet is geïnstalleerd.
-print-cups-stopped = Alleen afdrukken naar een bestand werkt zolang CUPS, de afdrukdienst, niet draait.
-print-no-printer = Er is geen printer ingesteld, dus alleen afdrukken naar een bestand werkt. Voeg er een toe in de printerinstellingen of op localhost:631.
-print-not-set-up = { $printer } is op het netwerk gevonden maar niet ingesteld, dus het afdrukvenster bereikt hem misschien niet. Voeg hem toe in de printerinstellingen of op localhost:631.
 
 ## File dialogs
 
@@ -492,26 +455,15 @@ settings-input-language-note = Bepaalt aan welke kant een leeg tekstveld begint.
 settings-appearance-system = Systeem
 settings-appearance-light = Licht
 settings-appearance-dark = Donker
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = De kleuren zijn afgeleid van het accent van ‘{ $theme }’.
 settings-system-accent-note = De kleuren zijn afgeleid van de accentkleur van het systeem.
 settings-system-accent-none = Het systeem heeft geen accentkleur, dus prev gebruikt de hieronder gekozen kleur.
 settings-accent-chosen-note = De kleuren zijn afgeleid van de hieronder gekozen kleur.
-settings-auto-hide = Knoppenbalk verbergen als de aanwijzer het venster verlaat
-settings-auto-hide-note = De knoppenbalk zweeft boven het document en schuift weg zolang de aanwijzer buiten het venster is.
 settings-animations = Animaties
 settings-animations-note = Schuivende balken, panelen en pagina’s, en menu’s en dialoogvensters die zacht in- en uitfaden.
 settings-animations-reduced = Uit zolang het systeem om minder beweging vraagt.
 settings-recent-previews = Voorvertoningen van recente bestanden tonen
 settings-recent-previews-note = Een klein plaatje van elke recente pdf of afbeelding in het startvenster. Uit tonen de rijen de tegel van hun soort en wordt geen recent bestand gelezen.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Hoekradius
-settings-corner-radius-note = Voor dialoogvensters en de zwevende knoppenbalk.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparantie van de overlay
-settings-overlay-note = Hoeveel van de pagina door de zwevende knoppenbalk schijnt.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Map voor handtekeningen
 settings-storage-versions = Map voor versiegeschiedenis
 settings-storage-bookmarks = Bestand voor bladwijzers

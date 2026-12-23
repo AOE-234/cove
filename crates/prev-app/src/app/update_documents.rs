@@ -256,15 +256,7 @@ impl Prev {
             self.save_and_broadcast_split_orientation(orientation);
         }
         if laser_pref_change
-            && let Some(laser) = self.images_mut(id).map(|images| {
-                (
-                    images.laser.color,
-                    images.laser.tail,
-                    images.laser.gravity,
-                    images.laser.duration,
-                    images.laser.size,
-                )
-            })
+            && let Some(laser) = self.images_mut(id).map(|images| laser_prefs(&images.laser))
         {
             self.save_and_broadcast_laser_prefs(laser.0, laser.1, laser.2, laser.3, laser.4);
         }
@@ -324,15 +316,7 @@ impl Prev {
             self.save_and_broadcast_split_orientation(orientation);
         }
         if laser_pref_change
-            && let Some(laser) = self.markdown_mut(id).map(|doc| {
-                (
-                    doc.laser.color,
-                    doc.laser.tail,
-                    doc.laser.gravity,
-                    doc.laser.duration,
-                    doc.laser.size,
-                )
-            })
+            && let Some(laser) = self.markdown_mut(id).map(|doc| laser_prefs(&doc.laser))
         {
             self.save_and_broadcast_laser_prefs(laser.0, laser.1, laser.2, laser.3, laser.4);
         }
@@ -392,6 +376,24 @@ impl Prev {
         };
         Task::batch([task, place_save, opened, closing])
     }
+}
+
+fn laser_prefs(
+    laser: &prev::pdf::window::laser::LaserState,
+) -> (
+    [u8; 3],
+    bool,
+    bool,
+    settings::LaserTrailDuration,
+    settings::LaserSize,
+) {
+    (
+        laser.color,
+        laser.tail,
+        laser.gravity,
+        laser.duration,
+        laser.size,
+    )
 }
 
 fn is_laser_pref_event(event: &prev::pdf::window::laser::Event) -> bool {

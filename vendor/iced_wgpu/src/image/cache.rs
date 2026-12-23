@@ -2,7 +2,7 @@ use crate::core::{self, Size};
 use crate::graphics::Shell;
 use crate::image::atlas::{self, Atlas};
 
-#[cfg(all(feature = "image", not(target_arch = "wasm32")))]
+#[cfg(feature = "image")]
 use worker::Worker;
 
 #[cfg(feature = "image")]
@@ -16,7 +16,7 @@ pub struct Cache {
     raster: Raster,
     #[cfg(feature = "svg")]
     vector: crate::image::vector::Cache,
-    #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
+    #[cfg(feature = "image")]
     worker: Worker,
 }
 
@@ -30,16 +30,14 @@ impl Cache {
     pub fn new(
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
-        backend: wgpu::Backend,
         layout: wgpu::BindGroupLayout,
         _shell: &Shell,
     ) -> Self {
-        #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
-        let worker =
-            Worker::new(device, _queue, backend, layout.clone(), _shell);
+        #[cfg(feature = "image")]
+        let worker = Worker::new(device, _queue, layout.clone(), _shell);
 
         Self {
-            atlas: Atlas::new(device, backend, layout),
+            atlas: Atlas::new(device, layout),
             #[cfg(feature = "image")]
             raster: Raster {
                 cache: crate::image::raster::Cache::default(),
@@ -48,7 +46,7 @@ impl Cache {
             },
             #[cfg(feature = "svg")]
             vector: crate::image::vector::Cache::default(),
-            #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
+            #[cfg(feature = "image")]
             worker,
         }
     }
@@ -92,7 +90,6 @@ impl Cache {
 
         let _ = self.raster.pending.insert(handle.id(), vec![callback]);
 
-        #[cfg(not(target_arch = "wasm32"))]
         self.worker.load(handle);
     }
 
@@ -195,10 +192,8 @@ impl Cache {
         let image = load_image(
             &mut self.raster.cache,
             &mut self.raster.pending,
-            #[cfg(not(target_arch = "wasm32"))]
             &self.worker,
             handle,
-            None,
         )?;
 
         Some(image.dimensions())
@@ -225,10 +220,8 @@ impl Cache {
         let memory = load_image(
             &mut self.raster.cache,
             &mut self.raster.pending,
-            #[cfg(not(target_arch = "wasm32"))]
             &self.worker,
             handle,
-            None,
         )?;
 
         if let Memory::Device {
@@ -245,8 +238,7 @@ impl Cache {
 
         const MAX_SYNC_SIZE: usize = 2 * 1024 * 1024;
 
-        // TODO: Concurrent Wasm support
-        if image.len() < MAX_SYNC_SIZE || cfg!(target_arch = "wasm32") {
+        if image.len() < MAX_SYNC_SIZE {
             let entry = self.atlas.upload(
                 device,
                 encoder,
@@ -271,7 +263,6 @@ impl Cache {
         if !self.raster.pending.contains_key(&handle.id()) {
             let _ = self.raster.pending.insert(handle.id(), Vec::new());
 
-            #[cfg(not(target_arch = "wasm32"))]
             self.worker.upload(handle, image);
         }
 
@@ -312,9 +303,8 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
-            self.raster.cache.trim(&mut self.atlas, |_bind_group| {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.worker.drop(_bind_group);
+            self.raster.cache.trim(&mut self.atlas, |bind_group| {
+                self.worker.drop(bind_group);
             });
         }
 
@@ -331,7 +321,6 @@ impl Cache {
 
     #[cfg(feature = "image")]
     fn receive(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         while let Ok(work) = self.worker.try_recv() {
             use crate::image::raster::Memory;
 
@@ -385,7 +374,7 @@ impl Cache {
     }
 }
 
-#[cfg(all(feature = "image", not(target_arch = "wasm32")))]
+#[cfg(feature = "image")]
 impl Drop for Cache {
     fn drop(&mut self) {
         self.worker.quit();
@@ -407,23 +396,17 @@ type Callback =
 fn load_image<'a>(
     cache: &'a mut crate::image::raster::Cache,
     pending: &mut HashMap<core::image::Id, Vec<Callback>>,
-    #[cfg(not(target_arch = "wasm32"))] worker: &Worker,
+    worker: &Worker,
     handle: &core::image::Handle,
-    callback: Option<Callback>,
 ) -> Option<&'a mut crate::image::raster::Memory> {
     use crate::image::raster::Memory;
 
     if !cache.contains(handle) {
-        if cfg!(target_arch = "wasm32") {
-            // TODO: Concurrent support for Wasm
-            cache.insert(handle, Memory::load(handle));
-        } else if let core::image::Handle::Rgba { .. } = handle {
+        if let core::image::Handle::Rgba { .. } = handle {
             // Load RGBA handles synchronously, since it's very cheap
             cache.insert(handle, Memory::load(handle));
         } else if !pending.contains_key(&handle.id()) {
-            let _ = pending.insert(handle.id(), Vec::from_iter(callback));
-
-            #[cfg(not(target_arch = "wasm32"))]
+            let _ = pending.insert(handle.id(), Vec::new());
             worker.load(handle);
         }
     }
@@ -431,7 +414,7 @@ fn load_image<'a>(
     cache.get_mut(handle)
 }
 
-#[cfg(all(feature = "image", not(target_arch = "wasm32")))]
+#[cfg(feature = "image")]
 mod worker {
     use crate::core::Bytes;
     use crate::core::image;
@@ -454,7 +437,6 @@ mod worker {
         pub fn new(
             device: &wgpu::Device,
             queue: &wgpu::Queue,
-            backend: wgpu::Backend,
             texture_layout: wgpu::BindGroupLayout,
             shell: &Shell,
         ) -> Self {
@@ -465,7 +447,6 @@ mod worker {
             let instance = Instance {
                 device: device.clone(),
                 queue: queue.clone(),
-                backend,
                 texture_layout,
                 shell: shell.clone(),
                 belt: wgpu::util::StagingBelt::new(4 * 1024 * 1024),
@@ -515,7 +496,6 @@ mod worker {
     pub struct Instance {
         device: wgpu::Device,
         queue: wgpu::Queue,
-        backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
         shell: Shell,
         belt: wgpu::util::StagingBelt,
@@ -615,7 +595,6 @@ mod worker {
 
             let mut atlas = Atlas::with_size(
                 &self.device,
-                self.backend,
                 self.texture_layout.clone(),
                 width,
                 height,

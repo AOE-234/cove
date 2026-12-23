@@ -12,7 +12,7 @@ fn accepts_whole_points_and_ignores_unknown_values() {
     let encoded = toml::to_string(&valid).unwrap();
     assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), valid);
     for supplied in ["false", "\"large\"", "3", "100", "12.5", "[16]"] {
-        let invalid: Settings = toml::from_str(&format!(
+        let invalid = Settings::parse(&format!(
             "appearance = \"dark\"\nmarkdown-text-size = {supplied}\nmarkdown-full-width = \"unknown\"",
         )).unwrap();
         assert_eq!(invalid.appearance, Appearance::Dark);

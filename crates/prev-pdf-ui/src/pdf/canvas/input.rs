@@ -360,7 +360,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         // Middle click over a PDF word opens macOS Look Up without modifying
         // selection, sending Command, activating Hand panning, following a
         // link preview, or starting middle-button auto-scroll.
-        //
         if !state.unfocused
             && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
             && let Some((over, window_at)) = press_point()
@@ -552,9 +551,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.pointer = None;
                 if state.pressed || self.viewer.eraser_active() {
                     state.pressed = false;
-                    state.last_ink = None;
                     state.last_eraser_drag = None;
-                    shell.publish((self.on_message)(PdfMessage::CancelPress));
+                    let end = match state.last_ink.take() {
+                        Some((x, y)) => PdfMessage::Release { x, y },
+                        None => PdfMessage::CancelPress,
+                    };
+                    shell.publish((self.on_message)(end));
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))

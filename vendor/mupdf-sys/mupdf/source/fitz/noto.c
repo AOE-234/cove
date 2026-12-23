@@ -92,14 +92,8 @@ enum
 typedef struct
 {
 	const unsigned char *data;
-#ifdef HAVE_OBJCOPY
-	const unsigned char *start;
-	const unsigned char *end;
-#define INBUILT_SIZE(e) (e->end - e->start)
-#else
 	const unsigned int *size;
 #define INBUILT_SIZE(e) (e->size ? *e->size : 0)
-#endif
 	char family[48];
 	int script;
 	int lang;
@@ -113,15 +107,9 @@ typedef struct
 #define REGULAR 0
 
 /* First, declare all the fonts. */
-#ifdef HAVE_OBJCOPY
-#define FONT(FORGE,NAME,NAME2,SCRIPT,LANG,SUBFONT,ATTR) \
-extern const unsigned char _binary_resources_fonts_##FORGE##_##NAME##_start; \
-extern const unsigned char _binary_resources_fonts_##FORGE##_##NAME##_end;
-#else
 #define FONT(FORGE,NAME,NAME2,SCRIPT,LANG,SUBFONT,ATTR) \
 extern const unsigned char _binary_##NAME[];\
 extern const unsigned int _binary_##NAME##_size;
-#endif
 #define ALIAS(FORGE,NAME,NAME2,SCRIPT,LANG,SUBFONT,ATTR)
 #define EMPTY(SCRIPT)
 
@@ -132,15 +120,9 @@ extern const unsigned int _binary_##NAME##_size;
 #undef EMPTY
 
 /* Now the actual list. */
-#ifdef HAVE_OBJCOPY
-#define FONT_DATA(FORGE,NAME) &_binary_resources_fonts_##FORGE##_##NAME##_start
-#define FONT_SIZE(FORGE,NAME) &_binary_resources_fonts_##FORGE##_##NAME##_start, &_binary_resources_fonts_##FORGE##_##NAME##_end
-#define EMPTY(SCRIPT) { NULL, NULL, NULL, "", SCRIPT, FZ_LANG_UNSET, NO_SUBFONT, REGULAR },
-#else
 #define FONT_DATA(FORGE,NAME) _binary_##NAME
 #define FONT_SIZE(FORCE,NAME) &_binary_##NAME##_size
 #define EMPTY(SCRIPT) { NULL, 0, "", SCRIPT, FZ_LANG_UNSET, NO_SUBFONT, REGULAR },
-#endif
 
 #define FONT(FORGE,NAME,NAME2,SCRIPT,LANG,SUBFONT,ATTR) { FONT_DATA(FORGE, NAME), FONT_SIZE(FORGE, NAME), NAME2, SCRIPT, LANG, SUBFONT, ATTR },
 #define ALIAS(FORGE,NAME,NAME2,SCRIPT,LANG,SUBFONT,ATTR) { FONT_DATA(FORGE, NAME), FONT_SIZE(FORGE, NAME), NAME2, SCRIPT, LANG, SUBFONT, ATTR },
@@ -148,11 +130,7 @@ static font_entry inbuilt_fonts[] =
 {
 #include "font-table.h"
 	{ NULL,
-#ifdef HAVE_OBJCOPY
-	NULL, NULL,
-#else
 	0,
-#endif
 	"", END_OF_DATA, FZ_LANG_UNSET, NO_SUBFONT, REGULAR }
 };
 

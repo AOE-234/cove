@@ -1,7 +1,5 @@
 use core::fmt;
 use std::error::Error;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 use cursor_icon::CursorIcon;
 
@@ -41,10 +39,6 @@ impl From<CustomCursor> for Cursor {
 ///
 /// Is guaranteed to be cheap to clone.
 ///
-/// ## Platform-specific
-///
-/// **Web**: Some browsers have limits on cursor sizes usually at 128x128.
-///
 /// # Example
 ///
 /// ```no_run
@@ -57,14 +51,7 @@ impl From<CustomCursor> for Cursor {
 /// let h = 10;
 /// let rgba = vec![255; (w * h * 4) as usize];
 ///
-/// #[cfg(not(target_family = "wasm"))]
 /// let source = CustomCursor::from_rgba(rgba, w, h, w / 2, h / 2).unwrap();
-///
-/// #[cfg(target_family = "wasm")]
-/// let source = {
-///     use winit::platform::web::CustomCursorExtWebSys;
-///     CustomCursor::from_url(String::from("http://localhost:3000/cursor.png"), 0, 0)
-/// };
 ///
 /// let custom_cursor = event_loop.create_custom_cursor(source);
 ///
@@ -161,13 +148,9 @@ impl fmt::Display for BadImage {
 
 impl Error for BadImage {}
 
-/// Platforms export this directly as `PlatformCustomCursorSource` if they need to only work with
-/// images.
-#[allow(dead_code)]
 #[derive(Debug)]
 pub(crate) struct OnlyCursorImageSource(pub(crate) CursorImage);
 
-#[allow(dead_code)]
 impl OnlyCursorImageSource {
     pub(crate) fn from_rgba(
         rgba: Vec<u8>,
@@ -180,27 +163,7 @@ impl OnlyCursorImageSource {
     }
 }
 
-/// Platforms export this directly as `PlatformCustomCursor` if they don't implement caching.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub(crate) struct OnlyCursorImage(pub(crate) Arc<CursorImage>);
-
-impl Hash for OnlyCursorImage {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
-    }
-}
-
-impl PartialEq for OnlyCursorImage {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for OnlyCursorImage {}
-
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) struct CursorImage {
     pub(crate) rgba: Vec<u8>,
     pub(crate) width: u16,
@@ -241,23 +204,5 @@ impl CursorImage {
         }
 
         Ok(CursorImage { rgba, width, height, hotspot_x, hotspot_y })
-    }
-}
-
-// Platforms that don't support cursors will export this as `PlatformCustomCursor`.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
-pub(crate) struct NoCustomCursor;
-
-#[allow(dead_code)]
-impl NoCustomCursor {
-    pub(crate) fn from_rgba(
-        rgba: Vec<u8>,
-        width: u16,
-        height: u16,
-        hotspot_x: u16,
-        hotspot_y: u16,
-    ) -> Result<Self, BadImage> {
-        CursorImage::from_rgba(rgba, width, height, hotspot_x, hotspot_y)?;
-        Ok(Self)
     }
 }

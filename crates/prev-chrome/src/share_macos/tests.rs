@@ -2,23 +2,35 @@ use super::*;
 
 #[test]
 fn cove_05_pkg_b_share_distinguishes_web_wrappers_and_normal_apps() {
-    let file = Path::new("/tmp/graded.pdf");
-    for bundle in [
-        "com.google.Chrome.app.gmail",
-        "com.apple.Safari.WebApp.calendar",
+    for (bundle, kind) in [
+        ("com.google.Chrome.app.gmail", AppKind::Web),
+        ("com.apple.Safari.WebApp.calendar", AppKind::Web),
+        ("com.google.Chrome", AppKind::Browser),
+        ("com.apple.Safari", AppKind::Browser),
+        ("com.openai.chat", AppKind::Ordinary),
     ] {
-        assert_eq!(
-            app_handoff(bundle_kind(bundle), file),
-            Some(AppHandoff::OpenAndReveal(file))
-        );
+        assert_eq!(bundle_kind(bundle), kind, "{bundle}");
     }
-    for bundle in ["com.google.Chrome", "com.apple.Safari", "com.openai.chat"] {
-        assert_eq!(
-            app_handoff(bundle_kind(bundle), file),
-            Some(AppHandoff::OpenWith(file))
-        );
+}
+
+/// Each system service keeps its own name in the reader's order and hidden
+/// list, whichever of the others this Mac offers.
+#[test]
+fn a_system_service_goes_by_its_own_name() {
+    let offered = preferred_services();
+    for (id, service) in &offered {
+        assert_eq!(service_id(service), *id);
     }
-    assert_eq!(app_handoff(AppKind::Missing, file), None);
+    let ids: Vec<_> = customizer_entries(&[], &["messages".into(), "mail".into()])
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(ids, ["messages", "mail", "airdrop"]);
+    assert!(
+        offered
+            .iter()
+            .all(|(id, _)| ids.iter().any(|entry| entry == id))
+    );
 }
 
 #[test]

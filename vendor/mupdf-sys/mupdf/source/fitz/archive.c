@@ -532,9 +532,6 @@ void fz_new_archive_handler_context(fz_context *ctx)
 
 	fz_register_archive_handler(ctx, &fz_zip_archive_handler);
 	fz_register_archive_handler(ctx, &fz_tar_archive_handler);
-#ifdef HAVE_LIBARCHIVE
-	fz_register_archive_handler(ctx, &fz_libarchive_archive_handler);
-#endif
 	fz_register_archive_handler(ctx, &fz_cfb_archive_handler);
 }
 

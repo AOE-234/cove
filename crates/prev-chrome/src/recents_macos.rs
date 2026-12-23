@@ -2,9 +2,9 @@
 //! noted with the shared document controller, which keeps the list that
 //! the Dock shows when prev's icon is right-clicked; choosing one there
 //! reaches prev as Finder's opens do, through the application delegate.
-//! File > Open Recent shows the newest of the same list. AppKit fills that
-//! menu itself only in apps whose menus come from a nib, so here a
-//! delegate fills it each time it opens.
+//! File > Open in New Window and File > Open in New Tab show the newest of
+//! the same list. AppKit fills such a menu itself only in apps whose menus
+//! come from a nib, so here a delegate fills each one as it opens.
 //!
 //! The controller keeps as many files as `NSRecentDocumentsLimit` says,
 //! which it reads when it is first made: System Settings' "Recent
@@ -64,8 +64,8 @@ pub fn set_open_enabled(enabled: bool) {
 /// full list.
 pub const KEPT: usize = 50;
 
-/// How many of the newest File > Open Recent lists, as many as the
-/// system's own default.
+/// How many of the newest the File menu lists, as many as the system's own
+/// default.
 pub const MENU_LIMIT: usize = 10;
 
 /// The shared document controller, made only after prev's limit for
@@ -331,7 +331,7 @@ thread_local! {pub static RECENT_READS: std::cell::Cell<usize> = const { std::ce
 /// The recent files, newest first, combining AppKit's live list with Cove's
 /// persistent Application Support mirror so ad-hoc re-signed updates never wipe
 /// Recents. When entries are restored from disk, they are quietly re-noted into
-/// AppKit so the Dock menu and File > Open Recent populate immediately too.
+/// AppKit so the Dock menu and the File menu populate immediately too.
 pub fn recent_paths() -> Vec<PathBuf> {
     #[cfg(feature = "test-support")]
     RECENT_READS.set(RECENT_READS.get() + 1);
@@ -380,19 +380,11 @@ pub fn recent_paths() -> Vec<PathBuf> {
     merged
 }
 
-/// Computes the existing files to show in `File > Open Recent`, newest first,
-/// skipping moved or deleted files cleanly while keeping surviving entries.
+/// Computes the existing files the File menu lists, newest first, skipping moved or deleted files cleanly while keeping surviving entries.
 #[cfg(any(test, feature = "test-support"))]
 pub fn open_recent_menu_paths(live: Vec<PathBuf>, persisted: Vec<PathBuf>) -> Vec<PathBuf> {
     let (merged, _) = prev_store::recents::Recents::merge_with_live(live, persisted);
     menu_entries(merged.into_iter().filter(|path| path.is_file()))
-}
-
-/// The recent files still on disk, newest first, combining AppKit and Cove's
-/// durable store, each with what the look found about it: up to `wanted` of
-/// them, and whether there may be more.
-pub fn recent_files(wanted: usize) -> (Vec<(PathBuf, Metadata)>, bool) {
-    start_paths(recent_paths().into_iter(), wanted)
 }
 
 /// The first `wanted` of `paths` that are files, up to [`KEPT`], with
@@ -421,8 +413,8 @@ pub fn start_paths(
     (found, more)
 }
 
-/// The newest [`MENU_LIMIT`] of `entries`, which come newest first, for
-/// File > Open Recent.
+/// The newest [`MENU_LIMIT`] of `entries`, which come newest first, for the
+/// File menu.
 fn menu_entries<T>(entries: impl Iterator<Item = T>) -> Vec<T> {
     entries.take(MENU_LIMIT).collect()
 }
@@ -587,7 +579,7 @@ impl RecentMenu {
 }
 
 /// Attaches live Recents + Open from Finder… delegates to File > Open in New Window
-/// and File > Open in New Tab, replacing the redundant standalone Open Recent menu.
+/// and File > Open in New Tab.
 pub fn install_open_submenus(
     new_window_title: &str,
     new_tab_title: &str,

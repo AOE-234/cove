@@ -55,11 +55,9 @@
 // Uncomment to get rid of the tables for "half" float support
 // #define CMS_NO_HALF_SUPPORT 1
 
-// Uncomment to get rid of pthreads/windows dependency
+// Uncomment to get rid of pthreads dependency
 // #define CMS_NO_PTHREADS  1
 
-// Uncomment this for special windows mutex initialization (see lcms2_internal.h)
-// #define CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
 
 // Uncomment this to remove the "register" storage class
 // #define CMS_NO_REGISTER_KEYWORD 1
@@ -186,19 +184,6 @@ typedef cmsUInt32Number      cmsU16Fixed16Number;
 // Boolean type, which will be using the native integer
 typedef int                  cmsBool;
 
-// Try to detect windows
-#if defined (_WIN32) || defined(_WIN64) || defined(WIN32) || defined(_WIN32_)
-#  define CMS_IS_WINDOWS_ 1
-#endif
-
-#ifdef _MSC_VER
-#  define CMS_IS_WINDOWS_ 1
-#endif
-
-#ifdef __BORLANDC__
-#  define CMS_IS_WINDOWS_ 1
-#endif
-
 // Try to detect big endian platforms. This list can be endless, so primarily rely on the configure script
 // on Unix-like systems, and allow it to be set on the compiler command line using
 // -DCMS_USE_BIG_ENDIAN or something similar
@@ -240,24 +225,6 @@ typedef int                  cmsBool;
 
 
 // Calling convention -- this is hardly platform and compiler dependent
-#if defined(CMS_IS_WINDOWS_) && !defined(__GNUC__)
-#  if defined(CMS_DLL) || defined(CMS_DLL_BUILD)
-#     ifdef __BORLANDC__
-#        define CMSEXPORT       __stdcall _export
-#        define CMSAPI
-#     else
-#        define CMSEXPORT      __stdcall
-#        ifdef CMS_DLL_BUILD
-#            define CMSAPI    __declspec(dllexport)
-#        else
-#           define CMSAPI     __declspec(dllimport)
-#       endif
-#     endif
-#  else
-#       define CMSEXPORT
-#       define CMSAPI
-#  endif
-#else  // not Windows
 #  ifdef HAVE_FUNC_ATTRIBUTE_VISIBILITY
 #     define CMSEXPORT
 #     define CMSAPI    __attribute__((visibility("default")))
@@ -265,7 +232,6 @@ typedef int                  cmsBool;
 # define CMSEXPORT
 # define CMSAPI
 #endif
-#endif  // CMS_IS_WINDOWS_
 
 #ifdef HasTHREADS
 # if HasTHREADS == 1
@@ -1540,8 +1506,6 @@ typedef struct {
 
 } cmsMHC2Type;
 
-
-
 // Get LittleCMS version (for shared objects) -----------------------------------------------------------------------------
 
 CMSAPI int               CMSEXPORT cmsGetEncodedCMMversion(void);
@@ -2290,8 +2254,6 @@ CMSAPI void             CMSEXPORT cmsSetAlarmCodes(cmsContext ContextID,
                                              const cmsUInt16Number AlarmCodes[cmsMAXCHANNELS]);
 CMSAPI void             CMSEXPORT cmsGetAlarmCodes(cmsContext ContextID,
                                                    cmsUInt16Number AlarmCodes[cmsMAXCHANNELS]);
-
-
 
 // Adaptation state for absolute colorimetric intent
 CMSAPI cmsFloat64Number CMSEXPORT cmsSetAdaptationState(cmsContext ContextID, cmsFloat64Number d);

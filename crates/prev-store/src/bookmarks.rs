@@ -1,5 +1,5 @@
 //! Per-document page bookmarks, keyed by the document's canonical path,
-//! in the file the settings name (`$XDG_DATA_HOME/prev/bookmarks.toml` by
+//! in the file the settings name (`bookmarks.toml` in Cove's own folder by
 //! default).
 
 use std::io;
@@ -131,22 +131,9 @@ impl BookmarkStore {
     /// Moves any bookmarks for `old_path` to `new_path`, dropping any stale
     /// entry left behind for `new_path`. Returns whether the store changed.
     pub fn relocate(&mut self, old_path: &Path, new_path: &Path) -> bool {
-        if old_path == new_path {
-            return false;
-        }
-        let before = self.documents.len();
-        self.documents.retain(|entry| entry.path != new_path);
-        let dropped_stale = self.documents.len() != before;
-        let mut moved = false;
-        if let Some(entry) = self
-            .documents
-            .iter_mut()
-            .find(|entry| entry.path == old_path)
-        {
-            entry.path = new_path.to_path_buf();
-            moved = true;
-        }
-        dropped_stale || moved
+        crate::catalog::relocate(&mut self.documents, old_path, new_path, |entry| {
+            &mut entry.path
+        })
     }
 }
 

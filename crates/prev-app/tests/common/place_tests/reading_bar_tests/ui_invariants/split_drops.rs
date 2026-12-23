@@ -357,6 +357,43 @@ fn ui_invariant_lock_ink_split_feedback_and_sidebar_corner_drops() {
 }
 
 #[test]
+fn split_drop_keeps_the_valid_file_beside_an_unusable_address() {
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+    let mut app = markdown_app(1024.);
+    prepare(&mut app, Size::new(1024., 700.));
+    app.prev.settings.edge_split_delay = Immediate;
+    let edge = app.window().split_targets(false).unwrap()[2]
+        .bounds()
+        .center();
+    let owner = app.doc();
+    let path = app._dir.path().join("Incoming.pdf");
+    numbered_packet(&path, &[(430, 610)]);
+    let mut data = b"file://unavailable/missing.pdf\r\n".to_vec();
+    data.extend(prev::drag::uri_list(&path));
+    enter(&mut app, edge);
+    send(
+        &mut app,
+        DragEvent::Dropped {
+            surface: SURFACE,
+            x: edge.x.into(),
+            y: edge.y.into(),
+            mime: prev::dnd::URI_LIST_MIME.into(),
+            data,
+            action: prev::drag::Action::Copy,
+        },
+    );
+    finish(&mut app);
+    let peer = app
+        .window()
+        .pair()
+        .expect("split opened")
+        .other(owner)
+        .unwrap();
+    assert_eq!(app.prev.tab_showing(&path), Some(peer));
+}
+
+#[test]
 fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
     load_ui_fonts();
     ui::motion::set_reduced(true);

@@ -529,6 +529,13 @@ impl ImageWindow {
                 // Kept and saved at once; shown once on the GPU, which a
                 // window out of sight may not get to soon.
                 let saving = self.full_kept(index, generation, &frame, thumbnail);
+                if self
+                    .item_shown(index)
+                    .is_none_or(|shown| shown.kept_generation != generation)
+                {
+                    // Newer edits are on their way: this one is never shown.
+                    return saving;
+                }
                 let shown = allocate(handle.clone(), move |allocation| {
                     Message::FullAllocated(
                         index,

@@ -98,6 +98,25 @@ fn arrow_head(from: Point, tip: Point, size: f32) -> Vec<Point> {
     vec![tip, back(spread), back(-spread)]
 }
 
+fn dashes(mapping: &Mapping) -> [f32; 2] {
+    let scale = mapping.scale.max(0.5);
+    [6.0 * scale, 4.0 * scale]
+}
+
+/// The line a mark of `style` is drawn with, `dash` being its dashes.
+fn outline<'a>(style: &Style, mapping: &Mapping, dash: &'a [f32], line: Rgb) -> Stroke<'a> {
+    Stroke {
+        width: (style.line_width * mapping.scale).max(1.0),
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        line_dash: LineDash {
+            segments: if style.dashed { dash } else { &[] },
+            offset: 0,
+        },
+        ..Stroke::default().with_color(color(line, style.opacity.clamp(0.1, 1.0)))
+    }
+}
+
 /// Preview and committed freehand ink share the same color and line caps.
 pub(super) fn ink(
     frame: &mut Frame,
@@ -107,21 +126,8 @@ pub(super) fn ink(
     paper: super::PaperMode,
 ) {
     let line = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper);
-    let dash = [6.0 * mapping.scale.max(0.5), 4.0 * mapping.scale.max(0.5)];
-    let stroke = Stroke {
-        width: (style.line_width * mapping.scale).max(1.0),
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        line_dash: if style.dashed {
-            LineDash {
-                segments: &dash,
-                offset: 0,
-            }
-        } else {
-            LineDash::default()
-        },
-        ..Stroke::default().with_color(color(line, style.opacity.clamp(0.1, 1.0)))
-    };
+    let dash = dashes(mapping);
+    let stroke = outline(&style, mapping, &dash, line);
     let at = |p: Point| mapping.point(p);
     if let [point] = points {
         frame.fill(
@@ -144,22 +150,8 @@ pub fn paint(
 ) {
     let style = &annotation.style;
     let alpha = style.opacity.clamp(0.1, 1.0);
-    let width = (style.line_width * mapping.scale).max(1.0);
-    let dash = [6.0 * mapping.scale.max(0.5), 4.0 * mapping.scale.max(0.5)];
-    let stroke = |rgb: Rgb| Stroke {
-        width,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        line_dash: if style.dashed {
-            LineDash {
-                segments: &dash,
-                offset: 0,
-            }
-        } else {
-            LineDash::default()
-        },
-        ..Stroke::default().with_color(color(super::paper::pen(rgb, paper_mode), alpha))
-    };
+    let dash = dashes(mapping);
+    let stroke = |rgb: Rgb| outline(style, mapping, &dash, super::paper::pen(rgb, paper_mode));
     let shape = |frame: &mut Frame, path: Path| {
         if let Some(fill) = style.fill {
             frame.fill(&path, color(fill, alpha));

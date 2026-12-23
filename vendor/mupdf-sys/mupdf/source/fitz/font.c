@@ -521,10 +521,8 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 		case FZ_LANG_ko: index = UCDN_LAST_SCRIPT + 2; ordering = FZ_ADOBE_KOREA; break;
 		case FZ_LANG_zh_Hans: index = UCDN_LAST_SCRIPT + 3; ordering = FZ_ADOBE_GB; break;
 		case FZ_LANG_zh_Hant: index = UCDN_LAST_SCRIPT + 4; ordering = FZ_ADOBE_CNS; break;
-#ifdef __APPLE__
 		/* UniJIS drops simplified characters such as 营 in untagged text. */
 		default: ordering = FZ_ADOBE_GB; break;
-#endif
 		}
 	}
 	if (script == UCDN_SCRIPT_ARABIC)
@@ -560,7 +558,6 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 	case UCDN_SCRIPT_KATAKANA: script = UCDN_SCRIPT_HAN; ordering = FZ_ADOBE_JAPAN; break;
 	case UCDN_SCRIPT_BOPOMOFO: script = UCDN_SCRIPT_HAN; ordering = FZ_ADOBE_CNS; break;
 	}
-#ifdef __APPLE__
 	/* Use the same non-embedded CJK resources as ordinary form text.
 	 * Never copy a Mac font collection into an annotation. */
 	if (!*fontp && script == UCDN_SCRIPT_HAN)
@@ -569,7 +566,6 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 		if (*fontp)
 			(*fontp)->flags.ft_substitute = 1;
 	}
-#endif
 	if (*fontp && (script == UCDN_SCRIPT_HAN))
 	{
 		(*fontp)->flags.cjk = 1;
@@ -588,6 +584,8 @@ static fz_font *fz_load_fallback_math_font(fz_context *ctx)
 		data = fz_lookup_noto_math_font(ctx, &size);
 		if (data)
 			ctx->font->math = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+		else
+			ctx->font->math = fz_load_system_font(ctx, "Noto Sans Math", 0, 0, 0);
 	}
 	return ctx->font->math;
 }
@@ -601,6 +599,8 @@ static fz_font *fz_load_fallback_music_font(fz_context *ctx)
 		data = fz_lookup_noto_music_font(ctx, &size);
 		if (data)
 			ctx->font->music = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+		else
+			ctx->font->music = fz_load_system_font(ctx, "Noto Music", 0, 0, 0);
 	}
 	return ctx->font->music;
 }
@@ -614,6 +614,8 @@ static fz_font *fz_load_fallback_symbol1_font(fz_context *ctx)
 		data = fz_lookup_noto_symbol1_font(ctx, &size);
 		if (data)
 			ctx->font->symbol1 = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+		else
+			ctx->font->symbol1 = fz_load_system_font(ctx, "Noto Sans Symbols", 0, 0, 0);
 	}
 	return ctx->font->symbol1;
 }
@@ -627,6 +629,8 @@ static fz_font *fz_load_fallback_symbol2_font(fz_context *ctx)
 		data = fz_lookup_noto_symbol2_font(ctx, &size);
 		if (data)
 			ctx->font->symbol2 = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+		else
+			ctx->font->symbol2 = fz_load_system_font(ctx, "Noto Sans Symbols 2", 0, 0, 0);
 	}
 	return ctx->font->symbol2;
 }
@@ -640,6 +644,8 @@ static fz_font *fz_load_fallback_emoji_font(fz_context *ctx)
 		data = fz_lookup_noto_emoji_font(ctx, &size);
 		if (data)
 			ctx->font->emoji = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+		else
+			ctx->font->emoji = fz_load_system_font(ctx, "Noto Emoji", 0, 0, 0);
 	}
 	return ctx->font->emoji;
 }
@@ -2104,7 +2110,6 @@ fz_encode_character_by_glyph_name(fz_context *ctx, fz_font *font, const char *gl
 
 /* FIXME: This should take language too eventually, to allow for fonts where we can select different
  * languages using opentype features. */
-#ifdef __APPLE__
 /* A fixed subset per face lets PDF resources be shared between marks. */
 static fz_font *
 grading_font(fz_context *ctx, int boxes)
@@ -2166,7 +2171,6 @@ grading_font(fz_context *ctx, int boxes)
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
 	return font;
 }
-#endif
 
 int
 fz_encode_character_with_fallback(fz_context *ctx, fz_font *user_font, int unicode, int script, int language, fz_font **out_font)
@@ -2293,7 +2297,6 @@ fz_encode_character_with_fallback(fz_context *ctx, fz_font *user_font, int unico
 			return *out_font = font, gid;
 	}
 
-#ifdef __APPLE__
 	if ((unicode >= 0x2713 && unicode <= 0x2718) || unicode == 0x2605)
 	{
 		font = fz_new_base14_font(ctx, "ZapfDingbats");
@@ -2309,7 +2312,6 @@ fz_encode_character_with_fallback(fz_context *ctx, fz_font *user_font, int unico
 		if (font && (gid = fz_encode_character(ctx, font, unicode)) > 0)
 			return *out_font = font, gid;
 	}
-#endif
 	return *out_font = user_font, 0;
 }
 

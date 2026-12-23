@@ -1,7 +1,7 @@
-//! User settings, stored as TOML in `$XDG_CONFIG_HOME/prev.toml`
-//! (`prev-dev.toml` for development builds). Settings kept in the older
-//! `$XDG_CONFIG_HOME/prev/settings.toml` are read when the new file does
-//! not exist yet.
+//! User settings, stored as TOML in `prev.toml` (`prev-dev.toml` for
+//! development builds) in the folder [`paths`](crate::paths) names.
+//! Settings kept in the older `prev/settings.toml` beside it are read when
+//! the new file does not exist yet.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,15 +36,11 @@ pub struct Settings {
     pub open_in_tabs: bool,
     /// Where Start opens two or more picked recent files when the person
     /// clicks Open Both (Open 3, …) or presses Return.
-    #[serde(
-        default,
-        skip_serializing_if = "OpenSeveral::is_default",
-        deserialize_with = "lenient_open_several"
-    )]
+    #[serde(default, skip_serializing_if = "OpenSeveral::is_default")]
     pub open_several: OpenSeveral,
     pub show_recent_previews: bool,
     /// The recent files layout on the Start page.
-    #[serde(alias = "start_view", deserialize_with = "lenient_start_view")]
+    #[serde(alias = "start_view")]
     pub start_view: StartView,
     /// The interface's language, as a tag such as `he` or `pt-BR`, or
     /// `system` to follow the system's language.
@@ -53,16 +49,11 @@ pub struct Settings {
     /// an empty field starts on; or `system` to follow the keyboard layout
     /// in use.
     pub input_language: String,
-    /// Build the colors from the system's accent: the Omarchy theme's on
-    /// Omarchy, else the desktop's, Windows' or macOS's. Older settings
-    /// files call it `omarchy-palette`.
+    /// Follow the macOS accent color. Accept the original setting name
+    /// when upgrading an older preferences file.
     #[serde(alias = "omarchy-palette", skip_serializing)]
     pub system_accent: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "lenient_colors"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorChoice>,
     /// Light-mode surface warmth when `colors` is `Cove` (Warm Cream default or Soft Stone).
     #[serde(default, skip_serializing_if = "CoveTone::is_default")]
@@ -96,11 +87,8 @@ pub struct Settings {
     /// File of page bookmarks.
     #[serde(with = "home_path")]
     pub bookmarks: PathBuf,
-    /// Keyboard shortcuts replacing the defaults: an action's name, such
-    /// as `export`, set to a shortcut such as "Ctrl+E", a list of them, or
-    /// an empty list for none; and the same in `linux`, `windows` and
-    /// `macos` tables, which apply only on that system. prev reads it; the
-    /// Settings dialog does not show it.
+    /// Shortcut overrides by action, such as `export = "Cmd+E"`, a list
+    /// of shortcuts, or an empty list for none. The `macos` table takes precedence.
     pub keys: toml::Table,
     /// The kinds of tool prev asks the user about before an agent's call
     /// runs.
@@ -171,7 +159,6 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient_markdown_size")]
     pub markdown_text_size: u8,
     /// Read Markdown across the full page width.
-    #[serde(deserialize_with = "lenient_markdown_width")]
     pub markdown_full_width: bool,
     /// Automatically recognize text in scanned PDF pages using on-device OCR.
     #[serde(default = "default_true")]
@@ -215,19 +202,11 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "WidthMargins::is_default")]
     pub width_margins: WidthMargins,
     /// The paper a PDF or Markdown file starts on when it opens.
-    #[serde(
-        default,
-        skip_serializing_if = "DefaultPaper::is_default",
-        deserialize_with = "lenient_default_paper"
-    )]
+    #[serde(default, skip_serializing_if = "DefaultPaper::is_default")]
     pub default_paper: DefaultPaper,
     /// How a PDF with no remembered place, its own or its folder's, first
     /// lays out its pages.
-    #[serde(
-        default,
-        skip_serializing_if = "PdfLayout::is_default",
-        deserialize_with = "lenient_pdf_layout"
-    )]
+    #[serde(default, skip_serializing_if = "PdfLayout::is_default")]
     pub pdf_layout: PdfLayout,
 }
 
@@ -247,14 +226,6 @@ impl DefaultPaper {
     }
 }
 
-fn lenient_default_paper<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DefaultPaper, D::Error> {
-    Ok(match toml::Value::deserialize(d)?.as_str() {
-        Some("night") => DefaultPaper::Night,
-        Some("hearth") => DefaultPaper::Hearth,
-        _ => DefaultPaper::Original,
-    })
-}
-
 /// Settings → Reading's PDF Page Layout.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -268,13 +239,6 @@ impl PdfLayout {
     fn is_default(&self) -> bool {
         *self == Self::OnePage
     }
-}
-
-fn lenient_pdf_layout<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PdfLayout, D::Error> {
-    Ok(match toml::Value::deserialize(d)?.as_str() {
-        Some("two-pages") => PdfLayout::TwoPages,
-        _ => PdfLayout::OnePage,
-    })
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,14 +395,6 @@ impl OpenSeveral {
     }
 }
 
-fn lenient_open_several<'de, D: serde::Deserializer<'de>>(d: D) -> Result<OpenSeveral, D::Error> {
-    Ok(match toml::Value::deserialize(d)?.as_str() {
-        Some("split-view") => OpenSeveral::SplitView,
-        Some("separate-windows") => OpenSeveral::SeparateWindows,
-        _ => OpenSeveral::Tabs,
-    })
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartView {
@@ -447,22 +403,11 @@ pub enum StartView {
     List,
 }
 
-fn lenient_start_view<'de, D: serde::Deserializer<'de>>(d: D) -> Result<StartView, D::Error> {
-    Ok(match toml::Value::deserialize(d)?.as_str() {
-        Some("list") => StartView::List,
-        _ => StartView::Grid,
-    })
-}
-
 fn lenient_markdown_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     Ok(toml::Value::deserialize(d)?
         .as_integer()
         .filter(|n| (10..=40).contains(n))
         .map_or(16, |n| n as u8))
-}
-
-fn lenient_markdown_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    Ok(toml::Value::deserialize(d)?.as_bool().unwrap_or(false))
 }
 
 fn default_true() -> bool {
@@ -618,70 +563,41 @@ pub struct FullScreenBar {
     pub right: Vec<String>,
 }
 
-fn lenient_colors<'de, D: serde::Deserializer<'de>>(
+/// The names in each of a bar's `parts`, passing over anything else there;
+/// `None` when it names none of them.
+fn bar_parts<'de, D: serde::Deserializer<'de>, const N: usize>(
     deserializer: D,
-) -> Result<Option<ColorChoice>, D::Error> {
+    parts: [&str; N],
+) -> Result<Option<[Vec<String>; N]>, D::Error> {
     let value = Option::<toml::Value>::deserialize(deserializer)?;
-    Ok(match value.as_ref().and_then(toml::Value::as_str) {
-        Some("cove") => Some(ColorChoice::Cove),
-        Some("system") => Some(ColorChoice::System),
-        Some("custom") => Some(ColorChoice::Custom),
-        _ => None,
-    })
+    let Some(toml::Value::Table(table)) = value else {
+        return Ok(None);
+    };
+    let lists = parts.map(|part| table.get(part).and_then(toml::Value::as_array));
+    Ok(lists.iter().any(Option::is_some).then(|| {
+        lists.map(|list| {
+            let names = list.into_iter().flatten().filter_map(toml::Value::as_str);
+            names.map(str::to_owned).collect()
+        })
+    }))
 }
 
 fn lenient_reading_bar<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<ReadingBar>, D::Error> {
-    let value = Option::<toml::Value>::deserialize(deserializer)?;
-    let Some(toml::Value::Table(table)) = value else {
-        return Ok(None);
-    };
-    let (left, right) = (
-        table.get("left").and_then(toml::Value::as_array),
-        table.get("right").and_then(toml::Value::as_array),
-    );
-    let names = |values: Option<&Vec<toml::Value>>| {
-        values
-            .into_iter()
-            .flatten()
-            .filter_map(toml::Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    };
-    Ok((left.is_some() || right.is_some()).then(|| ReadingBar {
-        left: names(left),
-        right: names(right),
-    }))
+    let parts = bar_parts(deserializer, ["left", "right"])?;
+    Ok(parts.map(|[left, right]| ReadingBar { left, right }))
 }
 
 fn lenient_full_screen_bar<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<FullScreenBar>, D::Error> {
-    let value = Option::<toml::Value>::deserialize(deserializer)?;
-    let Some(toml::Value::Table(table)) = value else {
-        return Ok(None);
-    };
-    let (left, middle, right) = (
-        table.get("left").and_then(toml::Value::as_array),
-        table.get("middle").and_then(toml::Value::as_array),
-        table.get("right").and_then(toml::Value::as_array),
-    );
-    let names = |values: Option<&Vec<toml::Value>>| {
-        values
-            .into_iter()
-            .flatten()
-            .filter_map(toml::Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    };
-    Ok(
-        (left.is_some() || middle.is_some() || right.is_some()).then(|| FullScreenBar {
-            left: names(left),
-            middle: names(middle),
-            right: names(right),
-        }),
-    )
+    let parts = bar_parts(deserializer, ["left", "middle", "right"])?;
+    Ok(parts.map(|[left, middle, right]| FullScreenBar {
+        left,
+        middle,
+        right,
+    }))
 }
 
 /// Whether prev asks before an agent's tool of each kind runs. Signing,
@@ -854,11 +770,34 @@ impl Settings {
         };
     }
 
+    fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(text).or_else(|_| Self::understood(text)?.try_into())
+    }
+
+    /// The settings in `text`, without any whose value this version does not
+    /// know, such as a choice a later Cove added. Those alone go back to
+    /// their defaults; every other setting and shortcut stays.
+    fn understood(text: &str) -> Result<toml::Table, toml::de::Error> {
+        let all: toml::Table = toml::from_str(text)?;
+        if all.clone().try_into::<Self>().is_ok() {
+            return Ok(all);
+        }
+        let mut known = toml::Table::new();
+        for (key, value) in all {
+            let mut with = known.clone();
+            with.insert(key, value);
+            if with.clone().try_into::<Self>().is_ok() {
+                known = with;
+            }
+        }
+        Ok(known)
+    }
+
     /// A missing file yields the defaults.
     pub fn load_from(path: &Path) -> Result<Self, LoadError> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let mut settings: Self = toml::from_str(&text).map_err(LoadError::Parse)?;
+                let mut settings = Self::parse(&text).map_err(LoadError::Parse)?;
                 if let Some(choice) = settings.colors {
                     settings.set_color_choice(choice);
                 }
@@ -873,17 +812,20 @@ impl Settings {
     /// successful local snapshot is the baseline, not an older disk copy.
     pub fn save_changes(path: &Path, before: &Self, after: &Self) -> io::Result<()> {
         let _guard = crate::catalog_lock(path)?;
-        let readable = |bytes| {
-            let text = String::from_utf8(bytes).ok()?;
-            toml::from_str::<Self>(&text).ok()?;
-            toml::from_str::<toml::Table>(&text).ok()
-        };
         let current = match std::fs::read(path) {
-            Ok(bytes) => readable(bytes),
+            Ok(bytes) => {
+                let text = std::str::from_utf8(&bytes).ok();
+                let current = text.and_then(|text| Self::understood(text).ok());
+                if current.is_none() {
+                    // It may hold shortcuts written by hand, with a slip in one.
+                    crate::atomic::write(&path.with_extension("unreadable.toml"), &bytes)?;
+                }
+                current
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        // A missing or damaged file has no other copy's choices to keep.
+        // A missing or damaged file has no other copy's choices to merge.
         let Some(mut current) = current else {
             return after.save_to(path);
         };
@@ -952,13 +894,11 @@ fn a_damaged_settings_file_can_be_saved_over() {
     after.selection_pill = !before.selection_pill;
     Settings::save_changes(&path, &before, &after).unwrap();
     assert_eq!(Settings::load_from(&path).unwrap(), after);
-    for damaged in [
-        &b"selection_pill = ["[..],
-        b"selection-pill = 5",
-        b"\xff\xfe",
-    ] {
+    for damaged in [&b"selection_pill = ["[..], b"\xff\xfe"] {
         std::fs::write(&path, damaged).unwrap();
         Settings::save_changes(&path, &before, &after).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), after);
+        let kept = dir.path().join("settings.unreadable.toml");
+        assert_eq!(std::fs::read(kept).unwrap(), damaged);
     }
 }

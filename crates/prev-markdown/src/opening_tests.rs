@@ -44,19 +44,20 @@ fn reading_shares_the_loaded_text_until_editing() {
 
 #[test]
 fn undo_done_save_and_reopen_keep_exact_markdown() {
+    round_trip(8);
+}
+
+#[test]
+#[ignore = "large note memory check"]
+fn large_note_round_trip() {
+    round_trip(65536);
+}
+
+fn round_trip(repeats: usize) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("study.md");
-    let repeats = if std::env::var_os("COVE_TEST_LARGE_MARKDOWN").is_some() {
-        65536
-    } else {
-        8
-    };
     let line = format!("{}\n", "A line for grading. ".repeat(5));
     let original = format!("# 中文 🧪\r\n{}\n", line.repeat(repeats));
-    eprintln!(
-        "Markdown round trip covering {} original bytes",
-        original.len()
-    );
     std::fs::write(&path, &original).unwrap();
     let mut window = loaded(&path);
     let _ = window.update(Message::ToggleEdit);
@@ -81,6 +82,37 @@ fn undo_done_save_and_reopen_keep_exact_markdown() {
     let reopened = loaded(&path);
     assert!(reopened.edit.current_text() == expected);
     assert!(!reopened.has_unsaved_edits());
+}
+
+#[test]
+fn new_lines_end_as_the_files_own_do() {
+    for (ending, pasted) in [("\r\n", "x\ny"), ("\n", "x\r\ny")] {
+        let (_dir, mut w) = editable(&format!("one{ending}two{ending}"));
+        assert!(!w.has_unsaved_edits());
+        for edit in [Edit::Enter, Edit::Paste(Arc::new(pasted.into()))] {
+            let _ = w.update(Message::EditAction(Input::Edit(edit)));
+        }
+        save(&mut w);
+        assert_eq!(
+            std::fs::read_to_string(&w.path).unwrap(),
+            format!("{ending}x{ending}yone{ending}two{ending}")
+        );
+    }
+}
+
+#[test]
+fn a_file_that_could_not_be_read_for_a_moment_is_not_called_changed() {
+    let (_dir, mut w) = editable("report");
+    for typing in [false, true] {
+        if typing {
+            type_char(&mut w, 'A');
+        }
+        let _ = w.update(Message::Loaded(Err("in use".into())));
+        assert!(w.edit.external_change);
+        let _ = w.update(Message::Loaded(Ok(read_revision(&w.path).unwrap())));
+        assert!(!w.edit.external_change && !w.save_failed());
+    }
+    assert_eq!(w.edit.current_text(), "Areport");
 }
 
 #[test]
@@ -222,7 +254,9 @@ fn undo_after_save_and_reopen_markdown() {
     type_char(&mut w, 'A');
     save(&mut w);
     assert_eq!(std::fs::read(&w.path).unwrap(), b"Areport");
+    let revision = w.content_revision;
     watcher_reply(&mut w);
+    assert_eq!(w.content_revision, revision, "own save kept the page");
     let _ = w.shortcut(Action::Undo).expect("undo after own save");
     assert!(w.has_unsaved_edits());
     save(&mut w);
@@ -325,7 +359,7 @@ fn undo_and_redo_from_the_more_menu_step_through_typing() {
     assert_eq!(w.edit.current_text(), "Grade");
     type_char(&mut w, '!');
     assert_ne!(w.edit.current_text(), "Grade");
-    let typed = w.edit.current_text();
+    let typed = w.edit.current_text().to_owned();
     let _ = w.update(Message::Replay { redo: false });
     assert_eq!(w.edit.current_text(), "Grade");
     assert!(w.undo_state().redo.is_some());

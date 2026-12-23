@@ -196,6 +196,7 @@ impl PdfWindow {
             return commit;
         };
         let name = self.page_drag_name(viewer, &pages);
+        let order = PageOrder::of(viewer);
         let (send_file, file) = iced::futures::channel::oneshot::channel();
         // The worker takes the edits above first and validates the exported
         // PDF before calling the writer.
@@ -210,6 +211,7 @@ impl PdfWindow {
                 let _ = send_file.send(PagesDragFile {
                     path,
                     bytes: bytes.to_vec(),
+                    order,
                 });
                 Ok(())
             }),

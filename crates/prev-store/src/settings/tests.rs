@@ -98,7 +98,7 @@ fn defaults_migrations_and_upgrades() {
     );
     for bad in ["\"gallery\"", "3", "{ mode = \"list\" }"] {
         assert_eq!(
-            toml::from_str::<Settings>(&format!("start-view = {bad}"))
+            Settings::parse(&format!("start-view = {bad}"))
                 .unwrap()
                 .start_view,
             StartView::Grid
@@ -373,7 +373,7 @@ fn settings_round_trips_paths_languages_and_errors() {
     );
     std::fs::write(&misc, "omarchy-palette = false\n").unwrap();
     assert!(!Settings::load_from(&misc).unwrap().system_accent);
-    std::fs::write(&misc, "appearance = \"sepia\"\n").unwrap();
+    std::fs::write(&misc, "appearance = \n").unwrap();
     assert!(matches!(
         Settings::load_from(&misc),
         Err(LoadError::Parse(_))
@@ -399,6 +399,53 @@ fn settings_round_trips_paths_languages_and_errors() {
         default_toml.contains("language = \"system\"")
             && default_toml.contains("input-language = \"system\"")
     );
+}
+
+/// A later Cove may add a choice this one does not know, and a person can
+/// mistype one. That setting alone goes back to its default, and changing
+/// another afterwards keeps the rest, shortcuts included.
+#[test]
+fn one_unknown_word_resets_only_its_own_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prev.toml");
+    let unread = toml::Table::try_from(Settings::parse("").unwrap()).unwrap();
+    for bad in [
+        "appearance = \"later\"",
+        "cove-tone = \"later\"",
+        "colors = \"later\"",
+        "assistant-mode = \"later\"",
+        "scroll-speed = \"later\"",
+        "linked-scroll-mode = \"later\"",
+        "laser-trail-duration = \"later\"",
+        "laser-size = \"later\"",
+        "split-orientation = \"later\"",
+        "edge-split-delay = \"later\"",
+        "width-margins = \"later\"",
+        "start-view = \"later\"",
+        "corner-radius = \"later\"",
+        "ask-before-trash = \"later\"",
+        "laser-color = [300, 0, 0]",
+        "signatures = 5",
+        // One setting under its old name and its new one.
+        "start_view = \"list\"\nstart-view = \"list\"",
+    ] {
+        let good = "language = \"fr\"\nopen-in-tabs = false\n";
+        let keys = "[keys]\nexport = \"Ctrl+E\"\n";
+        std::fs::write(&path, format!("{good}{bad}\n{keys}")).unwrap();
+        let before = Settings::load_or_create(&path, None).unwrap();
+        let mut after = before.clone();
+        after.selection_pill = !before.selection_pill;
+        Settings::save_changes(&path, &before, &after).unwrap();
+        let read = Settings::load_from(&path).unwrap();
+        assert_eq!(read, after, "{bad}");
+        assert_eq!(read.keys["export"].as_str(), Some("Ctrl+E"), "{bad}");
+        assert!(read.language == "fr" && !read.open_in_tabs, "{bad}");
+        let name = bad.split(' ').next().unwrap();
+        if name != "start_view" {
+            let read = toml::Table::try_from(&read).unwrap();
+            assert_eq!(read.get(name), unread.get(name), "{bad}");
+        }
+    }
 }
 
 /// Where Start opens several picked files survives a reload; an

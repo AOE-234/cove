@@ -26,13 +26,9 @@ settings-colors = Värit
 settings-windows = Ikkunat
 settings-default-app = Oletussovellus
 settings-default-app-label = Avaa tiedostot previllä
-settings-default-app-note = Tee previstä sovellus, joka avaa PDF-tiedostot, kuvat, SVG-piirrokset ja Markdown-tiedostot.
-settings-default-app-note-windows = Windowsissa oletussovellukset voi valita vain sen omista asetuksista. Tämä avaa previn sivun siellä.
 settings-default-app-note-macos = macOS pyytää vahvistamaan jokaisen tyypin: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP ja AVIF.
 settings-default-app-status = { $set }/{ $total } tiedostotyyppiä avautuu previllä.
 settings-default-app-button = Aseta oletukseksi
-settings-default-app-button-windows = Avaa asetukset
-settings-default-app-no-entry = Järjestelmä ei voi avata tiedostoja previllä, koska sen työpöytätiedostoa ei ole asennettu. Asenna prev paketista tai komennolla scripts/install.sh.
 settings-default-app-no-bundle = Avaa prev kohteesta prev.app, jotta voit asettaa sen oletukseksi.
 settings-default-app-failed = previn asettaminen oletukseksi epäonnistui: { $error }
 settings-storage = Tallennus
@@ -170,14 +166,8 @@ pdf-unlock = Avaa lukitus
 
 pdf-sidebar = Sivupalkki
 pdf-page-of = / { $count }
-pdf-zoom-out = Loitonna
-pdf-zoom-in = Lähennä
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Sovita sivu
 pdf-fit-width = Sovita leveys
-pdf-actual-size = Todellinen koko
-pdf-view-continuous = Jatkuva vieritys
-pdf-view-single-page = Yksi sivu
 pdf-view-two-pages = Kaksi sivua
 pdf-undo = Kumoa
 pdf-redo = Tee uudelleen
@@ -185,8 +175,6 @@ pdf-rotate-left = Kierrä vasemmalle
 pdf-rotate-right = Kierrä oikealle
 pdf-inspector = Tiedot
 pdf-markup = Merkinnät
-pdf-export = Vie
-pdf-settings = Asetukset
 
 pdf-search = Etsi
 pdf-searching = Etsitään…
@@ -229,7 +217,6 @@ pdf-remove-bookmark = Poista kirjanmerkki
 
 ## Page editing
 
-pages-menu = Sivut
 pages-insert-blank = Lisää tyhjä sivu
 pages-insert-file = Lisää tiedostosta…
 pages-copy = { $count ->
@@ -325,8 +312,6 @@ action-settings = Asetukset
 
 ## Toolbar
 
-app-toolbar-keep-shown = Pidä työkalupalkki näkyvissä
-app-toolbar-auto-hide = Piilota työkalupalkki, kun osoitin poistuu ikkunasta
 app-toolbar-more = Lisää
 
 ## File facts
@@ -343,30 +328,15 @@ app-size-tb = { $size } Tt
 
 ## Links and clipboard
 
-app-link-invalid = Virheellinen linkki { $uri }: { $error }
 app-link-open-failed = Kohteen { $uri } avaaminen epäonnistui: { $error }
-app-paste-needs-wl-clipboard = asenna wl-clipboard, jotta voit liittää kuvia
-app-copy-needs-wl-clipboard = asenna wl-clipboard, jotta voit kopioida kuvia
 app-copy-no-pixels = alueella ei ole pikseleitä
-app-copy-no-input = wl-copy ei saanut syötettä
-app-copy-failed = wl-copy epäonnistui
-app-clipboard-open-failed = Leikepöydän avaaminen epäonnistui: { $error }
-app-copy-image-failed = Kuvan kopioiminen epäonnistui: { $error }
+app-copy-failed = Kopiointi leikepöydälle epäonnistui
 
 ## Printing
 
 print-failed = Tulostaminen epäonnistui: { $error }
 print-stopped = Tulostus keskeytyi
 print-unavailable = Tulostus ei ole vielä käytettävissä tässä järjestelmässä.
-print-no-window = Tulostaminen epäonnistui: ei ikkunaa, jonka päällä tulostusikkunan voisi näyttää
-print-dialog-failed = Tulostusikkunan näyttäminen epäonnistui: { $error }
-print-job-not-started = tulostin ei aloittanut työtä
-print-printer-stopped = tulostin pysähtyi
-print-no-dialog = Tulostus tarvitsee työpöydän tulostusikkunan, joka tulee XDG-työpöytäportaalin, kuten xdg-desktop-portal-gtk:n, mukana.
-print-no-cups = Vain tiedostoon tulostaminen toimii: tulostimet tarvitsevat CUPSin, jota ei ole asennettu.
-print-cups-stopped = Vain tiedostoon tulostaminen toimii niin kauan kuin tulostuspalvelu CUPS ei ole käynnissä.
-print-no-printer = Tulostinta ei ole otettu käyttöön, joten vain tiedostoon tulostaminen toimii. Lisää tulostin tulostinasetuksissa tai osoitteessa localhost:631.
-print-not-set-up = { $printer } löytyi verkosta, mutta sitä ei ole otettu käyttöön, joten tulostusikkuna ei ehkä tavoita sitä. Lisää se tulostinasetuksissa tai osoitteessa localhost:631.
 
 ## File dialogs
 
@@ -406,24 +376,15 @@ settings-input-language-note = Määrittää, kummasta reunasta tyhjä tekstiken
 settings-appearance-system = Järjestelmä
 settings-appearance-light = Vaalea
 settings-appearance-dark = Tumma
-settings-omarchy-note = Värit muodostetaan teeman ”{ $theme }” korostusväristä.
 settings-system-accent-note = Värit muodostetaan järjestelmän korostusväristä.
 settings-system-accent-none = Järjestelmässä ei ole korostusväriä, joten prev käyttää alla valittua.
 settings-accent-chosen-note = Värit muodostetaan alla valitusta väristä.
-settings-auto-hide = Piilota työkalupalkki, kun osoitin poistuu ikkunasta
-settings-auto-hide-note = Työkalupalkki kelluu asiakirjan päällä ja liukuu pois, kun osoitin on ikkunan ulkopuolella.
 settings-animations = Animaatiot
 settings-animations-note = Liukuvat palkit, paneelit ja sivut sekä pehmeästi häivytetyt valikot ja valintaikkunat.
 settings-animations-reduced = Pois käytöstä, kun järjestelmä pyytää vähentämään liikettä.
 settings-recent-previews = Näytä viimeaikaisten tiedostojen esikatselut
 settings-recent-previews-note = Pieni kuva jokaisesta viimeaikaisesta PDF:stä tai kuvasta aloitusikkunassa. Pois päältä rivit näyttävät tyyppinsä ruudun, eikä mitään viimeaikaista tiedostoa lueta.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Kulmien pyöristys
-settings-corner-radius-note = Valintaikkunoille ja kelluvalle työkalupalkille.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Peittokuvan läpinäkyvyys
-settings-overlay-note = Kuinka paljon sivusta näkyy kelluvan työkalupalkin läpi.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Allekirjoitusten kansio
 settings-storage-versions = Versiohistorian kansio
 settings-storage-bookmarks = Kirjanmerkkitiedosto

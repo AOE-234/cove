@@ -91,7 +91,8 @@ impl Decoded {
         self.frames[0].height
     }
 
-    pub fn is_animated(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_animated(&self) -> bool {
         self.frames.len() > 1
     }
 }
@@ -103,8 +104,6 @@ pub enum DecodeError {
     Invalid(String),
     /// The image or requested render exceeds Cove's decode or pixel budget.
     TooLarge(Option<String>),
-    /// Decoding needs a system library that is not installed.
-    MissingLibrary(String),
     Unsupported(ImageFormat),
 }
 
@@ -119,10 +118,6 @@ impl std::fmt::Display for DecodeError {
                 "this image is too large to open in Cove (over the 512 MB memory limit)",
             ),
             Self::TooLarge(Some(message)) => formatter.write_str(message),
-            Self::MissingLibrary(library) => write!(
-                formatter,
-                "opening this format needs {library}, which is not installed"
-            ),
             Self::Unsupported(format) => {
                 write!(formatter, "{format:?} images are not supported yet")
             }
@@ -231,15 +226,35 @@ fn image_crate_format(format: ImageFormat) -> Option<image::ImageFormat> {
     })
 }
 
-fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
+/// Read the same upright dimensions as the still decoder without allocating
+/// its pixel buffer. Other formats need their normal decoder.
+pub fn still_size(bytes: &[u8], format: ImageFormat) -> Option<(u32, u32)> {
+    if matches!(format, ImageFormat::Gif | ImageFormat::WebP) {
+        return None;
+    }
+    let mut decoder = still_decoder(bytes, format).ok()?;
+    let (w, h) = decoder.dimensions();
+    Some(if decoder.orientation().ok()?.to_exif() >= 5 {
+        (h, w)
+    } else {
+        (w, h)
+    })
+}
+
+fn still_decoder(bytes: &[u8], format: ImageFormat) -> Result<impl ImageDecoder + '_> {
     let mut reader = ImageReader::new(Cursor::new(bytes));
     reader.set_format(image_crate_format(format).ok_or(DecodeError::Unsupported(format))?);
-    let mut decoder = reader.into_decoder()?;
+    let decoder = reader.into_decoder()?;
     // Reading orientation requires into_decoder(), which skips the allocation
     // check in ImageReader::decode. Check both the native and RGBA buffers
     // before DynamicImage allocates from untrusted header dimensions.
     let (width, height) = decoder.dimensions();
     check_image_size(width, height, decoder.total_bytes())?;
+    Ok(decoder)
+}
+
+fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
+    let mut decoder = still_decoder(bytes, format)?;
     let display_profile = match format {
         ImageFormat::Bmp => crate::encode::bmp_profile(bytes).map(<[u8]>::to_vec),
         ImageFormat::Tiff => crate::tiff_meta::profile(bytes),

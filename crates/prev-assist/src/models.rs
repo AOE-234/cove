@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::macos::listed_models;
 use crate::{ModelChoice, Problem, Provider, example_model};
 
 /// How long a local server has to answer before prev takes it as not
@@ -85,14 +86,41 @@ pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
         (None, Provider::OpenAiCompatible) => COMPATIBLE_ADDRESSES.map(str::to_owned).to_vec(),
         (None, _) => return None,
     };
-    let client = crate::macos::Client::new(provider, None).ok()?;
-    addresses.into_iter().find(|address| {
-        let probe = match provider {
+    let probe = |address: &String| {
+        let url = match provider {
             Provider::Ollama => format!("{address}/api/tags"),
             _ => format!("{address}/models"),
         };
-        client.probe(&probe, LOCAL_WAIT)
-    })
+        crate::macos::Client::new(provider, None).is_ok_and(|client| client.probe(&url, LOCAL_WAIT))
+    };
+    let available = in_order(&addresses, probe);
+    addresses
+        .into_iter()
+        .zip(available)
+        .find_map(|(address, ok)| ok.then_some(address))
+}
+
+/// Bound concurrent local requests and preserve the user's order, even
+/// when a later server or model answers first.
+fn in_order<T: Sync, U: Send>(input: &[T], ask: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    let mut answers = Vec::with_capacity(input.len());
+    if input.len() <= 1 {
+        return input.iter().map(ask).collect();
+    }
+    for batch in input.chunks(4) {
+        std::thread::scope(|scope| {
+            let pending = batch
+                .iter()
+                .map(|item| scope.spawn(|| ask(item)))
+                .collect::<Vec<_>>();
+            answers.extend(
+                pending
+                    .into_iter()
+                    .map(|job| job.join().expect("local model request")),
+            );
+        });
+    }
+    answers
 }
 
 /// The chat models `provider` serves, the recommended one first. A local
@@ -104,7 +132,9 @@ pub fn list(
     address: Option<&str>,
 ) -> Result<Vec<ModelInfo>, Problem> {
     let mut models = match provider {
-        Provider::Ollama => ollama_models(address.or(provider.default_address()))?,
+        Provider::Ollama => {
+            ollama_models(address.or(provider.default_address()).unwrap_or_default())?
+        }
         _ => listed_models(provider, key, address)?,
     };
     let suggested = example_model(provider);
@@ -125,22 +155,18 @@ pub fn list(
     Ok(models)
 }
 
-use crate::macos::listed_models;
-
 /// Whether model `id` of `provider` is one to chat with, rather than one
 /// that draws, speaks, listens, embeds, or works a live session, a robot
 /// or a computer.
 pub(crate) fn chats(provider: Provider, id: &str) -> bool {
-    const NOT_CHAT: [&str; 17] = [
+    const NOT_CHAT: [&str; 15] = [
         "embed",
-        "embedding",
         "tts",
         "transcribe",
         "whisper",
         "audio",
         "realtime",
         "image",
-        "imagen",
         "dall-e",
         "moderation",
         "veo",
@@ -166,22 +192,20 @@ pub(crate) fn chats(provider: Provider, id: &str) -> bool {
 }
 
 /// The models a local Ollama has, with what each can do.
-fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
-    let address = address
-        .unwrap_or("http://localhost:11434")
-        .trim_end_matches('/');
+fn ollama_models(address: &str) -> Result<Vec<ModelInfo>, Problem> {
+    let address = address.trim_end_matches('/');
     let client = crate::macos::Client::new(Provider::Ollama, None)?;
     let tags = client.json(&format!("{address}/api/tags"), None)?;
-    let mut models = Vec::new();
-    for model in tags["models"].as_array().into_iter().flatten() {
-        let Some(id) = model["name"].as_str() else {
-            continue;
-        };
-        let shown = client
-            .json(
-                &format!("{address}/api/show"),
-                Some(&serde_json::json!({"model":id})),
-            )
+    let ids: Vec<_> = tags["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model["name"].as_str())
+        .collect();
+    let url = format!("{address}/api/show");
+    let rows = in_order(&ids, |&id| {
+        let shown = crate::macos::Client::new(Provider::Ollama, None)
+            .and_then(|client| client.json(&url, Some(&serde_json::json!({"model":id}))))
             .unwrap_or(Value::Null);
         let capabilities: Option<Vec<&str>> = shown["capabilities"]
             .as_array()
@@ -190,7 +214,7 @@ fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
             .as_ref()
             .is_some_and(|list| list.contains(&"embedding") && !list.contains(&"completion"))
         {
-            continue;
+            return None;
         }
         let context = shown["model_info"].as_object().and_then(|info| {
             info.iter()
@@ -198,16 +222,16 @@ fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
                 .and_then(|(_, value)| value.as_u64())
                 .and_then(|value| u32::try_from(value).ok())
         });
-        models.push(ModelInfo {
+        Some(ModelInfo {
             id: id.to_owned(),
             name: friendly_name(Provider::Ollama, id),
             tools: capabilities.as_ref().map(|list| list.contains(&"tools")),
             vision: capabilities.as_ref().map(|list| list.contains(&"vision")),
             context,
             recommended: false,
-        });
-    }
-    Ok(models)
+        })
+    });
+    Ok(rows.into_iter().flatten().collect())
 }
 
 /// A model's name as people read it: Ollama's tags lose the registry and
@@ -242,6 +266,13 @@ impl ModelInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_lookups_keep_server_priority_across_batches() {
+        let ids = ["first", "second", "third", "fourth", "fifth"];
+        let replies = in_order(&ids, |id| format!("model {id}"));
+        assert_eq!(replies, ids.map(|id| format!("model {id}")));
+    }
 
     #[test]
     fn ollama_names_read_plainly() {

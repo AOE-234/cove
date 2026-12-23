@@ -738,8 +738,9 @@ impl PdfViewer {
             from,
         } = *drag
         {
-            let to = self.layout.to_page(page, x, y).unwrap_or_default();
-            self.edit.area = Some((page, self.reshaped_area(page, original, handle, from, to)));
+            if let Some(to) = self.layout.to_page(page, x, y) {
+                self.edit.area = Some((page, self.reshaped_area(page, original, handle, from, to)));
+            }
             return true;
         }
         let page = match drag {
@@ -758,7 +759,11 @@ impl PdfViewer {
                 return true;
             }
         };
-        let point = self.layout.to_page(page, x, y).unwrap_or_default();
+        // A page no longer laid out, as after Page Down in a single page
+        // view, has no such point: the drag stays where it was.
+        let Some(point) = self.layout.to_page(page, x, y) else {
+            return true;
+        };
         match drag {
             Drag::Stroke { ink, .. } => ink.push(point),
             Drag::Create { current, .. } | Drag::Move { current, .. } => *current = point,

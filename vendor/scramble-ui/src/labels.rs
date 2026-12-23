@@ -1,18 +1,16 @@
-//! The few words the components show themselves, such as tooltips on
-//! their own buttons. English until the app sets its translations.
+//! The word the components show themselves. English until the app sets its
+//! translation.
 
 use std::sync::RwLock;
 
 #[derive(Debug, Clone)]
 pub struct Labels {
-    pub close: String,
     pub more: String,
 }
 
 impl Default for Labels {
     fn default() -> Self {
         Self {
-            close: "Close".to_owned(),
             more: "More".to_owned(),
         }
     }

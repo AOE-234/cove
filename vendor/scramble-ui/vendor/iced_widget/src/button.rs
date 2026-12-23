@@ -22,7 +22,6 @@ use crate::core::mouse;
 use crate::core::overlay;
 use crate::core::renderer;
 use crate::core::theme::palette;
-use crate::core::touch;
 use crate::core::widget::Operation;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
@@ -74,27 +73,12 @@ where
     Theme: Catalog,
 {
     content: Element<'a, Message, Theme, Renderer>,
-    on_press: Option<OnPress<'a, Message>>,
+    on_press: Option<Message>,
     width: Length,
     height: Length,
     padding: Padding,
     clip: bool,
     class: Theme::Class<'a>,
-    status: Option<Status>,
-}
-
-enum OnPress<'a, Message> {
-    Direct(Message),
-    Closure(Box<dyn Fn() -> Message + 'a>),
-}
-
-impl<Message: Clone> OnPress<'_, Message> {
-    fn get(&self) -> Message {
-        match self {
-            OnPress::Direct(message) => message.clone(),
-            OnPress::Closure(f) => f(),
-        }
-    }
 }
 
 impl<'a, Message, Theme, Renderer> Button<'a, Message, Theme, Renderer>
@@ -117,7 +101,6 @@ where
             padding: DEFAULT_PADDING,
             clip: false,
             class: Theme::default(),
-            status: None,
         }
     }
 
@@ -143,23 +126,7 @@ where
     ///
     /// Unless `on_press` is called, the [`Button`] will be disabled.
     pub fn on_press(mut self, on_press: Message) -> Self {
-        self.on_press = Some(OnPress::Direct(on_press));
-        self
-    }
-
-    /// Sets the message that will be produced when the [`Button`] is pressed.
-    ///
-    /// This is analogous to [`Button::on_press`], but using a closure to produce
-    /// the message.
-    ///
-    /// This closure will only be called when the [`Button`] is actually pressed and,
-    /// therefore, this method is useful to reduce overhead if creating the resulting
-    /// message is slow.
-    pub fn on_press_with(
-        mut self,
-        on_press: impl Fn() -> Message + 'a,
-    ) -> Self {
-        self.on_press = Some(OnPress::Closure(Box::new(on_press)));
+        self.on_press = Some(on_press);
         self
     }
 
@@ -168,7 +135,7 @@ where
     ///
     /// If `None`, the [`Button`] will be disabled.
     pub fn on_press_maybe(mut self, on_press: Option<Message>) -> Self {
-        self.on_press = on_press.map(OnPress::Direct);
+        self.on_press = on_press;
         self
     }
 
@@ -317,8 +284,7 @@ where
         }
 
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if self.on_press.is_some() {
                     let bounds = layout.bounds();
 
@@ -331,8 +297,7 @@ where
                     }
                 }
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-            | Event::Touch(touch::Event::FingerLifted { .. }) => {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if let Some(on_press) = &self.on_press {
                     let state = tree.state.downcast_mut::<State>();
 
@@ -342,17 +307,12 @@ where
                         let bounds = layout.bounds();
 
                         if cursor.is_over(bounds) {
-                            shell.publish(on_press.get());
+                            shell.publish(on_press.clone());
                         }
 
                         shell.capture_event();
                     }
                 }
-            }
-            Event::Touch(touch::Event::FingerLost { .. }) => {
-                let state = tree.state.downcast_mut::<State>();
-
-                state.is_pressed = false;
             }
             _ => {}
         }
@@ -361,7 +321,6 @@ where
         let current = self.live_status(state, layout, cursor);
         if let Event::Window(window::Event::RedrawRequested(_)) = event {
             state.drawn = Some(current);
-            self.status = Some(current);
         } else if state.drawn != Some(current) {
             shell.request_redraw();
         }
@@ -506,16 +465,6 @@ pub struct Style {
     pub snap: bool,
 }
 
-impl Style {
-    /// Updates the [`Style`] with the given [`Background`].
-    pub fn with_background(self, background: impl Into<Background>) -> Self {
-        Self {
-            background: Some(background.into()),
-            ..self
-        }
-    }
-}
-
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -612,129 +561,6 @@ pub fn primary(theme: &Theme, status: Status) -> Style {
         Status::Active | Status::Pressed => base,
         Status::Hovered => Style {
             background: Some(Background::Color(palette.primary.strong.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A secondary button; denoting a complementary action.
-pub fn secondary(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.secondary.base);
-
-    match status {
-        Status::Active | Status::Pressed => base,
-        Status::Hovered => Style {
-            background: Some(Background::Color(palette.secondary.strong.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A success button; denoting a good outcome.
-pub fn success(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.success.base);
-
-    match status {
-        Status::Active | Status::Pressed => base,
-        Status::Hovered => Style {
-            background: Some(Background::Color(palette.success.strong.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A warning button; denoting a risky action.
-pub fn warning(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.warning.base);
-
-    match status {
-        Status::Active | Status::Pressed => base,
-        Status::Hovered => Style {
-            background: Some(Background::Color(palette.warning.strong.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A danger button; denoting a destructive action.
-pub fn danger(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.danger.base);
-
-    match status {
-        Status::Active | Status::Pressed => base,
-        Status::Hovered => Style {
-            background: Some(Background::Color(palette.danger.strong.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A text button; useful for links.
-pub fn text(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-
-    let base = Style {
-        text_color: palette.background.base.text,
-        ..Style::default()
-    };
-
-    match status {
-        Status::Active | Status::Pressed => base,
-        Status::Hovered => Style {
-            text_color: palette.background.base.text.scale_alpha(0.8),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A button using background shades.
-pub fn background(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.background.base);
-
-    match status {
-        Status::Active => base,
-        Status::Pressed => Style {
-            background: Some(Background::Color(
-                palette.background.strong.color,
-            )),
-            ..base
-        },
-        Status::Hovered => Style {
-            background: Some(Background::Color(palette.background.weak.color)),
-            ..base
-        },
-        Status::Disabled => disabled(base),
-    }
-}
-
-/// A subtle button using weak background shades.
-pub fn subtle(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-    let base = styled(palette.background.weakest);
-
-    match status {
-        Status::Active => base,
-        Status::Pressed => Style {
-            background: Some(Background::Color(
-                palette.background.strong.color,
-            )),
-            ..base
-        },
-        Status::Hovered => Style {
-            background: Some(Background::Color(
-                palette.background.weaker.color,
-            )),
             ..base
         },
         Status::Disabled => disabled(base),

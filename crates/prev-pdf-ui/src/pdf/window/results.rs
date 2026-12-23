@@ -7,10 +7,13 @@ use crate::ui::reading::{
 };
 const HEADING: f32 = 20.;
 const SECTION: f32 = 16.;
+/// The panel's title row and the rule under it.
+const TITLE: f32 = 41.;
 pub(super) struct Results {
     pub previous: Option<Sidebar>,
     pub rail: Id,
     pub rail_y: f32,
+    pub note_heights: std::cell::RefCell<note_rows::Heights>,
     pub list: List,
 }
 impl Default for Results {
@@ -19,6 +22,7 @@ impl Default for Results {
             previous: None,
             rail: Id::unique(),
             rail_y: 0.,
+            note_heights: Default::default(),
             list: List::default(),
         }
     }
@@ -117,7 +121,7 @@ impl PdfWindow {
     pub(super) fn search_results<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
         let search = &viewer.search;
 
-        self.results.list.view(
+        let panel = self.results.list.view(
             Panel {
                 width: self.sidebar_width.value,
                 height: viewer.view.height,
@@ -197,7 +201,18 @@ impl PdfWindow {
                     choose,
                 }
             },
-        )
+        );
+        match search.unread_warning() {
+            // The panel itself would say there are no matches.
+            Some(warning) if search.matches.is_empty() && search.ocr_scanning.is_none() => {
+                iced::widget::column![
+                    container(panel).height(TITLE).clip(true),
+                    container(text(warning).size(13)).padding(14),
+                ]
+                .into()
+            }
+            _ => panel,
+        }
     }
 }
 

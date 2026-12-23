@@ -93,10 +93,6 @@ FT_BEGIN_HEADER
    * avoid a dependency on `stdint.h`.
    */
 #  define FT_UINT_TO_POINTER( x )  (void *)(__UINTPTR_TYPE__)(x)
-#elif defined( _WIN64 )
-  /* only 64bit Windows uses the LLP64 data model, i.e., */
-  /* 32-bit integers, 64-bit pointers.                   */
-#  define FT_UINT_TO_POINTER( x )  (void *)(unsigned __int64)(x)
 #else
 #  define FT_UINT_TO_POINTER( x )  (void *)(unsigned long)(x)
 #endif
@@ -129,18 +125,11 @@ FT_BEGIN_HEADER
    */
 
   /* Visual C, mingw */
-#if defined( _WIN32 )
-#define FT_INTERNAL_FUNCTION_ATTRIBUTE  /* empty */
-
-  /* gcc, clang */
-#elif ( defined( __GNUC__ ) && __GNUC__ >= 4 ) || defined( __clang__ )
+#if   ( defined( __GNUC__ ) && __GNUC__ >= 4 ) || defined( __clang__ )
 #define FT_INTERNAL_FUNCTION_ATTRIBUTE  \
           __attribute__(( visibility( "hidden" ) ))
 
   /* Sun */
-#elif defined( __SUNPRO_C ) && __SUNPRO_C >= 0x550
-#define FT_INTERNAL_FUNCTION_ATTRIBUTE  __hidden
-
 #else
 #define FT_INTERNAL_FUNCTION_ATTRIBUTE  /* empty */
 #endif
@@ -315,15 +304,7 @@ FT_BEGIN_HEADER
 #define FT_CALLBACK_DEF( x )  static  x
 #endif
 
-#if defined( __GNUC__ ) && defined( __i386__ )
-#define FT_COMPARE_DEF( x )  FT_CALLBACK_DEF( x ) __attribute__(( cdecl ))
-#elif defined( _MSC_VER ) && defined( _M_IX86 )
-#define FT_COMPARE_DEF( x )  FT_CALLBACK_DEF( x ) __cdecl
-#elif defined( __WATCOMC__ ) && __WATCOMC__ >= 1240
-#define FT_COMPARE_DEF( x )  FT_CALLBACK_DEF( x ) __watcall
-#else
 #define FT_COMPARE_DEF( x )  FT_CALLBACK_DEF( x )
-#endif
 
 #define FT_BASE_CALLBACK( x )      FT_FUNCTION_DECLARATION( x )
 #define FT_BASE_CALLBACK_DEF( x )  FT_FUNCTION_DEFINITION( x )

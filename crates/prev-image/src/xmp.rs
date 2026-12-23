@@ -1,133 +1,250 @@
-//! Finding and embedding XMP packets in JPEG, PNG and WebP files.
+//! XMP packets, and the notes of JPEG, PNG and WebP files put where other
+//! programs look for them.
+
+use std::io::Read;
 
 use bytes::Bytes;
+use img_parts::DynImage;
 use img_parts::jpeg::{Jpeg, JpegSegment, markers};
-use img_parts::png::{Png, PngChunk};
+use img_parts::png::PngChunk;
 use img_parts::riff::{RiffChunk, RiffContent};
-use img_parts::webp::WebP;
+use img_parts::webp::{CHUNK_EXIF, CHUNK_ICCP, CHUNK_VP8L, CHUNK_VP8X, CHUNK_XMP, WebP};
 
 const JPEG_XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
-/// iTXt keyword, then compression flag, method, empty language and
-/// translated keyword.
-const PNG_XMP_HEADER: &[u8] = b"XML:com.adobe.xmp\0\0\0\0\0";
-const WEBP_XMP_CHUNK: [u8; 4] = *b"XMP ";
+/// The most one JPEG segment holds, after the two bytes of its length.
+pub(crate) const JPEG_SEGMENT: usize = 65_533;
+const PNG_XMP_NAME: &[u8] = b"XML:com.adobe.xmp\0";
+/// A compressed packet that opens to more than this is left out.
+const MOST_XMP: u64 = 16 * 1024 * 1024;
 
 fn is_jpeg_xmp(segment: &JpegSegment) -> bool {
     segment.marker() == markers::APP1 && segment.contents().starts_with(JPEG_XMP_PREFIX)
 }
 
-/// Puts JPEG metadata segments where readers look for them: every APPn
-/// before the image data (color profiles after the frame header are
-/// ignored by libjpeg), JFIF first, then EXIF, then XMP. The order of
-/// everything else is kept. Non-JPEG files are returned unchanged.
-pub fn normalize_jpeg(file: Vec<u8>) -> Vec<u8> {
-    let Ok(mut jpeg) = Jpeg::from_bytes(Bytes::from(file.clone())) else {
-        return file;
-    };
-    let segments = std::mem::take(jpeg.segments_mut());
-    let is_app =
-        |segment: &JpegSegment| (markers::APP0..=markers::APP15).contains(&segment.marker());
-    let rank = |segment: &JpegSegment| match segment {
-        segment if segment.marker() == markers::APP0 => 0,
-        segment if is_jpeg_exif(segment) => 1,
-        segment if is_jpeg_xmp(segment) => 2,
-        _ => 3,
-    };
-    let (mut apps, rest): (Vec<_>, Vec<_>) = segments.into_iter().partition(is_app);
-    // A stable sort keeps the original order within each rank.
-    apps.sort_by_key(rank);
-    jpeg.segments_mut().extend(apps.into_iter().chain(rest));
-    jpeg.encoder().bytes().to_vec()
-}
-
-pub(crate) fn is_jpeg_exif(segment: &JpegSegment) -> bool {
+fn is_jpeg_exif(segment: &JpegSegment) -> bool {
     segment.marker() == markers::APP1 && segment.contents().starts_with(b"Exif\0\0")
 }
 
 fn is_png_xmp(chunk: &PngChunk) -> bool {
-    &chunk.kind() == b"iTXt" && chunk.contents().starts_with(b"XML:com.adobe.xmp\0")
+    &chunk.kind() == b"iTXt" && chunk.contents().starts_with(PNG_XMP_NAME)
 }
 
-/// The text of an uncompressed iTXt chunk: keyword NUL, compression flag,
-/// compression method, language NUL, translated keyword NUL, text.
+/// The text of an iTXt chunk: keyword NUL, compression flag, compression
+/// method, language NUL, translated keyword NUL, text.
 fn png_itxt_text(contents: &[u8]) -> Option<Vec<u8>> {
-    let keyword_end = contents.iter().position(|byte| *byte == 0)?;
-    let compressed = *contents.get(keyword_end + 1)? != 0;
-    if compressed {
+    let after_nul = |from: &[u8]| from.iter().position(|byte| *byte == 0).map(|at| at + 1);
+    let rest = &contents[after_nul(contents)?..];
+    let [flag @ 0..=1, 0, rest @ ..] = rest else {
         return None;
+    };
+    let rest = &rest[after_nul(rest)?..];
+    let text = &rest[after_nul(rest)?..];
+    if *flag == 0 {
+        return Some(text.to_vec());
     }
-    let rest = contents.get(keyword_end + 3..)?;
-    let language_end = rest.iter().position(|byte| *byte == 0)?;
-    let rest = &rest[language_end + 1..];
-    let translated_end = rest.iter().position(|byte| *byte == 0)?;
-    Some(rest[translated_end + 1..].to_vec())
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(text)
+        .take(MOST_XMP + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= MOST_XMP).then_some(out)
 }
 
-/// The XMP packet of a JPEG, PNG or WebP file, if it has one.
+/// A JPEG, PNG or WebP file taken apart, to read or change its notes.
+pub(crate) fn open(file: impl Into<Bytes>) -> Option<DynImage> {
+    DynImage::from_bytes(file.into()).ok().flatten()
+}
+
+/// The XMP packet of a JPEG, PNG, WebP or TIFF file, if it has one.
 pub fn extract(file: &[u8]) -> Option<Vec<u8>> {
     if crate::tiff_meta::is_tiff(file) {
         return crate::tiff_meta::xmp(file);
     }
-    let bytes = Bytes::copy_from_slice(file);
-    if let Ok(jpeg) = Jpeg::from_bytes(bytes.clone()) {
-        let segment = jpeg
-            .segments()
-            .iter()
-            .find(|segment| is_jpeg_xmp(segment))?;
-        return Some(segment.contents()[JPEG_XMP_PREFIX.len()..].to_vec());
-    }
-    if let Ok(png) = Png::from_bytes(bytes.clone()) {
-        let chunk = png.chunks().iter().find(|chunk| is_png_xmp(chunk))?;
-        return png_itxt_text(chunk.contents());
-    }
-    if let Ok(webp) = WebP::from_bytes(bytes) {
-        return match webp.chunk_by_id(WEBP_XMP_CHUNK)?.content() {
-            RiffContent::Data(data) => Some(data.to_vec()),
-            RiffContent::List { .. } => None,
-        };
-    }
-    None
+    packet(&open(Bytes::copy_from_slice(file))?)
 }
 
-/// Replaces or adds the XMP packet. Other formats are returned unchanged.
-pub fn embed(file: Vec<u8>, packet: &[u8]) -> Vec<u8> {
-    let bytes = Bytes::from(file);
-    if let Ok(mut jpeg) = Jpeg::from_bytes(bytes.clone()) {
-        let segments = jpeg.segments_mut();
-        segments.retain(|segment| !is_jpeg_xmp(segment));
-        let contents = [JPEG_XMP_PREFIX, packet].concat();
-        // Right after the JFIF and EXIF segments: EXIF readers expect it to
-        // be the first APP1.
-        let position = segments
-            .iter()
-            .rposition(|segment| segment.marker() == markers::APP0 || is_jpeg_exif(segment))
-            .map_or(0, |index| index + 1);
-        segments.insert(
-            position,
-            JpegSegment::new_with_contents(markers::APP1, contents.into()),
-        );
-        return jpeg.encoder().bytes().to_vec();
+pub(crate) fn packet(image: &DynImage) -> Option<Vec<u8>> {
+    checked_packet(image).ok().flatten()
+}
+
+/// Absent notes may be created. Damaged, duplicate or oversized notes
+/// must not silently be replaced, or reported as free of GPS data.
+pub(crate) fn checked_packet(image: &DynImage) -> Result<Option<Vec<u8>>, ()> {
+    match image {
+        DynImage::Jpeg(jpeg) => {
+            let mut notes = jpeg.segments().iter().filter(|s| is_jpeg_xmp(s));
+            let first = notes
+                .next()
+                .map(|s| s.contents()[JPEG_XMP_PREFIX.len()..].to_vec());
+            if notes.next().is_some() {
+                return Err(());
+            }
+            Ok(first)
+        }
+        DynImage::Png(png) => {
+            let mut notes = png.chunks().iter().filter(|c| is_png_xmp(c));
+            let first = notes
+                .next()
+                .map(|c| png_itxt_text(c.contents()).ok_or(()))
+                .transpose()?;
+            if notes.next().is_some() {
+                return Err(());
+            }
+            Ok(first)
+        }
+        DynImage::WebP(webp) => webp
+            .chunk_by_id(CHUNK_XMP)
+            .map(|c| c.content().data().map(|d| d.to_vec()).ok_or(()))
+            .transpose(),
     }
-    if let Ok(mut png) = Png::from_bytes(bytes.clone()) {
-        let chunks = png.chunks_mut();
-        chunks.retain(|chunk| !is_png_xmp(chunk));
-        let contents = [PNG_XMP_HEADER, packet].concat();
-        // Just after IHDR, as the XMP specification recommends.
-        chunks.insert(
-            1.min(chunks.len()),
-            PngChunk::new(*b"iTXt", contents.into()),
-        );
-        return png.encoder().bytes().to_vec();
+}
+
+/// Replaces or adds the XMP packet. False, and nothing changed, when the
+/// packet is longer than a JPEG can hold.
+#[must_use]
+pub(crate) fn set_packet(image: &mut DynImage, packet: &[u8]) -> bool {
+    match image {
+        DynImage::Jpeg(jpeg) => {
+            if JPEG_XMP_PREFIX.len() + packet.len() > JPEG_SEGMENT {
+                return false;
+            }
+            let segments = jpeg.segments_mut();
+            segments.retain(|segment| !is_jpeg_xmp(segment));
+            let contents = [JPEG_XMP_PREFIX, packet].concat();
+            segments.insert(
+                0,
+                JpegSegment::new_with_contents(markers::APP1, contents.into()),
+            );
+        }
+        DynImage::Png(png) => {
+            let chunks = png.chunks_mut();
+            chunks.retain(|chunk| !is_png_xmp(chunk));
+            // Not compressed, and no language or translated keyword.
+            let contents = [PNG_XMP_NAME, &[0; 4], packet].concat();
+            // Just after IHDR, as the XMP specification recommends.
+            chunks.insert(
+                1.min(chunks.len()),
+                PngChunk::new(*b"iTXt", contents.into()),
+            );
+        }
+        DynImage::WebP(webp) => {
+            webp.remove_chunks_by_id(CHUNK_XMP);
+            webp.chunks_mut().push(RiffChunk::new(
+                CHUNK_XMP,
+                RiffContent::Data(Bytes::copy_from_slice(packet)),
+            ));
+        }
     }
-    if let Ok(mut webp) = WebP::from_bytes(bytes.clone()) {
-        webp.remove_chunks_by_id(WEBP_XMP_CHUNK);
-        webp.chunks_mut().push(RiffChunk::new(
-            WEBP_XMP_CHUNK,
-            RiffContent::Data(Bytes::copy_from_slice(packet)),
-        ));
-        return webp.encoder().bytes().to_vec();
+    true
+}
+
+/// The file, with its notes in the order and under the marks other programs
+/// find them by.
+pub(crate) fn into_bytes(mut image: DynImage) -> Vec<u8> {
+    match &mut image {
+        DynImage::Jpeg(jpeg) => order_segments(jpeg),
+        DynImage::WebP(webp) => {
+            mark_webp(webp);
+        }
+        DynImage::Png(_) => {}
     }
-    bytes.to_vec()
+    image.encoder().bytes().into()
+}
+
+/// Every APPn comes before the image data (libjpeg takes no notice of a
+/// colour profile after the frame header), JFIF first, then EXIF, then XMP.
+/// The order of everything else is kept.
+fn order_segments(jpeg: &mut Jpeg) {
+    // A stable sort keeps the order the file had within each rank.
+    jpeg.segments_mut().sort_by_key(|segment| match segment {
+        segment if segment.marker() == markers::APP0 => 0,
+        segment if is_jpeg_exif(segment) => 1,
+        segment if is_jpeg_xmp(segment) => 2,
+        segment if (markers::APP1..=markers::APP15).contains(&segment.marker()) => 3,
+        _ => 4,
+    });
+}
+
+/// A WebP with notes needs a header that says which it has. Readers pass
+/// over the notes, and the transparency, it does not name.
+fn mark_webp(webp: &mut WebP) -> Option<()> {
+    let mut marks = 0;
+    for (chunk, mark) in [(CHUNK_ICCP, 0x20), (CHUNK_EXIF, 0x08), (CHUNK_XMP, 0x04)] {
+        if webp.has_chunk(chunk) {
+            marks |= mark;
+        }
+    }
+    if marks == 0 {
+        return Some(());
+    }
+    // The lossless picture says itself whether it has transparency.
+    let lossless = webp
+        .chunk_by_id(CHUNK_VP8L)
+        .and_then(|c| c.content().data());
+    if lossless.is_some_and(|data| data.get(4).is_some_and(|flags| flags & 0x10 != 0)) {
+        marks |= 0x10;
+    }
+    if !webp.has_chunk(CHUNK_VP8X) {
+        let (width, height) = webp.dimensions()?;
+        let [w, h] = [width, height].map(|side| side.saturating_sub(1).to_le_bytes());
+        let header = [&[0; 4], &w[..3], &h[..3]].concat();
+        let header = RiffChunk::new(CHUNK_VP8X, RiffContent::Data(header.into()));
+        webp.chunks_mut().insert(0, header);
+    }
+    let mut chunks = webp.chunks_mut().iter_mut();
+    let header = chunks.find(|chunk| chunk.id() == CHUNK_VP8X)?;
+    if let RiffContent::Data(data) = header.content_mut() {
+        let mut bytes = data.to_vec();
+        *bytes.first_mut()? |= marks;
+        *data = bytes.into();
+    }
+    Some(())
+}
+
+/// The packet of a photo for a picture made from it: upright now, and
+/// without the small preview some programs keep, which shows the photo as
+/// it was, with what has been cropped away or covered.
+pub(crate) fn for_edited(mut packet: Vec<u8>) -> Vec<u8> {
+    const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
+    reset_orientation(&mut packet);
+    match std::str::from_utf8(&packet) {
+        Ok(text) if text.contains("Thumbnails") => {
+            crate::metadata::remove_properties(text, XMP_NS, |name| name == "Thumbnails")
+                .unwrap_or_default()
+                .into()
+        }
+        Ok(_) => packet,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Sets the orientation a packet gives to 1 (upright), in place.
+fn reset_orientation(packet: &mut [u8]) {
+    const NAME: &[u8] = b"tiff:Orientation";
+    let mut from = 0;
+    while let Some(at) = packet[from..]
+        .windows(NAME.len())
+        .position(|window| window == NAME)
+    {
+        from += at + NAME.len();
+        // `="6"` as an attribute, `>6<` as an element.
+        let skip = match packet.get(from) {
+            Some(b'=') => 2,
+            Some(b'>') => 1,
+            _ => continue,
+        };
+        if let Some(turn @ b'1'..=b'8') = packet.get_mut(from + skip) {
+            *turn = b'1';
+        }
+    }
+}
+
+/// `file` with `packet`, as the saving and keyword code writes it.
+#[cfg(test)]
+pub(crate) fn embed(file: Vec<u8>, packet: &[u8]) -> Vec<u8> {
+    let mut image = open(file).unwrap();
+    assert!(set_packet(&mut image, packet));
+    into_bytes(image)
 }
 
 #[cfg(test)]
@@ -140,7 +257,7 @@ mod tests {
 
     fn encoded(format: image::ImageFormat) -> Vec<u8> {
         let image =
-            DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])));
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 200])));
         let image = if format == image::ImageFormat::Jpeg {
             DynamicImage::ImageRgb8(image.to_rgb8())
         } else {
@@ -161,6 +278,7 @@ mod tests {
             image::ImageFormat::WebP,
         ] {
             let original = encoded(format);
+            let pixels = image::load_from_memory(&original).unwrap();
             assert_eq!(extract(&original), None, "{format:?}");
             let with_xmp = embed(original, PACKET);
             assert_eq!(extract(&with_xmp).as_deref(), Some(PACKET), "{format:?}");
@@ -171,15 +289,61 @@ mod tests {
                 "{format:?}"
             );
             assert!(
-                image::load_from_memory(&replaced).is_ok(),
-                "{format:?} still decodes"
+                image::load_from_memory(&replaced).unwrap() == pixels,
+                "{format:?} keeps its picture and transparency"
             );
         }
+        assert_eq!(extract(b"not an image"), None);
+    }
+
+    /// Other programs look for a WebP's notes only when its header names them.
+    #[test]
+    fn a_webps_header_names_its_notes_and_transparency() {
+        let noted = embed(encoded(image::ImageFormat::WebP), PACKET);
+        let Some(DynImage::WebP(webp)) = open(noted) else {
+            panic!("not a WebP")
+        };
+        assert_eq!(webp.chunks()[0].id(), CHUNK_VP8X);
+        let header = webp.chunks()[0].content().data().unwrap();
+        assert_eq!(header[..], [0x14, 0, 0, 0, 3, 0, 0, 3, 0, 0]);
     }
 
     #[test]
-    fn other_files_pass_through() {
-        assert_eq!(embed(b"not an image".to_vec(), PACKET), b"not an image");
-        assert_eq!(extract(b"not an image"), None);
+    fn a_compressed_png_packet_is_read_and_replaced() {
+        let mut packed =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut packed, PACKET).unwrap();
+        let contents = [PNG_XMP_NAME, &[1, 0, 0, 0], &packed.finish().unwrap()].concat();
+        let Some(DynImage::Png(mut png)) = open(encoded(image::ImageFormat::Png)) else {
+            panic!("not a PNG")
+        };
+        png.chunks_mut()
+            .insert(1, PngChunk::new(*b"iTXt", contents.into()));
+        let file = png.encoder().bytes().to_vec();
+        assert_eq!(extract(&file).as_deref(), Some(PACKET));
+        let replaced = embed(file, b"<x/>");
+        assert_eq!(extract(&replaced).as_deref(), Some(&b"<x/>"[..]));
+    }
+
+    #[test]
+    fn a_jpeg_refuses_a_packet_longer_than_it_can_hold() {
+        let mut jpeg = open(encoded(image::ImageFormat::Jpeg)).unwrap();
+        let room = JPEG_SEGMENT - JPEG_XMP_PREFIX.len();
+        assert!(!set_packet(&mut jpeg, &vec![b' '; room + 1]));
+        assert_eq!(packet(&jpeg), None);
+        assert!(set_packet(&mut jpeg, &vec![b' '; room]));
+        assert_eq!(extract(&into_bytes(jpeg)).unwrap().len(), room);
+    }
+    #[test]
+    fn damaged_png_notes_cannot_be_overwritten() {
+        let Some(DynImage::Png(mut png)) = open(encoded(image::ImageFormat::Png)) else {
+            panic!("not a PNG")
+        };
+        let contents = [PNG_XMP_NAME, &[1, 0, 0, 0], b"bad compressed data"].concat();
+        png.chunks_mut()
+            .insert(1, PngChunk::new(*b"iTXt", contents.into()));
+        let file = png.encoder().bytes().to_vec();
+        assert!(crate::metadata::remove_location(file.clone()).is_err());
+        assert!(crate::metadata::set_description_and_keywords(file, None, &["x".into()]).is_err());
     }
 }

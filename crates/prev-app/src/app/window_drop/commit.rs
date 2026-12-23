@@ -104,7 +104,7 @@ impl Prev {
         drop: &WindowDrop,
         screen: Option<Point>,
     ) -> (Task<Message>, Option<Dropped>) {
-        let over = screen.and_then(|screen| self.drop_over(drop, screen));
+        let over = screen.and_then(|screen| self.drop_over(drop, screen, None));
         let (Some(armed), Some(over)) = (drop.armed, over) else {
             return (Task::none(), None);
         };
@@ -152,33 +152,16 @@ impl Prev {
                 }
                 // The window's other tabs come along, in order,
                 // behind the split, just as when joining a tab bar.
-                let rest = drop
-                    .docs
-                    .iter()
-                    .copied()
-                    .filter(|&d| d != drop.doc)
-                    .map(|d| self.move_tab(d, tab_move::Destination::Companion(target)))
-                    .collect::<Vec<_>>();
-                (
-                    Task::batch(std::iter::once(task).chain(rest)),
-                    Some(Dropped::Moved),
-                )
+                let rest = self.bring_companions(drop, target);
+                (Task::batch([task, rest]), Some(Dropped::Moved))
             }
             Over::Vacant(ticket) => {
                 let dock = self.fill_pane(ticket, drop.doc);
                 if self.locate(drop.doc).map(|p| p.0) != Some(ticket.window) {
                     return (dock, None);
                 }
-                let rest = drop
-                    .docs
-                    .iter()
-                    .copied()
-                    .filter(|&d| d != drop.doc)
-                    .map(|d| self.move_tab(d, tab_move::Destination::Companion(ticket.window)));
-                (
-                    Task::batch(std::iter::once(dock).chain(rest)),
-                    Some(Dropped::Moved),
-                )
+                let rest = self.bring_companions(drop, ticket.window);
+                (Task::batch([dock, rest]), Some(Dropped::Moved))
             }
             Over::Row(target, _) => {
                 let window = &self.windows[&target];
@@ -194,13 +177,7 @@ impl Prev {
                 }
                 (task, Some(Dropped::Moved))
             }
-            Over::Join(target, _) => {
-                let flight = self.fly_into_row(drop, target);
-                (
-                    Task::batch([flight, self.join_tabs(drop, target, None)]),
-                    Some(Dropped::Moved),
-                )
-            }
+            Over::Join(target, _) => self.fly_and_join(drop, target),
             Over::Pages(target, local) => {
                 let Some(target_doc) = self.windows.get(&target).map(|w| w.active_tab().id) else {
                     return (Task::none(), None);
@@ -235,6 +212,22 @@ impl Prev {
             tasks.push(self.select(target, drop.doc));
         }
         Task::batch(tasks)
+    }
+
+    fn fly_and_join(
+        &mut self,
+        drop: &WindowDrop,
+        target: window::Id,
+    ) -> (Task<Message>, Option<Dropped>) {
+        let flight = self.fly_into_row(drop, target);
+        let joined = self.join_tabs(drop, target, None);
+        (Task::batch([flight, joined]), Some(Dropped::Moved))
+    }
+
+    /// The dragged window's other tabs, in order, behind the one dropped.
+    fn bring_companions(&mut self, drop: &WindowDrop, target: window::Id) -> Task<Message> {
+        let rest = drop.docs.iter().filter(|&&doc| doc != drop.doc);
+        Task::batch(rest.map(|&doc| self.move_tab(doc, tab_move::Destination::Companion(target))))
     }
 
     /// The dragged window, small, flies from under the pointer into window
@@ -289,13 +282,7 @@ impl Prev {
         let cards = self.cards_for(drop);
         let doc = drop.doc;
         match choice {
-            DropTarget::OpenInNewTab if cards.tabs > 0 => {
-                let flight = self.fly_into_row(drop, target);
-                (
-                    Task::batch([flight, self.join_tabs(drop, target, None)]),
-                    Some(Dropped::Moved),
-                )
-            }
+            DropTarget::OpenInNewTab if cards.tabs > 0 => self.fly_and_join(drop, target),
             DropTarget::AddToThisPdf | DropTarget::PagesGap(_) if cards.add => {
                 match self.drop_offer(doc) {
                     Some(Offer::File(path)) => {

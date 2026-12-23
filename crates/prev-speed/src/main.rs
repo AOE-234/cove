@@ -15,6 +15,21 @@
 //! prev-speed heic DIR [ROUNDS]        HEIC decode time (native on macOS)
 //! prev-speed outline DIR [ROUNDS]     open to first page, outline asked for before or after it
 //! prev-speed photo-fixtures DIR        make the photo test files (DIR/photos, DIR/folders)
+//! prev-speed media DIR PART           edits and scrolling: sharpen, drawing, photo or note
+//! prev-speed imageio DIR              native photo previews
+//! prev-speed photo-open DIR [ROUNDS]  first photo display
+//! prev-speed split-photo DIR [ROUNDS] split photo view
+//! prev-speed folder-step DIR [ROUNDS] stepping through a folder
+//! prev-speed markup DIR [ROUNDS]      pen, shapes and erasing
+//! prev-speed markup-gpu DIR [ROUNDS]  the same on Metal
+//! prev-speed deep-zoom-edited DIR     zoom after adding marks
+//! prev-speed metal-memory DIR [STEPS] [DOCS]   Metal allocations
+//! prev-speed first-tile DIR           first and later tiles
+//! prev-speed pages DIR                display lists, links and markup
+//! prev-speed laser                    laser pointer drawing
+//! prev-speed markdown DIR [ROUNDS]    Markdown parsing and diagrams
+//! prev-speed find-bench DIR [ROUNDS]  Find in PDF and Markdown
+//! prev-speed save-bench DIR OUT [ROUNDS]  repeated saves
 //! prev-speed fonts                    time to read the system font list (once per process)
 //! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
 //! ```
@@ -26,6 +41,7 @@ mod find_bench;
 mod fixtures;
 mod folder_bench;
 mod markup_bench;
+mod media_bench;
 mod open_sample;
 mod photo_bench;
 mod scroll;
@@ -74,6 +90,7 @@ fn main() {
         Some("photo-open") => photo_bench::photo_open(&dir(), rounds(2, 5)),
         Some("split-photo") => photo_bench::split_photo(&dir(), rounds(2, 5)),
         Some("find-bench") => find_bench::run(&dir(), rounds(2, 5)),
+        Some("media") => media_bench::run(&dir(), args.get(2).map_or("", String::as_str)),
         Some("folder-step") => folder_bench::run(&dir(), rounds(2, 5)),
         Some("save-bench") => save::save_bench(
             &dir(),
@@ -269,13 +286,7 @@ fn ms(duration: Duration) -> f64 {
 fn summary(values: &[f64]) -> String {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
-    let median = if sorted.is_empty() {
-        0.0
-    } else if sorted.len() % 2 == 1 {
-        sorted[sorted.len() / 2]
-    } else {
-        (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
-    };
+    let median = stats::sorted_median(&sorted);
     format!(
         "median {median:8.1} ms  (min {:7.1}, max {:7.1}, n={})",
         sorted.first().copied().unwrap_or(0.0),

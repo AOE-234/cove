@@ -24,12 +24,8 @@ pub struct Smooth<'a, Message> {
     owner: u64,
 }
 
-/// `content`, with mouse wheel scrolling inside it made smooth.
-pub fn smooth<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    smooth_for(0, content)
-}
-
-/// Stop an unfinished wheel glide when the content under it changes owners.
+/// `content`, with mouse wheel scrolling inside it made smooth. A glide not
+/// finished yet ends when the content changes owners.
 pub fn smooth_for<'a, Message: 'a>(
     owner: u64,
     content: impl Into<Element<'a, Message>>,
@@ -106,13 +102,15 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;
             }
-            // With Ctrl held the wheel zooms, a step per notch.
+            // A press holds the page, so that it acts on what is drawn under it.
+            Event::Mouse(mouse::Event::ButtonPressed(_)) => state.remaining = Vector::ZERO,
+            // With Command held the wheel zooms, a step per notch.
             Event::Mouse(mouse::Event::WheelScrolled {
                 delta: delta @ ScrollDelta::Lines { .. },
             }) if !state.modifiers.command() && !motion::reduced() => {
                 if let Some(position) = cursor.position() {
-                    // Use the same platform axes as unsmoothed lines. The
-                    // receiver applies its own speed and locks to each pixel step.
+                    // The same distance as unsmoothed lines. The receiver
+                    // applies its own speed and locks to each pixel step.
                     let travel = iced::widget::scrollable::wheel_distance(
                         *delta,
                         state.modifiers.shift(),
@@ -188,11 +186,150 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
 
 #[cfg(test)]
 mod tests {
-    use super::gather;
+    use super::*;
+    use iced::Size;
+    use iced::advanced::{clipboard, renderer::Headless};
+    use iced::widget::scrollable::{self, AbsoluteOffset};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    use std::time::Duration;
+
+    const PAGE: Size = Size::new(300.0, 200.0);
+    /// Longer than any glide: 60 frames at 120 Hz.
+    const SETTLED: u32 = 60;
+
+    /// A long page under [`smooth_for`], fed whole frames of events as the
+    /// app feeds them, ending each with a redraw.
+    struct Page {
+        renderer: iced::Renderer,
+        cache: Cache,
+        now: Instant,
+        /// Where the page is.
+        at: f32,
+    }
+
+    impl Page {
+        fn new() -> Self {
+            motion::set_reduced(false);
+            let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+                iced::Font::DEFAULT,
+                iced::Pixels(16.0),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
+            let mut page = Self {
+                renderer,
+                cache: Cache::default(),
+                now: Instant::now(),
+                at: 0.0,
+            };
+            page.frame(&[]);
+            page
+        }
+
+        fn frame(&mut self, events: &[mouse::Event]) -> f32 {
+            self.now += Duration::from_secs_f32(1.0 / 120.0);
+            let events: Vec<Event> = events
+                .iter()
+                .map(|event| Event::Mouse(*event))
+                .chain([Event::Window(window::Event::RedrawRequested(self.now))])
+                .collect();
+            let content = iced::widget::scrollable(iced::widget::space().width(280).height(9000))
+                .height(200)
+                .on_scroll(|view: scrollable::Viewport| view.absolute_offset());
+            let mut ui = UserInterface::build(
+                smooth_for(1, content),
+                PAGE,
+                std::mem::take(&mut self.cache),
+                &mut self.renderer,
+            );
+            let mut heard: Vec<AbsoluteOffset> = Vec::new();
+            let _ = ui.update(
+                &events,
+                Cursor::Available(Point::new(140.0, 100.0)),
+                &mut self.renderer,
+                &mut clipboard::Null,
+                &mut heard,
+            );
+            self.cache = ui.into_cache();
+            if let Some(last) = heard.last() {
+                self.at = last.y;
+            }
+            self.at
+        }
+
+        /// Where the page is once `count` more frames have gone by.
+        fn after(&mut self, count: u32) -> f32 {
+            for _ in 0..count {
+                self.frame(&[]);
+            }
+            self.at
+        }
+    }
+
+    const NOTCH: mouse::Event = mouse::Event::WheelScrolled {
+        delta: ScrollDelta::Lines { x: 0.0, y: -3.0 },
+    };
+
+    #[test]
+    fn a_notch_glides_all_the_way_without_a_press() {
+        let mut page = Page::new();
+        let first = page.frame(&[NOTCH]);
+        let last = page.after(SETTLED);
+        assert!(0.0 < first && first < last, "{first} to {last}");
+        assert!((last - 45.0).abs() < 0.01, "three lines of 15: {last}");
+    }
+
+    /// A press marks the page where it is drawn: none of a turn of the
+    /// wheel still to come may move the page under the pressed button.
+    #[test]
+    fn a_press_stops_the_glide_where_it_is() {
+        for button in [
+            mouse::Button::Left,
+            mouse::Button::Right,
+            mouse::Button::Middle,
+        ] {
+            for frames in [0, 1, 4, 12] {
+                let mut page = Page::new();
+                page.frame(&[NOTCH]);
+                let pressed_at = page.after(frames);
+                assert!(pressed_at < 45.0, "still gliding after {frames} frames");
+                let held = page.frame(&[mouse::Event::ButtonPressed(button)]);
+                assert_eq!(held, pressed_at, "{button:?} after {frames} frames");
+                assert_eq!(page.after(SETTLED), pressed_at, "drift while held");
+                page.frame(&[mouse::Event::ButtonReleased(button)]);
+                assert_eq!(page.after(SETTLED), pressed_at, "drift after the release");
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_right_after_the_notch_moves_nothing() {
+        let mut page = Page::new();
+        // Both arrive before the next frame is drawn.
+        let at = page.frame(&[NOTCH, mouse::Event::ButtonPressed(mouse::Button::Left)]);
+        assert_eq!((at, page.after(SETTLED)), (0.0, 0.0));
+        page.frame(&[mouse::Event::ButtonReleased(mouse::Button::Left)]);
+        page.frame(&[NOTCH]);
+        let last = page.after(SETTLED);
+        assert!((last - 45.0).abs() < 0.01, "the wheel works again: {last}");
+    }
+
+    #[test]
+    fn fingers_scroll_at_once_before_and_after_a_press() {
+        let fingers = mouse::Event::WheelScrolled {
+            delta: ScrollDelta::Pixels { x: 0.0, y: -12.5 },
+        };
+        let mut page = Page::new();
+        assert_eq!(page.frame(&[fingers]), 12.5);
+        assert_eq!(page.after(SETTLED), 12.5, "nothing left to glide");
+        page.frame(&[mouse::Event::ButtonPressed(mouse::Button::Left)]);
+        page.frame(&[mouse::Event::ButtonReleased(mouse::Button::Left)]);
+        assert_eq!(page.frame(&[fingers]), 25.0);
+        assert_eq!(page.after(SETTLED), 25.0);
+    }
 
     #[test]
     fn switching_owners_stops_only_the_wheel_glide() {
-        use super::*;
         let content = |owner| smooth_for::<()>(owner, iced::widget::Space::new());
         let mut tree = Tree::new(content(1));
         let state = tree.state.downcast_mut::<State>();

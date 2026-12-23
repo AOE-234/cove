@@ -1,41 +1,52 @@
 //! Where prev keeps its own files, under `~/Library` on macOS.
 
+use crate::atomic::FileIdentity;
 use std::env;
+use std::io::{Error, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
-/// Read-only input for Start and its legacy preference. Refuse links, pipes,
+/// Read-only input for Start and window sessions. Refuse links, pipes,
 /// oversized files and a file replaced between listing and opening.
 pub fn read_regular(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
-    use crate::atomic::FileIdentity;
-    use std::io::{Error, Read};
     let seen = path.symlink_metadata()?;
-    if !seen.is_file() || seen.len() > limit {
-        return Err(Error::other("Not a small regular file"));
+    if !seen.is_file() {
+        return Err(Error::other("Not a regular file"));
     }
-    let mut options = std::fs::OpenOptions::new();
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // O_NONBLOCK | O_NOFOLLOW on macOS.
-        options.custom_flags(0x0004 | 0x0100);
+    read_revision(path, &FileIdentity::from_metadata(&seen), limit)
+}
+
+// O_NONBLOCK | O_NOFOLLOW on macOS.
+pub(crate) const REGULAR_FILE_FLAGS: i32 = 0x0004 | 0x0100;
+
+/// Read only the revision whose metadata the caller checked.
+pub(crate) fn read_revision(
+    path: &Path,
+    expected: &FileIdentity,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    if expected.len > limit {
+        return Err(Error::other("File is too large"));
     }
-    let file = options.read(true).open(path)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(REGULAR_FILE_FLAGS)
+        .open(path)?;
     let opened = file.metadata()?;
-    if !opened.is_file()
-        || FileIdentity::from_metadata(&opened) != FileIdentity::from_metadata(&seen)
-    {
+    if !opened.is_file() || FileIdentity::from_metadata(&opened) != *expected {
         return Err(Error::other("File changed before reading"));
     }
     let mut bytes = Vec::new();
-    file.take(seen.len().saturating_add(1))
+    file.take(expected.len.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != seen.len() {
+    if bytes.len() as u64 != expected.len {
         return Err(Error::other("File changed while reading"));
     }
     Ok(bytes)
 }
 
-/// Set when built by `scripts/install.sh`. Every other build is a
+/// Set by `PREV_PRODUCTION` for public builds. Every other build is a
 /// development build, which keeps its own settings, data and instance
 /// socket so it never disturbs the installed copy.
 pub const PRODUCTION: bool = option_env!("PREV_PRODUCTION").is_some();
@@ -169,8 +180,7 @@ pub struct Locations {
 }
 
 impl Locations {
-    /// Under `$XDG_DATA_HOME/prev`: `signatures/`, `versions/` and
-    /// `bookmarks.toml`.
+    /// Signatures, versions, bookmarks and note folders in Application Support.
     ///
     /// A test build, this example included, gets a folder of its own
     /// instead of the person's:
@@ -227,11 +237,9 @@ pub fn abbreviate_home(path: &Path) -> PathBuf {
     }
 }
 
-/// For the single instance socket, under `$XDG_RUNTIME_DIR` if set or
-/// macOS's per-user `$TMPDIR`.
+/// The instance and control sockets share macOS's per-user temporary folder.
 pub fn runtime_dir() -> Option<PathBuf> {
-    env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| env::var_os("TMPDIR"))
+    env::var_os("TMPDIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .map(|dir| dir.join(APP_DIR))
@@ -239,7 +247,7 @@ pub fn runtime_dir() -> Option<PathBuf> {
 
 /// `~/Library/Application Support/prev`, which holds the settings file,
 /// data and state, as Mac apps keep theirs.
-fn application_support() -> Option<PathBuf> {
+pub fn data_dir() -> Option<PathBuf> {
     home().map(|home| for_this_build(home.join("Library/Application Support").join(APP_DIR)))
 }
 
@@ -254,26 +262,12 @@ fn real_folders_of(app: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// The folder the settings file sits in.
-pub fn config_dir() -> Option<PathBuf> {
-    application_support()
-}
+pub use data_dir as config_dir;
+pub use data_dir as state_dir;
 
 /// `~/Library/Application Support/prev/prev.toml`.
 pub fn config_file() -> Option<PathBuf> {
-    application_support().map(|dir| dir.join(format!("{APP_DIR}.toml")))
-}
-
-/// `~/Library/Application Support/prev`, for version history and
-/// signatures.
-pub fn data_dir() -> Option<PathBuf> {
-    application_support()
-}
-
-/// `~/Library/Application Support/prev`, for recent files and window
-/// state.
-pub fn state_dir() -> Option<PathBuf> {
-    application_support()
+    data_dir().map(|dir| dir.join(format!("{APP_DIR}.toml")))
 }
 
 /// `~/Library/Caches/prev`.

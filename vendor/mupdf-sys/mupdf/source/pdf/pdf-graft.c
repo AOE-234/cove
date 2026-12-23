@@ -130,7 +130,11 @@ pdf_graft_mapped_object(fz_context *ctx, pdf_graft_map *map, pdf_obj *obj)
 			}
 		}
 
-		if (src_num < 1 || src_num >= map->len)
+		/* Cove: a reference to an object the file does not have is null, as
+		 * the PDF standard says. It used to fail the whole copy. */
+		if (src_num < 1 || src_num >= pdf_xref_len(ctx, src))
+			return PDF_NULL;
+		if (src_num >= map->len)
 			fz_throw(ctx, FZ_ERROR_ARGUMENT, "source object number out of range");
 
 		/* Check if we have done this one.  If yes, then just

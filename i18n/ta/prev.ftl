@@ -10,7 +10,7 @@
 # encrypt = மறையாக்கு, system = கணினி, app = பயன்பாடு, default = இயல்புநிலை,
 # revert = முந்தைய பதிப்புக்கு மீட்டமை, undo/redo = செயல்தவிர்/மீண்டும் செய்.
 # Buttons and menu items use the plain imperative (சேமி, ரத்துசெய், மூடு), as
-# Windows and macOS do in Tamil; labels use nouns.
+# macOS does in Tamil. Labels use nouns.
 
 ## Language
 
@@ -30,13 +30,9 @@ settings-colors = வண்ணங்கள்
 settings-windows = சாளரங்கள்
 settings-default-app = இயல்புநிலைப் பயன்பாடு
 settings-default-app-label = கோப்புகளை prev மூலம் திற
-settings-default-app-note = PDFகள், படங்கள், SVG வரைபடங்கள், Markdown கோப்புகளைத் திறக்கும் பயன்பாடாக prev-ஐ அமைக்கவும்.
-settings-default-app-note-windows = Windows அதன் சொந்த அமைப்புகளில் மட்டுமே இயல்புநிலைப் பயன்பாடுகளைத் தேர்வுசெய்ய அனுமதிக்கிறது. இது அங்கே prev-இன் பக்கத்தைத் திறக்கும்.
 settings-default-app-note-macos = macOS ஒவ்வொரு வகையையும் உறுதிப்படுத்தக் கேட்கும்: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, AVIF.
 settings-default-app-status = { $total } கோப்பு வகைகளில் { $set } prev மூலம் திறக்கின்றன.
 settings-default-app-button = இயல்புநிலையாக்கு
-settings-default-app-button-windows = அமைப்புகளைத் திற
-settings-default-app-no-entry = prev-இன் டெஸ்க்டாப் உள்ளீடு நிறுவப்படவில்லை, எனவே கணினியால் அதைக் கொண்டு கோப்புகளைத் திறக்க முடியாது. prev-ஐ ஒரு தொகுப்பிலிருந்தோ scripts/install.sh மூலமோ நிறுவவும்.
 settings-default-app-no-bundle = prev-ஐ இயல்புநிலையாக்க, அதை prev.app-இலிருந்து திறக்கவும்.
 settings-default-app-failed = prev-ஐ இயல்புநிலையாக்க முடியவில்லை: { $error }
 settings-storage = சேமிப்பிடம்
@@ -174,14 +170,8 @@ pdf-unlock = பூட்டைத் திற
 
 pdf-sidebar = பக்கப்பட்டி
 pdf-page-of = / { $count }
-pdf-zoom-out = சிறிதாக்கு
-pdf-zoom-in = பெரிதாக்கு
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = பக்கத்திற்குப் பொருத்து
 pdf-fit-width = அகலத்திற்குப் பொருத்து
-pdf-actual-size = உண்மையான அளவு
-pdf-view-continuous = தொடர் உருட்டல்
-pdf-view-single-page = ஒற்றைப் பக்கம்
 pdf-view-two-pages = இரண்டு பக்கங்கள்
 pdf-undo = செயல்தவிர்
 pdf-redo = மீண்டும் செய்
@@ -189,8 +179,6 @@ pdf-rotate-left = இடப்புறம் சுழற்று
 pdf-rotate-right = வலப்புறம் சுழற்று
 pdf-inspector = ஆய்வி
 pdf-markup = மார்க்அப்
-pdf-export = ஏற்றுமதி செய்
-pdf-settings = அமைப்புகள்
 
 pdf-search = தேடு
 pdf-searching = தேடுகிறது…
@@ -233,7 +221,6 @@ pdf-remove-bookmark = புத்தகக்குறியை அகற்ற
 
 ## Page editing
 
-pages-menu = பக்கங்கள்
 pages-insert-blank = வெற்றுப் பக்கத்தைச் செருகு
 pages-insert-file = கோப்பிலிருந்து செருகு…
 pages-copy = { $count ->
@@ -329,8 +316,6 @@ action-settings = அமைப்புகள்
 
 ## Toolbar
 
-app-toolbar-keep-shown = கருவிப்பட்டியை எப்போதும் காட்டு
-app-toolbar-auto-hide = சுட்டி வெளியேறும்போது கருவிப்பட்டியை மறை
 app-toolbar-more = மேலும்
 
 ## File facts
@@ -347,30 +332,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = தவறான இணைப்பு { $uri }: { $error }
 app-link-open-failed = { $uri } ஐத் திறக்க முடியவில்லை: { $error }
-app-paste-needs-wl-clipboard = படங்களை ஒட்ட wl-clipboard-ஐ நிறுவவும்
-app-copy-needs-wl-clipboard = படங்களை நகலெடுக்க wl-clipboard-ஐ நிறுவவும்
 app-copy-no-pixels = பகுதியில் பிக்சல்கள் இல்லை
-app-copy-no-input = wl-copy-க்கு உள்ளீடு இல்லை
-app-copy-failed = wl-copy தோல்வியடைந்தது
-app-clipboard-open-failed = கிளிப்போர்டைத் திறக்க முடியவில்லை: { $error }
-app-copy-image-failed = படத்தை நகலெடுக்க முடியவில்லை: { $error }
+app-copy-failed = கிளிப்போர்டுக்கு நகலெடுக்க முடியவில்லை
 
 ## Printing
 
 print-failed = அச்சிட முடியவில்லை: { $error }
 print-stopped = அச்சிடுதல் நின்றுவிட்டது
 print-unavailable = இந்தக் கணினியில் இன்னும் அச்சிட முடியாது.
-print-no-window = அச்சிட முடியவில்லை: அச்சு உரையாடலைக் காட்ட சாளரம் இல்லை
-print-dialog-failed = அச்சு உரையாடலைக் காட்ட முடியவில்லை: { $error }
-print-job-not-started = அச்சுப்பொறி பணியைத் தொடங்கவில்லை
-print-printer-stopped = அச்சுப்பொறி நின்றுவிட்டது
-print-no-dialog = அச்சிட, டெஸ்க்டாப்பின் அச்சு உரையாடல் தேவை; அது xdg-desktop-portal-gtk போன்ற XDG டெஸ்க்டாப் போர்ட்டலுடன் வருகிறது.
-print-no-cups = கோப்பில் அச்சிடுவது மட்டுமே வேலை செய்கிறது: அச்சுப்பொறிகளுக்கு CUPS தேவை, அது நிறுவப்படவில்லை.
-print-cups-stopped = அச்சுச் சேவையான CUPS இயங்காதவரை, கோப்பில் அச்சிடுவது மட்டுமே வேலை செய்யும்.
-print-no-printer = எந்த அச்சுப்பொறியும் அமைக்கப்படவில்லை, எனவே கோப்பில் அச்சிடுவது மட்டுமே வேலை செய்கிறது. அச்சுப்பொறி அமைப்புகளில் அல்லது localhost:631 இல் ஒன்றைச் சேர்க்கவும்.
-print-not-set-up = { $printer } நெட்வொர்க்கில் கண்டறியப்பட்டது, ஆனால் அமைக்கப்படவில்லை, எனவே அச்சு உரையாடல் அதை அடையாமல் போகலாம். அச்சுப்பொறி அமைப்புகளில் அல்லது localhost:631 இல் அதைச் சேர்க்கவும்.
 
 ## File dialogs
 
@@ -410,24 +380,15 @@ settings-input-language-note = வெற்று உரைப் புலம�
 settings-appearance-system = கணினி
 settings-appearance-light = வெளிர்
 settings-appearance-dark = அடர்
-settings-omarchy-note = வண்ணங்கள் “{ $theme }” இன் அக்சென்ட்டிலிருந்து உருவாக்கப்படுகின்றன.
 settings-system-accent-note = வண்ணங்கள் கணினியின் அக்சென்ட் வண்ணத்திலிருந்து உருவாக்கப்படுகின்றன.
 settings-system-accent-none = கணினியில் அக்சென்ட் வண்ணம் இல்லை, எனவே prev கீழே தேர்ந்தெடுக்கப்பட்ட வண்ணத்தைப் பயன்படுத்துகிறது.
 settings-accent-chosen-note = வண்ணங்கள் கீழே தேர்ந்தெடுக்கப்பட்ட வண்ணத்திலிருந்து உருவாக்கப்படுகின்றன.
-settings-auto-hide = சுட்டி வெளியேறும்போது கருவிப்பட்டியை மறை
-settings-auto-hide-note = கருவிப்பட்டி ஆவணத்தின் மேல் மிதக்கும், சுட்டி சாளரத்திற்கு வெளியே இருக்கும்போது நகர்ந்து மறையும்.
 settings-animations = அனிமேஷன்கள்
 settings-animations-note = நகரும் பட்டிகள், பலகங்கள், பக்கங்கள், மென்மையாகத் தோன்றி மறையும் மெனுக்கள், உரையாடல்கள்.
 settings-animations-reduced = கணினி குறைந்த இயக்கத்தைக் கோரும்போது முடக்கப்படும்.
 settings-recent-previews = சமீபத்திய கோப்புகளின் முன்னோட்டங்களைக் காட்டு
 settings-recent-previews-note = தொடக்கச் சாளரத்தில் ஒவ்வொரு சமீபத்திய PDF அல்லது படத்தின் சிறிய படம். அணைத்தால், வரிசைகள் அவற்றின் வகையின் ஓடுகளைக் காட்டும், எந்தச் சமீபத்திய கோப்பும் படிக்கப்படாது.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = மூலை ஆரம்
-settings-corner-radius-note = உரையாடல்களுக்கும் மிதக்கும் கருவிப்பட்டிக்கும்.
-settings-corner-radius-value = { $radius } px
-settings-overlay = மேலடுக்கு ஒளிபுகுதன்மை
-settings-overlay-note = மிதக்கும் கருவிப்பட்டியின் வழியே பக்கம் எவ்வளவு தெரியும்.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = கையொப்பக் கோப்புறை
 settings-storage-versions = பதிப்பு வரலாற்றுக் கோப்புறை
 settings-storage-bookmarks = புத்தகக்குறிக் கோப்பு

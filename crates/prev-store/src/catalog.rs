@@ -1,6 +1,34 @@
 //! One ordered queue per catalog. Only the worker waits for another Cove
 //! process. A barrier finishes every accepted change, including after an error.
+use std::path::{Path, PathBuf};
 use std::{io, sync::mpsc, thread};
+
+/// On rename, clear stale entries under the new name even when the old
+/// document has no entry. Return whether the catalog needs writing.
+pub(crate) fn relocate<T>(
+    entries: &mut Vec<T>,
+    old: &Path,
+    new: &Path,
+    path: impl Fn(&mut T) -> &mut PathBuf,
+) -> bool {
+    if old == new {
+        return false;
+    }
+    let before = entries.len();
+    let mut moved = false;
+    entries.retain_mut(|entry| {
+        let current = path(entry);
+        if current == new {
+            return false;
+        }
+        if !moved && current == old {
+            *current = new.to_owned();
+            moved = true;
+        }
+        true
+    });
+    moved || entries.len() != before
+}
 
 type Job = Box<dyn FnOnce() -> io::Result<()> + Send>;
 

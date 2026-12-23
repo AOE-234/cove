@@ -256,25 +256,6 @@ where
         self
     }
 
-    /// Highlights the [`TextEditor`] using the given syntax and theme.
-    #[cfg(feature = "highlighter")]
-    pub fn highlight(
-        self,
-        syntax: &str,
-        theme: iced_highlighter::Theme,
-    ) -> TextEditor<'a, iced_highlighter::Highlighter, Message, Theme, Renderer>
-    where
-        Renderer: text::Renderer<Font = crate::core::Font>,
-    {
-        self.highlight_with::<iced_highlighter::Highlighter>(
-            iced_highlighter::Settings {
-                theme,
-                token: syntax.to_owned(),
-            },
-            |highlight, _theme| highlight.to_format(),
-        )
-    }
-
     /// Highlights the [`TextEditor`] with the given [`Highlighter`] and
     /// a strategy to turn its highlights into some text format.
     pub fn highlight_with<H: text::Highlighter>(
@@ -472,11 +453,6 @@ where
     /// Returns the selected text of the [`Content`].
     pub fn selection(&self) -> Option<String> {
         self.0.borrow().editor.copy()
-    }
-
-    /// Returns the kind of [`LineEnding`] used for separating lines in the [`Content`].
-    pub fn line_ending(&self) -> Option<LineEnding> {
-        Some(self.line(0)?.ending)
     }
 
     /// Returns whether or not the the [`Content`] is empty.
@@ -1152,7 +1128,7 @@ pub enum Binding<Message> {
 pub struct KeyPress {
     /// The original key pressed without modifiers applied to it.
     ///
-    /// You should use this key for combinations (e.g. Ctrl+C).
+    /// You should use this key for combinations (e.g. Command+C).
     pub key: keyboard::Key,
     /// The key pressed with modifiers applied to it.
     ///
@@ -1200,7 +1176,6 @@ impl<Message> Binding<Message> {
             return Some(binding);
         }
 
-        #[cfg(target_os = "macos")]
         let modified_key =
             convert_macos_shortcut(&key, modifiers).unwrap_or(modified_key);
 
@@ -1501,7 +1476,6 @@ pub fn default(theme: &Theme, status: Status) -> Style {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn convert_macos_shortcut(
     key: &keyboard::Key,
     modifiers: keyboard::Modifiers,

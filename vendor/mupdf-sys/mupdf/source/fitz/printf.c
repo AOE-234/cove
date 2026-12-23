@@ -27,21 +27,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#ifdef _MSC_VER
-#if _MSC_VER < 1500 /* MSVC 2008 */
-int snprintf(char *s, size_t n, const char *fmt, ...)
-{
-		int r;
-		va_list ap;
-		va_start(ap, fmt);
-		r = vsprintf(s, fmt, ap);
-		va_end(ap);
-		return r;
-}
-#else if _MSC_VER < 1900 /* MSVC 2015 */
-#define snprintf _snprintf
-#endif
-#endif
 
 static const char *fz_hex_digits = "0123456789abcdef";
 static const char *fz_hex_digits_UC = "0123456789ABCDEF";

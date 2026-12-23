@@ -11,7 +11,7 @@ pub(super) fn selectable<'a>(
     labels: &'a DiagramText,
     block: usize,
     selected: Option<&'a Selection>,
-    image: iced::advanced::image::Id,
+    image: iced::widget::Id,
 ) -> Element<'a, Message> {
     let layer = LabelSelection {
         labels,

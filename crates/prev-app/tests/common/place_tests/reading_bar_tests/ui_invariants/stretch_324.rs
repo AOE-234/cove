@@ -236,7 +236,7 @@ fn check_fingers_stretch_layout(layout: &Layout) {
     let out = std::env::var_os("PREV_STRETCH_PICTURES").map(std::path::PathBuf::from);
     let mut failures = Vec::new();
     let mut stage = Stage::new((layout.build)(), true);
-    let (bounds, _, start) = content(&mut stage.app);
+    let (bounds, _, _) = content(&mut stage.app);
     let at = bounds.center();
     for (end, sign) in [("top", 1.), ("bottom", -1.)] {
         if end == "bottom" {
@@ -306,7 +306,6 @@ fn check_fingers_stretch_layout(layout: &Layout) {
             }
         }
     }
-    let _ = start;
     set_touch(Touch::Wheel);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

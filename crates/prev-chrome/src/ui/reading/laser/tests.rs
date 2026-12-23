@@ -21,34 +21,27 @@ fn assert_mesh_has_no_twists(buffers: &mesh::Indexed<SolidVertex2D>, label: &str
 #[test]
 fn laser_strokes_budget_dot_mode_and_yellow_rim() {
     // 1. Separate strokes stay disconnected and expire independently.
-    let mut laser = LaserState::default();
-    laser.apply(Event::Toggle);
-    for x in [20., 260.] {
-        laser.apply(Event::Press(Point::new(x, 80.)));
-        laser.apply(Event::Move(Point::new(x + 40., 80.)));
-        laser.apply(Event::Release);
-    }
     let now = Instant::now();
-    let lifetime = laser.trail_lifetime();
-    for (i, stroke) in laser.trail.strokes.iter_mut().enumerate() {
-        for (_, ts) in stroke {
-            *ts = if i == 0 { now - lifetime / 2 } else { now };
-        }
+    let lifetime = LaserState::default().trail_lifetime();
+    let mut trail = Trail::default();
+    for (x, at) in [(20., now - lifetime / 2), (260., now)] {
+        trail.push(Point::new(x, 80.), at, true);
+        trail.push(Point::new(x + 40., 80.), at, false);
     }
-    let mesh_at = |l: &LaserState, at| {
+    let mesh_at = |trail: &Trail, at| {
         build_strokes_mesh(
-            l.trail.iter(),
+            trail.iter(),
             &[],
-            l.cursor,
-            l.dragging,
-            l.tail,
+            None,
+            false,
+            true,
             lifetime,
-            l.color,
-            l.size,
+            DEFAULT_COLOR,
+            LaserSize::default(),
             at,
         )
     };
-    let mesh = mesh_at(&laser, now);
+    let mesh = mesh_at(&trail, now);
     let xs: Vec<_> = mesh.vertices.iter().map(|v| v.position[0]).collect();
     assert!(xs.iter().any(|&x| x <= 60.) && xs.iter().any(|&x| x >= 260.));
     assert!(xs.iter().all(|&x| x <= 60. || x >= 260.));
@@ -60,29 +53,23 @@ fn laser_strokes_budget_dot_mode_and_yellow_rim() {
             .all(|t| t.iter().all(|&i| xs[i as usize] <= 60.)
                 || t.iter().all(|&i| xs[i as usize] >= 260.))
     );
-    laser.prune(now + lifetime / 2);
-    let later = mesh_at(&laser, now + lifetime / 2);
+    trail.prune(now + lifetime / 2, lifetime);
+    let later = mesh_at(&trail, now + lifetime / 2);
     assert!(!later.indices.is_empty() && later.vertices.iter().all(|v| v.position[0] >= 260.));
-    laser.prune(now + lifetime);
-    assert!(mesh_at(&laser, now + lifetime).indices.is_empty() && !laser.wants_frames());
+    trail.prune(now + lifetime, lifetime);
+    assert!(mesh_at(&trail, now + lifetime).indices.is_empty() && trail.is_empty());
 
-    // 2. Repeated presses share MAX_TRAIL_POINTS; Dot mode clears/keeps trail empty; only Yellow triggers rim.
-    let mut laser = LaserState::default();
-    laser.apply(Event::Toggle);
+    // 2. Repeated presses share MAX_TRAIL_POINTS; Dot mode clears the trail; only Yellow triggers rim.
+    let mut laser = LaserOverlayState::default();
     for _ in 0..MAX_TRAIL_POINTS + 12 {
-        laser.apply(Event::Press(Point::new(4., 8.)));
-        laser.apply(Event::Move(Point::new(10., 8.)));
-        laser.apply(Event::Release);
+        laser.trail.push(Point::new(4., 8.), now, true);
+        laser.trail.push(Point::new(10., 8.), now, false);
     }
     assert_eq!(
-        (laser.trail_len(), laser.trail.strokes.len()),
+        (laser.trail.len(), laser.trail.strokes.len()),
         (MAX_TRAIL_POINTS, MAX_TRAIL_POINTS / 2)
     );
-    laser.apply(Event::SetTail(false));
-    assert!(laser.trail.is_empty());
-    laser.apply(Event::Press(Point::new(10., 10.)));
-    laser.apply(Event::Move(Point::new(80., 30.)));
-    laser.apply(Event::Release);
+    laser.sync(0, false, false);
     assert!(laser.trail.is_empty());
 
     for (rgb, name) in PRESETS {
@@ -96,7 +83,7 @@ fn laser_strokes_budget_dot_mode_and_yellow_rim() {
 
 #[test]
 fn laser_wake_ribbon_caps_and_dot_anchoring() {
-    // 1. Fast 300 pt flick caps arc length <= 56 pt, alpha <= 0.48, radius ~ DOT_RADIUS, and expires at 160 ms.
+    // 1. Fast 300 pt flick caps arc length <= 56 pt, alpha <= 0.48, radius ~ the dot's, and expires at 160 ms.
     let now = Instant::now();
     let wake: Vec<_> = (0..=15)
         .map(|i| {
@@ -108,15 +95,18 @@ fn laser_wake_ribbon_caps_and_dot_anchoring() {
         })
         .collect();
     let front = Point::new(300., 100.);
-    let samples = build_wake_ribbon(&wake, Some(front), now);
+    let samples = build_wake_ribbon(&wake, Some(front), now, 1.);
     let arc_len: f32 = samples
         .windows(2)
         .map(|w| w[0].pos.distance(w[1].pos))
         .sum();
     let tip = samples.last().unwrap();
     assert!(samples.len() >= 10 && arc_len <= WAKE_MAX_LENGTH + 0.01);
-    assert!(tip.body_alpha <= 0.4801 && (tip.body_half_width - DOT_RADIUS).abs() < 0.05);
-    assert!(build_wake_ribbon(&wake, Some(front), now + WAKE_LIFETIME).is_empty());
+    assert!(
+        tip.body_alpha <= 0.4801
+            && (tip.body_half_width - LaserSize::Medium.dot_radius()).abs() < 0.05
+    );
+    assert!(build_wake_ribbon(&wake, Some(front), now + WAKE_LIFETIME, 1.).is_empty());
 
     // 2. Wake samples stay anchored behind moving dot without crawling across 10 frames.
     let (t0, speed) = (Instant::now(), 600.0_f32);
@@ -133,7 +123,7 @@ fn laser_wake_ribbon_caps_and_dot_anchoring() {
                 )
             })
             .collect();
-        let samples = build_wake_ribbon(&wake, Some(Point::new(front_x, 200.)), now);
+        let samples = build_wake_ribbon(&wake, Some(Point::new(front_x, 200.)), now, 1.);
         assert!(samples.len() >= 20);
         let rel: Vec<f32> = samples
             .iter()
@@ -270,7 +260,7 @@ fn laser_mesh_twists_scaling_and_software_render() {
     );
     let theme = crate::ui::scheme::theme("Cove".into(), crate::ui::scheme::COVE_SEED, false, true);
     let mut ui = UserInterface::build(
-        overlay(&state, false, Vec::new()),
+        overlay_with_pinch_zoom(&state, false, false, Vec::new(), None),
         Size::new(340., 240.),
         Cache::new(),
         &mut renderer,

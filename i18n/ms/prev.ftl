@@ -29,13 +29,9 @@ settings-colors = Warna
 settings-windows = Tetingkap
 settings-default-app = Apl lalai
 settings-default-app-label = Buka fail dengan prev
-settings-default-app-note = Jadikan prev apl yang membuka PDF, imej, lukisan SVG dan fail Markdown.
-settings-default-app-note-windows = Windows hanya membenarkan anda memilih apl lalai dalam Tetapannya sendiri. Butang ini membuka halaman prev di sana.
 settings-default-app-note-macos = macOS meminta anda mengesahkan setiap jenis: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP dan AVIF.
 settings-default-app-status = { $set } daripada { $total } jenis fail dibuka dengan prev.
 settings-default-app-button = Jadikan Lalai
-settings-default-app-button-windows = Buka Tetapan
-settings-default-app-no-entry = Entri desktop prev tidak dipasang, jadi sistem tidak dapat membuka fail dengannya. Pasang prev daripada pakej atau dengan scripts/install.sh.
 settings-default-app-no-bundle = Buka prev daripada prev.app untuk menjadikannya lalai.
 settings-default-app-failed = Tidak dapat menjadikan prev lalai: { $error }
 settings-storage = Storan
@@ -172,14 +168,8 @@ pdf-unlock = Buka Kunci
 
 pdf-sidebar = Bar sisi
 pdf-page-of = daripada { $count }
-pdf-zoom-out = Zum keluar
-pdf-zoom-in = Zum masuk
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Muat halaman
 pdf-fit-width = Muat lebar
-pdf-actual-size = Saiz sebenar
-pdf-view-continuous = Tatal berterusan
-pdf-view-single-page = Satu halaman
 pdf-view-two-pages = Dua halaman
 pdf-undo = Buat asal
 pdf-redo = Buat semula
@@ -187,8 +177,6 @@ pdf-rotate-left = Putar ke kiri
 pdf-rotate-right = Putar ke kanan
 pdf-inspector = Pemeriksa
 pdf-markup = Penandaan
-pdf-export = Eksport
-pdf-settings = Tetapan
 
 pdf-search = Cari
 pdf-searching = Mencari…
@@ -230,7 +218,6 @@ pdf-remove-bookmark = Alih keluar penanda buku
 
 ## Page editing
 
-pages-menu = Halaman
 pages-insert-blank = Sisipkan Halaman Kosong
 pages-insert-file = Sisipkan daripada Fail…
 pages-copy = { $count ->
@@ -319,8 +306,6 @@ action-settings = Tetapan
 
 ## Toolbar
 
-app-toolbar-keep-shown = Sentiasa tunjukkan bar alat
-app-toolbar-auto-hide = Sembunyikan bar alat apabila penuding beredar
 app-toolbar-more = Lagi
 
 ## File facts
@@ -337,30 +322,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Pautan tidak sah { $uri }: { $error }
 app-link-open-failed = Tidak dapat membuka { $uri }: { $error }
-app-paste-needs-wl-clipboard = pasang wl-clipboard untuk menampal imej
-app-copy-needs-wl-clipboard = pasang wl-clipboard untuk menyalin imej
 app-copy-no-pixels = kawasan itu tiada piksel
-app-copy-no-input = wl-copy tiada input
-app-copy-failed = wl-copy gagal
-app-clipboard-open-failed = Tidak dapat membuka papan keratan: { $error }
-app-copy-image-failed = Tidak dapat menyalin imej: { $error }
+app-copy-failed = Tidak dapat menyalin ke papan klip
 
 ## Printing
 
 print-failed = Tidak dapat mencetak: { $error }
 print-stopped = Pencetakan terhenti
 print-unavailable = Pencetakan belum tersedia pada sistem ini.
-print-no-window = Tidak dapat mencetak: tiada tetingkap untuk menunjukkan dialog cetak
-print-dialog-failed = Tidak dapat menunjukkan dialog cetak: { $error }
-print-job-not-started = pencetak tidak memulakan kerja cetak
-print-printer-stopped = pencetak terhenti
-print-no-dialog = Pencetakan memerlukan dialog cetak desktop, yang disertakan dengan portal desktop XDG seperti xdg-desktop-portal-gtk.
-print-no-cups = Hanya pencetakan ke fail yang berfungsi: pencetak memerlukan CUPS, yang tidak dipasang.
-print-cups-stopped = Hanya pencetakan ke fail yang berfungsi selagi CUPS, perkhidmatan pencetakan, tidak berjalan.
-print-no-printer = Tiada pencetak yang disediakan, jadi hanya pencetakan ke fail yang berfungsi. Tambahkan satu dalam tetapan pencetak atau di localhost:631.
-print-not-set-up = { $printer } ditemui pada rangkaian tetapi belum disediakan, jadi dialog cetak mungkin tidak dapat mencapainya. Tambahkannya dalam tetapan pencetak atau di localhost:631.
 
 ## File dialogs
 
@@ -400,24 +370,15 @@ settings-input-language-note = Menetapkan sisi permulaan medan teks yang kosong.
 settings-appearance-system = Sistem
 settings-appearance-light = Cerah
 settings-appearance-dark = Gelap
-settings-omarchy-note = Warna dibina daripada aksen “{ $theme }”.
 settings-system-accent-note = Warna dibina daripada warna aksen sistem.
 settings-system-accent-none = Sistem tiada warna aksen, jadi prev menggunakan warna yang dipilih di bawah.
 settings-accent-chosen-note = Warna dibina daripada warna yang dipilih di bawah.
-settings-auto-hide = Sembunyikan bar alat apabila penuding beredar
-settings-auto-hide-note = Bar alat terapung di atas dokumen dan menggelongsor pergi semasa penuding berada di luar tetingkap.
 settings-animations = Animasi
 settings-animations-note = Bar, panel dan halaman yang menggelongsor, serta menu dan dialog yang memudar dengan lembut.
 settings-animations-reduced = Dimatikan selagi sistem meminta pergerakan dikurangkan.
 settings-recent-previews = Tunjukkan pratonton fail terkini
 settings-recent-previews-note = Gambar kecil setiap PDF atau imej terkini dalam tetingkap mula. Apabila dimatikan, baris menunjukkan jubin jenisnya dan tiada fail terkini dibaca.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Jejari bucu
-settings-corner-radius-note = Untuk dialog dan bar alat terapung.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Kelutsinaran tindanan
-settings-overlay-note = Sejauh mana halaman kelihatan menembusi bar alat terapung.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Folder tandatangan
 settings-storage-versions = Folder sejarah versi
 settings-storage-bookmarks = Fail penanda buku

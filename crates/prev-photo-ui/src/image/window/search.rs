@@ -6,6 +6,10 @@ use prev_pdf::text::{Hit, TextChar, TextLayout, TextLine};
 
 type Revision = (usize, u64, u64);
 
+/// Said instead of the system's own error, which names no file or next step.
+const UNREAD: &str =
+    "Cove couldn’t read the words in this picture. Use Find again to try once more.";
+
 #[derive(Default)]
 pub(super) struct Search {
     pub focused: bool,
@@ -13,6 +17,8 @@ pub(super) struct Search {
     pub field: Option<Id>,
     revision: Option<Revision>,
     text: Option<Arc<TextLayout>>,
+    /// The words of `revision` could not be read. Using Find tries again.
+    unread: bool,
     pub hits: Vec<Hit>,
     pub current: usize,
 }
@@ -63,9 +69,18 @@ impl ImageWindow {
     pub(super) fn focus_search(&mut self) -> Task<Message> {
         self.dismiss_overflow();
         self.chrome.name = None;
+        self.read_again();
         let search = &mut self.chrome.search;
         let id = search.field.get_or_insert_with(Id::unique).clone();
         Task::batch([operation::focus(id.clone()), operation::select_all(id)])
+    }
+
+    /// Lets the reader's next use of Find ask once more for words that could
+    /// not be read. Doing it unasked would repeat a failure without end.
+    fn read_again(&mut self) {
+        if std::mem::take(&mut self.chrome.search.unread) {
+            self.chrome.search.revision = None;
+        }
     }
 
     pub(super) fn fold_search(&mut self) {
@@ -102,31 +117,18 @@ impl ImageWindow {
         if self.chrome.search.revision == Some(revision) {
             return Task::none();
         }
-        let svg = shown.image.svg.clone();
-        let edited = shown.edited.clone();
-        let full = shown.image.full.clone();
-        let (width, height) = (shown.image.width, shown.image.height);
+        let pixels = match &shown.image.svg {
+            Some(svg) => Some(Pixels::Svg(svg.clone())),
+            None => shown.current_pixels(),
+        };
         let search = &mut self.chrome.search;
         search.revision = Some(revision);
         search.hits.clear();
         search.text = None;
+        search.unread = false;
         let (index, load, generation) = revision;
         Task::perform(
-            spawn(move || {
-                let pixels = if let Some(svg) = svg {
-                    Pixels::Svg(svg)
-                } else if let Some(frame) = edited {
-                    Pixels::Raster(frame)
-                } else {
-                    Pixels::Raster(Arc::new(Frame {
-                        width,
-                        height,
-                        pixels: full.ok_or("Image unavailable")?.to_vec(),
-                        delay: Duration::ZERO,
-                    }))
-                };
-                recognize(pixels).map(Arc::new)
-            }),
+            spawn(move || recognize(pixels.ok_or("Image unavailable")?).map(Arc::new)),
             move |result| {
                 Message::Recognized(
                     index,
@@ -150,10 +152,14 @@ impl ImageWindow {
             return Task::none();
         }
         match result {
-            Ok(text) => self.chrome.search.text = Some(text),
-            Err(error) => {
-                self.notice = Some(error);
-                self.chrome.search.text = Some(Arc::default());
+            Ok(text) => {
+                self.chrome.search.text = Some(text);
+                self.notice.take_if(|notice| notice == UNREAD);
+            }
+            // No result is kept: an empty one would read as "No matches".
+            Err(_) => {
+                self.notice = Some(UNREAD.to_owned());
+                self.chrome.search.unread = true;
             }
         }
         self.match_query()
@@ -172,6 +178,7 @@ impl ImageWindow {
             self.chrome.search.text = None;
             return self.markup_find(PdfMessage::SearchChanged(self.chrome.search.query.clone()));
         }
+        self.read_again();
         self.match_query()
     }
 
@@ -204,6 +211,7 @@ impl ImageWindow {
                 PdfMessage::NextMatch
             });
         }
+        self.read_again();
         let search = &mut self.chrome.search;
         let n = search.hits.len();
         if n == 0 {
@@ -229,6 +237,9 @@ impl ImageWindow {
         let search = &self.chrome.search;
         if search.query.trim().is_empty() {
             return None;
+        }
+        if search.unread && self.markup().is_none() {
+            return Some("Couldn’t read".to_owned());
         }
         let (current, total, ready) =
             if let Some(viewer) = self.markup().and_then(|m| m.window.viewer()) {

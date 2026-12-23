@@ -185,10 +185,6 @@ impl PdfViewer {
         self.press.is_some()
     }
 
-    pub fn selection_made_by_mouse(&self) -> bool {
-        self.selection().is_some() && self.selection_by_mouse
-    }
-
     /// Viewport-local geometry of the current mouse-made selection for
     /// placing the floating selection pill (margin rail or horizontal fallback).
     pub fn selection_pill_geometry(&self) -> Option<SelectionPillGeometry> {
@@ -196,8 +192,6 @@ impl PdfViewer {
         if !self.selection_by_mouse || self.press.is_some() {
             return None;
         }
-        let first_page = selection.anchor.0.min(selection.focus.0);
-        let last_page = selection.anchor.0.max(selection.focus.0);
         let view = self.view;
         let viewport = iced::Rectangle::new(
             iced::Point::ORIGIN,
@@ -208,7 +202,7 @@ impl PdfViewer {
         let mut last_line: Option<iced::Rectangle> = None;
         let mut has_non_space = false;
 
-        for page in first_page..=last_page {
+        for page in selection.pages() {
             let Some(range) = self.page_selection(page) else {
                 continue;
             };
@@ -293,31 +287,28 @@ impl PdfViewer {
     pub fn word_at(&self, x: f32, y: f32) -> Option<(String, (f32, f32), f32)> {
         let (page, point) = self.layout.hit(x, y)?;
         let (word, bounds, line_vertical) = self.texts.get(&page)?.word_rect_at(point)?;
-        let c0 = self
-            .layout
-            .to_document(page, Point::new(bounds.x0, bounds.y0))?;
-        let c1 = self
-            .layout
-            .to_document(page, Point::new(bounds.x1, bounds.y0))?;
-        let c2 = self
-            .layout
-            .to_document(page, Point::new(bounds.x1, bounds.y1))?;
-        let c3 = self
-            .layout
-            .to_document(page, Point::new(bounds.x0, bounds.y1))?;
-        let min_x = c0.0.min(c1.0).min(c2.0).min(c3.0);
-        let max_x = c0.0.max(c1.0).max(c2.0).max(c3.0);
-        let min_y = c0.1.min(c1.1).min(c2.1).min(c3.1);
-        let max_y = c0.1.max(c1.1).max(c2.1).max(c3.1);
-        let span_x = (max_x - min_x).max(1.0);
-        let span_y = (max_y - min_y).max(1.0);
-        let layout_vertical = (c1.1 - c0.1).abs() > (c1.0 - c0.0).abs();
-        let vertical = line_vertical ^ layout_vertical;
-        if vertical {
-            Some((word, (min_x, min_y + span_y * 0.5), span_x.max(8.0)))
+        let (area, turned) = self.on_screen(page, bounds)?;
+        let (span_x, span_y) = (area.width().max(1.0), area.height().max(1.0));
+        if line_vertical ^ turned {
+            Some((word, (area.x0, area.y0 + span_y * 0.5), span_x.max(8.0)))
         } else {
-            Some((word, (min_x, max_y - span_y * 0.2), span_y))
+            Some((word, (area.x0, area.y1 - span_y * 0.2), span_y))
         }
+    }
+
+    /// Where `rect` of `page` is in document space, and whether the page's
+    /// own top edge runs up or down there.
+    fn on_screen(&self, page: usize, rect: Rect) -> Option<(Rect, bool)> {
+        let corner = |x, y| self.layout.to_document(page, Point::new(x, y));
+        let (a, b) = (corner(rect.x0, rect.y0)?, corner(rect.x1, rect.y0)?);
+        let (c, d) = (corner(rect.x1, rect.y1)?, corner(rect.x0, rect.y1)?);
+        let area = Rect::new(
+            a.0.min(b.0).min(c.0).min(d.0),
+            a.1.min(b.1).min(c.1).min(d.1),
+            a.0.max(b.0).max(c.0).max(d.0),
+            a.1.max(b.1).max(c.1).max(d.1),
+        );
+        Some((area, (b.1 - a.1).abs() > (b.0 - a.0).abs()))
     }
 
     /// Whether the current text selection already covers the document-space point `(x, y)`.
@@ -366,10 +357,8 @@ impl PdfViewer {
         if text.trim().is_empty() {
             return None;
         }
-        let first_page = selection.anchor.0.min(selection.focus.0);
-        let last_page = selection.anchor.0.max(selection.focus.0);
         let mut fallback: Option<((f32, f32), f32)> = None;
-        for page in first_page..=last_page {
+        for page in selection.pages() {
             let Some(range) = self.page_selection(page) else {
                 continue;
             };
@@ -377,32 +366,19 @@ impl PdfViewer {
                 continue;
             };
             for rect in layout_text.highlight(range) {
-                let corners = [
-                    self.layout.to_document(page, Point::new(rect.x0, rect.y0)),
-                    self.layout.to_document(page, Point::new(rect.x1, rect.y0)),
-                    self.layout.to_document(page, Point::new(rect.x1, rect.y1)),
-                    self.layout.to_document(page, Point::new(rect.x0, rect.y1)),
-                ];
-                let (Some(c0), Some(c1), Some(c2), Some(c3)) =
-                    (corners[0], corners[1], corners[2], corners[3])
-                else {
+                let Some((area, _)) = self.on_screen(page, rect) else {
                     continue;
                 };
-                let min_x = c0.0.min(c1.0).min(c2.0).min(c3.0);
-                let max_x = c0.0.max(c1.0).max(c2.0).max(c3.0);
-                let min_y = c0.1.min(c1.1).min(c2.1).min(c3.1);
-                let max_y = c0.1.max(c1.1).max(c2.1).max(c3.1);
-                let span_x = (max_x - min_x).max(1.0);
-                let span_y = (max_y - min_y).max(1.0);
+                let (span_x, span_y) = (area.width().max(1.0), area.height().max(1.0));
                 let (origin, h) = if span_y > span_x * 1.5 {
                     // Quarter-rotated vertical line: anchor at the word's midpoint
                     // with its actual cross-axis font height rather than word length.
-                    ((min_x, min_y + span_y * 0.5), span_x.max(8.0))
+                    ((area.x0, area.y0 + span_y * 0.5), span_x.max(8.0))
                 } else {
                     let h = span_y.max(8.0);
-                    ((min_x, max_y - h * 0.2), h)
+                    ((area.x0, area.y1 - h * 0.2), h)
                 };
-                let visible = max_y >= self.view.y && min_y <= self.view.y + self.view.height;
+                let visible = area.y1 >= self.view.y && area.y0 <= self.view.y + self.view.height;
                 if visible {
                     return Some((text, origin, h));
                 }
@@ -510,9 +486,8 @@ impl PdfViewer {
     /// for, once every page of it has its text, asking again for any read
     /// no longer on its way.
     pub(super) fn copy_text(&mut self, selection: TextSelection) -> Task<PdfMessage> {
-        let first = selection.anchor.0.min(selection.focus.0);
-        let last = selection.anchor.0.max(selection.focus.0);
-        let missing: Vec<usize> = (first..=last)
+        let missing: Vec<usize> = selection
+            .pages()
             .filter(|page| !self.texts.contains_key(page))
             .collect();
         if !missing.is_empty() {
@@ -540,9 +515,7 @@ impl PdfViewer {
         let Some(selection) = self.pending_copy else {
             return;
         };
-        let first = selection.anchor.0.min(selection.focus.0);
-        let last = selection.anchor.0.max(selection.focus.0);
-        if (first..=last).contains(&page) {
+        if selection.pages().contains(&page) {
             self.pending_copy = None;
             self.requests.push(Request::Notice(crate::fl!(
                 "pdf-copy-text-failed",
@@ -557,9 +530,8 @@ impl PdfViewer {
     }
 
     fn selected_text_in(&self, selection: TextSelection) -> Option<String> {
-        let first = selection.anchor.0.min(selection.focus.0);
-        let last = selection.anchor.0.max(selection.focus.0);
-        let text: Vec<String> = (first..=last)
+        let text: Vec<String> = selection
+            .pages()
             .filter_map(|page| {
                 Some(
                     self.texts

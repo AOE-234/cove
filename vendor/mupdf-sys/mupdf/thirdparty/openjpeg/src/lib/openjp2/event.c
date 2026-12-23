@@ -38,7 +38,6 @@
    ==========================================================*/
 
 #ifdef OPJ_CODE_NOT_USED
-#ifndef _WIN32
 static char*
 i2a(unsigned i, char *a, unsigned r)
 {
@@ -70,7 +69,6 @@ _itoa(int i, char *a, int r)
     return a;
 }
 
-#endif /* !_WIN32 */
 #endif
 
 /* ----------------------------------------------------------------------- */

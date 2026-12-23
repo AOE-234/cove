@@ -29,13 +29,9 @@ settings-colors = Farver
 settings-windows = Vinduer
 settings-default-app = Standardapp
 settings-default-app-label = Åbn filer med prev
-settings-default-app-note = Gør prev til den app, der åbner PDF'er, billeder, SVG-tegninger og Markdown-filer.
-settings-default-app-note-windows = Windows lader dig kun vælge standardapps i sine egne Indstillinger. Dette åbner prevs side der.
 settings-default-app-note-macos = macOS beder dig bekræfte hver type: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP og AVIF.
 settings-default-app-status = { $set } af { $total } filtyper åbnes med prev.
 settings-default-app-button = Gør til standard
-settings-default-app-button-windows = Åbn Indstillinger
-settings-default-app-no-entry = prevs skrivebordsfil er ikke installeret, så systemet kan ikke åbne filer med den. Installer prev fra en pakke eller med scripts/install.sh.
 settings-default-app-no-bundle = Åbn prev fra prev.app for at gøre den til standard.
 settings-default-app-failed = prev kunne ikke gøres til standard: { $error }
 settings-storage = Lagring
@@ -214,15 +210,8 @@ pdf-unlock = Lås op
 pdf-sidebar = Sidepanel
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = af { $count }
-pdf-zoom-out = Zoom ud
-pdf-zoom-in = Zoom ind
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Hel side
 pdf-fit-width = Sidebredde
-pdf-actual-size = Faktisk størrelse
-pdf-view-continuous = Fortløbende rulning
-pdf-view-single-page = Én side
 pdf-view-two-pages = To sider
 pdf-undo = Fortryd
 pdf-redo = Gentag
@@ -230,9 +219,6 @@ pdf-rotate-left = Roter mod venstre
 pdf-rotate-right = Roter mod højre
 pdf-inspector = Inspektør
 pdf-markup = Markering
-# Tooltip of the button that opens the export dialog.
-pdf-export = Eksporter
-pdf-settings = Indstillinger
 
 # Search field.
 pdf-search = Søg
@@ -284,8 +270,6 @@ pdf-remove-bookmark = Fjern bogmærke
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Sider
 pages-insert-blank = Indsæt tom side
 pages-insert-file = Indsæt fra fil…
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = Indstillinger
 
 ## Toolbar
 
-app-toolbar-keep-shown = Vis altid værktøjslinjen
-app-toolbar-auto-hide = Skjul værktøjslinjen, når markøren forlader vinduet
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Mere
 
@@ -416,34 +398,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ugyldigt link { $uri }: { $error }
 app-link-open-failed = { $uri } kunne ikke åbnes: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = installer wl-clipboard for at indsætte billeder
-app-copy-needs-wl-clipboard = installer wl-clipboard for at kopiere billeder
 app-copy-no-pixels = området har ingen pixels
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy fik ingen input
-app-copy-failed = wl-copy mislykkedes
-app-clipboard-open-failed = Udklipsholderen kunne ikke åbnes: { $error }
-app-copy-image-failed = Billedet kunne ikke kopieres: { $error }
+app-copy-failed = Kunne ikke kopiere til udklipsholderen
 
 ## Printing
 
 print-failed = Kunne ikke udskrive: { $error }
 print-stopped = Udskrivningen stoppede
 print-unavailable = Udskrivning er endnu ikke tilgængelig på dette system.
-print-no-window = Kunne ikke udskrive: intet vindue at vise udskrivningsdialogen over
-print-dialog-failed = Udskrivningsdialogen kunne ikke vises: { $error }
-# Shown after "Could not print:".
-print-job-not-started = printeren startede ikke jobbet
-# Shown after "Could not print:".
-print-printer-stopped = printeren stoppede
-print-no-dialog = Udskrivning kræver skrivebordets udskriftsdialog, som følger med en XDG-skrivebordsportal som xdg-desktop-portal-gtk.
-print-no-cups = Kun udskrivning til en fil virker: printere kræver CUPS, som ikke er installeret.
-print-cups-stopped = Kun udskrivning til en fil virker, så længe udskrivningstjenesten CUPS ikke kører.
-print-no-printer = Der er ingen printer sat op, så kun udskrivning til en fil virker. Tilføj en i printerindstillingerne eller på localhost:631.
-print-not-set-up = { $printer } blev fundet på netværket, men er ikke sat op, så udskriftsdialogen når den måske ikke. Tilføj den i printerindstillingerne eller på localhost:631.
 
 ## File dialogs
 
@@ -489,26 +452,15 @@ settings-input-language-note = Bestemmer, hvilken side et tomt tekstfelt starter
 settings-appearance-system = System
 settings-appearance-light = Lys
 settings-appearance-dark = Mørk
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Farverne er dannet ud fra accentfarven i “{ $theme }”.
 settings-system-accent-note = Farverne er dannet ud fra systemets accentfarve.
 settings-system-accent-none = Systemet har ingen accentfarve, så prev bruger den, der er valgt nedenfor.
 settings-accent-chosen-note = Farverne er dannet ud fra den farve, der er valgt nedenfor.
-settings-auto-hide = Skjul værktøjslinjen, når markøren forlader vinduet
-settings-auto-hide-note = Værktøjslinjen svæver over dokumentet og glider væk, mens markøren er uden for vinduet.
 settings-animations = Animationer
 settings-animations-note = Glidende linjer og paneler, glidende sider og menuer og dialoger, der toner blødt frem.
 settings-animations-reduced = Slået fra, mens systemet beder om reduceret bevægelse.
 settings-recent-previews = Vis forhåndsvisninger af seneste filer
 settings-recent-previews-note = Et lille billede af hver seneste PDF eller billede i startvinduet. Slået fra viser rækkerne deres types felt, og ingen seneste fil bliver læst.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Hjørneradius
-settings-corner-radius-note = Til dialoger og den svævende værktøjslinje.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Gennemsigtighed for overlay
-settings-overlay-note = Hvor meget af siden der skinner igennem den svævende værktøjslinje.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Mappe til underskrifter
 settings-storage-versions = Mappe til versionshistorik
 settings-storage-bookmarks = Fil til bogmærker

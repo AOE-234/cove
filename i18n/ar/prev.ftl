@@ -29,13 +29,9 @@ settings-colors = الألوان
 settings-windows = النوافذ
 settings-default-app = التطبيق الافتراضي
 settings-default-app-label = فتح الملفات باستخدام prev
-settings-default-app-note = اجعل prev التطبيق الذي يفتح ملفات PDF والصور ورسومات SVG وملفات Markdown.
-settings-default-app-note-windows = يتيح Windows اختيار التطبيقات الافتراضية في إعداداته فقط. يفتح هذا صفحة prev هناك.
 settings-default-app-note-macos = يطلب macOS تأكيد كل نوع: PDF وPNG وJPEG وHEIC وGIF وTIFF وWebP وAVIF.
 settings-default-app-status = { $set } من { $total } من أنواع الملفات تُفتح باستخدام prev.
 settings-default-app-button = تعيين كافتراضي
-settings-default-app-button-windows = فتح الإعدادات
-settings-default-app-no-entry = إدخال سطح المكتب الخاص بـ prev غير مثبّت، لذا لا يستطيع النظام فتح الملفات به. ثبّت prev من حزمة أو باستخدام scripts/install.sh.
 settings-default-app-no-bundle = افتح prev من prev.app لجعله التطبيق الافتراضي.
 settings-default-app-failed = تعذّر جعل prev التطبيق الافتراضي: { $error }
 settings-storage = التخزين
@@ -214,15 +210,8 @@ pdf-unlock = فتح القفل
 pdf-sidebar = الشريط الجانبي
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = من { $count }
-pdf-zoom-out = تصغير
-pdf-zoom-in = تكبير
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = ملاءمة الصفحة
 pdf-fit-width = ملاءمة العرض
-pdf-actual-size = الحجم الفعلي
-pdf-view-continuous = تمرير مستمر
-pdf-view-single-page = صفحة مفردة
 pdf-view-two-pages = صفحتان
 pdf-undo = تراجع
 pdf-redo = إعادة
@@ -230,9 +219,6 @@ pdf-rotate-left = تدوير إلى اليسار
 pdf-rotate-right = تدوير إلى اليمين
 pdf-inspector = المراقب
 pdf-markup = التوصيف
-# Tooltip of the button that opens the export dialog.
-pdf-export = تصدير
-pdf-settings = الإعدادات
 
 # Search field.
 pdf-search = بحث
@@ -288,8 +274,6 @@ pdf-remove-bookmark = إزالة الإشارة المرجعية
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = الصفحات
 pages-insert-blank = إدراج صفحة فارغة
 pages-insert-file = إدراج من ملف…
 pages-copy = { $count ->
@@ -427,8 +411,6 @@ action-settings = الإعدادات
 
 ## Toolbar
 
-app-toolbar-keep-shown = إبقاء شريط الأدوات ظاهرًا
-app-toolbar-auto-hide = إخفاء شريط الأدوات عند مغادرة المؤشر
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = المزيد
 
@@ -448,34 +430,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = رابط غير صالح { $uri }: { $error }
 app-link-open-failed = تعذّر فتح { $uri }: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = ثبّت wl-clipboard للصق الصور
-app-copy-needs-wl-clipboard = ثبّت wl-clipboard لنسخ الصور
 app-copy-no-pixels = لا تحتوي المنطقة على أي بكسل
-# wl-copy is a program's name.
-app-copy-no-input = لا يوجد إدخال لـ wl-copy
-app-copy-failed = فشل wl-copy
-app-clipboard-open-failed = تعذّر فتح الحافظة: { $error }
-app-copy-image-failed = تعذّر نسخ الصورة: { $error }
+app-copy-failed = تعذّر النسخ إلى الحافظة
 
 ## Printing
 
 print-failed = تعذّرت الطباعة: { $error }
 print-stopped = توقفت الطباعة
 print-unavailable = الطباعة غير متاحة على هذا النظام بعد.
-print-no-window = تعذّرت الطباعة: لا توجد نافذة لعرض مربع حوار الطباعة فوقها
-print-dialog-failed = تعذّر عرض مربع حوار الطباعة: { $error }
-# Shown after "Could not print:".
-print-job-not-started = لم تبدأ الطابعة المهمة
-# Shown after "Could not print:".
-print-printer-stopped = توقفت الطابعة
-print-no-dialog = تحتاج الطباعة إلى مربع حوار الطباعة الخاص بسطح المكتب، الذي يأتي مع بوابة سطح مكتب XDG مثل xdg-desktop-portal-gtk.
-print-no-cups = لا تعمل إلا الطباعة إلى ملف: تحتاج الطابعات إلى CUPS، وهو غير مثبّت.
-print-cups-stopped = لا تعمل إلا الطباعة إلى ملف ما دامت خدمة الطباعة CUPS متوقفة.
-print-no-printer = لم تُعَدّ أي طابعة، لذا لا تعمل إلا الطباعة إلى ملف. أضف طابعة من إعدادات الطابعات، أو من localhost:631.
-print-not-set-up = عُثر على { $printer } في الشبكة لكنها غير مُعدّة، لذا قد لا يصل إليها مربع حوار الطباعة. أضفها من إعدادات الطابعات، أو من localhost:631.
 
 ## File dialogs
 
@@ -521,26 +484,15 @@ settings-input-language-note = يحدد الجانب الذي يبدأ منه ح
 settings-appearance-system = النظام
 settings-appearance-light = فاتح
 settings-appearance-dark = داكن
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = الألوان مبنية على لون التمييز في سمة “{ $theme }”.
 settings-system-accent-note = الألوان مبنية على لون التمييز في النظام.
 settings-system-accent-none = لا يوجد لون تمييز في النظام، لذا يستخدم prev اللون المختار أدناه.
 settings-accent-chosen-note = الألوان مبنية على اللون المختار أدناه.
-settings-auto-hide = إخفاء شريط الأدوات عند مغادرة المؤشر
-settings-auto-hide-note = يطفو شريط الأدوات فوق المستند وينزلق بعيدًا عندما يكون المؤشر خارج النافذة.
 settings-animations = الحركات
 settings-animations-note = أشرطة ولوحات منزلقة، وصفحات تنساب، وقوائم ومربعات حوار تظهر وتختفي بسلاسة.
 settings-animations-reduced = متوقفة عندما يطلب النظام تقليل الحركة.
 settings-recent-previews = عرض معاينات الملفات الأخيرة
 settings-recent-previews-note = صورة صغيرة لكل ملف PDF أو صورة حديثة في نافذة البدء. عند الإيقاف، تعرض الصفوف مربع نوعها ولا يُقرأ أي ملف حديث.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = نصف قطر الزوايا
-settings-corner-radius-note = لمربعات الحوار وشريط الأدوات العائم.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } بكسل
-settings-overlay = شفافية الطبقة العائمة
-settings-overlay-note = مقدار ما يظهر من الصفحة عبر شريط الأدوات العائم.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = مجلد التوقيعات
 settings-storage-versions = مجلد سجل الإصدارات
 settings-storage-bookmarks = ملف الإشارات المرجعية

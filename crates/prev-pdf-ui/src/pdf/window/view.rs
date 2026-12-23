@@ -70,7 +70,6 @@ impl PdfWindow {
         row.width(Fill).into()
     }
 
-    /// The height of the reading bar at the window's top, in points.
     /// Whether the last bar drawn was the wide full-screen arrangement, with
     /// its own tools, rather than the ordinary bar.
     pub fn wide_full_screen_bar(&self) -> bool {
@@ -122,7 +121,7 @@ impl PdfWindow {
 
     fn view_with_inner<'a>(
         &'a self,
-        mut side: Option<Element<'a, Message>>,
+        side: Option<Element<'a, Message>>,
         mut strip: Option<Element<'a, Message>>,
         comparison: Option<Comparison<'a>>,
         companion: Option<ui::reading::split::Companion<'a>>,
@@ -184,7 +183,7 @@ impl PdfWindow {
                 // The Assistant goes there too, after the Inspector, as it
                 // does under the Markdown and Photo bars.
                 let has_side = side.is_some();
-                let assistant = ui::reading::frame::right_panel(side.take());
+                let assistant = ui::reading::frame::right_panel(side);
                 let bars: Element<'_, Message> = {
                     let has_tabs = strip.is_some();
                     let floating_top = has_tabs && component::floating_bars_enabled();
@@ -284,13 +283,7 @@ impl PdfWindow {
                     ]
                     .into()
                 };
-                // Panels on the right run the window's whole height. Last, so
-                // opening one leaves the canvas where it is in the widget tree.
-                let mut window = iced::widget::row![bars].height(Fill);
-                if let Some(side) = side.take() {
-                    window = window.push(side);
-                }
-                window.into()
+                iced::widget::row![bars].height(Fill).into()
             }
         };
         let body = if matches!(self.state, State::Ready(_)) {
@@ -437,7 +430,8 @@ impl PdfWindow {
         // Boxes over the page are placed from the unstretched offset, so the
         // page holds still while one is open.
         let editors = self.page_editors(viewer);
-        let over_page = editors.is_some() || self.selection_pill_visible();
+        let pill = self.selection_pill_geometry();
+        let over_page = editors.is_some() || pill.is_some();
         let scroll = self
             .reading
             .configure(scrollable(canvas), Message::Reading)
@@ -529,7 +523,7 @@ impl PdfWindow {
         if let Some(overlay) = self.drop_overlay() {
             return iced::widget::stack![scroll, editors, overlay].into();
         }
-        if let Some(pill) = self.selection_pill_overlay(viewer) {
+        if let Some(pill) = pill.map(|geom| self.selection_pill_overlay(geom)) {
             return iced::widget::stack![scroll, editors, pill].into();
         }
         iced::widget::stack![scroll, editors].into()

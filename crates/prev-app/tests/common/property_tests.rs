@@ -389,7 +389,7 @@ fn property_external_file_replacement_never_overwritten() {
 #[test]
 fn property_laser_markup_autohide_tabbar_state_machine() {
     use laser::Event::*;
-    use pdf_window::{MarkupArrange, Message as Pdf};
+    use pdf_window::{Customize, Message as Pdf};
     isolate_stores();
     let _floating_guard = prev::ui::component::scoped_floating_bars(false);
 
@@ -421,8 +421,8 @@ fn property_laser_markup_autohide_tabbar_state_machine() {
             pdf(Pdf::Laser(Release)),
             Message::AutoHideToolbarToggled(true),
             pdf(Pdf::ToggleMarkupBar),
-            pdf(Pdf::ArrangeMarkup(MarkupArrange::Open)),
-            pdf(Pdf::ArrangeMarkup(MarkupArrange::Done)),
+            pdf(Pdf::Customize(Customize::Open)),
+            pdf(Pdf::Customize(Customize::Done)),
             Message::AutoHideToolbarToggled(false),
             pdf(Pdf::Laser(Toggle)),
             pdf(Pdf::Laser(SetActive(false))),

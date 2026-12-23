@@ -22,7 +22,7 @@ pub(super) enum Source {
 impl Source {
     pub(super) fn render(&self) -> Option<Frame> {
         match self {
-            Self::Raster(bytes, format) => prev_image::decode::decode(bytes, *format)
+            Self::Raster(bytes, format) => prev_image::decode::decode_shared(bytes, *format)
                 .ok()?
                 .frames
                 .into_iter()
@@ -34,7 +34,8 @@ impl Source {
 
 #[derive(Debug, Clone)]
 pub struct Picture {
-    pub(super) id: Id,
+    pub(super) id: iced::widget::Id,
+    pub(super) revision: Option<prev_store::atomic::FileIdentity>,
     pub(super) width: f32,
     source: Source,
     pixels: Size,
@@ -58,7 +59,8 @@ impl Picture {
         let pixels = Size::new(frame.width as f32, frame.height as f32);
         let image = handle(frame);
         Self {
-            id: image.id(),
+            id: iced::widget::Id::unique(),
+            revision: None,
             width,
             source,
             pixels,
@@ -66,6 +68,17 @@ impl Picture {
                 handle: Some(image),
                 ..State::default()
             })),
+        }
+    }
+
+    pub(super) fn deferred(source: Source, (w, h): (u32, u32)) -> Self {
+        Self {
+            id: iced::widget::Id::unique(),
+            revision: None,
+            width: w as f32,
+            source,
+            pixels: Size::new(w as f32, h as f32),
+            state: Default::default(),
         }
     }
 
@@ -90,11 +103,11 @@ impl Picture {
             fit,
         });
         if display {
-            let id = self.id;
+            let id = self.id.clone();
             iced::widget::sensor(view)
-                .key((id, self.state().handle.is_some()))
+                .key((id.clone(), self.state().handle.is_some()))
                 .anticipate(1800.)
-                .on_show(move |_| Message::WarmPicture(id))
+                .on_show(move |_| Message::WarmPicture(id.clone()))
                 .into()
         } else {
             view
@@ -103,11 +116,6 @@ impl Picture {
 
     fn shed(&self) {
         self.state().handle = None;
-    }
-
-    fn accept(&self, image: Handle) {
-        memory_budget::incoming(memory_budget::size(&image));
-        self.state().handle = Some(image);
     }
 }
 
@@ -159,17 +167,14 @@ impl Widget<Message, Theme, Renderer> for View<'_> {
         };
         let image = match cached {
             Some(image) => image,
+            // Only output needs pixels immediately. The reader's sensor
+            // requests a worker even when a jump bypasses its margin.
+            None if self.display => return,
             None => {
-                // A jump can bypass the prefetch margin. Draw this same
-                // frame from the snapshot instead of changing the layout.
                 let Some(frame) = picture.source.render() else {
                     return;
                 };
-                let image = handle(frame);
-                if self.display {
-                    picture.accept(image.clone());
-                }
-                image
+                handle(frame)
             }
         };
         iced::widget::image::draw(
@@ -204,7 +209,7 @@ impl MarkdownWindow {
         }
     }
 
-    pub(super) fn warm_picture(&self, id: Id) -> iced::Task<Message> {
+    pub(super) fn warm_picture(&self, id: iced::widget::Id) -> iced::Task<Message> {
         let Some(picture) = self.pictures().find(|p| p.id == id) else {
             return iced::Task::none();
         };
@@ -218,11 +223,11 @@ impl MarkdownWindow {
         let source = picture.source.clone();
         iced::Task::perform(
             crate::bg::spawn(move || source.render().map(handle)),
-            move |image| Message::WarmedPicture(id, image.ok().flatten()),
+            move |image| Message::WarmedPicture(id.clone(), image.ok().flatten()),
         )
     }
 
-    pub(super) fn warmed_picture(&self, id: Id, image: Option<Handle>) {
+    pub(super) fn warmed_picture(&self, id: iced::widget::Id, image: Option<Handle>) {
         if let Some(picture) = self.pictures().find(|p| p.id == id) {
             let mut state = picture.state();
             state.warming = false;
@@ -306,7 +311,7 @@ mod tests {
         *window.theme.borrow_mut() = Some(Theme::Light);
         window
             .images
-            .insert("figure.png".into(), load_image(png.clone()).unwrap());
+            .insert("figure.png".into(), load_image(png.clone(), false).unwrap());
         window.rich = window.missing_rich_sync(false);
         let before = window.draw_picture(1.).unwrap();
         assert!(
@@ -317,7 +322,10 @@ mod tests {
                 .iter()
                 .any(|p| p[0] > 220 && p[1] < 40 && p[2] < 60)
         );
-        let ids = window.pictures().map(|p| p.id).collect::<HashSet<_>>();
+        let ids = window
+            .pictures()
+            .filter_map(|p| p.state().handle.as_ref().map(Handle::id))
+            .collect::<HashSet<_>>();
         assert_eq!(ids.len(), 2);
         window.release(&ids);
         write([0, 0, 255]);
@@ -326,6 +334,25 @@ mod tests {
         assert_eq!((before.width, before.height), (after.width, after.height));
         assert!(before.pixels == after.pixels);
         assert_eq!(window.picture_bytes(), 0);
+    }
+
+    #[test]
+    fn deferred_picture_keeps_the_original_pixels_and_layout_after_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagram.png");
+        let write = |color| {
+            ::image::RgbImage::from_pixel(213, 100, ::image::Rgb::<u8>(color))
+                .save(&path)
+                .unwrap()
+        };
+        write([200, 19, 3]);
+        let picture = load_image(path.clone(), true).unwrap();
+        assert_eq!(picture.pixels, Size::new(213., 100.));
+        assert_eq!(picture.bytes(), 0);
+        write([0, 0, 255]);
+        let frame = picture.source.render().unwrap();
+        assert_eq!(&frame.pixels[..4], &[200, 19, 3, 255]);
+        assert_eq!((frame.width, frame.height), (213, 100));
     }
 
     #[test]

@@ -203,7 +203,7 @@ pub fn typing_key(key: &Key, modifiers: Modifiers) -> bool {
 impl Binding {
     pub fn record(key: &Key, modifiers: Modifiers) -> Result<Self, String> {
         let invalid = "Press a letter or a key with a modifier.";
-        let bits = modifier_bits(modifiers).ok_or(invalid)?;
+        let bits = modifier_bits(modifiers);
         let key = match key.as_ref() {
             Key::Character(s)
                 if s.len() == 1
@@ -230,14 +230,14 @@ impl Binding {
             return Some(title(*action));
         }
         match (self.modifiers, self.character(), self.named()) {
-            (CTRL, Some("x"), _) => Some("Cut"),
-            (CTRL, Some("h"), _) => Some("Hide"),
-            (CTRL, Some("m"), _) => Some("Minimize"),
-            (m, Some("h"), _) if m == CTRL | ALT => Some("Hide Others"),
-            (m, Some("f"), _) if m == CTRL | MAC_CONTROL => Some("Full Screen"),
-            (m, Some("d"), _) if m == CTRL | MAC_CONTROL => Some("Look Up"),
-            (CTRL, _, Some(Named::Enter)) => Some("Finish Note"),
-            (CTRL, _, Some(Named::Backspace | Named::Delete)) => Some("Delete Selection"),
+            (COMMAND, Some("x"), _) => Some("Cut"),
+            (COMMAND, Some("h"), _) => Some("Hide"),
+            (COMMAND, Some("m"), _) => Some("Minimize"),
+            (m, Some("h"), _) if m == COMMAND | ALT => Some("Hide Others"),
+            (m, Some("f"), _) if m == COMMAND | CONTROL => Some("Full Screen"),
+            (m, Some("d"), _) if m == COMMAND | CONTROL => Some("Look Up"),
+            (COMMAND, _, Some(Named::Enter)) => Some("Finish Note"),
+            (COMMAND, _, Some(Named::Backspace | Named::Delete)) => Some("Delete Selection"),
             (_, _, Some(Named::Escape)) => Some("Cancel"),
             _ => None,
         }
@@ -264,7 +264,7 @@ impl Proposal {
         let Some((lost, action)) = self.conflicts.first() else {
             return vec![];
         };
-        let (map, _) = build(&self.keys, SYSTEM);
+        let (map, _) = build(&self.keys);
         let defaults = defaults();
         let mut choices = Vec::new();
         let letters = lost
@@ -315,7 +315,7 @@ impl Proposal {
             if let Some(reason) = binding.reserved() {
                 return Err(format!("Reserved for {reason}. Try another key."));
             }
-            let (map, _) = build(&self.keys, SYSTEM);
+            let (map, _) = build(&self.keys);
             if let Some((_, taken)) = map.iter().find(|(b, _)| *b == binding) {
                 return Err(format!(
                     "Already used by {}. Try another key.",
@@ -336,7 +336,7 @@ impl Proposal {
 
 /// Rebuild the effective map immediately before the single settings write.
 pub fn validate(keys: &toml::Table) -> Result<(), String> {
-    let (map, problems) = build(keys, SYSTEM);
+    let (map, problems) = build(keys);
     if let Some(problem) = problems.into_iter().next() {
         return Err(problem);
     }
@@ -360,16 +360,16 @@ fn name(action: Action) -> &'static str {
 
 pub fn customized(keys: &toml::Table, action: Action) -> bool {
     let key = name(action);
-    keys.contains_key(key) || keys.get(SYSTEM).and_then(|v| v.get(key)).is_some()
+    keys.contains_key(key) || keys.get(MAC_TABLE).and_then(|v| v.get(key)).is_some()
 }
 
 fn remove(keys: &mut toml::Table, action: Action) {
     let key = name(action);
     keys.remove(key);
-    if let Some(table) = keys.get_mut(SYSTEM).and_then(toml::Value::as_table_mut) {
+    if let Some(table) = keys.get_mut(MAC_TABLE).and_then(toml::Value::as_table_mut) {
         table.remove(key);
         if table.is_empty() {
-            keys.remove(SYSTEM);
+            keys.remove(MAC_TABLE);
         }
     }
 }
@@ -384,8 +384,8 @@ pub fn restore(keys: &toml::Table) -> toml::Table {
 
 fn write(keys: &mut toml::Table, action: Action, bindings: &[Binding]) {
     let key = name(action);
-    let table = if keys.get(SYSTEM).and_then(|t| t.get(key)).is_some() {
-        keys.get_mut(SYSTEM).unwrap().as_table_mut().unwrap()
+    let table = if keys.get(MAC_TABLE).and_then(|t| t.get(key)).is_some() {
+        keys.get_mut(MAC_TABLE).unwrap().as_table_mut().unwrap()
     } else {
         keys
     };
@@ -411,7 +411,7 @@ pub fn propose(
     if protected(action) {
         return Err(title(action));
     }
-    let existing = build(keys, SYSTEM).0;
+    let existing = build(keys).0;
     let mut next = keys.clone();
     let desired = match change {
         Change::Reset => {
@@ -471,7 +471,7 @@ mod tests {
 
     fn resolve(keys: &toml::Table, key: &str) -> Option<Action> {
         let binding = Binding::parse(key).unwrap();
-        let (map, problems) = build(keys, SYSTEM);
+        let (map, problems) = build(keys);
         assert!(problems.is_empty(), "{problems:?}");
         map.into_iter()
             .find_map(|(b, a)| (b == binding).then_some(a))
@@ -499,12 +499,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("settings.toml");
         let mut s = Settings::default();
-        let other = if SYSTEM == "linux" {
-            "windows"
-        } else {
-            "linux"
-        };
-        s.keys = toml::from_str(&format!("[{other}]\npen = 'F5'\n[{SYSTEM}]\npen = 'F6'")).unwrap();
+        s.keys = toml::from_str("[linux]\npen = 'F5'\n[macos]\npen = 'F6'").unwrap();
         s.keys = assign(&s.keys, PEN, "J").keys;
         s.keys = assign(&s.keys, ERASER, "Cmd+Shift+E").keys;
         s.keys = assign(&s.keys, Action::ToggleSplitView, "Cmd+Alt+B").keys;
@@ -522,8 +517,8 @@ mod tests {
         assert_eq!(resolve(&keys, "Ctrl+Shift+E"), None);
         assert_eq!(resolve(&keys, "E"), None);
         let restored = restore(&keys);
-        assert_eq!(restored[other]["pen"].as_str(), Some("F5"));
-        assert_eq!(build(&restored, SYSTEM).0, defaults());
+        assert_eq!(restored["linux"]["pen"].as_str(), Some("F5"));
+        assert_eq!(build(&restored).0, defaults());
     }
 
     #[test]
@@ -541,7 +536,7 @@ mod tests {
         let tabs = assign(&keys, PEN, "Cmd+Shift+]");
         assert_eq!(tabs.conflicts[0].1, Action::NextTab);
         assert_eq!(
-            build(&tabs.keys, SYSTEM)
+            build(&tabs.keys)
                 .0
                 .iter()
                 .filter(|(_, a)| *a == Action::NextTab)
@@ -569,7 +564,7 @@ mod tests {
         validate(&draft.keys).unwrap();
         assert_eq!(resolve(&draft.keys, "Shift+E"), Some(ERASER));
         let mut aliases = assign(&keys, PEN, "Cmd+Shift+]");
-        let other = build(&aliases.keys, SYSTEM)
+        let other = build(&aliases.keys)
             .0
             .into_iter()
             .find(|(_, a)| *a == Action::NextTab)
@@ -605,12 +600,7 @@ mod tests {
         );
         draft.resolve_next(None).unwrap();
         assert_eq!(resolve(&draft.keys, "E"), Some(PEN));
-        assert!(
-            !build(&draft.keys, SYSTEM)
-                .0
-                .iter()
-                .any(|(_, a)| *a == ERASER)
-        );
+        assert!(!build(&draft.keys).0.iter().any(|(_, a)| *a == ERASER));
         write(&mut keys, PEN, &[Binding::parse("Shift+E").unwrap()]);
         assert!(validate(&keys).is_err());
     }
@@ -623,14 +613,12 @@ mod tests {
                 "{c}"
             );
         }
-        {
-            let key = Binding::record(
-                &Key::Character("j".into()),
-                Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT | Modifiers::COMMAND,
-            )
-            .unwrap();
-            assert_eq!(key.label(), "⌃⌥⇧⌘J");
-            assert_eq!(Binding::parse(&key.label()).unwrap(), key);
-        }
+        let key = Binding::record(
+            &Key::Character("j".into()),
+            Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT | Modifiers::COMMAND,
+        )
+        .unwrap();
+        assert_eq!(key.label(), "⌃⌥⇧⌘J");
+        assert_eq!(Binding::parse(&key.label()).unwrap(), key);
     }
 }

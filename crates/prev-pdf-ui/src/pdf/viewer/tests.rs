@@ -139,8 +139,8 @@ impl PageDisplay for Logged {
             pixels: vec![255; (area.width * area.height * 4) as usize],
         })
     }
-    fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
-        Ok(TextLayout::default())
+    fn shared_text(&self) -> prev_pdf::engine::Result<Arc<TextLayout>> {
+        Ok(Arc::default())
     }
 }
 
@@ -916,7 +916,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
                 pixels: vec![255; (a.width * a.height * 4) as usize],
             })
         }
-        fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
+        fn shared_text(&self) -> prev_pdf::engine::Result<Arc<TextLayout>> {
             Err(prev_pdf::engine::Error::Engine(
                 "cannot read this page".into(),
             ))

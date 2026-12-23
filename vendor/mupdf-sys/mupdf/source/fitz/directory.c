@@ -26,13 +26,7 @@
 #include <errno.h>
 #include <sys/stat.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <errno.h>
-#define stat _stat
-#else
 #include <dirent.h>
-#endif
 
 typedef struct
 {
@@ -95,25 +89,12 @@ static int has_dir_entry(fz_context *ctx, fz_archive *arch, const char *name)
 int
 fz_is_directory(fz_context *ctx, const char *path)
 {
-#ifdef _WIN32
-	wchar_t *wpath = fz_wchar_from_utf8(ctx, path);
-	struct stat info;
-	int ret;
-
-	ret = _wstat(wpath, &info);
-	fz_free(ctx, wpath);
-	if (ret < 0)
-		return 0;
-
-	return S_ISDIR(info.st_mode);
-#else
 	struct stat info;
 
 	if (stat(path, &info) < 0)
 		return 0;
 
 	return S_ISDIR(info.st_mode);
-#endif
 }
 
 static int
@@ -139,20 +120,10 @@ fz_archive *
 fz_open_directory(fz_context *ctx, const char *path)
 {
 	fz_directory *dir;
-#ifdef _WIN32
-	WCHAR *wpath = NULL;
-	size_t z = 3;
-	HANDLE h = NULL;
-	WIN32_FIND_DATAW dw;
-
-	fz_var(wpath);
-	fz_var(h);
-#else
 	DIR *dp;
 	struct dirent *ep;
 
 	fz_var(dp);
-#endif
 
 	if (!fz_is_directory(ctx, path))
 		fz_throw(ctx, FZ_ERROR_FORMAT, "'%s' is not a directory", path);
@@ -168,68 +139,6 @@ fz_open_directory(fz_context *ctx, const char *path)
 
 	fz_try(ctx)
 	{
-#ifdef _WIN32
-		char const *p = path;
-		WCHAR *w;
-		while (*p)
-		{
-			int rune;
-			p += fz_chartorune(&rune, p);
-			if (rune >= 0x10000 || rune < 0)
-			{
-				errno = EINVAL;
-				fz_throw(ctx, FZ_ERROR_SYSTEM, "Unrepresentable UTF-8 char in directory name");
-			}
-			z++;
-		}
-		w = wpath = fz_malloc(ctx, z * sizeof(WCHAR));
-		p = path;
-		while (*p)
-		{
-			int rune;
-			p += fz_chartorune(&rune, p);
-			*w++ = rune;
-		}
-		w[0] = '\\';
-		w[1] = '*';
-		w[2] = 0;
-
-		/* Now enumerate the paths. */
-		h = FindFirstFileW(wpath, &dw);
-		if (h == INVALID_HANDLE_VALUE)
-			break;
-
-		do
-		{
-			char *u;
-
-			if (dir->max_entries == dir->num_entries)
-			{
-				int newmax = dir->max_entries * 2;
-				if (newmax == 0)
-					newmax = 32;
-
-				dir->entries = fz_realloc(ctx, dir->entries, sizeof(*dir->entries) * newmax);
-				dir->max_entries = newmax;
-			}
-
-			/* Count the len as utf-8. */
-			w = dw.cFileName;
-			z = 1;
-			while (*w)
-				z += fz_runelen(*w++);
-
-			u = dir->entries[dir->num_entries] = fz_malloc(ctx, z);
-			dir->num_entries++;
-
-			/* Copy the name across. */
-			w = dw.cFileName;
-			while (*w)
-				u += fz_runetochar(u, *w++);
-			*u = 0;
-		}
-		while (FindNextFileW(h, &dw));
-#else
 		dp = opendir(path);
 		if (dp == NULL)
 			break;
@@ -249,19 +158,12 @@ fz_open_directory(fz_context *ctx, const char *path)
 			dir->entries[dir->num_entries] = fz_strdup(ctx, ep->d_name);
 			dir->num_entries++;
 		}
-#endif
 		dir->path = fz_strdup(ctx, path);
 	}
 	fz_always(ctx)
 	{
-#ifdef _WIN32
-		fz_free(ctx, wpath);
-		if (h)
-			(void)FindClose(h);
-#else
 		if (dp)
 			(void)closedir(dp);
-#endif
 	}
 	fz_catch(ctx)
 	{

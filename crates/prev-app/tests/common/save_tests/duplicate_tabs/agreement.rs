@@ -26,9 +26,8 @@ fn cache_picture(d: &mut Driver, path: &Path) {
     d.prev.settings.show_recent_previews = true;
     let key = start::preview::Key::now(path).unwrap();
     d.prev.recent_files = vec![start::RecentFile {
-        modified: None,
-        path: path.to_owned(),
         preview: Some(key.clone()),
+        ..start::RecentFile::at(path.to_owned())
     }];
     render_picture(d, &key);
 }

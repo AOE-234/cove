@@ -24,6 +24,8 @@ pub struct ShownImage {
 pub enum Pixels {
     /// The first frame, with the window's edits.
     Raster(Arc<Frame>),
+    /// A picture of this size as it was opened, in the window's own bytes.
+    Opened((u32, u32), Bytes),
     /// Edits still being drawn: the work that draws them, once, and the
     /// size they come out at.
     Edits(Arc<std::sync::Mutex<Option<DrawEdits>>>, (u32, u32)),
@@ -37,14 +39,23 @@ impl Pixels {
     /// The pixels, scaled down to fit `max_side` if they are larger.
     /// Slow: call it off the interface thread.
     pub fn draw(&self, max_side: Option<u32>) -> Result<Frame, String> {
-        let fit = |width: f32, height: f32| {
-            max_side.map_or(1.0, |side| (side as f32 / width.max(height)).min(1.0))
+        let draw = |(width, height): (u32, u32), pixels: &[u8]| match max_side {
+            Some(side) if side < width.max(height) => {
+                editor::shrunk((width, height), pixels, side, Duration::ZERO)
+                    .ok_or_else(|| "the image's pixels are incomplete".to_owned())
+            }
+            _ => Ok(Frame {
+                width,
+                height,
+                pixels: pixels.to_vec(),
+                delay: Duration::ZERO,
+            }),
         };
         match self {
             Pixels::Svg(svg) => {
                 let (width, height) = svg.size();
-                svg.render(fit(width, height))
-                    .map_err(|error| error.describe())
+                let scale = max_side.map_or(1.0, |side| (side as f32 / width.max(height)).min(1.0));
+                svg.render(scale).map_err(|error| error.describe())
             }
             Pixels::Edits(draw, _) => {
                 let draw = draw
@@ -54,29 +65,8 @@ impl Pixels {
                     .ok_or("the edits were drawn already")?;
                 Pixels::Raster(Arc::new(draw())).draw(max_side)
             }
-            Pixels::Raster(frame) => {
-                let scale = fit(frame.width as f32, frame.height as f32);
-                if scale >= 1.0 {
-                    return Ok(Frame::clone(frame));
-                }
-                let image =
-                    ::image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels.clone())
-                        .ok_or("the image's pixels are incomplete")?;
-                let width = ((frame.width as f32 * scale).round() as u32).max(1);
-                let height = ((frame.height as f32 * scale).round() as u32).max(1);
-                let small = ::image::imageops::resize(
-                    &image,
-                    width,
-                    height,
-                    ::image::imageops::FilterType::Triangle,
-                );
-                Ok(Frame {
-                    width,
-                    height,
-                    pixels: small.into_raw(),
-                    delay: Duration::ZERO,
-                })
-            }
+            Pixels::Raster(frame) => draw((frame.width, frame.height), &frame.pixels),
+            Pixels::Opened(size, pixels) => draw(*size, pixels),
         }
     }
 }

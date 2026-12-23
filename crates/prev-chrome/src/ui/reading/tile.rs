@@ -160,7 +160,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
         if self.ink.is_some()
             && (self.active || hover > 0.)
             && let Some(handle) =
-                super::symbols_macos::tinted_sf_symbol_medium("chevron.down", 9., 12, title(theme))
+                super::symbols_macos::tinted_sf_symbol("chevron.down", 9., 12, true, title(theme))
         {
             let r = quad.bounds;
             let rect = Rectangle {

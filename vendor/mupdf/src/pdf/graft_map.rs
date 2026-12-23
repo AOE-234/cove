@@ -26,10 +26,7 @@ impl PdfGraftMap {
 
 impl Drop for PdfGraftMap {
     fn drop(&mut self) {
-        if !self.inner.is_null() {
-            unsafe {
-                pdf_drop_graft_map(context(), self.inner);
-            }
-        }
+        // SAFETY: the map is ours to drop.
+        unsafe { pdf_drop_graft_map(context(), self.inner) };
     }
 }

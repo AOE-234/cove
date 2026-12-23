@@ -185,9 +185,14 @@ impl OrientedLine {
         {
             return (m.u_min, m.u_max, m.d_min, m.d_max);
         }
+        Self::span(&line.chars, u, d)
+    }
+
+    /// The first and last places of `letters` along `u`, and along `d`.
+    fn span(letters: &[TextChar], u: (f32, f32), d: (f32, f32)) -> (f32, f32, f32, f32) {
         let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut d_min, mut d_max) = (f32::INFINITY, f32::NEG_INFINITY);
-        for ch in &line.chars {
+        for ch in letters {
             let q = ch.quad;
             for p in [q.ul, q.ur, q.ll, q.lr] {
                 let pu = p.x * u.0 + p.y * u.1;
@@ -480,6 +485,12 @@ impl TextLayout {
             .flat_map(|line| line.chars.iter())
             .filter(|ch| !ch.character.is_whitespace())
             .count()
+    }
+
+    /// The page's words as [`crate::find::letters`] gives them.
+    pub(crate) fn letters(&self) -> String {
+        let chars = self.lines.iter().flat_map(|line| &line.chars);
+        crate::find::letters(chars.map(|ch| ch.character))
     }
 
     /// Every match of `needle` in reading order, matched as Find matches

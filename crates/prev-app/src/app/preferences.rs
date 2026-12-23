@@ -197,7 +197,6 @@ impl Prev {
             .into()
     }
 
-    /// Settings as a dialog over window `id`. They apply to every window.
     /// The interface's language: the system's, or one prev has text for,
     /// each named in its own language.
     pub(super) fn language_field(&self) -> Element<'_, Message> {
@@ -592,7 +591,7 @@ impl Prev {
         Task::none()
     }
 
-    /// Close, Quit and explicit rereads observe the last accepted choices.
+    /// Quit and explicit rereads observe the last accepted choices.
     pub fn drain_preferences(&mut self) {
         self.submit_places();
         let _ = self.places.drain();

@@ -389,11 +389,11 @@ fn menu_sf_row<'a>(
         .push(container(bar::sf_symbol(sf_name, fallback, 14.5, 20, false, tint)).center(20))
         .push(text(label).size(13).style(move |theme| {
             let s = Scheme::of(theme);
-            let color = match (enabled, destructive, selected) {
-                (false, _, _) => s.disabled,
-                (true, true, _) => s.error,
-                (true, false, true) => bar::active_ink(theme),
-                (true, false, false) => s.on_surface,
+            let color = match tint {
+                bar::SymbolTint::Disabled => s.disabled,
+                bar::SymbolTint::Error => s.error,
+                bar::SymbolTint::Active => bar::active_ink(theme),
+                _ => s.on_surface,
             };
             text::Style { color: Some(color) }
         }));

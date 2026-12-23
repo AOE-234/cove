@@ -10,7 +10,7 @@ pub mod metadata;
 mod mupdf_image;
 pub mod svg;
 mod tiff_meta;
-pub mod xmp;
+mod xmp;
 
 pub use format::ImageFormat;
 
@@ -21,4 +21,17 @@ pub(crate) fn threads_for(pixels: usize) -> usize {
         return 1;
     }
     std::thread::available_parallelism().map_or(4, |count| count.get().min(12))
+}
+
+/// CoreGraphics and tiny-skia both supply premultiplied RGBA. Leave
+/// transparent pixels alone (a tiny-skia pixel with zero alpha is black).
+fn unpremultiply(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        if alpha != 0 && alpha != 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
 }

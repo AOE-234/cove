@@ -79,17 +79,8 @@ pub(super) fn decode_fitted_neighbor(
     let thumb = thumbnail_of(&frame);
     let max_side = frame.width.max(frame.height).max(1);
     let handle = if max_side > target_px {
-        let scale = target_px as f32 / max_side as f32;
-        let w = ((frame.width as f32 * scale).round() as u32).max(1);
-        let h = ((frame.height as f32 * scale).round() as u32).max(1);
-        let buf = ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(
-            frame.width,
-            frame.height,
-            frame.pixels.as_slice(),
-        )?;
-        let resized =
-            ::image::imageops::resize(&buf, w, h, ::image::imageops::FilterType::Triangle);
-        rgba_handle(resized.width(), resized.height(), resized.into_raw().into())
+        let small = editor::shrunk(size, &frame.pixels, target_px, Duration::ZERO)?;
+        rgba_handle(small.width, small.height, small.pixels.into())
     } else {
         rgba_handle(frame.width, frame.height, frame.pixels.into())
     };
@@ -102,30 +93,46 @@ pub(super) fn decode_fitted_neighbor(
 }
 
 pub(super) fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
-    load_for_display(path, source, None)
+    load_for_display(path, source, None, |_| None)
 }
 
 pub(super) fn load_for_display(
     path: &Path,
     source: Source,
     screen: Option<(f32, f32)>,
+    opening_scale: impl FnOnce(&Svg) -> Option<f32>,
 ) -> Result<LoadedImage, String> {
     match source {
         Source::Svg => {
             let (bytes, identity) = read_revision(path).map_err(|error| error.to_string())?;
-            let svg = Svg::parse(&bytes, path.parent()).map_err(|error| error.describe())?;
+            let svg = Svg::parse_isolated(&bytes).map_err(|error| error.describe())?;
             let svg_source = (bytes.len() <= 8 * 1024 * 1024)
                 .then(|| String::from_utf8(bytes).ok())
                 .flatten()
                 .map(Arc::new);
             let (width, height) = svg.size();
             let scale = THUMBNAIL_SIZE as f32 / width.max(height).max(1.0);
-            let thumbnail = svg.render(scale).map_err(|error| error.describe())?;
-            // The brightness stays whole: export reads it to pick a JPEG
-            // background that keeps see-through shapes visible. Only the
-            // viewer backdrop also weighs whether the drawing paints its own
-            // opaque background (see `ImageWindow::backdrop`).
-            let ink = svg.ink();
+            // Start the selected page immediately. Keep the separate ink
+            // sample and thumbnail at their exact sizes for backdrop,
+            // export and filmstrip consistency. Neighbours need no page.
+            let page_scale = opening_scale(&svg);
+            let (thumbnail, ink, opening_svg) = std::thread::scope(|scope| {
+                let page = page_scale.and_then(|zoom| {
+                    let svg = &svg;
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || {
+                            svg.render(zoom)
+                                .ok()
+                                .map(|frame| (zoom, into_frame_handle(frame)))
+                        })
+                        .ok()
+                });
+                let thumbnail = svg.render(scale).map_err(|error| error.describe())?;
+                let ink = svg.ink();
+                let page = page.and_then(|job| job.join().ok().flatten());
+                Ok::<_, String>((thumbnail, ink, page))
+            })?;
+
             let svg_paints_background = ink.is_some_and(|ink| ink.paints_own_background());
             let svg_ink_luminance = ink.map(|ink| ink.luminance);
             Ok(LoadedImage {
@@ -136,6 +143,7 @@ pub(super) fn load_for_display(
                 profile: None,
                 thumbnail: rgba_handle(thumbnail.width, thumbnail.height, thumbnail.pixels.into()),
                 svg: Some(svg),
+                opening_svg,
                 svg_source,
                 svg_ink_luminance,
                 svg_paints_background,
@@ -231,6 +239,7 @@ pub(super) fn loaded_raster(
         full,
         profile,
         svg: None,
+        opening_svg: None,
         svg_source: None,
         svg_ink_luminance: None,
         svg_paints_background: false,
@@ -263,11 +272,39 @@ pub(super) fn thumbnail_of(frame: &Frame) -> Handle {
     };
     let scale = THUMBNAIL_SIZE as f32 / frame.width.max(frame.height).max(1) as f32;
     let small = if scale < 1.0 {
-        ::image::imageops::thumbnail(
-            &buffer,
-            ((frame.width as f32 * scale).round() as u32).max(1),
-            ((frame.height as f32 * scale).round() as u32).max(1),
-        )
+        let width = ((frame.width as f32 * scale).round() as u32).max(1);
+        let height = ((frame.height as f32 * scale).round() as u32).max(1);
+        // Whole source rows per thumbnail row let bands use exactly the
+        // same filter as a single pass. Fractional boundaries need the full view.
+        if frame.pixels.len() >= 16 * 1024 * 1024
+            && height >= 4
+            && frame.height.is_multiple_of(height)
+            && height.is_multiple_of(4)
+        {
+            return std::thread::scope(|scope| {
+                let jobs: Vec<_> = frame
+                    .pixels
+                    .chunks_exact(frame.pixels.len() / 4)
+                    .map(|band| {
+                        scope.spawn(move || {
+                            let view = ::image::ImageBuffer::<::image::Rgba<u8>, _>::from_raw(
+                                frame.width,
+                                frame.height / 4,
+                                band,
+                            )
+                            .unwrap();
+                            ::image::imageops::thumbnail(&view, width, height / 4).into_raw()
+                        })
+                    })
+                    .collect();
+                let pixels: Vec<_> = jobs
+                    .into_iter()
+                    .flat_map(|job| job.join().expect("thumbnail rows"))
+                    .collect();
+                rgba_handle(width, height, pixels.into())
+            });
+        }
+        ::image::imageops::thumbnail(&buffer, width, height)
     } else {
         ::image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels.clone())
             .unwrap_or_default()
@@ -302,7 +339,28 @@ pub(super) fn downscale(pixels: &[u8], width: u32, height: u32, divisor: u32) ->
     ))
 }
 
-/// Between the details in the toolbar.
+impl ImageWindow {
+    /// Whether the picture at `index` holds work not yet in its file, or is
+    /// in use by a job, so its pixels must stay in memory.
+    pub(super) fn must_keep(&self, index: usize) -> bool {
+        let item = &self.items[index];
+        item.save_failed
+            || item.reloading_after_revert
+            || item.markup_starting
+            || markup::keeps(item)
+            || self.metadata_running > 0
+            || self.saves_running.iter().any(|(i, ..)| *i == index)
+            || self.pending_edits.iter().any(|(i, ..)| *i == index)
+            || self.restoring.is_some_and(|(i, _)| i == index)
+            || self
+                .chrome
+                .filmstrip_context
+                .is_some_and(|(i, _)| i == index)
+            || matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some())
+    }
+}
+
+/// The pictures this window holds, for the app's memory limit.
 impl crate::memory_budget::Cache for ImageWindow {
     fn inventory(&self, pictures: &mut crate::memory_budget::Inventory, active: bool) {
         use crate::memory_budget::Priority;
@@ -321,20 +379,7 @@ impl crate::memory_budget::Cache for ImageWindow {
                 pictures.keep(&early.handle);
             }
             let selected = index == self.current;
-            let protected = selected
-                || markup::keeps(item)
-                || item.save_failed
-                || item.markup_starting
-                || item.reloading_after_revert
-                || self.metadata_running > 0
-                || self.pending_edits.iter().any(|(i, ..)| *i == index)
-                || self.saves_running.iter().any(|(i, ..)| *i == index)
-                || self
-                    .chrome
-                    .filmstrip_context
-                    .is_some_and(|(i, _)| i == index)
-                || self.restoring.is_some_and(|(i, _)| i == index)
-                || matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some());
+            let protected = selected || self.must_keep(index);
             let used = self.thumbnail_used.get(&index).copied().unwrap_or_default();
             if let Some(thumb) = &item.thumbnail {
                 if protected || self.filmstrip_rows.contains(&index) || neighbors.contains(&index) {

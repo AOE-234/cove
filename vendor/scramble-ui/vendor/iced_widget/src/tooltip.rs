@@ -19,7 +19,7 @@
 //!         "Hover me to display the tooltip!",
 //!         container("This is the tooltip contents!")
 //!             .padding(10)
-//!             .style(container::rounded_box),
+//!             .style(container::dark),
 //!         tooltip::Position::Bottom,
 //!     ).into()
 //! }
@@ -74,7 +74,7 @@ fn warm(now: Instant) -> bool {
 ///         "Hover me to display the tooltip!",
 ///         container("This is the tooltip contents!")
 ///             .padding(10)
-///             .style(container::rounded_box),
+///             .style(container::dark),
 ///         tooltip::Position::Bottom,
 ///     ).into()
 /// }

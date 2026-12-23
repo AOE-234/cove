@@ -213,7 +213,7 @@ pub fn menu_row<'a, M: Clone + 'a>(
     )
 }
 
-fn row_button<'a, M: Clone + 'a>(
+pub(super) fn row_button<'a, M: Clone + 'a>(
     icon: impl Into<Element<'a, M>>,
     label: impl Into<Element<'a, M>>,
     trailing: impl Into<Element<'a, M>>,

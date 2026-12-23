@@ -54,9 +54,6 @@ impl PdfWindow {
         self.notice.as_deref().or(self.lasting_notice.as_deref())
     }
 
-    /// A window for marking up an image, from `path`, a PDF made of it
-    /// with `prev_pdf::image_document`. It shows one page fitted to the
-    /// view with the markup bar, and never writes the file.
     pub fn set_live_text_enabled(&mut self, enabled: bool) -> Task<Message> {
         self.live_text_enabled = enabled;
         Task::batch([
@@ -77,7 +74,9 @@ impl PdfWindow {
         self.pill_dismissed = true;
     }
 
-    pub(super) fn selection_pill_visible(&self) -> bool {
+    pub(super) fn selection_pill_geometry(
+        &self,
+    ) -> Option<crate::pdf::viewer::SelectionPillGeometry> {
         if !self.selection_pill_enabled
             || self.pill_dismissed
             || self.image_mode
@@ -87,28 +86,23 @@ impl PdfWindow {
             || self.menu.is_some()
             || self.overflow.is_some()
         {
-            return false;
-        }
-        let Some(viewer) = self.viewer() else {
-            return false;
-        };
-        viewer.selection_made_by_mouse()
-            && !viewer.is_dragging_selection()
-            && viewer.edit.tool == super::super::markup::Tool::Select
-            && viewer.edit.text.is_none()
-            && viewer.edit.field.is_none()
-            && viewer.selection_pill_geometry().is_some()
-    }
-
-    pub(super) fn selection_pill_overlay<'a>(
-        &'a self,
-        viewer: &'a PdfViewer,
-    ) -> Option<Element<'a, Message>> {
-        use crate::ui::selection_pill::{self, PillAction, PillGlyph, PlacementInput};
-        if !self.selection_pill_visible() {
             return None;
         }
-        let geom = viewer.selection_pill_geometry()?;
+        let viewer = self.viewer()?;
+        if viewer.edit.tool != super::super::markup::Tool::Select
+            || viewer.edit.text.is_some()
+            || viewer.edit.field.is_some()
+        {
+            return None;
+        }
+        viewer.selection_pill_geometry()
+    }
+
+    pub(super) fn selection_pill_overlay(
+        &self,
+        geom: crate::pdf::viewer::SelectionPillGeometry,
+    ) -> Element<'_, Message> {
+        use crate::ui::selection_pill::{self, PillAction, PillGlyph, PlacementInput};
         let hl = self.markup_tools.highlight_color;
         let hl_color = iced::Color::from_rgb8(hl[0], hl[1], hl[2]);
         let actions = vec![
@@ -154,12 +148,7 @@ impl PdfWindow {
             x: geom.context_doc.0,
             y: geom.context_doc.1,
         });
-        Some(selection_pill::overlay(
-            placement,
-            actions,
-            self.modifiers.shift(),
-            right_click,
-        ))
+        selection_pill::overlay(placement, actions, self.modifiers.shift(), right_click)
     }
 
     /// Shows the page at `zoom` with the point at `fraction` of its size in
@@ -432,7 +421,6 @@ impl PdfWindow {
             .is_some_and(|v| v.edit.text.is_some() || v.edit.typing_field())
     }
 
-    /// The file the window shows.
     pub fn restore_reading_place(&mut self, place: Option<prev_store::places::Place>) {
         self.restore_place = place;
     }

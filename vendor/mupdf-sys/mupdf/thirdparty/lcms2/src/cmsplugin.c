@@ -185,11 +185,7 @@ cmsBool CMSEXPORT  _cmsReadFloat32Number(cmsContext ContextID, cmsIOHANDLER* io,
         // Safeguard which covers against absurd values
         if (*n > 1E+20 || *n < -1E+20) return FALSE;
 
-        #if defined(_MSC_VER) && _MSC_VER < 1800
-           return TRUE;
-        #elif defined (__BORLANDC__)
-           return TRUE;
-        #elif !defined(_MSC_VER) && (defined(__STDC_VERSION__) && __STDC_VERSION__ < 199901L) && !defined(HAVE_FPCLASSIFY)
+        #if   (defined(__STDC_VERSION__) && __STDC_VERSION__ < 199901L) && !defined(HAVE_FPCLASSIFY)
            return TRUE;
         #else
 
@@ -662,51 +658,17 @@ static _cmsMutex _cmsContextPoolHeadMutex = CMS_MUTEX_INITIALIZER;
 static struct _cmsContext_struct* _cmsContextPoolHead = NULL;
 
 
-// Make sure context is initialized (needed on windows)
+// Make sure context is initialized
 static
 cmsBool InitContextMutex(void)
 {
     // See the comments regarding locking in lcms2_internal.h
     // for an explanation of why we need the following code.
 #ifndef CMS_NO_PTHREADS
-#ifdef CMS_IS_WINDOWS_
-#ifndef CMS_RELY_ON_WINDOWS_STATIC_MUTEX_INIT
-
-    static cmsBool already_initialized = FALSE;
-
-    if (!already_initialized)
-    {
-        static HANDLE _cmsWindowsInitMutex = NULL;
-        static volatile HANDLE* mutex = &_cmsWindowsInitMutex;
-
-        if (*mutex == NULL)
-        {
-            HANDLE p = CreateMutex(NULL, FALSE, NULL);
-            if (p && InterlockedCompareExchangePointer((void**)mutex, (void*)p, NULL) != NULL)
-                CloseHandle(p);
-        }
-        if (*mutex == NULL || WaitForSingleObject(*mutex, INFINITE) == WAIT_FAILED)
-        {
-            cmsSignalError(0, cmsERROR_INTERNAL, "Mutex lock failed");
-            return FALSE;
-        }
-        if (((void**)&_cmsContextPoolHeadMutex)[0] == NULL)
-            InitializeCriticalSection(&_cmsContextPoolHeadMutex);
-        if (*mutex == NULL || !ReleaseMutex(*mutex))
-        {
-            cmsSignalError(0, cmsERROR_INTERNAL, "Mutex unlock failed");
-            return FALSE;
-        }
-        already_initialized = TRUE;
-    }
-#endif
-#endif
 #endif
 
     return TRUE;
 }
-
-
 
 // Internal, get associated pointer, with guessing. Never returns NULL.
 struct _cmsContext_struct* _cmsGetContext(cmsContext ContextID)

@@ -20,7 +20,6 @@
 //! }
 //! ```
 use crate::container;
-use crate::core::alignment;
 use crate::core::border::{self, Border};
 use crate::core::keyboard;
 use crate::core::layout;
@@ -29,14 +28,13 @@ use crate::core::overlay;
 use crate::core::renderer;
 use crate::core::text;
 use crate::core::time::{Duration, Instant};
-use crate::core::touch;
 use crate::core::widget;
 use crate::core::widget::operation::{self, Operation};
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
-    self, Background, Clipboard, Color, Element, Event, InputMethod, Layout,
-    Length, Padding, Pixels, Point, Rectangle, Shadow, Shell, Size, Theme,
+    Background, Clipboard, Color, Element, Event, InputMethod, Layout,
+    Length, Padding, Pixels, Point, Rectangle, Shell, Size, Theme,
     Vector, Widget,
 };
 
@@ -95,7 +93,6 @@ pub struct Scrollable<
     width: Length,
     height: Length,
     direction: Direction,
-    auto_scroll: bool,
     grab_pan: bool,
     content: Element<'a, Message, Theme, Renderer>,
     lock_horizontal: bool,
@@ -133,7 +130,6 @@ where
             width: Length::Shrink,
             height: Length::Shrink,
             direction: direction.into(),
-            auto_scroll: false,
             grab_pan: false,
             content: content.into(),
             on_scroll: None,
@@ -261,37 +257,9 @@ where
         self
     }
 
-    /// Anchors the vertical [`Scrollable`] direction to the top.
-    pub fn anchor_top(self) -> Self {
-        self.anchor_y(Anchor::Start)
-    }
-
     /// Anchors the vertical [`Scrollable`] direction to the bottom.
     pub fn anchor_bottom(self) -> Self {
         self.anchor_y(Anchor::End)
-    }
-
-    /// Anchors the horizontal [`Scrollable`] direction to the left.
-    pub fn anchor_left(self) -> Self {
-        self.anchor_x(Anchor::Start)
-    }
-
-    /// Anchors the horizontal [`Scrollable`] direction to the right.
-    pub fn anchor_right(self) -> Self {
-        self.anchor_x(Anchor::End)
-    }
-
-    /// Sets the [`Anchor`] of the horizontal direction of the [`Scrollable`], if applicable.
-    pub fn anchor_x(mut self, alignment: Anchor) -> Self {
-        match &mut self.direction {
-            Direction::Horizontal(horizontal)
-            | Direction::Both { horizontal, .. } => {
-                horizontal.alignment = alignment;
-            }
-            Direction::Vertical { .. } => {}
-        }
-
-        self
     }
 
     /// Sets the [`Anchor`] of the vertical direction of the [`Scrollable`], if applicable.
@@ -321,15 +289,6 @@ where
             Direction::Both { .. } => {}
         }
 
-        self
-    }
-
-    /// Sets whether the user should be allowed to auto-scroll the [`Scrollable`]
-    /// with the middle mouse button.
-    ///
-    /// By default, it is disabled.
-    pub fn auto_scroll(mut self, auto_scroll: bool) -> Self {
-        self.auto_scroll = auto_scroll;
         self
     }
 
@@ -406,23 +365,17 @@ impl Direction {
     }
 }
 
-/// Logical wheel travel shared by direct and deferred input. macOS already
-/// swaps axes for Shift, and pixel streams carry their own direction.
+/// Logical wheel travel shared by direct and deferred input. macOS has already
+/// swapped the axes for Shift, and pixel streams carry their own direction.
 pub fn wheel_distance(
     delta: mouse::ScrollDelta,
-    shift: bool,
+    _shift: bool,
     speed: f32,
 ) -> Vector {
     match delta {
         mouse::ScrollDelta::Lines { x, y } => {
-            let (x, y) = if shift && !cfg!(target_os = "macos") {
-                (y, x)
-            } else {
-                (x, y)
-            };
             // Match the point scale used by the macOS wheel accelerator.
-            let points = if cfg!(target_os = "macos") { 15.0 } else { 60.0 };
-            Vector::new(-x, -y) * (points * speed)
+            Vector::new(-x, -y) * (15.0 * speed)
         }
         mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
     }
@@ -718,9 +671,6 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        const AUTOSCROLL_DEADZONE: f32 = 20.0;
-        const AUTOSCROLL_SMOOTHNESS: f32 = 1.5;
-
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let cursor_over_scrollable = cursor.position_over(bounds);
@@ -800,7 +750,7 @@ where
                 Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                     last_scrolled.elapsed() > Duration::from_millis(100)
                 }
-                // A new modifier starts a new gesture, such as Ctrl and the
+                // A new modifier starts a new gesture, such as Command and the
                 // wheel to zoom, which the content handles.
                 Event::Keyboard(keyboard::Event::ModifiersChanged(_)) => true,
                 _ => last_scrolled.elapsed() > Duration::from_millis(1500),
@@ -837,8 +787,7 @@ where
                     }
                 }
                 Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::CursorLeft)
-                | Event::Window(window::Event::Unfocused | window::Event::Resized(_) | window::Event::Rescaled(_))
-                | Event::Touch(_) => state.hand = hand::Hand::default(),
+                | Event::Window(window::Event::Unfocused | window::Event::Resized(_) | window::Event::Rescaled(_)) => state.hand = hand::Hand::default(),
                 Event::Mouse(mouse::Event::WheelScrolled { .. })
                     if state.hand.dragging() && !state.keyboard_modifiers.command() => {
                         shell.capture_event();
@@ -861,8 +810,7 @@ where
         let mut update = || {
             if let Some(scroller_grabbed_at) = state.y_scroller_grabbed_at() {
                 match event {
-                    Event::Mouse(mouse::Event::CursorMoved { .. })
-                    | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                    Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                         if let Some(scrollbar) = scrollbars.y {
                             let Some(cursor_position) =
                                 cursor.land().position()
@@ -900,8 +848,7 @@ where
                 match event {
                     Event::Mouse(mouse::Event::ButtonPressed(
                         mouse::Button::Left,
-                    ))
-                    | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                    )) => {
                         let Some(cursor_position) = cursor.position() else {
                             return;
                         };
@@ -944,8 +891,7 @@ where
 
             if let Some(scroller_grabbed_at) = state.x_scroller_grabbed_at() {
                 match event {
-                    Event::Mouse(mouse::Event::CursorMoved { .. })
-                    | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                    Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                         let Some(cursor_position) = cursor.land().position()
                         else {
                             return;
@@ -982,8 +928,7 @@ where
                 match event {
                     Event::Mouse(mouse::Event::ButtonPressed(
                         mouse::Button::Left,
-                    ))
-                    | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                    )) => {
                         let Some(cursor_position) = cursor.position() else {
                             return;
                         };
@@ -1022,23 +967,6 @@ where
                     }
                     _ => {}
                 }
-            }
-
-            if matches!(state.interaction, Interaction::AutoScrolling { .. })
-                && matches!(
-                    event,
-                    Event::Mouse(
-                        mouse::Event::ButtonPressed(_)
-                            | mouse::Event::WheelScrolled { .. }
-                    ) | Event::Touch(_)
-                        | Event::Keyboard(_)
-                )
-            {
-                state.interaction = Interaction::None;
-                shell.capture_event();
-                shell.invalidate_layout();
-                shell.request_redraw();
-                return;
             }
 
             if state.last_scrolled.is_none()
@@ -1126,10 +1054,6 @@ where
             if matches!(
                 event,
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                    | Event::Touch(
-                        touch::Event::FingerLifted { .. }
-                            | touch::Event::FingerLost { .. }
-                    )
             ) {
                 state.interaction = Interaction::None;
                 return;
@@ -1214,190 +1138,12 @@ where
                         shell.capture_event();
                     }
                 }
-                Event::Mouse(mouse::Event::ButtonPressed(
-                    mouse::Button::Middle,
-                )) if self.auto_scroll
-                    && matches!(state.interaction, Interaction::None) =>
-                {
-                    let Some(origin) = cursor_over_scrollable else {
-                        return;
-                    };
-
-                    state.interaction = Interaction::AutoScrolling {
-                        origin,
-                        current: origin,
-                        last_frame: None,
-                    };
-
-                    shell.capture_event();
-                    shell.invalidate_layout();
-                    shell.request_redraw();
-                }
-                Event::Touch(event)
-                    if matches!(
-                        state.interaction,
-                        Interaction::TouchScrolling(_)
-                    ) || (!mouse_over_y_scrollbar
-                        && !mouse_over_x_scrollbar) =>
-                {
-                    match event {
-                        touch::Event::FingerPressed { .. } => {
-                            let Some(position) = cursor_over_scrollable else {
-                                return;
-                            };
-
-                            state.interaction =
-                                Interaction::TouchScrolling(position);
-                        }
-                        touch::Event::FingerMoved { .. } => {
-                            let Interaction::TouchScrolling(
-                                scroll_box_touched_at,
-                            ) = state.interaction
-                            else {
-                                return;
-                            };
-
-                            let Some(cursor_position) = cursor.position()
-                            else {
-                                return;
-                            };
-
-                            let delta = Vector::new(
-                                scroll_box_touched_at.x - cursor_position.x,
-                                scroll_box_touched_at.y - cursor_position.y,
-                            );
-
-                            state.scroll(
-                                self.direction.align(allowed(delta)),
-                                bounds,
-                                content_bounds,
-                            );
-
-                            state.interaction =
-                                Interaction::TouchScrolling(cursor_position);
-
-                            // TODO: bubble up touch movements if not consumed.
-                            let _ = notify_scroll(
-                                state,
-                                &self.on_scroll,
-                                bounds,
-                                content_bounds,
-                                shell,
-                            );
-                        }
-                        _ => {}
-                    }
-
-                    shell.capture_event();
-                }
-                Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                    if let Interaction::AutoScrolling {
-                        origin,
-                        last_frame,
-                        ..
-                    } = state.interaction
-                    {
-                        let delta = *position - origin;
-
-                        state.interaction = Interaction::AutoScrolling {
-                            origin,
-                            current: *position,
-                            last_frame,
-                        };
-
-                        if (delta.x.abs() >= AUTOSCROLL_DEADZONE
-                            || delta.y.abs() >= AUTOSCROLL_DEADZONE)
-                            && last_frame.is_none()
-                        {
-                            shell.request_redraw();
-                        }
-                    }
-                }
                 Event::Keyboard(keyboard::Event::ModifiersChanged(
                     modifiers,
                 )) => {
                     state.keyboard_modifiers = *modifiers;
                 }
-                Event::Window(window::Event::RedrawRequested(now)) => {
-                    if let Interaction::AutoScrolling {
-                        origin,
-                        current,
-                        last_frame,
-                    } = state.interaction
-                    {
-                        if last_frame == Some(*now) {
-                            shell.request_redraw();
-                            return;
-                        }
-
-                        state.interaction = Interaction::AutoScrolling {
-                            origin,
-                            current,
-                            last_frame: None,
-                        };
-
-                        let mut delta = current - origin;
-
-                        if delta.x.abs() < AUTOSCROLL_DEADZONE {
-                            delta.x = 0.0;
-                        }
-
-                        if delta.y.abs() < AUTOSCROLL_DEADZONE {
-                            delta.y = 0.0;
-                        }
-
-                        if delta.x != 0.0 || delta.y != 0.0 {
-                            let time_delta =
-                                if let Some(last_frame) = last_frame {
-                                    *now - last_frame
-                                } else {
-                                    Duration::ZERO
-                                };
-
-                            let scroll_factor = time_delta.as_secs_f32();
-
-                            state.scroll(
-                                self.direction.align(allowed(Vector::new(
-                                    delta.x.signum()
-                                        * delta
-                                            .x
-                                            .abs()
-                                            .powf(AUTOSCROLL_SMOOTHNESS)
-                                        * scroll_factor,
-                                    delta.y.signum()
-                                        * delta
-                                            .y
-                                            .abs()
-                                            .powf(AUTOSCROLL_SMOOTHNESS)
-                                        * scroll_factor,
-                                ))),
-                                bounds,
-                                content_bounds,
-                            );
-
-                            let has_scrolled = notify_scroll(
-                                state,
-                                &self.on_scroll,
-                                bounds,
-                                content_bounds,
-                                shell,
-                            );
-
-                            if has_scrolled || time_delta.is_zero() {
-                                state.interaction =
-                                    Interaction::AutoScrolling {
-                                        origin,
-                                        current,
-                                        last_frame: Some(*now),
-                                    };
-
-                                shell.request_redraw();
-                            }
-
-                            return;
-                        }
-                    }
-
+                Event::Window(window::Event::RedrawRequested(_)) => {
                     let _ = notify_viewport(
                         state,
                         &self.on_scroll,
@@ -1726,182 +1472,13 @@ where
         let held = state.pressed && stretch::button_down() != Some(false);
         let offset = state.picture(self.direction, self.stretch || held, bounds, content_bounds);
 
-        let overlay = self.content.as_widget_mut().overlay(
+        self.content.as_widget_mut().overlay(
             &mut tree.children[0],
-            layout.children().next().unwrap(),
+            content_layout,
             renderer,
             &visible_bounds,
             translation - offset,
-        );
-
-        let icon = if let Interaction::AutoScrolling { origin, .. } =
-            state.interaction
-        {
-            let scrollbars =
-                Scrollbars::new(state, self.direction, bounds, content_bounds);
-
-            Some(overlay::Element::new(Box::new(AutoScrollIcon {
-                origin,
-                vertical: scrollbars.y.is_some(),
-                horizontal: scrollbars.x.is_some(),
-                class: &self.class,
-            })))
-        } else {
-            None
-        };
-
-        match (overlay, icon) {
-            (None, None) => None,
-            (None, Some(icon)) => Some(icon),
-            (Some(overlay), None) => Some(overlay),
-            (Some(overlay), Some(icon)) => Some(overlay::Element::new(
-                Box::new(overlay::Group::with_children(vec![overlay, icon])),
-            )),
-        }
-    }
-}
-
-struct AutoScrollIcon<'a, Class> {
-    origin: Point,
-    vertical: bool,
-    horizontal: bool,
-    class: &'a Class,
-}
-
-impl<Class> AutoScrollIcon<'_, Class> {
-    const SIZE: f32 = 40.0;
-    const DOT: f32 = Self::SIZE / 10.0;
-    const PADDING: f32 = Self::SIZE / 10.0;
-}
-
-impl<Message, Theme, Renderer> core::Overlay<Message, Theme, Renderer>
-    for AutoScrollIcon<'_, Theme::Class<'_>>
-where
-    Renderer: text::Renderer,
-    Theme: Catalog,
-{
-    fn layout(&mut self, _renderer: &Renderer, _bounds: Size) -> layout::Node {
-        layout::Node::new(Size::new(Self::SIZE, Self::SIZE))
-            .move_to(self.origin - Vector::new(Self::SIZE, Self::SIZE) / 2.0)
-    }
-
-    fn draw(
-        &self,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-    ) {
-        let bounds = layout.bounds();
-        let style = theme
-            .style(
-                self.class,
-                Status::Active {
-                    is_horizontal_scrollbar_disabled: false,
-                    is_vertical_scrollbar_disabled: false,
-                },
-            )
-            .auto_scroll;
-
-        renderer.with_layer(Rectangle::INFINITE, |renderer| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: style.border,
-                    shadow: style.shadow,
-                    snap: false,
-                },
-                style.background,
-            );
-
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        bounds.center()
-                            - Vector::new(Self::DOT, Self::DOT) / 2.0,
-                        Size::new(Self::DOT, Self::DOT),
-                    ),
-                    border: border::rounded(bounds.width),
-                    snap: false,
-                    ..renderer::Quad::default()
-                },
-                style.icon,
-            );
-
-            let arrow = core::Text {
-                content: String::new(),
-                bounds: bounds.size(),
-                size: Pixels::from(12),
-                line_height: text::LineHeight::Relative(1.0),
-                font: Renderer::ICON_FONT,
-                align_x: text::Alignment::Center,
-                align_y: alignment::Vertical::Center,
-                shaping: text::Shaping::Basic,
-                wrapping: text::Wrapping::None,
-            };
-
-            if self.vertical {
-                renderer.fill_text(
-                    core::Text {
-                        content: Renderer::SCROLL_UP_ICON.to_string(),
-                        align_y: alignment::Vertical::Top,
-                        ..arrow
-                    },
-                    Point::new(bounds.center_x(), bounds.y + Self::PADDING),
-                    style.icon,
-                    bounds,
-                );
-
-                renderer.fill_text(
-                    core::Text {
-                        content: Renderer::SCROLL_DOWN_ICON.to_string(),
-                        align_y: alignment::Vertical::Bottom,
-                        ..arrow
-                    },
-                    Point::new(
-                        bounds.center_x(),
-                        bounds.y + bounds.height - Self::PADDING - 0.5,
-                    ),
-                    style.icon,
-                    bounds,
-                );
-            }
-
-            if self.horizontal {
-                renderer.fill_text(
-                    core::Text {
-                        content: Renderer::SCROLL_LEFT_ICON.to_string(),
-                        align_x: text::Alignment::Left,
-                        ..arrow
-                    },
-                    Point::new(
-                        bounds.x + Self::PADDING + 1.0,
-                        bounds.center_y() + 1.0,
-                    ),
-                    style.icon,
-                    bounds,
-                );
-
-                renderer.fill_text(
-                    core::Text {
-                        content: Renderer::SCROLL_RIGHT_ICON.to_string(),
-                        align_x: text::Alignment::Right,
-                        ..arrow
-                    },
-                    Point::new(
-                        bounds.x + bounds.width - Self::PADDING - 1.0,
-                        bounds.center_y() + 1.0,
-                    ),
-                    style.icon,
-                    bounds,
-                );
-            }
-        });
-    }
-
-    fn index(&self) -> f32 {
-        f32::MAX
+        )
     }
 }
 
@@ -2011,12 +1588,6 @@ enum Interaction {
     None,
     YScrollerGrabbed(f32),
     XScrollerGrabbed(f32),
-    TouchScrolling(Point),
-    AutoScrolling {
-        origin: Point,
-        current: Point,
-        last_frame: Option<Instant>,
-    },
 }
 
 impl Default for State {
@@ -2136,20 +1707,6 @@ impl Viewport {
             .absolute(self.bounds.height, self.content_bounds.height);
 
         AbsoluteOffset { x, y }
-    }
-
-    /// Returns the [`AbsoluteOffset`] of the current [`Viewport`], but with its
-    /// alignment reversed.
-    ///
-    /// This method can be useful to switch the alignment of a [`Scrollable`]
-    /// while maintaining its scrolling position.
-    pub fn absolute_offset_reversed(&self) -> AbsoluteOffset {
-        let AbsoluteOffset { x, y } = self.absolute_offset();
-
-        AbsoluteOffset {
-            x: (self.content_bounds.width - self.bounds.width).max(0.0) - x,
-            y: (self.content_bounds.height - self.bounds.height).max(0.0) - y,
-        }
     }
 
     /// Returns the [`RelativeOffset`] of the current [`Viewport`].
@@ -2687,8 +2244,6 @@ pub struct Style {
     pub horizontal_rail: Rail,
     /// The [`Background`] of the gap between a horizontal and vertical scrollbar.
     pub gap: Option<Background>,
-    /// The appearance of the [`AutoScroll`] overlay.
-    pub auto_scroll: AutoScroll,
 }
 
 /// The appearance of the scrollbar of a scrollable.
@@ -2709,19 +2264,6 @@ pub struct Scroller {
     pub background: Background,
     /// The [`Border`] of the scroller.
     pub border: Border,
-}
-
-/// The appearance of the autoscroll overlay of a scrollable.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AutoScroll {
-    /// The [`Background`] of the [`AutoScroll`] overlay.
-    pub background: Background,
-    /// The [`Border`] of the [`AutoScroll`] overlay.
-    pub border: Border,
-    /// Thje [`Shadow`] of the [`AutoScroll`] overlay.
-    pub shadow: Shadow,
-    /// The [`Color`] for the arrow icons of the [`AutoScroll`] overlay.
-    pub icon: Color,
 }
 
 /// The theme catalog of a [`Scrollable`].
@@ -2764,26 +2306,12 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         },
     };
 
-    let auto_scroll = AutoScroll {
-        background: palette.background.base.color.scale_alpha(0.9).into(),
-        border: border::rounded(u32::MAX)
-            .width(1)
-            .color(palette.background.base.text.scale_alpha(0.8)),
-        shadow: Shadow {
-            color: Color::BLACK.scale_alpha(0.7),
-            offset: Vector::ZERO,
-            blur_radius: 2.0,
-        },
-        icon: palette.background.base.text.scale_alpha(0.8),
-    };
-
     match status {
         Status::Active { .. } => Style {
             container: container::Style::default(),
             vertical_rail: scrollbar,
             horizontal_rail: scrollbar,
             gap: None,
-            auto_scroll,
         },
         Status::Hovered {
             is_horizontal_scrollbar_hovered,
@@ -2811,7 +2339,6 @@ pub fn default(theme: &Theme, status: Status) -> Style {
                     scrollbar
                 },
                 gap: None,
-                auto_scroll,
             }
         }
         Status::Dragged {
@@ -2840,7 +2367,6 @@ pub fn default(theme: &Theme, status: Status) -> Style {
                     scrollbar
                 },
                 gap: None,
-                auto_scroll,
             }
         }
     }

@@ -28,6 +28,25 @@ fn share_uses_image_save_acknowledgements() {
     assert!(image.share_status().permits(true));
 }
 
+#[test]
+fn share_checks_a_replaced_photo_even_before_the_watcher_runs() {
+    use crate::image::window::{ImageWindow, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.png");
+    ::image::RgbaImage::new(2, 3).save(&path).unwrap();
+    let (mut image, load) = ImageWindow::open(vec![(
+        path.clone(),
+        Source::Raster(prev_image::ImageFormat::Png),
+    )]);
+    let _ = image.update(test_output(load));
+    assert!(image.share_status().permits(true));
+    let other = dir.path().join("another.png");
+    ::image::RgbaImage::new(3, 2).save(&other).unwrap();
+    std::fs::rename(other, path).unwrap();
+    assert!(image.held_share_status().permits(true));
+    assert!(!image.share_status().permits(true));
+}
+
 /// Every message `task` gives, each task run to its end.
 fn all_outputs<T: 'static>(task: iced::Task<T>) -> Vec<T> {
     use iced::futures::{StreamExt, executor::block_on};

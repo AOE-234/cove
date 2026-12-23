@@ -28,15 +28,7 @@ pdf-file-dialog-failed = Could not show the file dialogue: { $error }
 
 app-file-dialog-failed = Could not show the file dialogue: { $error }
 
-## Printing
-
-print-no-window = Could not print: no window to show the print dialogue over
-
-print-dialog-failed = Could not show the print dialogue: { $error }
-
 ## Settings, continued
-
-settings-omarchy-note = Colours are built from the accent of “{ $theme }”.
 
 settings-system-accent-note = Colours are built from the system's accent colour.
 
@@ -44,8 +36,6 @@ settings-system-accent-none = No system accent colour is set, so Cove uses Cove 
 settings-accent-chosen-note = Colours are built from the colour chosen below.
 
 settings-animations-note = Sliding bars and panels, gliding pages, and softly fading menus and dialogues.
-
-settings-corner-radius-note = For dialogues and the floating toolbar.
 
 ## Export dialog
 

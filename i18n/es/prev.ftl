@@ -29,13 +29,9 @@ settings-colors = Colores
 settings-windows = Ventanas
 settings-default-app = App predeterminada
 settings-default-app-label = Abrir archivos con prev
-settings-default-app-note = Haz que prev sea la app que abre PDF, imágenes, dibujos SVG y archivos Markdown.
-settings-default-app-note-windows = Windows solo permite elegir las apps predeterminadas en su propia Configuración. Esto abre allí la página de prev.
 settings-default-app-note-macos = macOS te pide confirmar cada tipo: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP y AVIF.
 settings-default-app-status = { $set } de { $total } tipos de archivo se abren con prev.
 settings-default-app-button = Establecer como predeterminada
-settings-default-app-button-windows = Abrir Configuración
-settings-default-app-no-entry = La entrada de escritorio de prev no está instalada, así que el sistema no puede abrir archivos con ella. Instala prev desde un paquete o con scripts/install.sh.
 settings-default-app-no-bundle = Abre prev desde prev.app para establecerla como predeterminada.
 settings-default-app-failed = No se pudo establecer prev como predeterminada: { $error }
 settings-storage = Almacenamiento
@@ -214,15 +210,8 @@ pdf-unlock = Desbloquear
 pdf-sidebar = Barra lateral
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = de { $count }
-pdf-zoom-out = Reducir
-pdf-zoom-in = Ampliar
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Ajustar a la página
 pdf-fit-width = Ajustar al ancho
-pdf-actual-size = Tamaño real
-pdf-view-continuous = Desplazamiento continuo
-pdf-view-single-page = Una página
 pdf-view-two-pages = Dos páginas
 pdf-undo = Deshacer
 pdf-redo = Rehacer
@@ -230,9 +219,6 @@ pdf-rotate-left = Girar a la izquierda
 pdf-rotate-right = Girar a la derecha
 pdf-inspector = Inspector
 pdf-markup = Marcación
-# Tooltip of the button that opens the export dialog.
-pdf-export = Exportar
-pdf-settings = Ajustes
 
 # Search field.
 pdf-search = Buscar
@@ -284,8 +270,6 @@ pdf-remove-bookmark = Eliminar marcador
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Páginas
 pages-insert-blank = Insertar página en blanco
 pages-insert-file = Insertar desde archivo…
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = Ajustes
 
 ## Toolbar
 
-app-toolbar-keep-shown = Mantener visible la barra de herramientas
-app-toolbar-auto-hide = Ocultar la barra de herramientas cuando el puntero salga
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Más
 
@@ -416,34 +398,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Enlace no válido { $uri }: { $error }
 app-link-open-failed = No se ha podido abrir { $uri }: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = instala wl-clipboard para pegar imágenes
-app-copy-needs-wl-clipboard = instala wl-clipboard para copiar imágenes
 app-copy-no-pixels = el área no tiene píxeles
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy no tiene entrada
-app-copy-failed = wl-copy ha fallado
-app-clipboard-open-failed = No se ha podido abrir el portapapeles: { $error }
-app-copy-image-failed = No se ha podido copiar la imagen: { $error }
+app-copy-failed = No se pudo copiar al portapapeles
 
 ## Printing
 
 print-failed = No se ha podido imprimir: { $error }
 print-stopped = La impresión se ha detenido
 print-unavailable = La impresión aún no está disponible en este sistema.
-print-no-window = No se ha podido imprimir: no hay ninguna ventana sobre la que mostrar el diálogo de impresión
-print-dialog-failed = No se ha podido mostrar el diálogo de impresión: { $error }
-# Shown after "Could not print:".
-print-job-not-started = la impresora no ha iniciado el trabajo
-# Shown after "Could not print:".
-print-printer-stopped = la impresora se ha detenido
-print-no-dialog = Para imprimir hace falta el diálogo de impresión del escritorio, que viene con un portal de escritorio XDG como xdg-desktop-portal-gtk.
-print-no-cups = Solo funciona imprimir en un archivo: las impresoras necesitan CUPS, que no está instalado.
-print-cups-stopped = Solo funciona imprimir en un archivo mientras CUPS, el servicio de impresión, no esté en marcha.
-print-no-printer = No hay ninguna impresora configurada, así que solo funciona imprimir en un archivo. Añade una en la configuración de impresoras o en localhost:631.
-print-not-set-up = Se encontró { $printer } en la red, pero no está configurada, así que es posible que el diálogo de impresión no llegue a ella. Añádela en la configuración de impresoras o en localhost:631.
 
 ## File dialogs
 
@@ -489,26 +452,15 @@ settings-input-language-note = Define el lado por el que empieza un campo de tex
 settings-appearance-system = Sistema
 settings-appearance-light = Claro
 settings-appearance-dark = Oscuro
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Los colores se crean a partir del color de acento de “{ $theme }”.
 settings-system-accent-note = Los colores se crean a partir del color de acento del sistema.
 settings-system-accent-none = El sistema no tiene color de acento, así que prev usa el elegido abajo.
 settings-accent-chosen-note = Los colores se crean a partir del color elegido abajo.
-settings-auto-hide = Ocultar la barra de herramientas cuando el puntero salga
-settings-auto-hide-note = La barra de herramientas flota sobre el documento y se oculta deslizándose mientras el puntero está fuera de la ventana.
 settings-animations = Animaciones
 settings-animations-note = Barras, paneles y páginas que se deslizan, y menús y diálogos que aparecen con un fundido suave.
 settings-animations-reduced = Desactivadas mientras el sistema pida reducir el movimiento.
 settings-recent-previews = Mostrar vistas previas de archivos recientes
 settings-recent-previews-note = Una imagen pequeña de cada PDF o imagen reciente en la ventana de inicio. Desactivado, las filas muestran el icono de su tipo y no se lee ningún archivo reciente.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Radio de las esquinas
-settings-corner-radius-note = Para los diálogos y la barra de herramientas flotante.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparencia de la superposición
-settings-overlay-note = Cuánto se ve la página a través de la barra de herramientas flotante.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Carpeta de firmas
 settings-storage-versions = Carpeta del historial de versiones
 settings-storage-bookmarks = Archivo de marcadores

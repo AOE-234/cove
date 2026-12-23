@@ -10,6 +10,7 @@ impl MarkdownWindow {
         self.images_requested.clear();
         self.rich.clear();
         self.rich_requested.clear();
+        self.rich_batch = Arc::new(());
         self.rich_show_source.clear();
         self.counts = (0, 0);
         self.highlights.clear();

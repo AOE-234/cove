@@ -1,6 +1,7 @@
 //! Shared folder controls for the three readers. The app owns opening and saving.
 mod floating;
 mod page;
+mod rows;
 use super::reading_scroll::{self, Kind};
 use super::{self as bar, SymbolTint, document::grouped_number};
 use crate::ui::{Icon, Outside, bound::Bound, key_button};
@@ -10,7 +11,9 @@ use iced::widget::{
 use iced::{Center, Color, Element, Event, Fill, Theme, mouse};
 use page::DRAWER;
 pub use page::Trouble;
+use rows::{ROW, Rows};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Arc,
@@ -129,6 +132,8 @@ pub struct Folder {
     /// Keep the slot until the worker returns, even after a save or close
     /// invalidates its answer.
     pub loading: BTreeMap<PathBuf, bool>,
+    /// The last tally of checked files, and the two lists it is of.
+    tally: RefCell<(Arc<[PathBuf]>, Arc<Preferences>, usize)>,
 }
 
 /// Preview cards sit side by side in a top or bottom drawer, stacked in a side one.
@@ -206,6 +211,19 @@ impl Folder {
         format!("{at} of {total}")
     }
 
+    /// How many of the folder's files are checked, counted again only once the
+    /// files or the checkmarks change.
+    fn checked(&self) -> usize {
+        let mut tally = self.tally.borrow_mut();
+        let (files, prefs, _) = &*tally;
+        if !(Arc::ptr_eq(files, &self.files) && Arc::ptr_eq(prefs, &self.prefs)) {
+            let checked = |path: &&PathBuf| self.prefs.checked.contains(*path);
+            let count = self.files.iter().filter(checked).count();
+            *tally = (self.files.clone(), self.prefs.clone(), count);
+        }
+        tally.2
+    }
+
     fn header(&self, disclosure: bool) -> Item<'_> {
         let name = self
             .files
@@ -220,12 +238,7 @@ impl Folder {
             format!("{} files", grouped_number(self.files.len()))
         };
         if self.prefs.checkmarks {
-            let checked = self
-                .files
-                .iter()
-                .filter(|p| self.prefs.checked.contains(*p))
-                .count();
-            count += &format!(" · {checked} checked");
+            count += &format!(" · {} checked", self.checked());
         }
         row![
             container(label(name.to_string_lossy().into_owned(), 12.5))
@@ -295,12 +308,12 @@ impl Folder {
             if !side {
                 line = line.push(text(ext).size(11).style(hint));
             }
-            line.width(Fill).height(26).into()
+            line.width(Fill).height(ROW).into()
         };
         let tile = button(content)
             .clip(true)
             .padding(if preview { [5, 4] } else { [0, 8] })
-            .height(if preview { 122 } else { 26 })
+            .height(if preview { 122. } else { ROW })
             .width(if preview {
                 iced::Length::Fixed(108.)
             } else {
@@ -331,7 +344,9 @@ impl Folder {
         };
         let target: Item<'_> = if !preview && self.prefs.checkmarks {
             let row = |t: &Theme, s| bar::sidebar_row_style(t, s, false);
-            row![target, self.tick(i, 26., row)].align_y(Center).into()
+            row![target, self.tick(i, ROW, row, false)]
+                .align_y(Center)
+                .into()
         } else {
             target
         };
@@ -339,20 +354,18 @@ impl Folder {
     }
 
     fn rows(&self, side: bool) -> Item<'_> {
-        let rows = iced::widget::Column::with_children(
-            (0..self.files.len()).map(|i| self.file(i, false, side)),
-        )
-        .width(Fill);
-        // The scroll bar's lane stays clear of the checkmarks.
-        let rows = container(rows).padding(iced::Padding::default().right(11));
-        let scroll = reading_scroll::scroll(rows, Kind::Sidebar)
-            .initial_offset(scrollable::AbsoluteOffset {
-                x: 0.,
-                y: self.current.saturating_sub(2) as f32 * 26.,
-            })
-            .width(Fill)
-            .height(Fill);
-        reading_scroll::decorate(scroll, Kind::Sidebar)
+        let start = self.current.saturating_sub(2) as f32 * ROW;
+        iced::widget::responsive(move |size| {
+            // The scroll bar's lane stays clear of the checkmarks.
+            let rows = container(Rows::new(self, side, size.height, start))
+                .padding(iced::Padding::default().right(11));
+            let scroll = reading_scroll::scroll(rows, Kind::Sidebar)
+                .initial_offset(scrollable::AbsoluteOffset { x: 0., y: start })
+                .width(Fill)
+                .height(Fill);
+            reading_scroll::decorate(scroll, Kind::Sidebar)
+        })
+        .into()
     }
 
     /// The file name menu: the one-line rename, then the folder's files and,
@@ -391,7 +404,7 @@ impl Folder {
             return body.into();
         }
         // A short window takes room from the list rather than cutting off the settings.
-        let height = (self.files.len() as f32 * 26.).min(LIST);
+        let height = (self.files.len() as f32 * ROW).min(LIST);
         body = body
             .push(container(self.rows(false)).height(Fill).max_height(height))
             .push(bar::rule())
@@ -506,11 +519,14 @@ impl Folder {
         bar::frame::sidebar(list, 196.)
     }
 
+    /// File `i`'s checkmark. The list looks after its own checkmarks' `keys`,
+    /// as most of them are out of sight.
     fn tick(
         &self,
         i: usize,
         side: f32,
         style: fn(&Theme, button::Status) -> button::Style,
+        keys: bool,
     ) -> Item<'_> {
         let Some(path) = self.files.get(i) else {
             return space().into();
@@ -522,8 +538,13 @@ impl Folder {
             .padding(0)
             .on_press(Action::Tick(path.clone()))
             .style(style);
+        let tick = if keys {
+            key_button::button(tick, Action::Tick(path.clone()))
+        } else {
+            tick.into()
+        };
         crate::ui::component::tip_above(
-            key_button::button(tick, Action::Tick(path.clone())),
+            tick,
             if done {
                 "Uncheck file"
             } else {
@@ -679,7 +700,7 @@ impl Folder {
         let tick = self
             .prefs
             .checkmarks
-            .then(|| self.tick(self.current, if side { 24. } else { CELL }, cell));
+            .then(|| self.tick(self.current, if side { 24. } else { CELL }, cell, true));
         let controls: Item<'_> = if side {
             column![arrow(false), toggle]
                 .extend(tick)

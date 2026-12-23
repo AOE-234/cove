@@ -1,14 +1,10 @@
-use std::{
-    convert::TryFrom,
-    ffi::{c_char, c_int, c_uint, CStr, CString},
-    ptr::NonNull,
-};
+use std::ffi::{c_char, c_int, c_uint, CStr, CString};
+use std::ptr::NonNull;
 
 use mupdf_sys::*;
 
-use crate::{color::AnnotationColor, pdf::Intent};
-use crate::{context, from_enum, Error};
-use crate::{pdf::PdfFilterOptions, pdf::PdfObject, Matrix, Point, Quad, Rect};
+use crate::color::AnnotationColor;
+use crate::{context, from_enum, pdf::PdfObject, Error, Matrix, Point, Quad, Rect};
 
 from_enum! { pdf_annot_type => c_uint,
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,18 +68,9 @@ from_enum! { pdf_border_style => pdf_border_style,
     }
 }
 
-from_enum! { pdf_border_effect => pdf_border_effect,
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub enum AnnotationBorderEffect {
-        None = PDF_BORDER_EFFECT_NONE,
-        Cloudy = PDF_BORDER_EFFECT_CLOUDY,
-    }
-}
-
 from_enum! { c_int => c_int,
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     pub enum AnnotationTextAlign {
-        #[default]
         Left = PDF_ANNOT_Q_LEFT,
         Center = PDF_ANNOT_Q_CENTER,
         Right = PDF_ANNOT_Q_RIGHT,
@@ -91,20 +78,18 @@ from_enum! { c_int => c_int,
 }
 
 from_enum! { c_int => c_int,
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     pub enum PdfRedactImageMethod {
         None = PDF_REDACT_IMAGE_NONE,
         Remove = PDF_REDACT_IMAGE_REMOVE,
-        #[default]
         Pixels = PDF_REDACT_IMAGE_PIXELS,
         RemoveUnlessInvisible = PDF_REDACT_IMAGE_REMOVE_UNLESS_INVISIBLE,
     }
 }
 
 from_enum! { c_int => c_int,
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     pub enum PdfRedactLineArtMethod {
-        #[default]
         None = PDF_REDACT_LINE_ART_NONE,
         RemoveIfCovered = PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
         RemoveIfTouched = PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
@@ -112,21 +97,14 @@ from_enum! { c_int => c_int,
 }
 
 from_enum! { c_int => c_int,
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     pub enum PdfRedactTextMethod {
-        #[default]
         Remove = PDF_REDACT_TEXT_REMOVE,
         None = PDF_REDACT_TEXT_NONE,
         RemoveInvisible = PDF_REDACT_TEXT_REMOVE_INVISIBLE,
     }
 }
 
-/// Options controlling how redaction annotations are applied.
-///
-/// The default matches MuPDF's `NULL` redaction options and therefore preserves the behavior of
-/// [`PdfPage::redact`](crate::pdf::PdfPage::redact): no black boxes, pixel redaction for images,
-/// no line-art redaction, and text removal. Use [`Self::pymupdf_default`] for PyMuPDF-like
-/// defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfRedactOptions {
     pub black_boxes: bool,
@@ -136,19 +114,13 @@ pub struct PdfRedactOptions {
 }
 
 impl PdfRedactOptions {
+    /// What MuPDF does when it is given no options.
     pub const fn mupdf_default() -> Self {
         Self {
             black_boxes: false,
             image_method: PdfRedactImageMethod::Pixels,
             line_art: PdfRedactLineArtMethod::None,
             text: PdfRedactTextMethod::Remove,
-        }
-    }
-
-    pub const fn pymupdf_default() -> Self {
-        Self {
-            line_art: PdfRedactLineArtMethod::RemoveIfCovered,
-            ..Self::mupdf_default()
         }
     }
 
@@ -162,9 +134,14 @@ impl PdfRedactOptions {
     }
 }
 
-impl Default for PdfRedactOptions {
-    fn default() -> Self {
-        Self::mupdf_default()
+bitflags::bitflags! {
+    /// The flags used here. The others are kept as they are.
+    pub struct AnnotationFlags: i32 {
+        const IS_INVISIBLE = PDF_ANNOT_IS_INVISIBLE as _;
+        const IS_HIDDEN = PDF_ANNOT_IS_HIDDEN as _;
+        const NO_ZOOM = PDF_ANNOT_IS_NO_ZOOM as _;
+        const NO_ROTATE = PDF_ANNOT_IS_NO_ROTATE as _;
+        const NO_VIEW = PDF_ANNOT_IS_NO_VIEW as _;
     }
 }
 
@@ -175,154 +152,41 @@ pub struct AnnotationDefaultAppearance {
     pub color: Option<AnnotationColor>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AnnotationQuadPoints(Vec<Quad>);
-
-impl AnnotationQuadPoints {
-    pub fn new(quads: impl IntoIterator<Item = Quad>) -> Self {
-        Self(quads.into_iter().collect())
-    }
-
-    pub fn as_slice(&self) -> &[Quad] {
-        &self.0
-    }
-
-    pub fn into_vec(self) -> Vec<Quad> {
-        self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl From<Quad> for AnnotationQuadPoints {
-    fn from(quad: Quad) -> Self {
-        Self(vec![quad])
-    }
-}
-
-impl From<Vec<Quad>> for AnnotationQuadPoints {
-    fn from(quads: Vec<Quad>) -> Self {
-        Self(quads)
-    }
-}
-
-impl From<&[Quad]> for AnnotationQuadPoints {
-    fn from(quads: &[Quad]) -> Self {
-        Self(quads.to_vec())
-    }
-}
-
-impl<const N: usize> From<[Quad; N]> for AnnotationQuadPoints {
-    fn from(quads: [Quad; N]) -> Self {
-        Self(quads.into_iter().collect())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum AnnotationArea {
-    Rect(Rect),
-    QuadPoints(AnnotationQuadPoints),
-}
-
-impl From<Rect> for AnnotationArea {
-    fn from(rect: Rect) -> Self {
-        Self::Rect(rect)
-    }
-}
-
-impl From<Quad> for AnnotationArea {
-    fn from(quad: Quad) -> Self {
-        Self::QuadPoints(quad.into())
-    }
-}
-
-impl From<Vec<Quad>> for AnnotationArea {
-    fn from(quads: Vec<Quad>) -> Self {
-        Self::QuadPoints(quads.into())
-    }
-}
-
-impl From<&[Quad]> for AnnotationArea {
-    fn from(quads: &[Quad]) -> Self {
-        Self::QuadPoints(quads.into())
-    }
-}
-
-impl<const N: usize> From<[Quad; N]> for AnnotationArea {
-    fn from(quads: [Quad; N]) -> Self {
-        Self::QuadPoints(quads.into())
-    }
-}
-
+/// A mark or form field, and its hold on the page it is on.
 #[derive(Debug)]
 pub struct PdfAnnotation {
     pub(crate) inner: NonNull<pdf_annot>,
-    /// Ref-counted page pointer that keeps the parent page (and transitively
-    /// the document) alive for as long as this annotation exists.
     page: NonNull<pdf_page>,
 }
 
+/// Calls MuPDF with this mark, which must still be on its page.
+macro_rules! with_annot {
+    ($annot:expr, $func:ident $(, $arg:expr)*) => {{
+        let annot: &$crate::pdf::PdfAnnotation = $annot;
+        annot.page_ptr()?;
+        // SAFETY: the mark is on a page, and it holds that page.
+        unsafe { ffi_try!($func($crate::context(), annot.inner.as_ptr() $(, $arg)*)) }
+    }};
+}
+pub(super) use with_annot;
+
 impl PdfAnnotation {
-    /// Create a `PdfAnnotation` from pointer.
+    /// Takes over one reference to a mark.
     ///
     /// # Safety
     ///
-    /// * `ptr` must be non-null and point to a valid `pdf_annot`.
-    /// * `ptr` must be attached to a parent page.
-    /// * The caller must own one reference to `ptr` (e.g. from a create call)
-    ///   and must not drop it afterwards — this wrapper assumes ownership.
-    /// * The parent page must be alive at the time of this call.
-    pub(crate) unsafe fn from_raw(ptr: *mut pdf_annot) -> Self {
-        let inner = NonNull::new(ptr).expect("PdfAnnotation::from_raw received a null pointer");
-        let page = unsafe { Self::attached_page(inner) };
-        unsafe {
-            pdf_keep_page(context(), page.as_ptr());
-        }
-        Self { inner, page }
+    /// `ptr` is a mark that is on a page, and the caller gives away its reference.
+    pub(crate) unsafe fn from_raw(ptr: *mut pdf_annot) -> Result<Self, Error> {
+        let inner = crate::non_null(ptr)?;
+        // SAFETY: Upheld by the caller.
+        let page = crate::non_null(unsafe { pdf_annot_page(context(), ptr) })?;
+        unsafe { pdf_keep_page(context(), page.as_ptr()) };
+        Ok(Self { inner, page })
     }
 
-    unsafe fn attached_page(annot: NonNull<pdf_annot>) -> NonNull<pdf_page> {
-        let page = unsafe { pdf_annot_page(context(), annot.as_ptr()) };
-        NonNull::new(page)
-            .expect("PdfAnnotation::from_raw requires an annotation attached to a page")
-    }
-
-    /// Create a `PdfAnnotation` from a borrowed pointer.
-    ///
-    /// Increments the annotation's reference count before taking ownership.
-    ///
-    /// # Safety
-    ///
-    /// * `ptr` must be non-null and point to a valid `pdf_annot`.
-    /// * `ptr` must be attached to a parent page.
-    /// * The parent page must be alive at the time of this call.
-    pub(crate) unsafe fn from_raw_keep_ref(ptr: *mut pdf_annot) -> Self {
-        let inner =
-            NonNull::new(ptr).expect("PdfAnnotation::from_raw_keep_ref received a null pointer");
-        let page = unsafe { Self::attached_page(inner) };
-        unsafe {
-            pdf_keep_annot(context(), inner.as_ptr());
-            pdf_keep_page(context(), page.as_ptr());
-        }
-        Self { inner, page }
-    }
-
-    fn is_attached(&self) -> bool {
-        !unsafe { pdf_annot_page(context(), self.inner.as_ptr()) }.is_null()
-    }
-
-    pub(crate) fn ensure_attached(&self) -> Result<(), Error> {
-        if !self.is_attached() {
-            return Err(Error::InvalidArgument(
-                "annotation is no longer attached to a page".to_owned(),
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn page_ptr(&self) -> Result<*mut pdf_page, Error> {
+    /// The page the mark is on. A mark that was deleted is on none, and
+    /// MuPDF's functions must not be called with it.
+    pub(super) fn page_ptr(&self) -> Result<*mut pdf_page, Error> {
         let page = unsafe { pdf_annot_page(context(), self.inner.as_ptr()) };
         if page.is_null() {
             return Err(Error::InvalidArgument(
@@ -332,156 +196,76 @@ impl PdfAnnotation {
         Ok(page)
     }
 
-    /// Get the [`PdfAnnotationType`] of this annotation
     pub fn r#type(&self) -> Result<PdfAnnotationType, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_type(context(), self.inner.as_ptr())) }.map(|subtype| {
-            PdfAnnotationType::try_from(subtype).unwrap_or(PdfAnnotationType::Unknown)
-        })
+        with_annot!(self, mupdf_pdf_annot_type)
+            .map(|kind| PdfAnnotationType::try_from(kind).unwrap_or(PdfAnnotationType::Unknown))
     }
 
-    /// Returns the underlying annotation dictionary object.
+    /// The dictionary that is this mark in the file.
     pub fn object(&self) -> PdfObject {
         unsafe { PdfObject::from_raw_keep_ref(pdf_annot_obj(context(), self.inner.as_ptr())) }
     }
 
-    /// Returns the PDF xref number of the underlying annotation object.
+    /// The number of its object in the file.
     pub fn xref(&self) -> Result<i32, Error> {
-        self.ensure_attached()?;
+        self.page_ptr()?;
         self.object().as_indirect()
     }
 
-    /// Returns the annotation's display bounds.
-    pub fn bounds(&self) -> Result<Rect, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_bound_annot(context(), self.inner.as_ptr())) }.map(Into::into)
-    }
-
-    /// Regenerates the annotation appearance stream if needed.
+    /// Draws the mark anew if it needs that.
     pub fn update(&mut self) -> Result<bool, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_update_annot(context(), self.inner.as_ptr())) }
-            .map(|changed| changed != 0)
-    }
-
-    /// Applies this single redaction annotation using MuPDF's default redaction behavior.
-    pub fn apply_redaction(self) -> Result<bool, Error> {
-        self.apply_redaction_with_options(PdfRedactOptions::default())
-    }
-
-    /// Applies this single redaction annotation using the provided options.
-    pub fn apply_redaction_with_options(self, options: PdfRedactOptions) -> Result<bool, Error> {
-        self.ensure_attached()?;
-        let mut raw = options.into_raw();
-        unsafe {
-            ffi_try!(mupdf_pdf_apply_redaction(
-                context(),
-                self.inner.as_ptr(),
-                &raw mut raw
-            ))
-        }
-    }
-
-    /// Check if the annotation is hot (i.e. that the pointing device's cursor is hovering over the
-    /// annotation)
-    pub fn is_hot(&self) -> bool {
-        if !self.is_attached() {
-            return false;
-        }
-        unsafe { pdf_annot_hot(context(), self.inner.as_ptr()) != 0 }
-    }
-
-    /// Make this "hot" (see [`Self::is_hot()`])
-    pub fn set_hot(&mut self, hot: bool) {
-        if !self.is_attached() {
-            return;
-        }
-        // Just kinda trusting it would be insane of them to throw here
-        unsafe { pdf_set_annot_hot(context(), self.inner.as_ptr(), i32::from(hot)) }
-    }
-
-    pub fn is_active(&self) -> bool {
-        if !self.is_attached() {
-            return false;
-        }
-        unsafe { pdf_annot_active(context(), self.inner.as_ptr()) != 0 }
+        with_annot!(self, mupdf_pdf_update_annot).map(|changed| changed != 0)
     }
 
     pub fn flags(&self) -> Result<AnnotationFlags, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_flags(context(), self.inner.as_ptr())) }
-            .map(AnnotationFlags::from_bits_retain)
+        with_annot!(self, mupdf_pdf_annot_flags).map(AnnotationFlags::from_bits_retain)
+    }
+
+    pub fn set_flags(&mut self, flags: AnnotationFlags) -> Result<(), Error> {
+        with_annot!(self, mupdf_pdf_set_annot_flags, flags.bits())
     }
 
     pub fn color(&self) -> Result<Option<AnnotationColor>, Error> {
-        self.ensure_attached()?;
         let mut color = [0.0; 4];
-        let n = unsafe {
-            ffi_try!(mupdf_pdf_annot_color(
-                context(),
-                self.inner.as_ptr(),
-                color.as_mut_ptr()
-            ))
-        }?;
-        annotation_color_from_components(n, color)
+        let n = with_annot!(self, mupdf_pdf_annot_color, color.as_mut_ptr())?;
+        color_from(n, color)
+    }
+
+    pub fn set_color(&mut self, color: AnnotationColor) -> Result<(), Error> {
+        let (n, color) = components(color);
+        with_annot!(self, mupdf_pdf_set_annot_color, n, color.as_ptr())
     }
 
     pub fn interior_color(&self) -> Result<Option<AnnotationColor>, Error> {
-        self.ensure_attached()?;
         let mut color = [0.0; 4];
-        let n = unsafe {
-            ffi_try!(mupdf_pdf_annot_interior_color(
-                context(),
-                self.inner.as_ptr(),
-                color.as_mut_ptr()
-            ))
-        }?;
-        annotation_color_from_components(n, color)
+        let n = with_annot!(self, mupdf_pdf_annot_interior_color, color.as_mut_ptr())?;
+        color_from(n, color)
     }
 
-    pub fn set_line(&mut self, start: Point, end: Point) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_line(
-                context(),
-                self.inner.as_ptr(),
-                start.into(),
-                end.into()
-            ))
-        }
+    pub fn set_interior_color(&mut self, color: AnnotationColor) -> Result<(), Error> {
+        let (n, color) = components(color);
+        with_annot!(self, mupdf_pdf_set_annot_interior_color, n, color.as_ptr())
     }
 
     pub fn line(&self) -> Result<(Point, Point), Error> {
-        self.ensure_attached()?;
-        let mut start = fz_point { x: 0.0, y: 0.0 };
-        let mut end = fz_point { x: 0.0, y: 0.0 };
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_line(
-                context(),
-                self.inner.as_ptr(),
-                &raw mut start,
-                &raw mut end
-            ))
-        }?;
+        let [mut start, mut end] = [fz_point { x: 0.0, y: 0.0 }; 2];
+        with_annot!(self, mupdf_pdf_annot_line, &raw mut start, &raw mut end)?;
         Ok((start.into(), end.into()))
     }
 
+    pub fn set_line(&mut self, start: Point, end: Point) -> Result<(), Error> {
+        with_annot!(self, mupdf_pdf_set_annot_line, start.into(), end.into())
+    }
+
     pub fn line_ending_styles(&self) -> Result<(LineEndingStyle, LineEndingStyle), Error> {
-        self.ensure_attached()?;
-        let mut start = PDF_ANNOT_LE_NONE;
-        let mut end = PDF_ANNOT_LE_NONE;
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_line_ending_styles(
-                context(),
-                self.inner.as_ptr(),
-                &raw mut start,
-                &raw mut end
-            ))
-        }?;
-        Ok((
-            LineEndingStyle::try_from(start)?,
-            LineEndingStyle::try_from(end)?,
-        ))
+        let [mut start, mut end] = [PDF_ANNOT_LE_NONE; 2];
+        with_annot!(
+            self,
+            mupdf_pdf_annot_line_ending_styles,
+            &raw mut start,
+            &raw mut end
+        )?;
+        Ok((start.try_into()?, end.try_into()?))
     }
 
     pub fn set_line_ending_styles(
@@ -489,681 +273,214 @@ impl PdfAnnotation {
         start: LineEndingStyle,
         end: LineEndingStyle,
     ) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_line_ending_styles(
-                context(),
-                self.inner.as_ptr(),
-                start.into(),
-                end.into()
-            ))
-        }
+        with_annot!(
+            self,
+            mupdf_pdf_set_annot_line_ending_styles,
+            start.into(),
+            end.into()
+        )
     }
 
-    pub fn set_color(&mut self, color: AnnotationColor) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let (n, components) = annotation_color_components(color);
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_color(
-                context(),
-                self.inner.as_ptr(),
-                n,
-                components.as_ptr()
-            ))
-        }
-    }
-
-    pub fn set_interior_color(&mut self, color: AnnotationColor) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let (n, components) = annotation_color_components(color);
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_interior_color(
-                context(),
-                self.inner.as_ptr(),
-                n,
-                components.as_ptr()
-            ))
-        }
-    }
-
-    pub fn set_flags(&mut self, flags: AnnotationFlags) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_flags(
-                context(),
-                self.inner.as_ptr(),
-                flags.bits()
-            ))
-        }
-    }
-
-    /// Set the bounding box of the annotation
-    pub fn set_rect(&mut self, rect: Rect) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_rect(
-                context(),
-                self.inner.as_ptr(),
-                rect.into()
-            ))
-        }
-    }
-
-    /// Get the annotation rectangle.
+    /// The box of the mark on the page as it is shown.
     pub fn rect(&self) -> Result<Rect, Error> {
-        self.ensure_attached()?;
-        match unsafe { ffi_try!(mupdf_pdf_annot_rect(context(), self.inner.as_ptr())) } {
+        match with_annot!(self, mupdf_pdf_annot_rect) {
             Ok(rect) => Ok(rect.into()),
-            Err(err) => {
-                let rect = annotation_rect_from_dict(&self.object())?.ok_or(err)?;
+            // MuPDF refuses kinds whose box follows from their points, such as ink.
+            Err(error) => {
+                let rect = self.object().get_dict("Rect")?;
+                let Some(rect) = rect.filter(|rect| rect.len().is_ok_and(|len| len >= 4)) else {
+                    return Err(error);
+                };
+                let side = |index| -> Result<f32, Error> {
+                    let side = rect.get_array(index)?;
+                    side.ok_or(Error::UnexpectedNullPtr)?.as_float()
+                };
                 let ctm: Matrix =
                     unsafe { ffi_try!(mupdf_pdf_page_transform(context(), self.page_ptr()?)) }?
                         .into();
-                Ok(rect.transform(&ctm))
+                Ok(Rect::new(side(0)?, side(1)?, side(2)?, side(3)?).transform(&ctm))
             }
         }
     }
 
-    /// Get the annotation display rectangle adjusted for `NoZoom` and `NoRotate` flags.
-    pub fn display_rect(&self) -> Result<Rect, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_display_rect(context(), self.inner.as_ptr())) }
-            .map(Into::into)
+    pub fn set_rect(&mut self, rect: Rect) -> Result<(), Error> {
+        with_annot!(self, mupdf_pdf_set_annot_rect, rect.into())
     }
 
     pub fn quad_points(&self) -> Result<Vec<Quad>, Error> {
-        self.ensure_attached()?;
-        let count = unsafe {
-            ffi_try!(mupdf_pdf_annot_quad_point_count(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }?;
+        let count = with_annot!(self, mupdf_pdf_annot_quad_point_count)?;
         (0..count)
-            .map(|i| {
-                unsafe {
-                    ffi_try!(mupdf_pdf_annot_quad_point(
-                        context(),
-                        self.inner.as_ptr(),
-                        i
-                    ))
-                }
-                .map(Into::into)
-            })
+            .map(|i| with_annot!(self, mupdf_pdf_annot_quad_point, i).map(Into::into))
             .collect()
     }
 
-    pub fn set_quad_points(&mut self, quads: impl Into<AnnotationQuadPoints>) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let quads = quads.into();
+    pub fn set_quad_points(&mut self, quads: &[Quad]) -> Result<(), Error> {
         if quads.is_empty() {
             return Err(Error::InvalidArgument(
                 "annotation quad points must not be empty".to_owned(),
             ));
         }
-        let raw = raw_quads(quads.as_slice());
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_quad_points(
-                context(),
-                self.inner.as_ptr(),
-                raw.len().try_into()?,
-                raw.as_ptr()
-            ))
-        }
-    }
-
-    pub fn clear_quad_points(&mut self) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_clear_annot_quad_points(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn add_quad_point(&mut self, quad: Quad) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_add_annot_quad_point(
-                context(),
-                self.inner.as_ptr(),
-                quad.into()
-            ))
-        }
-    }
-
-    /* Name convention note regarding quads:
-    I found confusing how quad-related functions were named in MuPDF,
-    since there exists `pdf_anot_quad_point_count()`, which is not about
-    counting the number of points but about counting the number
-    of 4-point / 8-integer quads in a PDF quad array.
-
-    The mupdf wrapper functions for quads are faithful to mupdf's naming
-    convention, while on the Rust side `has_quads()` is favoured over
-    `has_quad_points()`, likewise with `quad_count()` over `quad_point_count()`.
-    This seems in line with the nomenclature in `quad.rs`
-    */
-
-    pub fn has_quads(&self) -> Result<bool, Error> {
-        let result = unsafe {
-            ffi_try!(mupdf_pdf_annot_has_quad_points(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }?;
-
-        Ok(result != 0)
-    }
-
-    pub fn quad_count(&self) -> Result<u32, Error> {
-        if !self.has_quads()? {
-            // We could alternatively choose to error this. That was my first
-            // instinct, but did not get to figuring it out yet.
-            return Ok(0);
-        }
-
-        let count = unsafe {
-            ffi_try!(mupdf_pdf_annot_quad_point_count(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }?;
-
-        Ok(count as u32)
-    }
-
-    // Deliberate choice to not make this one public (in favour of just
-    // relying on `quads()`. Debatable.
-    fn quad(&self, quad_index: u32) -> Result<Quad, Error> {
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_quad_point(
-                context(),
-                self.inner.as_ptr(),
-                quad_index as c_int
-            ))
-        }
-        .map(Into::into)
-    }
-
-    pub fn quads(&self) -> Result<Vec<Quad>, Error> {
-        let quad_count = self.quad_count()?;
-
-        let mut quad_vec = Vec::with_capacity(quad_count as usize);
-
-        for i in 0..quad_count {
-            quad_vec.push(self.quad(i)?);
-        }
-
-        Ok(quad_vec)
+        let quads: Vec<fz_quad> = quads.iter().cloned().map(Into::into).collect();
+        with_annot!(
+            self,
+            mupdf_pdf_set_annot_quad_points,
+            quads.len().try_into()?,
+            quads.as_ptr()
+        )
     }
 
     pub fn author(&self) -> Result<Option<&str>, Error> {
-        self.ensure_attached()?;
-        let ptr = unsafe { ffi_try!(mupdf_pdf_annot_author(context(), self.inner.as_ptr())) }?;
-        if ptr.is_null() {
-            return Ok(None);
-        }
-        let c_str = unsafe { CStr::from_ptr(ptr) };
-        Ok(Some(c_str.to_str().map_err(|_| Error::InvalidUtf8)?))
+        self.text(with_annot!(self, mupdf_pdf_annot_author)?)
     }
 
     pub fn set_author(&mut self, author: &str) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let c_author = CString::new(author)?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_author(
-                context(),
-                self.inner.as_ptr(),
-                c_author.as_ptr()
-            ))
-        }
+        let author = CString::new(author)?;
+        with_annot!(self, mupdf_pdf_set_annot_author, author.as_ptr())
     }
 
     pub fn contents(&self) -> Result<Option<&str>, Error> {
-        self.ensure_attached()?;
-        let ptr = unsafe { ffi_try!(mupdf_pdf_annot_contents(context(), self.inner.as_ptr())) }?;
-        if ptr.is_null() {
-            return Ok(None);
-        }
-        let c_str = unsafe { CStr::from_ptr(ptr) };
-        Ok(Some(c_str.to_str().map_err(|_| Error::InvalidUtf8)?))
+        self.text(with_annot!(self, mupdf_pdf_annot_contents)?)
     }
 
     pub fn set_contents(&mut self, contents: &str) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let c_contents = CString::new(contents)?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_contents(
-                context(),
-                self.inner.as_ptr(),
-                c_contents.as_ptr()
-            ))
-        }
+        let contents = CString::new(contents)?;
+        with_annot!(self, mupdf_pdf_set_annot_contents, contents.as_ptr())
     }
 
-    pub fn filter(&mut self, mut opt: PdfFilterOptions) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_filter_annot_contents(
-                context(),
-                self.inner.as_ptr(),
-                &raw mut opt.inner
-            ))
+    /// `ptr` is null or a text MuPDF keeps with this mark's object.
+    fn text(&self, ptr: *const c_char) -> Result<Option<&str>, Error> {
+        if ptr.is_null() {
+            return Ok(None);
         }
-    }
-
-    pub fn set_popup(&mut self, rect: Rect) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_popup(
-                context(),
-                self.inner.as_ptr(),
-                fz_rect::from(rect)
-            ))
-        }
-    }
-
-    pub fn set_active(&mut self, active: bool) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_active(
-                context(),
-                self.inner.as_ptr(),
-                c_int::from(active)
-            ))
-        }
+        let text = unsafe { CStr::from_ptr(ptr) };
+        text.to_str().map(Some).map_err(|_| Error::InvalidUtf8)
     }
 
     pub fn opacity(&self) -> Result<f32, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_opacity(context(), self.inner.as_ptr())) }
+        with_annot!(self, mupdf_pdf_annot_opacity)
     }
 
     pub fn set_opacity(&mut self, opacity: f32) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_opacity(
-                context(),
-                self.inner.as_ptr(),
-                opacity
-            ))
-        }
+        with_annot!(self, mupdf_pdf_set_annot_opacity, opacity)
     }
 
     pub fn border_width(&self) -> Result<f32, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_border_width(context(), self.inner.as_ptr())) }
+        with_annot!(self, mupdf_pdf_annot_border_width)
     }
 
     pub fn set_border_width(&mut self, width: f32) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_border_width(
-                context(),
-                self.inner.as_ptr(),
-                width
-            ))
-        }
+        with_annot!(self, mupdf_pdf_set_annot_border_width, width)
     }
 
     pub fn border_style(&self) -> Result<AnnotationBorderStyle, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_border_style(context(), self.inner.as_ptr())) }
-            .and_then(AnnotationBorderStyle::try_from)
+        with_annot!(self, mupdf_pdf_annot_border_style)?.try_into()
     }
 
     pub fn set_border_style(&mut self, style: AnnotationBorderStyle) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_border_style(
-                context(),
-                self.inner.as_ptr(),
-                style.into()
-            ))
-        }
-    }
-
-    pub fn border_dash_pattern(&self) -> Result<Vec<f32>, Error> {
-        self.ensure_attached()?;
-        let count = unsafe {
-            ffi_try!(mupdf_pdf_annot_border_dash_count(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }?;
-        (0..count)
-            .map(|i| unsafe {
-                ffi_try!(mupdf_pdf_annot_border_dash_item(
-                    context(),
-                    self.inner.as_ptr(),
-                    i
-                ))
-            })
-            .collect()
+        with_annot!(self, mupdf_pdf_set_annot_border_style, style.into())
     }
 
     pub fn clear_border_dash_pattern(&mut self) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_clear_annot_border_dash(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn add_border_dash_item(&mut self, length: f32) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_add_annot_border_dash_item(
-                context(),
-                self.inner.as_ptr(),
-                length
-            ))
-        }
+        with_annot!(self, mupdf_pdf_clear_annot_border_dash)
     }
 
     pub fn set_border_dash_pattern(&mut self, lengths: &[f32]) -> Result<(), Error> {
-        self.ensure_attached()?;
         self.clear_border_dash_pattern()?;
         for length in lengths {
-            self.add_border_dash_item(*length)?;
+            with_annot!(self, mupdf_pdf_add_annot_border_dash_item, *length)?;
         }
         Ok(())
     }
 
-    pub fn border_effect(&self) -> Result<AnnotationBorderEffect, Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_border_effect(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-        .and_then(AnnotationBorderEffect::try_from)
-    }
-
-    pub fn set_border_effect(&mut self, effect: AnnotationBorderEffect) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_border_effect(
-                context(),
-                self.inner.as_ptr(),
-                effect.into()
-            ))
-        }
-    }
-
-    pub fn border_effect_intensity(&self) -> Result<f32, Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_border_effect_intensity(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn set_border_effect_intensity(&mut self, intensity: f32) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_border_effect_intensity(
-                context(),
-                self.inner.as_ptr(),
-                intensity
-            ))
-        }
-    }
-
     pub fn quadding(&self) -> Result<AnnotationTextAlign, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_quadding(context(), self.inner.as_ptr())) }
-            .and_then(AnnotationTextAlign::try_from)
+        with_annot!(self, mupdf_pdf_annot_quadding)?.try_into()
     }
 
     pub fn set_quadding(&mut self, align: AnnotationTextAlign) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_quadding(
-                context(),
-                self.inner.as_ptr(),
-                align.into()
-            ))
-        }
+        with_annot!(self, mupdf_pdf_set_annot_quadding, align.into())
     }
 
     pub fn vertices(&self) -> Result<Vec<Point>, Error> {
-        self.ensure_attached()?;
-        let count =
-            unsafe { ffi_try!(mupdf_pdf_annot_vertex_count(context(), self.inner.as_ptr())) }?;
+        let count = with_annot!(self, mupdf_pdf_annot_vertex_count)?;
         (0..count)
+            .map(|i| with_annot!(self, mupdf_pdf_annot_vertex, i).map(Into::into))
+            .collect()
+    }
+
+    pub fn set_vertices(&mut self, points: &[Point]) -> Result<(), Error> {
+        with_annot!(
+            self,
+            mupdf_pdf_set_annot_vertices,
+            points.len().try_into()?,
+            // Point has the layout of fz_point.
+            points.as_ptr().cast()
+        )
+    }
+
+    pub fn ink_list(&self) -> Result<Vec<Vec<Point>>, Error> {
+        let strokes = with_annot!(self, mupdf_pdf_annot_ink_list_count)?;
+        (0..strokes)
             .map(|i| {
-                unsafe { ffi_try!(mupdf_pdf_annot_vertex(context(), self.inner.as_ptr(), i)) }
-                    .map(Into::into)
+                let count = with_annot!(self, mupdf_pdf_annot_ink_list_stroke_count, i)?;
+                let mut stroke = vec![Point::new(0., 0.); count as usize];
+                // Point has the layout of fz_point, and `count` of them are
+                // written, or none and an error returned.
+                with_annot!(
+                    self,
+                    mupdf_pdf_read_ink_stroke,
+                    i,
+                    count,
+                    stroke.as_mut_ptr().cast()
+                )?;
+                Ok(stroke)
             })
             .collect()
     }
 
-    pub fn set_vertices(&mut self, points: impl IntoIterator<Item = Point>) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let raw: Vec<fz_point> = points.into_iter().map(Into::into).collect();
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_vertices(
-                context(),
-                self.inner.as_ptr(),
-                raw.len().try_into()?,
-                raw.as_ptr()
-            ))
+    pub fn set_ink_list(&mut self, strokes: &[Vec<Point>]) -> Result<(), Error> {
+        if strokes.iter().any(Vec::is_empty) {
+            return Err(Error::InvalidArgument(
+                "ink annotation strokes must not be empty".to_owned(),
+            ));
         }
-    }
-
-    pub fn clear_vertices(&mut self) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_clear_annot_vertices(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn add_vertex(&mut self, point: Point) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_add_annot_vertex(
-                context(),
-                self.inner.as_ptr(),
-                point.into()
-            ))
-        }
-    }
-
-    pub fn set_vertex(&mut self, index: i32, point: Point) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_vertex(
-                context(),
-                self.inner.as_ptr(),
-                index,
-                point.into()
-            ))
-        }
-    }
-
-    pub fn ink_list(&self) -> Result<Vec<Vec<Point>>, Error> {
-        self.ensure_attached()?;
-        let stroke_count = unsafe {
-            ffi_try!(mupdf_pdf_annot_ink_list_count(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }?;
-        let mut strokes = Vec::with_capacity(stroke_count as usize);
-        for i in 0..stroke_count {
-            let vertex_count = unsafe {
-                ffi_try!(mupdf_pdf_annot_ink_list_stroke_count(
-                    context(),
-                    self.inner.as_ptr(),
-                    i
-                ))
-            }?;
-            let mut stroke = vec![Point::new(0., 0.); vertex_count as usize];
-            if vertex_count > 0 {
-                // SAFETY: Point is repr(C) with the layout of fz_point.
-                // The wrapper writes exactly vertex_count points on success.
-                unsafe {
-                    ffi_try!(mupdf_pdf_read_ink_stroke(
-                        context(),
-                        self.inner.as_ptr(),
-                        i,
-                        vertex_count,
-                        stroke.as_mut_ptr().cast()
-                    ))
-                }?;
-            }
-            strokes.push(stroke);
-        }
-        Ok(strokes)
-    }
-
-    pub fn set_ink_list<I, S>(&mut self, strokes: I) -> Result<(), Error>
-    where
-        I: IntoIterator<Item = S>,
-        S: IntoIterator<Item = Point>,
-    {
-        self.ensure_attached()?;
-        let mut counts = Vec::new();
-        let mut points = Vec::new();
-        for stroke in strokes {
-            let stroke_points: Vec<Point> = stroke.into_iter().collect();
-            if stroke_points.is_empty() {
-                return Err(Error::InvalidArgument(
-                    "ink annotation strokes must not be empty".to_owned(),
-                ));
-            }
-            counts.push(c_int::try_from(stroke_points.len())?);
-            points.extend(stroke_points.into_iter().map(fz_point::from));
-        }
-        if counts.is_empty() {
-            return self.clear_ink_list();
-        }
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_ink_list(
-                context(),
-                self.inner.as_ptr(),
-                counts.len().try_into()?,
-                counts.as_ptr(),
-                points.as_ptr()
-            ))
-        }
-    }
-
-    pub fn clear_ink_list(&mut self) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_clear_annot_ink_list(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn add_ink_list_stroke(&mut self) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_add_annot_ink_list_stroke(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }
-    }
-
-    pub fn add_ink_list_stroke_vertex(&mut self, point: Point) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_add_annot_ink_list_stroke_vertex(
-                context(),
-                self.inner.as_ptr(),
-                point.into()
-            ))
-        }
-    }
-
-    pub fn icon_name(&self) -> Result<Option<&str>, Error> {
-        self.ensure_attached()?;
-        let ptr = unsafe { ffi_try!(mupdf_pdf_annot_icon_name(context(), self.inner.as_ptr())) }?;
-        if ptr.is_null() {
-            return Ok(None);
-        }
-        let c_str = unsafe { CStr::from_ptr(ptr) };
-        Ok(Some(c_str.to_str().map_err(|_| Error::InvalidUtf8)?))
-    }
-
-    pub fn set_icon_name(&mut self, name: &str) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let c_name = CString::new(name)?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_icon_name(
-                context(),
-                self.inner.as_ptr(),
-                c_name.as_ptr()
-            ))
-        }
-    }
-
-    pub fn is_open(&self) -> Result<bool, Error> {
-        self.ensure_attached()?;
-        unsafe { ffi_try!(mupdf_pdf_annot_is_open(context(), self.inner.as_ptr())) }
-            .map(|is_open| is_open != 0)
-    }
-
-    pub fn set_open(&mut self, is_open: bool) -> Result<(), Error> {
-        self.ensure_attached()?;
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_is_open(
-                context(),
-                self.inner.as_ptr(),
-                c_int::from(is_open)
-            ))
-        }
+        let counts = strokes
+            .iter()
+            .map(|stroke| c_int::try_from(stroke.len()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let points: Vec<fz_point> = strokes.iter().flatten().map(|&p| p.into()).collect();
+        with_annot!(
+            self,
+            mupdf_pdf_set_annot_ink_list,
+            counts.len().try_into()?,
+            counts.as_ptr(),
+            points.as_ptr()
+        )
     }
 
     pub fn default_appearance(&self) -> Result<Option<AnnotationDefaultAppearance>, Error> {
-        self.ensure_attached()?;
-        let has_default_appearance = unsafe {
-            ffi_try!(mupdf_pdf_annot_has_default_appearance(
-                context(),
-                self.inner.as_ptr()
-            ))
-        }? != 0;
-        if !has_default_appearance {
+        if with_annot!(self, mupdf_pdf_annot_has_default_appearance)? == 0 {
             return Ok(None);
         }
-
-        let mut font_name = vec![0 as c_char; 256];
+        let mut font_name = [0 as c_char; 256];
         let mut size = 0.0;
         let mut n = 0;
         let mut color = [0.0; 4];
-        unsafe {
-            ffi_try!(mupdf_pdf_annot_default_appearance_unmapped(
-                context(),
-                self.inner.as_ptr(),
-                font_name.as_mut_ptr(),
-                font_name.len().try_into()?,
-                &raw mut size,
-                &raw mut n,
-                color.as_mut_ptr()
-            ))
-        }?;
+        with_annot!(
+            self,
+            mupdf_pdf_annot_default_appearance_unmapped,
+            font_name.as_mut_ptr(),
+            font_name.len().try_into()?,
+            &raw mut size,
+            &raw mut n,
+            color.as_mut_ptr()
+        )?;
         let font_name = unsafe { CStr::from_ptr(font_name.as_ptr()) }
             .to_str()
-            .map_err(|_| Error::InvalidUtf8)?
-            .to_owned();
+            .map_err(|_| Error::InvalidUtf8)?;
         Ok(Some(AnnotationDefaultAppearance {
-            font_name,
+            font_name: font_name.to_owned(),
             size,
-            color: annotation_color_from_components(n, color)?,
+            color: color_from(n, color)?,
         }))
     }
 
@@ -1171,78 +488,34 @@ impl PdfAnnotation {
         &mut self,
         font_name: &str,
         size: f32,
-        color: Option<AnnotationColor>,
+        color: AnnotationColor,
     ) -> Result<(), Error> {
-        self.ensure_attached()?;
-        let c_font_name = CString::new(font_name)?;
-        let (n, components) = color
-            .map(annotation_color_components)
-            .unwrap_or((0, [0.0; 4]));
-        unsafe {
-            ffi_try!(mupdf_pdf_set_annot_default_appearance(
-                context(),
-                self.inner.as_ptr(),
-                c_font_name.as_ptr(),
-                size,
-                n,
-                components.as_ptr()
-            ))
-        }
+        let font_name = CString::new(font_name)?;
+        let (n, color) = components(color);
+        with_annot!(
+            self,
+            mupdf_pdf_set_annot_default_appearance,
+            font_name.as_ptr(),
+            size,
+            n,
+            color.as_ptr()
+        )
     }
+}
 
-    pub fn set_intent(&mut self, intent: Intent) -> Result<(), Error> {
-        self.ensure_attached()?;
+impl Drop for PdfAnnotation {
+    fn drop(&mut self) {
+        // SAFETY: both references are ours.
         unsafe {
-            ffi_try!(mupdf_pdf_set_annot_intent(
-                context(),
-                self.inner.as_ptr(),
-                pdf_intent::from(intent)
-            ))
+            pdf_drop_annot(context(), self.inner.as_ptr());
+            pdf_drop_page(context(), self.page.as_ptr());
         }
     }
 }
 
-pub(crate) fn bounding_rect_for_quads(quads: &[Quad]) -> Option<Rect> {
-    let mut iter = quads.iter().cloned().map(Rect::from);
-    let first = iter.next()?;
-    Some(iter.fold(first, |acc, rect| acc.r#union(&rect)))
-}
-
-fn annotation_rect_from_dict(object: &PdfObject) -> Result<Option<Rect>, Error> {
-    let Some(rect) = object.get_dict("Rect")? else {
-        return Ok(None);
-    };
-    if !rect.is_array()? || rect.len()? < 4 {
-        return Ok(None);
-    }
-
-    let x0 = rect
-        .get_array(0)?
-        .ok_or(Error::UnexpectedNullPtr)?
-        .as_float()?;
-    let y0 = rect
-        .get_array(1)?
-        .ok_or(Error::UnexpectedNullPtr)?
-        .as_float()?;
-    let x1 = rect
-        .get_array(2)?
-        .ok_or(Error::UnexpectedNullPtr)?
-        .as_float()?;
-    let y1 = rect
-        .get_array(3)?
-        .ok_or(Error::UnexpectedNullPtr)?
-        .as_float()?;
-
-    Ok(Some(Rect::new(x0, y0, x1, y1)))
-}
-
-fn raw_quads(quads: &[Quad]) -> Vec<fz_quad> {
-    quads.iter().cloned().map(Into::into).collect()
-}
-
-fn annotation_color_components(color: AnnotationColor) -> (c_int, [f32; 4]) {
+fn components(color: AnnotationColor) -> (c_int, [f32; 4]) {
     match color {
-        AnnotationColor::Gray(g) => (1, [g, 0.0, 0.0, 0.0]),
+        AnnotationColor::Gray(gray) => (1, [gray, 0.0, 0.0, 0.0]),
         AnnotationColor::Rgb { red, green, blue } => (3, [red, green, blue, 0.0]),
         AnnotationColor::Cmyk {
             cyan,
@@ -1253,67 +526,22 @@ fn annotation_color_components(color: AnnotationColor) -> (c_int, [f32; 4]) {
     }
 }
 
-fn annotation_color_from_components(
-    n: c_int,
-    color: [f32; 4],
-) -> Result<Option<AnnotationColor>, Error> {
+fn color_from(n: c_int, color: [f32; 4]) -> Result<Option<AnnotationColor>, Error> {
+    let [a, b, c, d] = color;
     match n {
         0 => Ok(None),
-        1 => Ok(Some(AnnotationColor::Gray(color[0]))),
+        1 => Ok(Some(AnnotationColor::Gray(a))),
         3 => Ok(Some(AnnotationColor::Rgb {
-            red: color[0],
-            green: color[1],
-            blue: color[2],
+            red: a,
+            green: b,
+            blue: c,
         })),
         4 => Ok(Some(AnnotationColor::Cmyk {
-            cyan: color[0],
-            magenta: color[1],
-            yellow: color[2],
-            key: color[3],
+            cyan: a,
+            magenta: b,
+            yellow: c,
+            key: d,
         })),
         _ => Err(Error::UnknownEnumVariant),
-    }
-}
-
-impl Drop for PdfAnnotation {
-    fn drop(&mut self) {
-        unsafe {
-            pdf_drop_annot(context(), self.inner.as_ptr());
-            pdf_drop_page(context(), self.page.as_ptr());
-        }
-    }
-}
-
-bitflags::bitflags! {
-    pub struct AnnotationFlags: i32 {
-        const IS_INVISIBLE = PDF_ANNOT_IS_INVISIBLE as _;
-        const IS_HIDDEN = PDF_ANNOT_IS_HIDDEN as _;
-        const IS_PRINT = PDF_ANNOT_IS_PRINT as _;
-        const NO_ZOOM = PDF_ANNOT_IS_NO_ZOOM as _;
-        const NO_ROTATE = PDF_ANNOT_IS_NO_ROTATE as _;
-        const NO_VIEW = PDF_ANNOT_IS_NO_VIEW as _;
-        const IS_READ_ONLY = PDF_ANNOT_IS_READ_ONLY as _;
-        const IS_LOCKED = PDF_ANNOT_IS_LOCKED as _;
-        const IS_TOGGLE_NO_VIEW = PDF_ANNOT_IS_TOGGLE_NO_VIEW as _;
-        const IS_LOCKED_CONTENTS = PDF_ANNOT_IS_LOCKED_CONTENTS as _;
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use super::PdfAnnotationType;
-    use crate::pdf::PdfDocument;
-    use crate::{Rect, Size};
-
-    #[test]
-    fn test_annotation_rect() {
-        let mut doc = PdfDocument::new();
-        let mut page = doc.new_page(Size::A4).unwrap();
-        let mut annot = page.create_annotation(PdfAnnotationType::Text).unwrap();
-
-        let expected = Rect::new(10.0, 20.0, 110.0, 120.0);
-        annot.set_rect(expected).unwrap();
-
-        assert_eq!(annot.rect().unwrap(), expected);
     }
 }

@@ -87,16 +87,6 @@ impl PdfWindow {
             self.pages_focus = false;
             self.search_focused = false;
         }
-        let is_redacted = matches!(
-            &message,
-            PdfMessage::Restructured(
-                _,
-                Ok(prev_pdf::worker::Restructured {
-                    outcome: prev_pdf::worker::PageOutcome::Redacted(_),
-                    ..
-                })
-            )
-        );
         let page_before = viewer.current;
         let view_before = viewer.view;
         let text_before = viewer.edit.text.is_some();
@@ -242,15 +232,6 @@ impl PdfWindow {
             .into_iter()
             .map(|request| self.perform_request_with_page(request, changed_page))
             .collect();
-        if is_redacted {
-            let warning = self
-                .forget_versions()
-                .or_else(|| self.redaction_version_warning.take());
-            if let Some(warning) = warning {
-                self.pending_redaction_notice = None;
-                self.notice = Some(warning);
-            }
-        }
         let next_insert = self.after_viewer_update();
         let results = if open_results
             && self
@@ -353,15 +334,23 @@ impl PdfWindow {
                 Task::none()
             }
             Request::RedactionsApplied(count) => {
-                if self.save_failed || self.discarded || self.rename_in_progress() {
+                // Only a completed removal makes the old versions unsafe.
+                // Never let the new save put the original back among them.
+                self.original_kept = true;
+                let warning = self.forget_versions();
+                if let Some(warning) = warning {
+                    self.pending_redaction_notice = None;
+                    self.notice = Some(warning);
+                } else if !self.save_failed && !self.discarded && !self.rename_in_progress() {
+                    self.pending_redaction_notice = Some((
+                        self.save_generation,
+                        crate::fl!("pages-redactions-applied", count = count),
+                    ));
+                }
+                if self.discarded {
                     return Task::none();
                 }
-                let generation = self.save_generation;
-                self.pending_redaction_notice = Some((
-                    generation,
-                    crate::fl!("pages-redactions-applied", count = count),
-                ));
-                self.write(generation, false)
+                self.write(self.save_generation, false)
             }
             Request::DragOut(out) => self.drag_out(out),
             Request::PagesChanged {
@@ -370,7 +359,16 @@ impl PdfWindow {
                 reload_outline,
             } => {
                 if let Some((entry, new_of)) = reindex {
+                    self.latest_note_color = std::mem::take(&mut self.latest_note_color)
+                        .into_iter()
+                        .filter_map(|((page, id), ticket)| {
+                            Some(((*new_of.get(&page)?, id), ticket))
+                        })
+                        .collect();
                     self.reorder_bookmarks(entry, &new_of);
+                } else {
+                    // A rotated or cropped page needs a fresh annotation.
+                    self.latest_note_color.clear();
                 }
                 let State::Ready(viewer) = &self.state else {
                     return Task::none();

@@ -884,3 +884,110 @@ fn compaction_context_retry_and_stopped_call_results() {
         assert!(body.contains("The user stopped this.") && !body.contains("AQID"));
     }
 }
+
+/// A Helper reply made of `blocks`, ended for `reason`.
+fn claude(blocks: &[Value], reason: &str) -> String {
+    let mut events = vec![];
+    for (index, block) in blocks.iter().enumerate() {
+        let (start, delta) = match block["type"].as_str().unwrap() {
+            "thinking" => (
+                json!({"type":"thinking","thinking":"","signature":""}),
+                json!({"type":"signature_delta","signature":block["signature"]}),
+            ),
+            "tool_use" => (
+                json!({"type":"tool_use","id":"a","name":"read","input":{}}),
+                json!({"type":"input_json_delta","partial_json":block["partial"]}),
+            ),
+            _ => (json!({"type":"text","text":""}), block.clone()),
+        };
+        events.extend([
+            json!({"type":"content_block_start","index":index,"content_block":start}),
+            json!({"type":"content_block_delta","index":index,"delta":delta}),
+            json!({"type":"content_block_stop","index":index}),
+        ]);
+    }
+    events.push(json!({"type":"message_delta","delta":{"stop_reason":reason}}));
+    events.push(json!({"type":"message_stop"}));
+    sse(&events)
+}
+
+#[test]
+fn a_claude_reply_cut_off_at_its_limit_says_so() {
+    let thinking = json!({"type":"thinking","signature":"sig"});
+    let words = json!({"type":"text_delta","text":"Half an answer"});
+    let half_call = json!({"type":"tool_use","partial":"{\"page\":"});
+    let whole_call = json!({"type":"tool_use","partial":"{\"page\":1}"});
+
+    // Nothing usable came: the panel is told why, and no step runs.
+    for blocks in [
+        vec![thinking.clone()],
+        vec![thinking.clone(), half_call.clone()],
+        vec![whole_call],
+    ] {
+        let (url, s) = serve(vec![claude(&blocks, "max_tokens")]);
+        let (chat, rx) = start(choice(Provider::Anthropic, &url));
+        chat.say("test");
+        let event = recv(&rx);
+        assert!(
+            matches!(&event, Event::Failed(Problem::Other(why)) if why.contains("length limit")),
+            "{event:?}"
+        );
+        s.join().unwrap();
+    }
+
+    // Part of an answer stays, marked as cut off, and the chat goes on from
+    // it. Thinking that was cut off is not sent back.
+    let (url, s) = serve(vec![
+        claude(&[words.clone(), thinking], "max_tokens"),
+        claude(&[words], "end_turn"),
+    ]);
+    let (chat, rx) = start(choice(Provider::Anthropic, &url));
+    chat.say("test");
+    text(&rx, "Half an answer");
+    assert!(matches!(recv(&rx), Event::Text(note) if note.contains("cut off")));
+    done(&rx);
+    chat.say("go on");
+    text(&rx, "Half an answer");
+    done(&rx);
+    assert_eq!(
+        s.join().unwrap()[1].body["messages"][1]["content"],
+        json!([{"type":"text","text":"Half an answer"}])
+    );
+
+    // The same broken step in a reply that was not cut off is still refused.
+    let (url, s) = serve(vec![claude(&[half_call], "tool_use")]);
+    let (chat, rx) = start(choice(Provider::Anthropic, &url));
+    chat.say("test");
+    assert!(
+        matches!(recv(&rx), Event::Failed(Problem::Other(why)) if !why.contains("length limit"))
+    );
+    s.join().unwrap();
+}
+
+#[test]
+fn shortening_a_claude_chat_drops_thinking_signed_with_the_old_results() {
+    let thinking = json!({"type":"thinking","signature":"signed-with-history"});
+    let call = json!({"type":"tool_use","partial":"{\"page\":1}"});
+    let words = |text: &str| json!({"type":"text_delta","text":text});
+    let (url, s) = serve(vec![
+        claude(&[thinking.clone(), call], "tool_use"),
+        claude(&[thinking, words("old")], "end_turn"),
+        json_reply(400, json!({"error":"prompt is too long"})),
+        claude(&[words("new")], "end_turn"),
+    ]);
+    let (chat, rx) = start(choice(Provider::Anthropic, &url));
+    chat.say("first");
+    chat.results(results(&rx));
+    text(&rx, "old");
+    done(&rx);
+    chat.say("second");
+    assert!(matches!(recv(&rx), Event::Shortened));
+    text(&rx, "new");
+    done(&rx);
+    let requests = s.join().unwrap();
+    let whole = requests[2].body.to_string();
+    let shortened = requests[3].body.to_string();
+    assert!(whole.contains("signed-with-history") && whole.contains("AQID"));
+    assert!(shortened.contains("left out") && shortened.contains("old"));
+    assert!(!shortened.contains("signed-with-history"));
+}

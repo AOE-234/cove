@@ -37,13 +37,9 @@ settings-colors = रंग
 settings-windows = विंडो
 settings-default-app = डिफ़ॉल्ट ऐप
 settings-default-app-label = फ़ाइलें prev से खोलें
-settings-default-app-note = prev को वह ऐप बनाएँ जो PDF, चित्र, SVG ड्रॉइंग और Markdown फ़ाइलें खोलता है।
-settings-default-app-note-windows = Windows डिफ़ॉल्ट ऐप केवल अपनी सेटिंग्स में चुनने देता है। यह वहाँ prev का पृष्ठ खोलता है।
 settings-default-app-note-macos = macOS हर प्रकार की पुष्टि माँगता है: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP और AVIF।
 settings-default-app-status = { $total } में से { $set } फ़ाइल प्रकार prev से खुलते हैं।
 settings-default-app-button = डिफ़ॉल्ट बनाएँ
-settings-default-app-button-windows = सेटिंग्स खोलें
-settings-default-app-no-entry = prev की डेस्कटॉप एंट्री इंस्टॉल नहीं है, इसलिए सिस्टम इससे फ़ाइलें नहीं खोल सकता। prev को किसी पैकेज से या scripts/install.sh से इंस्टॉल करें।
 settings-default-app-no-bundle = prev को डिफ़ॉल्ट बनाने के लिए इसे prev.app से खोलें।
 settings-default-app-failed = prev को डिफ़ॉल्ट नहीं बनाया जा सका: { $error }
 settings-storage = स्टोरेज
@@ -222,15 +218,8 @@ pdf-unlock = अनलॉक करें
 pdf-sidebar = साइडबार
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = ज़ूम आउट करें
-pdf-zoom-in = ज़ूम इन करें
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = पृष्ठ में फ़िट करें
 pdf-fit-width = चौड़ाई में फ़िट करें
-pdf-actual-size = वास्तविक आकार
-pdf-view-continuous = लगातार स्क्रॉल
-pdf-view-single-page = एकल पृष्ठ
 pdf-view-two-pages = दो पृष्ठ
 pdf-undo = पूर्ववत करें
 pdf-redo = फिर से करें
@@ -238,9 +227,6 @@ pdf-rotate-left = बाएँ घुमाएँ
 pdf-rotate-right = दाएँ घुमाएँ
 pdf-inspector = इंस्पेक्टर
 pdf-markup = मार्कअप
-# Tooltip of the button that opens the export dialog.
-pdf-export = एक्सपोर्ट करें
-pdf-settings = सेटिंग्स
 
 # Search field.
 pdf-search = खोजें
@@ -292,8 +278,6 @@ pdf-remove-bookmark = बुकमार्क निकालें
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = पृष्ठ
 pages-insert-blank = रिक्त पृष्ठ डालें
 pages-insert-file = फ़ाइल से डालें…
 pages-copy = { $count ->
@@ -403,8 +387,6 @@ action-settings = सेटिंग्स
 
 ## Toolbar
 
-app-toolbar-keep-shown = टूलबार दिखाते रहें
-app-toolbar-auto-hide = पॉइंटर हटने पर टूलबार छिपाएँ
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = अधिक
 
@@ -424,34 +406,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = अमान्य लिंक { $uri }: { $error }
 app-link-open-failed = { $uri } नहीं खोला जा सका: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = छवियाँ पेस्ट करने के लिए wl-clipboard इंस्टॉल करें
-app-copy-needs-wl-clipboard = छवियाँ कॉपी करने के लिए wl-clipboard इंस्टॉल करें
 app-copy-no-pixels = क्षेत्र में कोई पिक्सेल नहीं है
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy को कोई इनपुट नहीं मिला
-app-copy-failed = wl-copy विफल रहा
-app-clipboard-open-failed = क्लिपबोर्ड नहीं खोला जा सका: { $error }
-app-copy-image-failed = छवि कॉपी नहीं की जा सकी: { $error }
+app-copy-failed = क्लिपबोर्ड पर कॉपी नहीं किया जा सका
 
 ## Printing
 
 print-failed = प्रिंट नहीं किया जा सका: { $error }
 print-stopped = प्रिंट करना रुक गया
 print-unavailable = इस सिस्टम पर अभी प्रिंट करना उपलब्ध नहीं है।
-print-no-window = प्रिंट नहीं किया जा सका: प्रिंट डायलॉग दिखाने के लिए कोई विंडो नहीं है
-print-dialog-failed = प्रिंट डायलॉग नहीं दिखाया जा सका: { $error }
-# Shown after "Could not print:".
-print-job-not-started = प्रिंटर ने जॉब शुरू नहीं किया
-# Shown after "Could not print:".
-print-printer-stopped = प्रिंटर रुक गया
-print-no-dialog = प्रिंट करने के लिए डेस्कटॉप का प्रिंट डायलॉग चाहिए, जो xdg-desktop-portal-gtk जैसे XDG डेस्कटॉप पोर्टल के साथ आता है।
-print-no-cups = केवल फ़ाइल में प्रिंट करना काम करता है: प्रिंटरों को CUPS चाहिए, जो इंस्टॉल नहीं है।
-print-cups-stopped = जब तक प्रिंटिंग सेवा CUPS नहीं चल रही, केवल फ़ाइल में प्रिंट करना काम करता है।
-print-no-printer = कोई प्रिंटर सेट अप नहीं है, इसलिए केवल फ़ाइल में प्रिंट करना काम करता है। प्रिंटर सेटिंग में या localhost:631 पर एक जोड़ें।
-print-not-set-up = { $printer } नेटवर्क पर मिला, पर सेट अप नहीं है, इसलिए प्रिंट डायलॉग शायद उस तक न पहुँचे। इसे प्रिंटर सेटिंग में या localhost:631 पर जोड़ें।
 
 ## File dialogs
 
@@ -497,26 +460,15 @@ settings-input-language-note = यह तय करता है कि खा�
 settings-appearance-system = सिस्टम
 settings-appearance-light = लाइट
 settings-appearance-dark = डार्क
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = रंग “{ $theme }” के एक्सेंट से बनाए जाते हैं।
 settings-system-accent-note = रंग सिस्टम के एक्सेंट रंग से बनाए जाते हैं।
 settings-system-accent-none = सिस्टम में कोई एक्सेंट रंग नहीं है, इसलिए prev नीचे चुने गए रंग का उपयोग करता है।
 settings-accent-chosen-note = रंग नीचे चुने गए रंग से बनाए जाते हैं।
-settings-auto-hide = पॉइंटर हटने पर टूलबार छिपाएँ
-settings-auto-hide-note = टूलबार दस्तावेज़ के ऊपर तैरता है और पॉइंटर के विंडो से बाहर रहने पर खिसककर हट जाता है।
 settings-animations = एनिमेशन
 settings-animations-note = खिसकते बार और पैनल, आराम से सरकते पेज, और धीरे से उभरते मेनू और डायलॉग।
 settings-animations-reduced = जब सिस्टम कम गति माँगता है, तब बंद रहता है।
 settings-recent-previews = हाल की फ़ाइलों के पूर्वावलोकन दिखाएँ
 settings-recent-previews-note = प्रारंभ विंडो में हर हाल की PDF या छवि का एक छोटा चित्र। बंद होने पर, पंक्तियाँ अपने प्रकार की टाइल दिखाती हैं और कोई हाल की फ़ाइल नहीं पढ़ी जाती।
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = कोने की त्रिज्या
-settings-corner-radius-note = डायलॉग और तैरते टूलबार के लिए।
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = ओवरले पारदर्शिता
-settings-overlay-note = तैरते टूलबार के आर-पार पृष्ठ कितना दिखाई देता है।
-settings-overlay-value = { $percent }%
 settings-storage-signatures = हस्ताक्षर फ़ोल्डर
 settings-storage-versions = संस्करण इतिहास फ़ोल्डर
 settings-storage-bookmarks = बुकमार्क फ़ाइल

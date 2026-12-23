@@ -265,7 +265,10 @@ fn copy_raster_stencils_masks_clips_and_stamps() {
             record.pop_clip().unwrap();
         }
         let list = record.finish_recording().unwrap();
-        let id = replay::hit(&list, area, Point::new(32., 18.)).unwrap();
+        let found = figure_at(&list, area, Point::new(32., 18.), &Default::default(), None);
+        let Some(Figure::Image(id)) = found else {
+            panic!("no picture there")
+        };
         let ink = pixel(&replay::pixels(&list, area, id, None).unwrap(), 0.5, 0.5);
         assert!(ink[3].abs_diff(128) <= 2, "{clipped_mask} {ink:?}");
     }

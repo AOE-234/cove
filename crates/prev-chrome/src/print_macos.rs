@@ -13,9 +13,7 @@ use std::path::Path;
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{
-    NSCompositingOperation, NSPrintInfo, NSPrintOperation, NSPrintPanelOptions, NSPrinter, NSView,
-};
+use objc2_app_kit::{NSCompositingOperation, NSPrintOperation, NSPrintPanelOptions, NSView};
 use objc2_foundation::{NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
 use prev_pdf::engine::{Document, Engine};
 use prev_pdf::geometry::PixelRect;
@@ -192,54 +190,6 @@ fn operation(
     let operation = NSPrintOperation::printOperationWithView(&view);
     operation.setJobTitle(Some(&NSString::from_str(title)));
     Ok(Some(operation))
-}
-
-/// Prints every page of the PDF at `path` on `printer`, or the default
-/// one, without the panel, named `title` in the print queue. Gives the
-/// printer's name; why not, for agents, in English. Runs on the main
-/// thread; blocks until the pages are handed to the printer.
-pub fn print_to_on_main(
-    mtm: MainThreadMarker,
-    path: &Path,
-    title: &str,
-    printer: Option<&str>,
-) -> Result<String, String> {
-    let chosen = match printer {
-        Some(wanted) => {
-            NSPrinter::printerWithName(&NSString::from_str(wanted)).ok_or_else(|| {
-                format!(
-                    "There is no printer {wanted}; there are: {}.",
-                    printers_on_main(mtm).names.join(", ")
-                )
-            })?
-        }
-        None => NSPrintInfo::defaultPrinter()
-            .ok_or("There is no default printer; name one from list_printers.")?,
-    };
-    let name = chosen.name().to_string();
-    let Some(operation) = operation(mtm, path, title)? else {
-        return Ok(name);
-    };
-    operation.printInfo().setPrinter(&chosen);
-    operation.setShowsPrintPanel(false);
-    operation.setShowsProgressPanel(false);
-    if operation.runOperation() {
-        Ok(name)
-    } else {
-        Err(format!("{name} did not take the print."))
-    }
-}
-
-/// The printers macOS knows of, and its default one.
-pub fn printers_on_main(_mtm: MainThreadMarker) -> crate::portal::Printers {
-    let known = NSPrinter::printerNames();
-    crate::portal::Printers {
-        names: (0..known.count())
-            .map(|index| known.objectAtIndex(index).to_string())
-            .collect(),
-        default: NSPrintInfo::defaultPrinter().map(|printer| printer.name().to_string()),
-        dialog_only: false,
-    }
 }
 
 /// Runs `work` on the main thread, soon, from any thread.

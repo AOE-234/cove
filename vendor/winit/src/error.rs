@@ -37,8 +37,6 @@ pub enum EventLoopError {
     Os(OsError),
     /// The event loop can't be re-created.
     RecreationAttempt,
-    /// Application has exit with an error status.
-    ExitFailure(i32),
 }
 
 impl From<OsError> for EventLoopError {
@@ -49,20 +47,17 @@ impl From<OsError> for EventLoopError {
 
 impl NotSupportedError {
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn new() -> NotSupportedError {
         NotSupportedError { _marker: () }
     }
 }
 
 impl OsError {
-    #[allow(dead_code)]
     pub(crate) fn new(line: u32, file: &'static str, error: platform_impl::OsError) -> OsError {
         OsError { line, file, error }
     }
 }
 
-#[allow(unused_macros)]
 macro_rules! os_error {
     ($error:expr) => {{
         crate::error::OsError::new(line!(), file!(), $error)
@@ -103,7 +98,6 @@ impl fmt::Display for EventLoopError {
             EventLoopError::RecreationAttempt => write!(f, "EventLoop can't be recreated"),
             EventLoopError::NotSupported(e) => e.fmt(f),
             EventLoopError::Os(e) => e.fmt(f),
-            EventLoopError::ExitFailure(status) => write!(f, "Exit Failure: {status}"),
         }
     }
 }

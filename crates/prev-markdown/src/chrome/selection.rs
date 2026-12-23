@@ -187,7 +187,7 @@ impl MarkdownWindow {
                     self.has_content().then_some(Message::Print),
                 );
                 let mut groups: Vec<Vec<Element<'a, Message>>> = Vec::new();
-                let ask = self.ask_source().is_some().then(|| {
+                let mut ask = self.ask_source().is_some().then(|| {
                     doc::menu_row(
                         Icon::SmartToy,
                         doc::without_ellipsis(&self.ask_destination.label()),
@@ -198,7 +198,6 @@ impl MarkdownWindow {
                         )),
                     )
                 });
-                let mut ask = ask;
                 if let Some(selection) = &self.chrome.selection {
                     let lookup = Some(Message::LookUpSelected);
                     groups.push(bar::context_menu::selection(

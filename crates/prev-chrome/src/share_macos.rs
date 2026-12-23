@@ -30,21 +30,18 @@ pub use services::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class,
-    msg_send, sel,
+    DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace,
-    NSGraphicsContext, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSRunningApplication,
-    NSSharingService, NSSharingServiceDelegate, NSSharingServiceNameComposeEmail,
-    NSSharingServiceNameComposeMessage, NSSharingServiceNameSendViaAirDrop, NSWorkspace,
-    NSWorkspaceOpenConfiguration,
+    NSApplication, NSCompositingOperation, NSGraphicsContext, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSRunningApplication, NSSharingService, NSSharingServiceDelegate,
+    NSSharingServiceNameComposeEmail, NSSharingServiceNameComposeMessage,
+    NSSharingServiceNameSendViaAirDrop, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSError, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -56,11 +53,12 @@ thread_local! {
     static DELEGATE: RefCell<Option<Retained<ShareMenu>>> = const { RefCell::new(None) };
     /// How the app last settled a Share waiting for its file's edits:
     /// handed over (true) or dropped, for the tests, which have no menu.
+    #[cfg(any(test, feature = "test-support"))]
     static SETTLED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// How the app last settled a Share waiting for its file's edits, since
-/// asked last: handed over or dropped. For tests.
+/// asked last: handed over or dropped.
 #[cfg(any(test, feature = "test-support"))]
 pub fn take_settled() -> Option<bool> {
     SETTLED.take()
@@ -226,7 +224,7 @@ pub fn pending_path() -> Option<PathBuf> {
 /// the original selection again and hand over the file's verified URL,
 /// which may have changed due to a rename of that same document.
 pub fn share_pending(requested: &Path, saved: &Path) {
-    let shared = DELEGATE.with_borrow(|slot| {
+    let _shared = DELEGATE.with_borrow(|slot| {
         let Some(delegate) = slot else { return true };
         let Some(pending) = delegate.ivars().pending.take() else {
             return false;
@@ -248,25 +246,19 @@ pub fn share_pending(requested: &Path, saved: &Path) {
         }
         true
     });
-    SETTLED.set(Some(shared));
+    #[cfg(any(test, feature = "test-support"))]
+    SETTLED.set(Some(_shared));
 }
 
 /// The edits could not be written: nothing is shared.
 pub fn drop_pending() {
+    #[cfg(any(test, feature = "test-support"))]
     SETTLED.set(Some(false));
     DELEGATE.with_borrow(|slot| {
         if let Some(delegate) = slot {
             delegate.ivars().pending.replace(None);
         }
     });
-}
-
-/// Whether a service chosen is waiting for its file's edits.
-pub fn is_pending() -> bool {
-    DELEGATE.with_borrow(|slot| {
-        slot.as_ref()
-            .is_some_and(|delegate| delegate.ivars().pending.borrow().is_some())
-    })
 }
 
 /// The file to share: the reported document's, when it belongs to the key
@@ -339,12 +331,6 @@ pub fn set_prefs(apps: &[PathBuf], order: &[String], hidden: &[String]) {
     DELEGATE.with_borrow(|slot| {
         if let Some(delegate) = slot {
             let state = delegate.ivars();
-            if state.apps.borrow().as_slice() == apps
-                && state.order.borrow().as_slice() == order
-                && state.hidden.borrow().as_slice() == hidden
-            {
-                return;
-            }
             let mut stored_apps = state.apps.borrow_mut();
             if stored_apps.as_slice() != apps {
                 *stored_apps = apps.to_vec();

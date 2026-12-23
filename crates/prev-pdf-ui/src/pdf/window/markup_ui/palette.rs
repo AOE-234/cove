@@ -85,6 +85,11 @@ pub(in crate::pdf) fn dot<'a>(
 }
 
 pub(super) fn swatch_border(fill: Color, theme: &iced::Theme, radius: f32) -> iced::Border {
+    rim(fill, theme, radius, (0.75, Color::BLACK.scale_alpha(0.14)))
+}
+
+/// `light` is the rim's width and color on a light surface.
+fn rim(fill: Color, theme: &iced::Theme, radius: f32, light: (f32, Color)) -> iced::Border {
     let dark = theme.extended_palette().is_dark;
     let bg = bar::menu_fill(theme);
     let la = relative_luminance(fill);
@@ -97,7 +102,7 @@ pub(super) fn swatch_border(fill: Color, theme: &iced::Theme, radius: f32) -> ic
     let (width, color) = if dark && contrast < 2.2 {
         (1.0, Color::WHITE.scale_alpha(0.50))
     } else if !dark && contrast < 1.15 {
-        (0.75, Color::BLACK.scale_alpha(0.14))
+        light
     } else {
         (0.0, Color::TRANSPARENT)
     };
@@ -179,20 +184,10 @@ pub(super) fn static_square(color: Rgb, chosen: bool) -> Element<'static, Messag
         .width(13)
         .height(13)
         .style(move |t: &iced::Theme| {
-            let dark = t.extended_palette().is_dark;
-            let la = relative_luminance(fill);
-            let lb = relative_luminance(bar::menu_fill(t));
-            let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            let border = if !chosen && dark && contrast < 2.2 {
+            let border = if chosen {
                 iced::border::rounded(3.0)
-                    .width(1.0)
-                    .color(Color::WHITE.scale_alpha(0.50))
-            } else if !chosen && !dark && contrast < 1.15 {
-                iced::border::rounded(3.0)
-                    .width(0.85)
-                    .color(bar::ink(t).scale_alpha(0.24))
             } else {
-                iced::border::rounded(3.0)
+                rim(fill, t, 3.0, (0.85, bar::ink(t).scale_alpha(0.24)))
             };
             container::Style::default().background(fill).border(border)
         });

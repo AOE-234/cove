@@ -700,6 +700,19 @@ fn rich_text_sticky_notes_layers_shared_ink_and_null_slots() {
         .unwrap();
     assert!(found.contents == "Plain now" && found.runs.is_empty());
 
+    // Acrobat writes rich text in the PDF's own encoding, where a curly quote and dashes
+    // are single bytes that mean something else in other encodings.
+    let acrobat = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /FreeText /DA (/Helv 12 Tf 0 g) /Rect [72 600 300 640] \
+/Contents (plain) /RC (<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>don\\220t \\204 <b>8\\2059</b></p></body>) >>"
+            .to_vec(),
+    ]);
+    let read = open_doc(&acrobat).1.annotations(0).unwrap().remove(0);
+    assert_eq!(read.contents, "don\u{2019}t \u{2014} 8\u{2013}9");
+
     // 2. Sticky note keeps standard PDF fields and 14 pt coral vector appearance (MuPDF + Poppler).
     let (_d, mut doc) = open_doc(&fixture);
     let mut note = Annotation::new("sample-note", Kind::Note, Rect::new(70., 100., 90., 120.));

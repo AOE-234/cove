@@ -4,10 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
-description = "Material Design 3 Expressive components, theming and desktop integration for iced"
+description = "Cove's interface library: components, theming and macOS integration for iced"
 repository = "https://github.com/scrambletools/scramble-ui"
-include = ["src/**", "assets/**", "LICENSE-*", "README.md"]
-exclude = ["vendor"]
+publish = false
 
 [lints.rust]
 unsafe_code = "deny"
@@ -19,13 +18,13 @@ all = { level = "warn", priority = -1 }
 block2 = "0.6"
 dispatch2 = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "canvas", "image-without-codecs"] }
-material-colors = { version = "0.4", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSColor", "NSColorSpace", "NSWorkspace", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSNotification", "NSOperation", "block2"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
+iced = { version = "0.14", default-features = false, features = ["markdown"] }
 iced_test = "0.14"
 iced_runtime = "0.14"
 tempfile = "3"
@@ -39,10 +38,13 @@ debug = false
 opt-level = 2
 debug = "line-tables-only"
 
-# Right to left text in text inputs, and the keyboard layout in use; see
-# vendor/PATCHES.md. Apps using this crate add the same section, pointing
-# at these copies.
+# See vendor/PATCHES.md. Cove's own Cargo.toml has the same section, pointing
+# at these copies. The window toolkit is Cove's, in the source folder beside
+# this one.
 [patch.crates-io]
 iced_graphics = { path = "vendor/iced_graphics" }
 iced_widget = { path = "vendor/iced_widget" }
-winit = { path = "vendor/winit" }
+winit = { path = "../source/vendor/winit" }
+iced_winit = { path = "../source/vendor/iced_winit" }
+iced_wgpu = { path = "../source/vendor/iced_wgpu" }
+iced_tiny_skia = { path = "../source/vendor/iced_tiny_skia" }

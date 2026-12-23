@@ -15,7 +15,7 @@ in right to left interfaces. Right to left text drawn right aligned or
 centred in unbounded width, as a canvas draws it, put its glyphs at
 infinity, which overflowed the glyph cache. And a tooltip on a drop-down
 covered the drop-down's open menu. A scrollable just scrolled kept the
-wheel to itself for up to a second and a half, so Ctrl and the wheel
+wheel to itself for up to a second and a half, so Command and the wheel
 over a zoomable view scrolled instead of zooming.
 
 **Changes:**
@@ -60,7 +60,7 @@ over a zoomable view scrolled instead of zooming.
 
 - `iced_widget/src/scrollable.rs`: a change of modifier keys ends the
   scroll transaction, in which a scrollable just scrolled keeps wheel
-  events from its content, so Ctrl and the wheel reach a view that zooms
+  events from its content, so Command and the wheel reach a view that zooms
   with them. The reader can also lock direct input by axis, adjust wheel
   speed and give a new viewport its existing document offset before the
   first frame. Once the widget is mounted, its own scrolling takes over.
@@ -93,23 +93,39 @@ over a zoomable view scrolled instead of zooming.
   within 400 ms opens without its delay, so the names along a toolbar can
   be read by moving along it. A press ends this.
 
-The full diffs are `iced_graphics-rtl.patch`, `iced_widget-rtl.patch`,
-`iced_widget-button.patch`, `iced_widget-tooltip.patch` and
-`iced_widget-scrollable.patch` (`diff -ruN` of `src/` against the crates.io
-releases). Tests in
-`src/font.rs` check the cursor positions and that right to left text
-stays within its width however it is aligned.
+- `iced_widget/src/sensor.rs` remembers the row key even while the row is out
+  of sight. A newly visible picture sends its first notification once.
+- `iced_widget/src/markdown.rs` shows every word: indented text, words before
+  a picture, text inside HTML and `<br>` used to vanish. A reply that arrives
+  in parts reads its last two blocks again and ends up as the whole would.
+  The reader gets images from the parsed items.
 
-**Updating:** when iced updates, re-apply the patches to the new versions,
-or drop the vendored copies if iced handles right to left text input.
+**Left out:** Cove is for the Mac only and draws only some of iced's
+widgets. These are deleted from the copies:
 
+- the widgets nothing in Cove uses: combo box, float, grid, image viewer,
+  keyed column, lazy component, pane grid, progress bar, QR code, radio
+  button, shader, SVG and vertical slider, with their helpers and macros;
+- finger touch events, which macOS never sends (its trackpad scrolls and
+  pinches arrive as wheel and gesture events), and the branches for Windows,
+  Linux and the web;
+- middle-button automatic scrolling and its overlay, delayed visibility
+  notifications, borrowed row keys, deferred button messages, extra preset
+  styles and unused widget and canvas shortcuts;
+- syntax highlighting by `iced_highlighter`, which Cove does itself;
+- the Fira Sans font, which only the web build used. The `fira-sans` feature
+  stays, empty, because `iced_test` names it.
+
+The five patch files here record earlier changes to text, buttons, hover
+help and scrolling. They cover only part of the current code. The sources
+also include later fixes for hand panning, Markdown and visibility.
+
+**Updating** — compare the current sources with the exact upstream versions
+before carrying changes to a new release. Check the Mac wheel, visibility
+and streaming tests as well as the cursor and right-to-left text tests.
 
 ## winit 0.30.13
 
-The Mac part of the copy prev builds with, `vendor/winit` there, for this
-crate's own checks. License: Apache-2.0 (see `winit/LICENSE`). prev's
-`vendor/PATCHES.md` describes the changes. Files for other systems, the
-examples and the tests are left out, as are their entries in `Cargo.toml`.
-
-**Updating:** copy `src` from prev's `vendor/winit` again, leaving out the
-same files.
+Not kept here: `Cargo.toml` points at the copy Cove builds with,
+`../source/vendor/winit`, so this crate's own checks run on the same window
+toolkit. Cove's `vendor/PATCHES.md` describes the changes.

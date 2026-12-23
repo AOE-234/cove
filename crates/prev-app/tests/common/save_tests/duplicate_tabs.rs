@@ -211,6 +211,62 @@ fn switching_to_the_other_tab_then_sharing_or_exporting_keeps_the_typed_grade() 
     }
 }
 
+/// The Share menu and Combine name a file, not a tab. With the file in two
+/// tabs, the grade being typed in the one in front must be in what they send.
+#[test]
+fn sharing_or_combining_from_the_second_tab_keeps_the_grade_being_typed() {
+    use prev::app::combine_ui::{CombineDialog, CombineMessage};
+    for share in [true, false] {
+        let (dir, path) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&path);
+        let b = drag(&mut d, w, &path, true);
+        d.send(Message::WindowFocused(w));
+        click_field(&mut d, w, "name");
+        d.send_edit(b, EditMessage::FieldInput("Grade A".into()));
+        assert!(d.pdf(w).unwrap().is_typing());
+        let sent = if share {
+            let _ = prev::share_macos::take_settled();
+            let sharing = d.prev.save_for_share(Some(path.clone()));
+            d.add(sharing);
+            assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+            assert_eq!(prev::share_macos::take_settled(), Some(true));
+            path.clone()
+        } else {
+            let combined = dir.path().join("Combined.pdf");
+            d.prev.combine_dialog = Some(CombineDialog {
+                id: 1,
+                window: Some(w),
+                entries: vec![prev::pdf::combine::probe_entry(path.clone())],
+                ..CombineDialog::default()
+            });
+            let target = Ok(Some(combined.clone()));
+            d.send(Message::Combine(CombineMessage::SaveTarget(1, target)));
+            assert!(d.run_until(LIMIT, |d| d.prev.combine_dialog.is_none()));
+            combined
+        };
+        assert_eq!(field_on_disk(&sent, "name").value, "Grade A", "{share}");
+        check_grade_with_qpdf(&sent, Some("Grade A"));
+    }
+}
+
+#[test]
+fn sharing_markdown_from_the_second_tab_keeps_the_words_just_typed() {
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("feedback.md");
+    std::fs::write(&path, "Good work").unwrap();
+    let mut d = Driver::new();
+    let (w, _) = d.open_markdown(&path, LIMIT);
+    let b = drag(&mut d, w, &path, true);
+    assert!(d.run_until(LIMIT, |d| markdown_ready(d, b)));
+    d.send(Message::WindowFocused(w));
+    d.send(Message::Markdown(b, markdown::Message::ToggleEdit));
+    d.send(insert(b, 'A'));
+    let sharing = d.prev.save_for_share(Some(path.clone()));
+    d.add(sharing);
+    assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "AGood work");
+}
+
 #[test]
 fn pdf_mirrors_follow_edits_and_page_turns_without_linking_navigation() {
     let (_dir, path) = form_in_folder();

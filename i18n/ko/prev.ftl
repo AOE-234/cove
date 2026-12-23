@@ -38,13 +38,9 @@ settings-colors = 색상
 settings-windows = 창
 settings-default-app = 기본 앱
 settings-default-app-label = prev로 파일 열기
-settings-default-app-note = PDF, 이미지, SVG 그림, Markdown 파일을 prev로 열도록 합니다.
-settings-default-app-note-windows = Windows에서는 기본 앱을 Windows 설정에서만 선택할 수 있습니다. 여기서 설정의 prev 페이지를 엽니다.
 settings-default-app-note-macos = macOS는 유형마다 확인을 요청합니다: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, AVIF.
 settings-default-app-status = 파일 유형 { $total }개 중 { $set }개가 prev로 열립니다.
 settings-default-app-button = 기본으로 설정
-settings-default-app-button-windows = 설정 열기
-settings-default-app-no-entry = prev의 데스크톱 항목이 설치되어 있지 않아 시스템이 prev로 파일을 열 수 없습니다. 패키지나 scripts/install.sh로 prev를 설치하세요.
 settings-default-app-no-bundle = prev를 기본으로 설정하려면 prev.app에서 여세요.
 settings-default-app-failed = prev를 기본으로 설정할 수 없습니다: { $error }
 settings-storage = 저장 위치
@@ -222,15 +218,8 @@ pdf-unlock = 잠금 해제
 pdf-sidebar = 사이드바
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = 축소
-pdf-zoom-in = 확대
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = 페이지에 맞추기
 pdf-fit-width = 너비에 맞추기
-pdf-actual-size = 실제 크기
-pdf-view-continuous = 연속 스크롤
-pdf-view-single-page = 단일 페이지
 pdf-view-two-pages = 두 페이지
 pdf-undo = 실행 취소
 pdf-redo = 다시 실행
@@ -238,9 +227,6 @@ pdf-rotate-left = 왼쪽으로 회전
 pdf-rotate-right = 오른쪽으로 회전
 pdf-inspector = 속성
 pdf-markup = 마크업
-# Tooltip of the button that opens the export dialog.
-pdf-export = 내보내기
-pdf-settings = 설정
 
 # Search field.
 pdf-search = 검색
@@ -289,8 +275,6 @@ pdf-remove-bookmark = 책갈피 제거
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = 페이지
 pages-insert-blank = 빈 페이지 삽입
 pages-insert-file = 파일에서 삽입…
 pages-copy = 페이지 복사
@@ -389,8 +373,6 @@ action-settings = 설정
 
 ## Toolbar
 
-app-toolbar-keep-shown = 도구 막대 항상 표시
-app-toolbar-auto-hide = 포인터가 벗어나면 도구 막대 숨기기
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = 더 보기
 
@@ -410,34 +392,15 @@ app-size-tb = { $size }TB
 
 ## Links and clipboard
 
-app-link-invalid = 잘못된 링크 { $uri }: { $error }
 app-link-open-failed = { $uri }을(를) 열 수 없습니다: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = 이미지를 붙여넣으려면 wl-clipboard를 설치하세요
-app-copy-needs-wl-clipboard = 이미지를 복사하려면 wl-clipboard를 설치하세요
 app-copy-no-pixels = 영역에 픽셀이 없음
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy에 입력이 없음
-app-copy-failed = wl-copy 실패
-app-clipboard-open-failed = 클립보드를 열 수 없습니다: { $error }
-app-copy-image-failed = 이미지를 복사할 수 없습니다: { $error }
+app-copy-failed = 클립보드에 복사할 수 없습니다
 
 ## Printing
 
 print-failed = 인쇄할 수 없습니다: { $error }
 print-stopped = 인쇄가 중단되었습니다
 print-unavailable = 이 시스템에서는 아직 인쇄를 사용할 수 없습니다.
-print-no-window = 인쇄할 수 없습니다: 인쇄 대화상자를 표시할 창이 없음
-print-dialog-failed = 인쇄 대화상자를 표시할 수 없습니다: { $error }
-# Shown after "Could not print:".
-print-job-not-started = 프린터가 작업을 시작하지 않음
-# Shown after "Could not print:".
-print-printer-stopped = 프린터가 중지됨
-print-no-dialog = 인쇄하려면 데스크톱의 인쇄 대화상자가 필요하며, 이는 xdg-desktop-portal-gtk 같은 XDG 데스크톱 포털에 포함되어 있습니다.
-print-no-cups = 파일로 인쇄만 할 수 있습니다. 프린터를 쓰려면 CUPS가 필요하지만 설치되어 있지 않습니다.
-print-cups-stopped = 인쇄 서비스인 CUPS가 실행 중이 아니어서 파일로 인쇄만 할 수 있습니다.
-print-no-printer = 설정된 프린터가 없어서 파일로 인쇄만 할 수 있습니다. 프린터 설정이나 localhost:631에서 프린터를 추가하세요.
-print-not-set-up = 네트워크에서 { $printer }을(를) 찾았지만 설정되어 있지 않아 인쇄 대화상자가 연결하지 못할 수 있습니다. 프린터 설정이나 localhost:631에서 추가하세요.
 
 ## File dialogs
 
@@ -483,26 +446,15 @@ settings-input-language-note = 빈 텍스트 필드에서 입력이 시작되는
 settings-appearance-system = 시스템
 settings-appearance-light = 라이트
 settings-appearance-dark = 다크
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = “{ $theme }”의 강조 색상으로 색상을 만듭니다.
 settings-system-accent-note = 시스템 강조 색상으로 색상을 만듭니다.
 settings-system-accent-none = 시스템에 강조 색상이 없어 prev는 아래에서 선택한 색상을 사용합니다.
 settings-accent-chosen-note = 아래에서 선택한 색상으로 색상을 만듭니다.
-settings-auto-hide = 포인터가 벗어나면 도구 막대 숨기기
-settings-auto-hide-note = 도구 막대가 문서 위에 떠 있으며, 포인터가 창 밖에 있는 동안에는 밀려나듯 사라집니다.
 settings-animations = 애니메이션
 settings-animations-note = 미끄러지는 막대, 패널, 페이지와 부드럽게 나타나고 사라지는 메뉴와 대화상자.
 settings-animations-reduced = 시스템에서 동작 줄이기를 요청하는 동안에는 꺼집니다.
 settings-recent-previews = 최근 파일 미리보기 표시
 settings-recent-previews-note = 시작 창에 최근 PDF나 이미지마다 작은 그림을 보여 줍니다. 끄면 행에 종류별 타일만 표시되고 최근 파일을 읽지 않습니다.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = 모서리 반경
-settings-corner-radius-note = 대화상자와 떠 있는 도구 막대에 적용됩니다.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius }px
-settings-overlay = 오버레이 투명도
-settings-overlay-note = 떠 있는 도구 막대를 통해 페이지가 비치는 정도입니다.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = 서명 폴더
 settings-storage-versions = 버전 기록 폴더
 settings-storage-bookmarks = 책갈피 파일

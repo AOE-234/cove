@@ -52,7 +52,7 @@ static BLOCKED_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 /// green plus; anywhere else the drag shows a plain pointer.
 static TAKING_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 
-const TEXT_MIME: &str = "text/plain;charset=utf-8";
+const TEXT_MIME: &str = crate::paste::TEXT_TYPE;
 const PAGES_MIME: &str = crate::paste::PAGES_TYPE;
 const PDF_MIME: &str = "application/pdf";
 
@@ -81,14 +81,11 @@ const PDF_TYPE: &str = "com.adobe.pdf";
 pub fn set_drag_handler(handler: impl Fn(DragEvent) + Send + Sync + 'static) {
     *HANDLER.write().unwrap_or_else(|poison| poison.into_inner()) = Some(Box::new(handler));
     drag_drop::set_hook(|phase, window, info| {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return 0;
-        };
         // SAFETY: winit passes its live NSWindow and, but for some exits,
         // the NSDraggingInfo AppKit gave it, for the length of this call.
         let window = unsafe { &*window.cast::<NSWindow>() };
         let info = unsafe { info.cast::<ProtocolObject<dyn NSDraggingInfo>>().as_ref() };
-        over_window(mtm, phase, window, info)
+        over_window(phase, window, info)
     });
 }
 
@@ -227,7 +224,6 @@ pub fn surface_badge_at(surface: usize, at: iced::Point) -> bool {
 /// release whose `takes` flag is still false so the dragged picture slides
 /// back cleanly.
 fn shown_operation(
-    _phase: Phase,
     accepted: bool,
     takes: bool,
     wanted: NSDragOperation,

@@ -402,6 +402,8 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         let offset = app.offset();
         assert!(offset.y > 100. && offset.x > 10.);
         let _ = app.prev.update(Message::CloseRequested(app.id));
+        // Its last window gone, Cove leaves once the place is on disk.
+        let _ = app.prev.update(Message::WindowClosed(app.id));
         let mut prev = Prev::with_settings(app.prev.settings.clone(), None, None);
         prev.places = Places::new(Some(disk.clone()));
         assert!(
@@ -436,6 +438,7 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         reopened.shortcut(Action::Thumbnails);
         let _ = reopened.prev.clear_start_recents(None);
         let _ = reopened.prev.update(Message::CloseRequested(reopened.id));
+        let _ = reopened.prev.update(Message::WindowClosed(reopened.id));
         assert!(Places::new(Some(disk)).get(&path).is_none());
     }
 }

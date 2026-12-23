@@ -5,11 +5,11 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::fs;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
 
 use futures_channel::{mpsc as stream, oneshot};
 
@@ -25,6 +25,7 @@ mod figures;
 mod loop_actor;
 mod protocol;
 mod save_checked;
+pub(crate) use save_checked::opened_whole;
 
 pub use protocol::*;
 
@@ -119,11 +120,6 @@ impl RenderPool {
             .clamp(1, 6)
     }
 
-    /// Whether no job is waiting for a worker.
-    pub fn is_idle_queue(&self) -> bool {
-        self.queue.lock().unwrap().is_empty()
-    }
-
     /// Moves the jobs of `ticket` still waiting for a worker up to
     /// `priority`, if that runs them sooner, keeping their place among
     /// jobs of the same priority. Returns whether any was still waiting;
@@ -155,7 +151,9 @@ impl RenderPool {
                     }
                 }
             };
-            (queued.job)();
+            // One page that cannot be drawn must not take a thread that draws
+            // the pages of every open document with it.
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(queued.job));
         }
     }
 
@@ -214,8 +212,8 @@ impl RenderPool {
         display: Arc<dyn PageDisplay>,
         priority: u32,
         ticket: Ticket,
-    ) -> oneshot::Receiver<Result<TextLayout>> {
-        self.submit(priority, ticket, move || display.text())
+    ) -> oneshot::Receiver<Result<Arc<TextLayout>>> {
+        self.submit(priority, ticket, move || display.shared_text())
     }
 }
 
@@ -252,12 +250,9 @@ impl DocumentHandle {
         let worker_stamp = Arc::clone(&shared_stamp);
         let figures = figures::Shared::default();
         let shared = figures.clone();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        // A crash note names the thread, so its name says nothing of the file.
         std::thread::Builder::new()
-            .name(format!("prev-doc-{name}"))
+            .name("prev-document".into())
             .spawn(move || {
                 let (document, stamp) = match engine.open_with_stamp(&path) {
                     Ok(opened) => opened,
@@ -462,22 +457,13 @@ impl DocumentHandle {
     /// Streams matches page by page from the first page. Cancelling the
     /// ticket stops the search.
     pub fn search(&self, needle: String, ticket: Ticket) -> stream::UnboundedReceiver<SearchEvent> {
-        self.search_from(0, needle, ticket)
+        self.search_in_view(None, 0, needle, ticket)
     }
 
-    /// Visit the reader's page and all later pages first, then step back
-    /// from the reader's page. Progress counts pages, not page numbers.
-    pub fn search_from(
-        &self,
-        origin: usize,
-        needle: String,
-        ticket: Ticket,
-    ) -> stream::UnboundedReceiver<SearchEvent> {
-        self.search_in_view(None, origin, needle, ticket)
-    }
-
-    /// Replace only this view's previous query. Callers without a viewer
-    /// still share the document's original search slot.
+    /// Visits `origin`, the reader's page, and all later pages first, then
+    /// steps back from it. Progress counts pages, not page numbers. Replaces
+    /// only this view's previous query. Callers without a viewer still share
+    /// the document's original search slot.
     pub fn search_in_view(
         &self,
         view: Option<Ticket>,
@@ -500,6 +486,8 @@ impl DocumentHandle {
 struct ActiveSearch {
     view: Option<Ticket>,
     needle: String,
+    /// The same, as [`PageWords`] has a page's.
+    letters: String,
     ticket: Ticket,
     events: stream::UnboundedSender<SearchEvent>,
     pages: std::iter::Chain<std::ops::Range<usize>, std::iter::Rev<std::ops::Range<usize>>>,
@@ -513,6 +501,16 @@ struct ActiveSearch {
 struct Found {
     page: usize,
     hits: Vec<Hit>,
+    needs_reading: bool,
+}
+
+/// The words of pages Find has read, to pass over those that cannot hold the
+/// next query: opening a page again costs far more than looking.
+type ReadWords = Arc<Mutex<HashMap<usize, PageWords>>>;
+
+struct PageWords {
+    letters: String,
+    /// Whether the page's picture is read too when its words do not match.
     needs_reading: bool,
 }
 
@@ -534,12 +532,15 @@ struct DocumentThread {
     displays: HashMap<usize, Arc<dyn PageDisplay>>,
     recent: VecDeque<usize>,
     searches: VecDeque<ActiveSearch>,
+    words: ReadWords,
     /// Taken from the queue while looking for more edits, and served next.
     next: Option<Request>,
     /// An edit was made since the document was read or last written.
     edited: bool,
     /// Set for good once the document must not write its file again.
     stopped: Option<WriteStop>,
+    /// A failed page edit left the window and the document out of sync.
+    page_order_lost: bool,
     /// A cancelled or undone draft still has to come off disk.
     typing_on_disk: bool,
 }

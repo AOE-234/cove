@@ -166,14 +166,15 @@ impl TextLayout {
                     .iter()
                     .enumerate()
                     .filter(|(_, host)| {
-                        if host.chars.is_empty() || !Self::is_level(host) {
+                        // The boxes alone rule out nearly every line.
+                        if !same_row(host.bounds, cand.bounds)
+                            || host.chars.is_empty()
+                            || !Self::is_level(host)
+                        {
                             return false;
                         }
                         if cand.chars.len() > 1 && host.chars.len() > 1 && cand_rtl != is_rtl(host)
                         {
-                            return false;
-                        }
-                        if !same_row(host.bounds, cand.bounds) {
                             return false;
                         }
                         // Lines spanning the same stretch of the page are

@@ -32,7 +32,7 @@ impl PdfViewer {
             PdfMessage::TextReady(
                 page,
                 read_from,
-                result.ok().and_then(Result::ok).map(Arc::new),
+                result.ok().and_then(Result::ok),
                 Some(ticket),
             )
         })
@@ -256,9 +256,7 @@ impl PdfViewer {
             }
             Err(error) => {
                 if manual {
-                    self.requests.push(Request::Notice(format!(
-                        "Could not recognize text: {error}"
-                    )));
+                    self.requests.push(Request::Notice(error));
                 }
             }
         }

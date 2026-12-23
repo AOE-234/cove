@@ -56,55 +56,15 @@ debug_printf(fz_context *ctx, const char *fmt, ...)
 	vsnprintf(text, sizeof(text), fmt, list);
 	va_end(list);
 
-#ifdef _WIN32
-	fz_write_string(ctx, fz_stdods(ctx), text);
-#endif
 	fputs(text, stderr);
 }
 #else
 #define debug_printf(CTX, FMT, ...) do {} while (0)
 #endif
 
-#if defined(TIMINGS) && defined(_WIN32)
-
-#include "windows.h"
-
-#define MAX_TIMERS 256
-static struct {
-	int started;
-	int stackptr;
-	int stack[MAX_TIMERS];
-	const char *name[MAX_TIMERS];
-	LARGE_INTEGER time[MAX_TIMERS];
-} timer;
-#define START_TIME() \
-	do {\
-		int i = timer.stack[timer.stackptr++] = timer.started++;\
-		QueryPerformanceCounter(&timer.time[i]);\
-	} while (0)
-#define END_TIME(NAME) \
-	do {\
-		LARGE_INTEGER end;\
-		int i;\
-		QueryPerformanceCounter(&end);\
-		i = timer.stack[--timer.stackptr];\
-		timer.time[i].QuadPart = end.QuadPart - timer.time[i].QuadPart;\
-		timer.name[i] = NAME;\
-	} while (0)
-#define DUMP_TIMES() \
-	do {\
-		int i;\
-		LARGE_INTEGER freq;\
-		QueryPerformanceFrequency(&freq);\
-		float f = freq.QuadPart;\
-		for (i = 0; i < timer.started; i++)\
-			debug_printf(ctx, "%s: %g\n", timer.name[i], (int)1000*timer.time[i].QuadPart/f);\
-	} while (0)
-#else
 #define START_TIME() do {} while(0)
 #define END_TIME(NAME) do {} while(0)
 #define DUMP_TIMES() do {} while(0)
-#endif
 
 typedef struct
 {

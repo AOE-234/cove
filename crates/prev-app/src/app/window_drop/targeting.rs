@@ -13,9 +13,8 @@ impl Prev {
         }
         if let Some(drop) = &self.window_drop {
             return match drop.origin {
-                Origin::TopBar { .. } if drop.source == id => {
-                    pointer_now().map_or_else(Task::none, |point| self.update_drop_targets(point))
-                }
+                Origin::TopBar { .. } if drop.source == id => pointer_now()
+                    .map_or_else(Task::none, |point| self.update_drop_targets(point, None)),
                 _ => Task::none(),
             };
         }
@@ -40,42 +39,25 @@ impl Prev {
         if !docs.iter().all(|&doc| self.can_move_tab(doc)) {
             return Task::none();
         }
-        self.window_drop = Some(WindowDrop {
-            source: id,
-            doc,
-            docs,
-            origin: Origin::TopBar {
-                home: before,
-                size: window.size,
-            },
-            pointer,
-            over: None,
-            armed: None,
-            spot: None,
-            rest: pointer,
-            chosen: false,
-            cancelled: false,
-            shown: 1.0,
-            shown_since: Instant::now(),
-            pictured: false,
-            serial: next_serial(),
-            touched: std::collections::BTreeSet::from([id]),
-            up_frames: 0,
-        });
+        let origin = Origin::TopBar {
+            home: before,
+            size: window.size,
+        };
+        self.window_drop = Some(WindowDrop::new(id, doc, docs, origin, pointer));
         Task::batch([
             tick(self.window_drop.as_ref().unwrap().serial),
-            self.update_drop_targets(pointer),
+            self.update_drop_targets(pointer, None),
         ])
     }
 
     /// Tab `doc` of window `id`, pulled out of its row, is over `screen`,
-    /// or no longer (`None`), or over a tab row that takes it (`row`).
+    /// or no longer (`None`), or over a tab row that takes it.
     pub(in super::super) fn tab_drop_moved(
         &mut self,
         id: window::Id,
         doc: DocId,
         screen: Option<Point>,
-        row: bool,
+        under: Under,
     ) -> Task<Message> {
         let Some(screen) = screen else {
             return self.end_window_drop();
@@ -87,36 +69,19 @@ impl Prev {
             }
             Some(_) => return Task::none(),
             None => {
-                self.window_drop = Some(WindowDrop {
-                    source: id,
-                    doc,
-                    docs: vec![doc],
-                    origin: Origin::Tab,
-                    pointer: screen,
-                    over: None,
-                    armed: None,
-                    spot: None,
-                    rest: screen,
-                    chosen: false,
-                    cancelled: false,
-                    shown: 1.0,
-                    shown_since: Instant::now(),
-                    pictured: false,
-                    serial: next_serial(),
-                    touched: std::collections::BTreeSet::from([id]),
-                    up_frames: 0,
-                });
+                let drop = WindowDrop::new(id, doc, vec![doc], Origin::Tab, screen);
+                self.window_drop = Some(drop);
                 true
             }
         };
         // Re-evaluate on each pointer move as well as each timer frame. A
         // rapid exit and re-entry must restart the hold, even within a frame.
         let serial = self.window_drop.as_ref().unwrap().serial;
-        let update = if row {
+        let update = if matches!(under, Under::Takes(..)) {
             self.window_drop.as_mut().unwrap().over = None;
             self.disarm()
         } else {
-            self.update_drop_targets(screen)
+            self.update_drop_targets(screen, Some(under))
         };
         Task::batch([update, if start { tick(serial) } else { Task::none() }])
     }
@@ -171,7 +136,7 @@ impl Prev {
         let mut tasks = vec![
             tick(drop.serial),
             self.motion_frame(),
-            self.update_drop_targets(pointer),
+            self.update_drop_targets(pointer, None),
             self.fade_dragged(),
         ];
         // The picture to fly into a tab bar is taken as soon as
@@ -198,12 +163,12 @@ impl Prev {
         Task::batch(tasks)
     }
 
-    fn update_drop_targets(&mut self, pointer: Point) -> Task<Message> {
+    fn update_drop_targets(&mut self, pointer: Point, under: Option<Under>) -> Task<Message> {
         let Some(drop) = &self.window_drop else {
             return Task::none();
         };
         let over = (!drop.cancelled)
-            .then(|| self.drop_over(drop, pointer))
+            .then(|| self.drop_over(drop, pointer, under))
             .flatten();
         let previous = drop.armed;
         let leave = if previous.is_some() && previous != over.map(Over::target) {
@@ -282,12 +247,17 @@ impl Prev {
     /// What window drag `drop` is over at `pointer`: another Cove window's
     /// pages or page that would take it, or (moved by its top bar) a tab
     /// row that would.
-    pub(super) fn drop_over(&self, drop: &WindowDrop, pointer: Point) -> Option<Over> {
+    pub(super) fn drop_over(
+        &self,
+        drop: &WindowDrop,
+        pointer: Point,
+        under: Option<Under>,
+    ) -> Option<Over> {
         let source = &self.windows[&drop.source];
         let (target, local) = match drop.origin {
             // The window under the dragged one.
             Origin::TopBar { .. } => self.window_beneath(pointer, drop.source)?,
-            Origin::Tab => match self.window_under(pointer, drop.source) {
+            Origin::Tab => match under.unwrap_or_else(|| self.window_under(pointer, drop.source)) {
                 Under::Own => {
                     let corner = source.position?;
                     let local = pointer - iced::Vector::new(corner.x, corner.y);
@@ -436,11 +406,7 @@ impl Prev {
     /// The front Cove window other than `skip` at `screen`, and the point
     /// in it.
     fn window_beneath(&self, screen: Point, skip: window::Id) -> Option<(window::Id, Point)> {
-        self.focus_order
-            .iter()
-            .rev()
-            .chain(self.windows.keys())
-            .copied()
+        self.front_to_back()
             .filter(|&id| id != skip)
             .find_map(|id| {
                 let window = self.windows.get(&id)?;
@@ -490,11 +456,9 @@ impl Prev {
         if images.save_state() != SaveState::Saved {
             return None;
         }
-        {
-            let status = images.share_status();
-            if status.edited != status.saved || status.draft || status.stale {
-                return None;
-            }
+        let status = images.share_status();
+        if status.edited != status.saved || status.draft || status.stale {
+            return None;
         }
         Some(Offer::File(images.current_path().to_path_buf()))
     }

@@ -372,32 +372,23 @@ impl Prev {
             )));
             return Task::none();
         };
-        let doc = if takes_window(&name)
+        if takes_window(&name)
             && let Some(fields) = arguments.as_object_mut()
         {
-            match self.resolve_tool_doc(fields, tool.kind) {
-                Ok(doc) => {
-                    fields.insert("window".into(), json!(doc.0));
-                    Some(doc)
-                }
+            let doc = match self.resolve_tool_doc(fields, tool.kind) {
+                Ok(doc) => doc,
                 Err(error) => {
                     call.reply(Err(error));
                     return Task::none();
                 }
+            };
+            fields.insert("window".into(), json!(doc.0));
+            #[cfg(feature = "mcp")]
+            if _outside && tool.kind.asks(&self.settings.ask_before) {
+                return self.ask_to_run(doc, _agent, tool, arguments, Answer(call));
             }
-        } else {
-            None
-        };
-        let answer = Answer(call);
-        #[cfg(feature = "mcp")]
-        if let Some(doc) = doc
-            && _outside
-            && tool.kind.asks(&self.settings.ask_before)
-        {
-            return self.ask_to_run(doc, _agent, tool, arguments, answer);
         }
-        let _ = doc;
-        tool.start(self, arguments, answer)
+        tool.start(self, arguments, Answer(call))
     }
 
     fn resolve_tool_doc(

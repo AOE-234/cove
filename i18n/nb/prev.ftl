@@ -25,13 +25,9 @@ settings-colors = Farger
 settings-windows = Vinduer
 settings-default-app = Standardapp
 settings-default-app-label = Åpne filer med prev
-settings-default-app-note = Gjør prev til appen som åpner PDF-er, bilder, SVG-tegninger og Markdown-filer.
-settings-default-app-note-windows = I Windows kan du bare velge standardapper i systemets egne Innstillinger. Dette åpner prevs side der.
 settings-default-app-note-macos = macOS ber deg bekrefte hver type: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP og AVIF.
 settings-default-app-status = { $set } av { $total } filtyper åpnes med prev.
 settings-default-app-button = Gjør til standard
-settings-default-app-button-windows = Åpne Innstillinger
-settings-default-app-no-entry = prevs skrivebordsfil er ikke installert, så systemet kan ikke åpne filer med prev. Installer prev fra en pakke eller med scripts/install.sh.
 settings-default-app-no-bundle = Åpne prev fra prev.app for å gjøre den til standard.
 settings-default-app-failed = Kunne ikke gjøre prev til standard: { $error }
 settings-storage = Lagring
@@ -169,14 +165,8 @@ pdf-unlock = Lås opp
 
 pdf-sidebar = Sidepanel
 pdf-page-of = av { $count }
-pdf-zoom-out = Zoom ut
-pdf-zoom-in = Zoom inn
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Tilpass til side
 pdf-fit-width = Tilpass til bredde
-pdf-actual-size = Faktisk størrelse
-pdf-view-continuous = Kontinuerlig rulling
-pdf-view-single-page = Enkeltside
 pdf-view-two-pages = To sider
 pdf-undo = Angre
 pdf-redo = Gjør om
@@ -184,8 +174,6 @@ pdf-rotate-left = Roter mot venstre
 pdf-rotate-right = Roter mot høyre
 pdf-inspector = Inspektør
 pdf-markup = Markering
-pdf-export = Eksporter
-pdf-settings = Innstillinger
 
 pdf-search = Søk
 pdf-searching = Søker…
@@ -228,7 +216,6 @@ pdf-remove-bookmark = Fjern bokmerke
 
 ## Page editing
 
-pages-menu = Sider
 pages-insert-blank = Sett inn tom side
 pages-insert-file = Sett inn fra fil…
 pages-copy = { $count ->
@@ -324,8 +311,6 @@ action-settings = Innstillinger
 
 ## Toolbar
 
-app-toolbar-keep-shown = Vis alltid verktøylinjen
-app-toolbar-auto-hide = Skjul verktøylinjen når pekeren forlater vinduet
 app-toolbar-more = Mer
 
 ## File facts
@@ -342,30 +327,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ugyldig lenke { $uri }: { $error }
 app-link-open-failed = Kunne ikke åpne { $uri }: { $error }
-app-paste-needs-wl-clipboard = installer wl-clipboard for å lime inn bilder
-app-copy-needs-wl-clipboard = installer wl-clipboard for å kopiere bilder
 app-copy-no-pixels = området har ingen piksler
-app-copy-no-input = wl-copy fikk ingen inndata
-app-copy-failed = wl-copy mislyktes
-app-clipboard-open-failed = Kunne ikke åpne utklippstavlen: { $error }
-app-copy-image-failed = Kunne ikke kopiere bildet: { $error }
+app-copy-failed = Kunne ikke kopiere til utklippstavlen
 
 ## Printing
 
 print-failed = Kunne ikke skrive ut: { $error }
 print-stopped = Utskriften stoppet
 print-unavailable = Utskrift er ikke tilgjengelig på dette systemet ennå.
-print-no-window = Kunne ikke skrive ut: det finnes ikke noe vindu å vise utskriftsdialogen over
-print-dialog-failed = Kunne ikke vise utskriftsdialogen: { $error }
-print-job-not-started = skriveren startet ikke jobben
-print-printer-stopped = skriveren stoppet
-print-no-dialog = Utskrift krever skrivebordets utskriftsdialog, som følger med en XDG-skrivebordsportal som xdg-desktop-portal-gtk.
-print-no-cups = Bare utskrift til fil virker: skrivere trenger CUPS, som ikke er installert.
-print-cups-stopped = Bare utskrift til fil virker så lenge utskriftstjenesten CUPS ikke kjører.
-print-no-printer = Ingen skriver er satt opp, så bare utskrift til fil virker. Legg til en i skriverinnstillingene eller på localhost:631.
-print-not-set-up = { $printer } ble funnet på nettverket, men er ikke satt opp, så utskriftsdialogen når den kanskje ikke. Legg den til i skriverinnstillingene eller på localhost:631.
 
 ## File dialogs
 
@@ -405,24 +375,15 @@ settings-input-language-note = Bestemmer hvilken side et tomt tekstfelt starter 
 settings-appearance-system = Følg systemet
 settings-appearance-light = Lys
 settings-appearance-dark = Mørk
-settings-omarchy-note = Fargene bygger på aksentfargen i «{ $theme }».
 settings-system-accent-note = Fargene bygger på systemets aksentfarge.
 settings-system-accent-none = Systemet har ingen aksentfarge, så prev bruker den som er valgt nedenfor.
 settings-accent-chosen-note = Fargene bygger på fargen som er valgt nedenfor.
-settings-auto-hide = Skjul verktøylinjen når pekeren forlater vinduet
-settings-auto-hide-note = Verktøylinjen svever over dokumentet og glir bort mens pekeren er utenfor vinduet.
 settings-animations = Animasjoner
 settings-animations-note = Glidende linjer, paneler og sider, og menyer og dialogbokser som tones mykt inn og ut.
 settings-animations-reduced = Av så lenge systemet ber om redusert bevegelse.
 settings-recent-previews = Vis forhåndsvisninger av nylige filer
 settings-recent-previews-note = Et lite bilde av hver nylige PDF eller bilde i startvinduet. Av viser radene flisen for typen sin, og ingen nylig fil blir lest.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Hjørneradius
-settings-corner-radius-note = For dialogbokser og den svevende verktøylinjen.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Gjennomsiktighet for overlegg
-settings-overlay-note = Hvor mye av siden som synes gjennom den svevende verktøylinjen.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Mappe for signaturer
 settings-storage-versions = Mappe for versjonslogg
 settings-storage-bookmarks = Fil for bokmerker

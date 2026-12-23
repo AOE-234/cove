@@ -15,6 +15,18 @@ use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 /// of space as `' '`. Invisible characters (zero-width spaces, soft
 /// hyphens) produce nothing.
 pub fn fold(ch: char, out: &mut impl FnMut(char)) {
+    // Nearly every letter, answered as the steps below would.
+    if ch.is_ascii() {
+        return out(match ch {
+            '`' => '\'',
+            ch if ch.is_whitespace() => ' ',
+            ch => ch.to_ascii_lowercase(),
+        });
+    }
+    fold_any(ch, out);
+}
+
+fn fold_any(ch: char, out: &mut impl FnMut(char)) {
     match ch {
         '\u{00ad}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}' => return,
         _ => {}
@@ -42,6 +54,20 @@ pub fn fold(ch: char, out: &mut impl FnMut(char)) {
             }
         });
     }
+}
+
+/// `text` folded, without the spaces and hyphens a match may pass over. Text
+/// that does not hold a query's letters has no match of it.
+pub(crate) fn letters(text: impl Iterator<Item = char>) -> String {
+    let mut letters = String::new();
+    for ch in text {
+        fold(ch, &mut |folded| {
+            if folded != ' ' && folded != '-' {
+                letters.push(folded);
+            }
+        });
+    }
+    letters
 }
 
 /// What to look for, folded, with its spaces collapsed and trimmed.
@@ -178,6 +204,34 @@ mod tests {
         assert_eq!(found("“quoted”", "\"quoted\""), ["“quoted”"]);
         assert_eq!(found("pre–exam", "pre-exam"), ["pre–exam"]);
         assert_eq!(found("the ﬁrst", "first"), ["ﬁrst"]);
+    }
+
+    #[test]
+    fn plain_letters_fold_as_any_letter_does() {
+        for ch in '\0'..='\u{7f}' {
+            let (mut quick, mut full) = (Vec::new(), Vec::new());
+            fold(ch, &mut |ch| quick.push(ch));
+            fold_any(ch, &mut |ch| full.push(ch));
+            assert_eq!(quick, full, "{ch:?}");
+        }
+    }
+
+    /// Find passes over a page whose letters do not hold the query's.
+    #[test]
+    fn text_with_a_match_holds_the_letters_of_the_query() {
+        for (text, query) in [
+            ("a CAFÉ", "cafe"),
+            ("the ﬁrst", "  First "),
+            ("“quoted”", "\"quoted\""),
+            ("pre–exam", "pre-exam"),
+            ("glycogen\u{a0} \u{200b}synthase", "glycogen synthase"),
+            ("en\u{ad} ergy", "energy"),
+            ("glyco- gen", "glycogen"),
+            ("glyco- gen", "glyco-gen"),
+        ] {
+            assert!(letters(text.chars()).contains(&letters(query.chars())));
+        }
+        assert!(!letters("glucose".chars()).contains("glycogen"));
     }
 
     #[test]

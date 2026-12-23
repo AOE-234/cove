@@ -455,12 +455,10 @@ impl ImageWindow {
                 _,
             )) = shown.image.frames.get(frame_index)
         {
-            return Some(LatestFrame::Drawn(Arc::new(Frame {
-                width: *width,
-                height: *height,
-                pixels: pixels.to_vec(),
-                delay: Duration::ZERO,
-            })));
+            return Some(LatestFrame::Drawn(Pixels::Opened(
+                (*width, *height),
+                pixels.clone(),
+            )));
         }
         shown.latest_frame()
     }

@@ -44,4 +44,4 @@ prev-chrome = { workspace = true, features = ["test-support"] }
 # person's real Application Support folder.
 prev-store = { workspace = true, features = ["isolated-test-folders"] }
 sha2 = "0.11"
-mupdf = { version = "0.8", default-features = false }
+mupdf = "0.8"

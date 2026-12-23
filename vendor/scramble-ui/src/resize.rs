@@ -1,6 +1,5 @@
-//! A drag handle for resizing a panel: upright on a side panel's edge, or
-//! lying along a bottom panel's, shown as an M3 drag handle while hovered
-//! or dragged.
+//! A drag handle for resizing a side panel, upright on its edge, shown as
+//! an M3 drag handle while hovered or dragged.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
@@ -11,68 +10,31 @@ use iced::{Background, Element, Event, Length, Rectangle, Size, Theme, border};
 
 use super::{Scheme, shape};
 
-/// Width of the grab area, or its height when it lies along an edge.
+/// Width of the grab area.
 pub const HANDLE_WIDTH: f32 = 8.0;
 const PILL: Size = Size::new(4.0, 48.0);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Drag {
     Started,
-    /// Distance from where the drag started, positive rightwards, or
-    /// downwards for a handle that resizes a height.
+    /// Distance from where the drag started, positive rightwards.
     Moved(f32),
     Ended,
 }
 
-/// What a handle resizes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Axis {
-    /// A side panel's width: the handle stands along its edge.
-    #[default]
-    Width,
-    /// A bottom or top panel's height: the handle lies along its edge.
-    Height,
-}
-
 pub struct Handle<'a, Message> {
     on_drag: Box<dyn Fn(Drag) -> Message + 'a>,
-    axis: Axis,
 }
 
 pub fn handle<'a, Message>(on_drag: impl Fn(Drag) -> Message + 'a) -> Handle<'a, Message> {
     Handle {
         on_drag: Box::new(on_drag),
-        axis: Axis::Width,
-    }
-}
-
-impl<Message> Handle<'_, Message> {
-    /// Resizes a panel's height instead, lying along its top or bottom.
-    pub fn height(mut self) -> Self {
-        self.axis = Axis::Height;
-        self
-    }
-
-    /// The handle's width and height.
-    fn length(&self) -> Size<Length> {
-        match self.axis {
-            Axis::Width => Size::new(Length::Fixed(HANDLE_WIDTH), Length::Fill),
-            Axis::Height => Size::new(Length::Fill, Length::Fixed(HANDLE_WIDTH)),
-        }
-    }
-
-    /// Where along the axis the cursor is.
-    fn along(&self, position: iced::Point) -> f32 {
-        match self.axis {
-            Axis::Width => position.x,
-            Axis::Height => position.y,
-        }
     }
 }
 
 #[derive(Default)]
 struct State {
-    /// Cursor x where the drag started, or y for a height.
+    /// Cursor x where the drag started.
     origin: Option<f32>,
     hovered: bool,
 }
@@ -87,7 +49,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Handle<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        self.length()
+        Size::new(Length::Fixed(HANDLE_WIDTH), Length::Fill)
     }
 
     fn layout(
@@ -96,8 +58,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Handle<'_, Message> {
         _renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let length = self.length();
-        layout::Node::new(limits.resolve(length.width, length.height, Size::ZERO))
+        layout::Node::new(limits.resolve(HANDLE_WIDTH, Length::Fill, Size::ZERO))
     }
 
     fn update(
@@ -120,14 +81,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Handle<'_, Message> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if hovered => {
                 if let Some(position) = cursor.position() {
-                    state.origin = Some(self.along(position));
+                    state.origin = Some(position.x);
                     shell.publish((self.on_drag)(Drag::Started));
                     shell.capture_event();
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(origin) = state.origin {
-                    let moved = self.along(*position) - origin;
+                    let moved = position.x - origin;
                     shell.publish((self.on_drag)(Drag::Moved(moved)));
                     shell.capture_event();
                 }
@@ -166,18 +127,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Handle<'_, Message> {
         } else {
             scheme.outline
         };
-        let pill = match self.axis {
-            Axis::Width => PILL,
-            Axis::Height => Size::new(PILL.height, PILL.width),
-        };
         renderer.fill_quad(
             Quad {
                 bounds: Rectangle::new(
                     iced::Point::new(
-                        bounds.center_x() - pill.width / 2.0,
-                        bounds.center_y() - pill.height / 2.0,
+                        bounds.center_x() - PILL.width / 2.0,
+                        bounds.center_y() - PILL.height / 2.0,
                     ),
-                    pill,
+                    PILL,
                 ),
                 border: border::rounded(shape::FULL),
                 ..Quad::default()
@@ -196,10 +153,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Handle<'_, Message> {
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
         if state.origin.is_some() || cursor.is_over(layout.bounds()) {
-            match self.axis {
-                Axis::Width => mouse::Interaction::ResizingHorizontally,
-                Axis::Height => mouse::Interaction::ResizingVertically,
-            }
+            mouse::Interaction::ResizingHorizontally
         } else {
             mouse::Interaction::default()
         }
@@ -222,7 +176,7 @@ pub fn on_left_edge<'a, Message: 'a>(
     iced::widget::stack![panel.into(), handle(on_drag)].into()
 }
 
-/// A panel width, or height, being resized between `min` and `max`.
+/// A panel width being resized between `min` and `max`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Width {
     pub value: f32,
@@ -301,24 +255,13 @@ mod tests {
         width.drag_left_edge(Drag::Ended);
     }
 
-    /// The drags a handle sends as the cursor presses at `from`, moves to
-    /// each of `path` and lets go, in a window with the handle lying
-    /// across its middle or standing at its left.
-    fn drags(axis: Axis, from: iced::Point, path: &[iced::Point]) -> Vec<Drag> {
-        use iced::widget::{column, container};
-        let handle = match axis {
-            Axis::Width => handle(|drag| drag),
-            Axis::Height => handle(|drag| drag).height(),
-        };
-        let content: Element<'_, Drag> = match axis {
-            Axis::Width => iced::widget::row![handle, container("").width(Length::Fill)].into(),
-            Axis::Height => column![
-                container("").height(96.0),
-                handle,
-                container("").height(Length::Fill),
-            ]
-            .into(),
-        };
+    /// The drags a handle at a window's left sends as the cursor presses at
+    /// `from`, moves to each of `path` and lets go.
+    fn drags(from: iced::Point, path: &[iced::Point]) -> Vec<Drag> {
+        let content = iced::widget::row![
+            handle(|drag| drag),
+            iced::widget::container("").width(Length::Fill)
+        ];
         let mut simulator = iced_test::Simulator::with_size(
             iced::Settings::default(),
             Size::new(400.0, 300.0),
@@ -340,36 +283,22 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_measures_along_what_it_resizes() {
+    fn a_handle_measures_across_and_ignores_a_press_beside_it() {
         use iced::Point;
-        // Lying across at y 96 to 104: only the cursor's height counts.
-        let height = drags(
-            Axis::Height,
-            Point::new(200.0, 100.0),
-            &[Point::new(260.0, 70.0), Point::new(20.0, 130.0)],
-        );
+        // Standing at x 0 to 8: only the cursor's x counts.
         assert_eq!(
-            height,
+            drags(
+                Point::new(4.0, 150.0),
+                &[Point::new(44.0, 10.0), Point::new(1.0, 290.0)]
+            ),
             [
                 Drag::Started,
-                Drag::Moved(-30.0),
-                Drag::Moved(30.0),
+                Drag::Moved(40.0),
+                Drag::Moved(-3.0),
                 Drag::Ended
             ]
         );
-        // Standing at x 0 to 8: only its width counts.
-        let width = drags(
-            Axis::Width,
-            Point::new(4.0, 150.0),
-            &[Point::new(44.0, 10.0)],
-        );
-        assert_eq!(width, [Drag::Started, Drag::Moved(40.0), Drag::Ended]);
-        // A press beside the handle starts nothing.
-        let beside = drags(
-            Axis::Height,
-            Point::new(200.0, 140.0),
-            &[Point::new(200.0, 40.0)],
-        );
+        let beside = drags(Point::new(40.0, 150.0), &[Point::new(90.0, 150.0)]);
         assert!(beside.is_empty(), "{beside:?}");
     }
 }

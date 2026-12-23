@@ -1,8 +1,6 @@
 use super::*;
 
 impl PdfViewer {
-    /// Copies the chosen area as a PNG image, through wl-copy, since the
-    /// window's clipboard only carries text.
     /// What a press at `x`, `y` in document space would drag out: only an
     /// explicitly chosen Area crop box, never selected PDF text.
     pub(in crate::pdf::viewer) fn drag_out_at(&self, x: f32, y: f32) -> Option<Outgoing> {
@@ -137,26 +135,13 @@ impl PdfViewer {
         })
     }
 
+    /// Copies the chosen area as a PNG image.
     pub fn copy_area(&mut self) -> Option<Task<PdfMessage>> {
         let (page, rect) = self.edit.area?;
-        let display = self.displays.get(&page).cloned()?;
-        // Twice the screen's pixels, for a sharp copy.
-        let scale = layout::points_to_pixels(self.layout.zoom) * self.device_scale * 2.0;
-        let area = PixelRect {
-            x: (rect.x0 * scale).round() as i32,
-            y: (rect.y0 * scale).round() as i32,
-            width: (rect.width() * scale).round().max(1.0) as u32,
-            height: (rect.height() * scale).round().max(1.0) as u32,
-        };
-        let receiver = self
-            .pool
-            .render_portable(display, scale, area, 2, Ticket::new());
+        let picture = self.render_area(page, rect)?;
         Some(Task::perform(
             async move {
-                let bitmap = match receiver.await {
-                    Ok(Ok(bitmap)) => bitmap,
-                    _ => return Err(crate::fl!("markup-render-area-failed")),
-                };
+                let bitmap = picture.await?;
                 crate::bg::spawn(move || copy_png(&bitmap))
                     .await
                     .unwrap_or_else(|_| Err(crate::fl!("markup-copy-stopped")))

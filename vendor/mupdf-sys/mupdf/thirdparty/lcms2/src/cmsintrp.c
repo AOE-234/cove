@@ -30,11 +30,6 @@
 // up to 65535 channels on output. The user may change those by using the interpolation plug-in
 
 // Some people may want to compile as C++ with all warnings on, in this case make compiler silent
-#ifdef _MSC_VER
-#    if (_MSC_VER >= 1400)
-#       pragma warning( disable : 4365 )
-#    endif
-#endif
 
 // Interpolation routines by default
 static cmsInterpFunction DefaultInterpolatorsFactory(cmsUInt32Number nInputChannels, cmsUInt32Number nOutputChannels, cmsUInt32Number dwFlags);

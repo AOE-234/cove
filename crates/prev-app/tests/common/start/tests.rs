@@ -8,11 +8,7 @@ fn load_fonts() {
 fn files(paths: &[&str]) -> Vec<RecentFile> {
     paths
         .iter()
-        .map(|path| RecentFile {
-            path: PathBuf::from(path),
-            preview: None,
-            modified: None,
-        })
+        .map(|path| RecentFile::at(PathBuf::from(path)))
         .collect()
 }
 
@@ -20,7 +16,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
     if fits(path, width, style) {
         return path.to_owned();
     }
-    let sep = std::path::MAIN_SEPARATOR_STR;
+    let sep = "/";
     let parts: Vec<&str> = path.split(sep).collect();
     for start in 1..parts.len() {
         let shortened = format!("{ELLIPSIS}{sep}{}", parts[start..].join(sep));
@@ -172,7 +168,12 @@ fn search_matching_accents_and_svg_photo_filtering() {
         ("R\u{c9}SUM\u{c9}", "Re\u{301}sume\u{301}.pdf", "~", true),
         ("resume", "R\u{e9}sum\u{e9}.pdf", "~", false),
     ] {
-        assert_eq!(matches(q, n, f), ok, "query={q:?} name={n:?} folder={f:?}");
+        let recent = [RecentFile::at(PathBuf::from(f).join(n))];
+        assert_eq!(
+            found(&recent, q, Kind::All).next().is_some(),
+            ok,
+            "query={q:?} name={n:?} folder={f:?}"
+        );
     }
     let recent = files(&["/a/Survey.pdf", "/b/Notes.md", "/survey/photo.png"]);
     let names = |q| {
@@ -214,13 +215,10 @@ fn search_matching_accents_and_svg_photo_filtering() {
 
 #[test]
 fn start_layout_visible_previews_selection_and_arrow_movement() {
-    assert_eq!(
-        (window_size(0), window_size(9)),
-        (Size::new(1100.0, 760.0), Size::new(1100.0, 760.0))
-    );
+    assert_eq!(WINDOW_SIZE, Size::new(1100.0, 760.0));
     assert_eq!(
         (min_size(0), min_size(9)),
-        (Some(Size::new(540.0, 460.0)), Some(Size::new(600.0, 500.0)))
+        (Size::new(540.0, 460.0), Size::new(600.0, 500.0))
     );
     for (width, columns, tile) in [(600.0, 2, 252.0), (780.0, 3, 220.0), (1100.0, 4, 239.0)] {
         let layout = Layout::new(StartView::Grid, width);
@@ -258,15 +256,14 @@ fn start_layout_visible_previews_selection_and_arrow_movement() {
             let path = PathBuf::from(format!("/{i}.pdf"));
             RecentFile {
                 preview: Some(preview::Key::at(&path)),
-                path,
-                modified: None,
+                ..RecentFile::at(path)
             }
         })
         .collect();
     let id = window::Id::unique();
     let mut s = Start::default();
     let wanted = |s: &Start, v| -> Vec<_> {
-        wanted_previews(&recent, &rows_of(id, s, 780.0, v))
+        wanted_previews(&recent, &rows_of(id, s, 780.0, v), &Default::default())
             .into_iter()
             .map(|k| k.path)
             .collect()
@@ -336,9 +333,8 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
     let path = PathBuf::from("/fixture/student.pdf");
     let key = preview::Key::at(&path);
     let recent = [RecentFile {
-        path,
         preview: Some(key.clone()),
-        modified: None,
+        ..RecentFile::at(path)
     }];
     let mut previews = Previews::default();
     previews.insert(
@@ -348,7 +344,7 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
             pages: 1,
         }),
     );
-    let (start, windows) = (Start::default(), BTreeMap::new());
+    let (start, open) = (Start::default(), Default::default());
     let left = iced::mouse::Button::Left;
     let cursor = iced::mouse::Cursor::Available(iced::Point::new(160.0, 170.0));
     for (press_on, release_on, opens) in [
@@ -364,13 +360,13 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
             let view = visuals::page(
                 id,
                 &recent,
-                Pictures::new(&previews, &windows, on),
+                Pictures::new(&previews, &open, on),
                 &start,
                 StartView::Grid,
-                (0.0, false),
+                false,
                 keyboard::Modifiers::empty(),
             );
-            let mut ui = UserInterface::build(view, window_size(1), cache, &mut renderer);
+            let mut ui = UserInterface::build(view, WINDOW_SIZE, cache, &mut renderer);
             ui.draw(&mut renderer, &Theme::Light, &Default::default(), cursor);
             let _ = ui.update(
                 &[iced::Event::Mouse(ev)],

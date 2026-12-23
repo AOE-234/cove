@@ -551,12 +551,6 @@ impl PdfWindow {
             return Task::none();
         }
         self.clear_redact_confirm();
-        // The original must not survive as a version either.
-        self.original_kept = true;
-        self.redaction_version_warning = self.forget_versions();
-        if let Some(warning) = &self.redaction_version_warning {
-            self.notice = Some(warning.clone());
-        }
         let commit = self.commit_typing();
         let Some(viewer) = self.viewer_mut() else {
             return commit;

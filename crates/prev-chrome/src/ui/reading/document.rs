@@ -262,9 +262,7 @@ pub fn zoom_margins() -> (f32, f32) {
     (tool_margin(Glyph::ZoomOut), tool_margin(Glyph::ZoomIn))
 }
 
-/// A zoom tool's tip: the menu's name and its shortcut. Zoom In's key is
-/// written ⌘+ and Zoom Out's ⌘− (a true minus sign), as Cove's tips and Help write it (⌘= on the keyboard, the
-/// same key unshifted).
+/// A zoom tool's tip: the menu's name and its shortcut.
 pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
     use crate::shortcuts::Action;
     let name = if action == Action::ZoomIn {
@@ -275,9 +273,7 @@ pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
     zoom_hint(name, action)
 }
 
-/// A zoom or text-size hint with its live shortcut, written ⌘+ and ⌘− as
-/// macOS menus and Cove's Tips write it, not as the keys = and - it is
-/// bound to.
+/// A zoom or text-size hint with its live shortcut.
 pub fn zoom_hint(name: String, action: crate::shortcuts::Action) -> String {
     match spoken_label(action) {
         Some(key) => format!("{name}  {key}"),
@@ -285,8 +281,9 @@ pub fn zoom_hint(name: String, action: crate::shortcuts::Action) -> String {
     }
 }
 
-/// An action's live shortcut as people say it: Zoom In's ⌘= is ⌘+, and
-/// Zoom Out's ⌘- uses a true minus sign.
+/// An action's live shortcut as macOS menus and Cove's Tips write it, not
+/// always as the key it is bound to: Zoom In's ⌘= is ⌘+, and Zoom Out's ⌘-
+/// takes a true minus sign.
 pub fn spoken_label(action: crate::shortcuts::Action) -> Option<String> {
     use crate::shortcuts::Action;
     let key = crate::shortcuts::label(action)?;
@@ -461,8 +458,7 @@ pub fn menu_label<'a, M: 'a>(label: String) -> Element<'a, M> {
 /// one feature has one picture wherever it is offered.
 pub const ASSISTANT_SYMBOL: &str = "questionmark.bubble";
 
-/// A More-menu row's 15-point icon. The Assistant uses the bars' symbol
-/// rather than the Material robot, which Photo and SVG used to show.
+/// A More-menu row's 15-point icon. The Assistant uses the bars' symbol.
 pub fn menu_icon<'a, M: 'a>(icon: Icon) -> Element<'a, M> {
     if icon == Icon::SmartToy {
         return bar::sf_symbol(ASSISTANT_SYMBOL, icon, 13., 15, false, bar::SymbolTint::Ink);
@@ -707,7 +703,7 @@ pub fn commit_on_outside<'a, M: Clone + 'a>(
     )
 }
 
-/// Captures right-click and macOS Control-click directly on a specific target
+/// Captures right-click and Control-click directly on a specific target
 /// item so its stable identity and click position are published together.
 pub fn on_context<'a, M: Clone + 'a>(
     content: Element<'a, M>,

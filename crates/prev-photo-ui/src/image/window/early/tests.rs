@@ -896,15 +896,11 @@ fn review_321_refused_upload_never_shows_an_older_picture() {
         let mut stream = iced_runtime::task::into_stream(task).unwrap();
         loop {
             let action = block_on(stream.next()).expect("a full render");
-            if let iced_runtime::Action::Output(Message::FullRendered(
-                _,
-                _,
-                generation,
-                frame,
-                _,
-                handle,
-            )) = action
+            if let iced_runtime::Action::Output(message) = action
+                && let Message::FullRendered(_, _, generation, frame, _, handle) = message.clone()
             {
+                // The window keeps it and asks the GPU for room, as in the app.
+                let _upload = win.update(message);
                 return (generation, frame, handle);
             }
         }
@@ -1067,6 +1063,69 @@ fn rotation_keeps_zoomed_photo_point_centered_before_render_finishes() {
         (x - 0.4).abs() < 0.001 && (y - 0.35).abs() < 0.001,
         "{x},{y}"
     );
+}
+
+fn opened_png(path: &Path) -> (ImageWindow, image::RgbaImage) {
+    photo(path, 300, 200, 90);
+    let (mut window, opening) =
+        small_screen(vec![(path.to_owned(), Source::Raster(ImageFormat::Png))]);
+    run(&mut window, opening);
+    (window, image::open(path).unwrap().to_rgba8())
+}
+
+/// Edits made while a full-size drawing runs are drawn together after it,
+/// and closing right after them still writes every one to the file.
+#[test]
+fn quick_edits_share_one_later_drawing_and_all_reach_the_file() {
+    use image::imageops::{flip_horizontal, flip_vertical, rotate90};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheet.png");
+    let (mut window, mut expected) = opened_png(&path);
+    let mut tasks = Vec::new();
+    for step in 0..10 {
+        let edit = match step % 5 {
+            3 => {
+                expected = flip_horizontal(&expected);
+                Edit::FlipHorizontal
+            }
+            4 => {
+                expected = flip_vertical(&expected);
+                Edit::FlipVertical
+            }
+            _ => {
+                expected = rotate90(&expected);
+                Edit::RotateRight
+            }
+        };
+        tasks.push(window.update(Message::Edit(edit)));
+    }
+    tasks.push(window.flush());
+    assert_eq!(window.save_state(), crate::saving::SaveState::Saving);
+    let seen = run(&mut window, iced::Task::batch(tasks));
+    let drawn = seen
+        .iter()
+        .filter(|message| matches!(message, Message::FullRendered(..)))
+        .count();
+    assert_eq!(drawn, 2, "full-size drawings for ten edits");
+    assert_eq!(window.save_state(), crate::saving::SaveState::Saved);
+    assert!(image::open(&path).unwrap().to_rgba8() == expected);
+}
+
+#[test]
+fn edits_waiting_for_a_drawing_that_stopped_still_reach_the_file() {
+    use image::imageops::{flip_horizontal, rotate90};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheet.png");
+    let (mut window, original) = opened_png(&path);
+    let _never_arrives = window.update(Message::Edit(Edit::RotateRight));
+    let drawing = window.shown().unwrap().editor.as_ref().unwrap().generation;
+    let _ = window.update(Message::Edit(Edit::FlipHorizontal));
+    let next = window.update(Message::Saved(0, drawing, Err("stopped".into())));
+    let closing = window.flush();
+    run(&mut window, iced::Task::batch([next, closing]));
+    assert_eq!(window.save_state(), crate::saving::SaveState::Saved);
+    let expected = flip_horizontal(&rotate90(&original));
+    assert!(image::open(&path).unwrap().to_rgba8() == expected);
 }
 
 #[test]

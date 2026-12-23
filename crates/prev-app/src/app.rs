@@ -129,15 +129,7 @@ fn pdf_file_identity(stamp: prev_pdf::worker::FileStamp) -> prev_store::atomic::
 /// The tab in `windows` showing the file at `path`, if any:
 /// as its document, as its in-flight rename destination, or among its images.
 fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<DocId> {
-    showing_with_rename_match(windows, path, |target| target == path)
-}
-
-fn showing_with_rename_match(
-    windows: &BTreeMap<window::Id, Window>,
-    path: &Path,
-    rename_matches: impl Fn(&Path) -> bool,
-) -> Option<DocId> {
-    tabs_showing(windows, path, rename_matches).next()
+    tabs_showing(windows, path, |target| target == path).next()
 }
 
 /// Every tab in `windows` showing the file at `path`, as [`showing`]
@@ -151,8 +143,12 @@ fn tabs_showing<'a>(
     path: &'a Path,
     rename_matches: impl Fn(&Path) -> bool + 'a,
 ) -> impl Iterator<Item = DocId> + 'a {
+    // The disk is asked where `path` leads once, not once for each tab.
+    let wanted = std::cell::OnceCell::new();
     let same = move |shown: &Path| {
-        shown == path || prev_store::paths::canonical(shown) == prev_store::paths::canonical(path)
+        shown == path
+            || prev_store::paths::canonical(shown)
+                == *wanted.get_or_init(|| prev_store::paths::canonical(path))
     };
     windows
         .values()
@@ -160,7 +156,7 @@ fn tabs_showing<'a>(
         .filter_map(move |tab| match &tab.content {
             Content::Document(document) if document.kind.is_ok() => {
                 let matches = if let Some(images) = &document.images {
-                    images.opened_paths().any(same)
+                    images.opened_paths().any(&same)
                 } else if let Some(markdown) = &document.markdown {
                     same(markdown.path())
                 } else {
@@ -300,6 +296,9 @@ pub struct Prev {
     pub next_frame: Option<(Size, Option<iced::Point>)>,
     /// The files the document windows showed after the last update.
     documents_seen: Vec<PathBuf>,
+    /// Those files, each also by where it leads, looked up on disk only when
+    /// a Start window first asks which recent files are open.
+    documents_open: std::cell::OnceCell<std::collections::HashSet<PathBuf>>,
     /// PDF windows opened and closed as of the last update; when it
     /// changes, each window's share of tile memory may have shrunk.
     tile_shares_seen: usize,
@@ -328,8 +327,9 @@ pub struct Prev {
     pub system_accent: Option<Color>,
     system_mode: iced::theme::Mode,
     pub theme: Theme,
-    /// Documents still being written after their windows closed.
-    pub pending_saves: usize,
+    /// Keep the actual tabs until the final write succeeds. A failed
+    /// write needs the in-memory document for Export a Copy.
+    pub pending_saves: BTreeMap<DocId, Tab>,
     drag_cleanup_queued: bool,
     /// Tabs being saved for a window close or Quit.
     pub closing: BTreeMap<DocId, CloseWait>,
@@ -401,7 +401,7 @@ pub struct Prev {
     storage_editing: Option<Storage>,
     /// How the last attempt to make prev the system's default app went.
     /// Not a setting: only the system's own setting changes.
-    default_app: Option<Result<default_app::Outcome, default_app::Failure>>,
+    default_app: Option<Result<(), default_app::Failure>>,
     /// How many of the file types prev opens now, as last read.
     default_app_status: Option<default_app::Status>,
     pub combine_dialog: Option<combine_ui::CombineDialog>,
@@ -485,19 +485,6 @@ pub fn check_storage(storage: Storage, path: &std::path::Path) -> Result<(), Str
             path = shown_path(folder),
             error = error.to_string()
         )),
-    }
-}
-
-/// Allow eligible Continuous PDF windows to carry their reading place.
-pub const KEEP_PLACE: bool = true;
-
-/// What [`ui::title_strip`] is told may be kept for `window`: nothing
-/// while [`KEEP_PLACE`] is off.
-pub fn may_keep(window: &Window) -> Option<u64> {
-    if KEEP_PLACE {
-        keep_scrolling(window)
-    } else {
-        None
     }
 }
 
@@ -686,7 +673,7 @@ fn action_name(action: Action) -> String {
 /// with `recent` recent files for a start window.
 pub fn window_sizes(content: &Content, recent: usize) -> (Size, Option<Size>) {
     match content {
-        Content::Start(_) => (start::window_size(recent), start::min_size(recent)),
+        Content::Start(_) => (start::WINDOW_SIZE, Some(start::min_size(recent))),
         Content::Document(_) => (Size::new(900.0, 700.0), Some(pdf_window::MIN_WINDOW)),
     }
 }

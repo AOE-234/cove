@@ -105,7 +105,7 @@ pub(super) fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem
                     &NSString::from_str("com.adobe.pdf"),
                 );
             }
-            text if text.starts_with("text/plain") => {
+            TEXT_MIME => {
                 let text = NSString::from_str(&String::from_utf8_lossy(bytes));
                 first.setString_forType(&text, &NSString::from_str("public.utf8-plain-text"));
             }
@@ -215,16 +215,8 @@ pub(super) fn page_picture(icon: &crate::dnd::Icon, opacity: u8) -> Option<DragP
     let total_width = (x + width + 40. + (10. * backs as f64).max(4. + pill_width / 2.)).ceil();
     let total_height = (y + height + if count.is_some() { 25. } else { 2. }).ceil();
     let front = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
-    let rep = crate::bitmap_macos::empty(total_width as u32, total_height as u32)?;
+    let rep = crate::bitmap_macos::clear(total_width as usize, total_height as usize, 1.)?;
     let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
-    let pixels = rep.bitmapData();
-    if pixels.is_null() {
-        return None;
-    }
-    let length = total_width as usize * total_height as usize * 4;
-    // SAFETY: this is the packed bitmap plane allocated above, with four
-    // bytes per pixel. Clear it before drawing translucent shapes.
-    unsafe { std::ptr::write_bytes(pixels, 0, length) };
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&context));
     for card in (0..=backs).rev() {
@@ -268,7 +260,7 @@ pub(super) fn page_picture(icon: &crate::dnd::Icon, opacity: u8) -> Option<DragP
             }
         }
         color(palette.border).setStroke();
-        // SAFETY: NSBezierPath's line width is a CGFloat on this platform.
+        // SAFETY: NSBezierPath's line width is a CGFloat.
         unsafe {
             let _: () = msg_send![&path, setLineWidth: 2_f64];
             let _: () = msg_send![&path, stroke];
@@ -293,9 +285,10 @@ pub(super) fn page_picture(icon: &crate::dnd::Icon, opacity: u8) -> Option<DragP
     context.flushGraphics();
     NSGraphicsContext::restoreGraphicsState_class();
     if opacity < 255 {
-        // SAFETY: AppKit no longer draws to the private bitmap plane.
+        let length = total_width as usize * total_height as usize * 4;
+        // SAFETY: AppKit no longer draws to the private, packed bitmap plane.
         // Premultiplied RGB and alpha must be scaled together.
-        for channel in unsafe { std::slice::from_raw_parts_mut(pixels, length) } {
+        for channel in unsafe { std::slice::from_raw_parts_mut(rep.bitmapData(), length) } {
             *channel = (u16::from(*channel) * u16::from(opacity) / 255) as u8;
         }
     }

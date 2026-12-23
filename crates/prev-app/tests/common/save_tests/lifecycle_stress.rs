@@ -24,7 +24,7 @@ fn cycle(round: usize, worker: usize) {
     }
     d.quit(other);
     assert!(d.run_until(limit, |d| d.exited));
-    assert_eq!(d.prev.pending_saves, 0);
+    assert_eq!(d.prev.pending_saves.len(), 0);
     assert_eq!(notes_on_disk(&a), [grade]);
     assert_eq!(notes_on_disk(&b), [feedback]);
 }

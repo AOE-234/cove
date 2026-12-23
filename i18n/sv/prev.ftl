@@ -25,13 +25,9 @@ settings-colors = Färger
 settings-windows = Fönster
 settings-default-app = Standardapp
 settings-default-app-label = Öppna filer med prev
-settings-default-app-note = Gör prev till appen som öppnar PDF-filer, bilder, SVG-teckningar och Markdown-filer.
-settings-default-app-note-windows = I Windows kan du bara välja standardappar i systemets egna Inställningar. Det här öppnar prevs sida där.
 settings-default-app-note-macos = macOS ber dig bekräfta varje typ: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP och AVIF.
 settings-default-app-status = { $set } av { $total } filtyper öppnas med prev.
 settings-default-app-button = Gör till standard
-settings-default-app-button-windows = Öppna Inställningar
-settings-default-app-no-entry = prevs skrivbordsfil är inte installerad, så systemet kan inte öppna filer med prev. Installera prev från ett paket eller med scripts/install.sh.
 settings-default-app-no-bundle = Öppna prev från prev.app för att göra den till standard.
 settings-default-app-failed = Det gick inte att göra prev till standard: { $error }
 settings-storage = Lagring
@@ -169,14 +165,8 @@ pdf-unlock = Lås upp
 
 pdf-sidebar = Sidofält
 pdf-page-of = av { $count }
-pdf-zoom-out = Zooma ut
-pdf-zoom-in = Zooma in
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Anpassa till sida
 pdf-fit-width = Anpassa till bredd
-pdf-actual-size = Verklig storlek
-pdf-view-continuous = Kontinuerlig rullning
-pdf-view-single-page = En sida
 pdf-view-two-pages = Två sidor
 pdf-undo = Ångra
 pdf-redo = Gör om
@@ -184,8 +174,6 @@ pdf-rotate-left = Rotera åt vänster
 pdf-rotate-right = Rotera åt höger
 pdf-inspector = Inspektör
 pdf-markup = Märkning
-pdf-export = Exportera
-pdf-settings = Inställningar
 
 pdf-search = Sök
 pdf-searching = Söker…
@@ -228,7 +216,6 @@ pdf-remove-bookmark = Ta bort bokmärke
 
 ## Page editing
 
-pages-menu = Sidor
 pages-insert-blank = Infoga tom sida
 pages-insert-file = Infoga från fil…
 pages-copy = { $count ->
@@ -324,8 +311,6 @@ action-settings = Inställningar
 
 ## Toolbar
 
-app-toolbar-keep-shown = Visa alltid verktygsfältet
-app-toolbar-auto-hide = Göm verktygsfältet när pekaren lämnar fönstret
 app-toolbar-more = Mer
 
 ## File facts
@@ -342,30 +327,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ogiltig länk { $uri }: { $error }
 app-link-open-failed = Det gick inte att öppna { $uri }: { $error }
-app-paste-needs-wl-clipboard = installera wl-clipboard för att klistra in bilder
-app-copy-needs-wl-clipboard = installera wl-clipboard för att kopiera bilder
 app-copy-no-pixels = området har inga pixlar
-app-copy-no-input = wl-copy fick ingen indata
-app-copy-failed = wl-copy misslyckades
-app-clipboard-open-failed = Det gick inte att öppna Urklipp: { $error }
-app-copy-image-failed = Det gick inte att kopiera bilden: { $error }
+app-copy-failed = Det gick inte att kopiera till urklipp
 
 ## Printing
 
 print-failed = Det gick inte att skriva ut: { $error }
 print-stopped = Utskriften avbröts
 print-unavailable = Utskrift är inte tillgänglig på det här systemet ännu.
-print-no-window = Det gick inte att skriva ut: det finns inget fönster att visa utskriftsdialogen över
-print-dialog-failed = Det gick inte att visa utskriftsdialogen: { $error }
-print-job-not-started = skrivaren startade inte jobbet
-print-printer-stopped = skrivaren stannade
-print-no-dialog = Utskrift kräver skrivbordets utskriftsdialog, som följer med en XDG-skrivbordsportal som xdg-desktop-portal-gtk.
-print-no-cups = Bara utskrift till fil fungerar: skrivare behöver CUPS, som inte är installerat.
-print-cups-stopped = Bara utskrift till fil fungerar så länge utskriftstjänsten CUPS inte körs.
-print-no-printer = Ingen skrivare är konfigurerad, så bara utskrift till fil fungerar. Lägg till en i skrivarinställningarna eller på localhost:631.
-print-not-set-up = { $printer } hittades i nätverket men är inte konfigurerad, så utskriftsdialogen når den kanske inte. Lägg till den i skrivarinställningarna eller på localhost:631.
 
 ## File dialogs
 
@@ -405,24 +375,15 @@ settings-input-language-note = Anger vilken sida ett tomt textfält börjar på.
 settings-appearance-system = Följ systemet
 settings-appearance-light = Ljust
 settings-appearance-dark = Mörkt
-settings-omarchy-note = Färgerna bygger på accentfärgen i ”{ $theme }”.
 settings-system-accent-note = Färgerna bygger på systemets accentfärg.
 settings-system-accent-none = Systemet har ingen accentfärg, så prev använder den som är vald nedan.
 settings-accent-chosen-note = Färgerna bygger på färgen som är vald nedan.
-settings-auto-hide = Göm verktygsfältet när pekaren lämnar fönstret
-settings-auto-hide-note = Verktygsfältet svävar över dokumentet och glider undan medan pekaren är utanför fönstret.
 settings-animations = Animeringar
 settings-animations-note = Glidande fält, paneler och sidor samt menyer och dialogrutor som tonas mjukt in och ut.
 settings-animations-reduced = Av så länge systemet begär minskad rörelse.
 settings-recent-previews = Visa förhandsvisningar av senaste filer
 settings-recent-previews-note = En liten bild av varje senaste PDF eller bild i startfönstret. Av visar raderna sin typs ruta och ingen senaste fil läses.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Hörnradie
-settings-corner-radius-note = För dialogrutor och det svävande verktygsfältet.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Genomskinlighet för överlägg
-settings-overlay-note = Hur mycket av sidan som syns genom det svävande verktygsfältet.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Mapp för signaturer
 settings-storage-versions = Mapp för versionshistorik
 settings-storage-bookmarks = Fil för bokmärken

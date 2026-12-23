@@ -5,7 +5,8 @@
 
 use crate::common::{assemble_pdf, assemble_pdf_with_trailer, stream_object};
 use crate::harness::{
-    self, edit_doc, open_handle, page_edit, qpdf_check, qpdf_whole_file, save_handle, set_field,
+    self, edit_doc, open_handle, page_edit, page_words, qpdf_check, qpdf_whole_file, save_handle,
+    set_field,
 };
 
 use std::path::Path;
@@ -187,14 +188,7 @@ fn property_p2_null_widgets_survive_save_note_and_page_undo() {
         page_edit(&handle, restore);
         let reader = save_checked(&handle, &path);
         for index in 0..2 {
-            assert!(
-                reader
-                    .load_page(index)
-                    .unwrap()
-                    .text(Default::default())
-                    .unwrap()
-                    .contains("Essay")
-            );
+            assert!(page_words(&reader.load_page(index).unwrap()).contains("Essay"));
         }
         let field = reader.new_indirect(9, 0).unwrap();
         assert_eq!(

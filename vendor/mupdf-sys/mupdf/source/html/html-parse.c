@@ -664,11 +664,6 @@ static fz_image *load_html_image(fz_context *ctx, fz_archive *zip, const char *b
 			fz_cleanname(path);
 			buf = fz_read_archive_entry(ctx, zip, path);
 		}
-#if FZ_ENABLE_SVG
-		if (strstr(src, ".svg"))
-			img = fz_new_image_from_svg(ctx, buf, base_uri, zip);
-		else
-#endif
 			img = fz_new_image_from_buffer(ctx, buf);
 	}
 	fz_always(ctx)
@@ -686,15 +681,6 @@ static fz_image *load_svg_image(fz_context *ctx, fz_archive *zip, const char *ba
 	fz_xml_doc *xmldoc, fz_xml *node)
 {
 	fz_image *img = NULL;
-#if FZ_ENABLE_SVG
-	fz_try(ctx)
-		img = fz_new_image_from_svg_xml(ctx, xmldoc, node, base_uri, zip);
-	fz_catch(ctx)
-	{
-		fz_ignore_error(ctx);
-		fz_warn(ctx, "html: cannot load embedded svg document");
-	}
-#endif
 	return img;
 }
 

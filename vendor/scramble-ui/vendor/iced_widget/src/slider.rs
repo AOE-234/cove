@@ -34,7 +34,6 @@ use crate::core::keyboard::key::{self, Key};
 use crate::core::layout;
 use crate::core::mouse;
 use crate::core::renderer;
-use crate::core::touch;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
@@ -332,8 +331,7 @@ where
             match &event {
                 Event::Mouse(mouse::Event::ButtonPressed(
                     mouse::Button::Left,
-                ))
-                | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                )) => {
                     if let Some(cursor_position) =
                         cursor.position_over(layout.bounds())
                     {
@@ -350,9 +348,7 @@ where
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(
                     mouse::Button::Left,
-                ))
-                | Event::Touch(touch::Event::FingerLifted { .. })
-                | Event::Touch(touch::Event::FingerLost { .. }) => {
+                )) => {
                     if state.is_dragging {
                         if let Some(on_release) = self.on_release.clone() {
                             shell.publish(on_release);
@@ -360,8 +356,7 @@ where
                         state.is_dragging = false;
                     }
                 }
-                Event::Mouse(mouse::Event::CursorMoved { .. })
-                | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                     if state.is_dragging {
                         let _ = cursor
                             .land()
@@ -533,19 +528,9 @@ where
         let state = tree.state.downcast_ref::<State>();
 
         if state.is_dragging {
-            // FIXME: Fall back to `Pointer` on Windows
-            // See https://github.com/rust-windowing/winit/issues/1043
-            if cfg!(target_os = "windows") {
-                mouse::Interaction::Pointer
-            } else {
-                mouse::Interaction::Grabbing
-            }
+            mouse::Interaction::Grabbing
         } else if cursor.is_over(layout.bounds()) {
-            if cfg!(target_os = "windows") {
-                mouse::Interaction::Pointer
-            } else {
-                mouse::Interaction::Grab
-            }
+            mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()
         }
@@ -591,17 +576,6 @@ pub struct Style {
     pub rail: Rail,
     /// The appearance of the [`Handle`] of the slider.
     pub handle: Handle,
-}
-
-impl Style {
-    /// Changes the [`HandleShape`] of the [`Style`] to a circle
-    /// with the given radius.
-    pub fn with_circular_handle(mut self, radius: impl Into<Pixels>) -> Self {
-        self.handle.shape = HandleShape::Circle {
-            radius: radius.into().0,
-        };
-        self
-    }
 }
 
 /// The appearance of a slider rail

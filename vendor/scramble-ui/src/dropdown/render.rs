@@ -5,41 +5,17 @@ pub(super) fn natural_width<Message>(entries: &[Entry<Message>]) -> f32 {
     entries
         .iter()
         .map(|entry| match entry {
-            Entry::Item {
-                icon, label, badge, ..
-            } => {
+            Entry::Item { icon, label, .. } => {
                 font::measure(label, Type::LabelLarge)
                     + ROW_ROOM
                     + if icon.is_some() { ICON_ROOM } else { 0.0 }
-                    + if badge.is_some() { BADGE_ROOM } else { 0.0 }
             }
             Entry::Heading(label) => font::measure(label, Type::LabelMedium) + 2.0 * 16.0,
             Entry::Note(note) => font::measure(note, Type::BodyMedium) + 2.0 * 16.0,
-            Entry::Swatches {
-                swatches, columns, ..
-            } => {
-                let across = (*columns).min(swatches.len()) as f32;
-                across * SWATCH + (across - 1.0).max(0.0) * SWATCH_GAP + 2.0 * 12.0
-            }
-            Entry::Segments { segments, .. } => {
-                segments
-                    .iter()
-                    .map(|segment| match segment.icon {
-                        Some(_) => 32.0,
-                        None => font::measure(&segment.label, Type::LabelLarge) + 2.0 * 12.0,
-                    })
-                    .sum::<f32>()
-                    + 2.0 * segments.len() as f32
-                    + 2.0 * 12.0
-            }
             Entry::Divider | Entry::Picture { .. } => 0.0,
         })
         .fold(0.0, f32::max)
 }
-
-/// The width of a swatch, and the gap between swatches.
-pub(super) const SWATCH: f32 = component::SWATCH_WIDTH;
-pub(super) const SWATCH_GAP: f32 = 2.0;
 
 /// A line of the menu.
 pub(super) fn entry_view<'a, Message: Clone + 'a>(
@@ -55,18 +31,14 @@ pub(super) fn entry_view<'a, Message: Clone + 'a>(
             label,
             message,
             checked,
-            stays,
-            badge,
-        } => component::list_row_badged(
+        } => component::list_row(
             icon,
             label,
-            badge,
-            0.0,
             checked,
-            Some(Pick {
+            Pick {
                 message,
-                close: !stays,
-            }),
+                close: true,
+            },
         )
         .into(),
         Entry::Divider => container(iced::widget::rule::horizontal(1).style(crate::style::divider))
@@ -83,49 +55,6 @@ pub(super) fn entry_view<'a, Message: Clone + 'a>(
         Entry::Note(note) => container(quiet(note, Type::BodyMedium))
             .padding([8, 16])
             .into(),
-        Entry::Swatches {
-            swatches,
-            columns,
-            stays,
-        } => {
-            let mut grid = column![].spacing(SWATCH_GAP).padding([4, 12]);
-            let mut swatches = swatches.into_iter().peekable();
-            while swatches.peek().is_some() {
-                let line = swatches.by_ref().take(columns).map(|one| {
-                    component::swatch(
-                        one.color,
-                        one.selected,
-                        Pick {
-                            message: one.message,
-                            close: !stays,
-                        },
-                    )
-                });
-                grid = grid.push(crate::dir::row(line).spacing(SWATCH_GAP));
-            }
-            grid.into()
-        }
-        Entry::Segments { segments, stays } => container(component::connected(
-            segments
-                .into_iter()
-                .map(|segment| {
-                    let button = match segment.icon {
-                        Some(glyph) => crate::icon_button(glyph),
-                        None => crate::button(crate::button::Kind::Tonal, segment.label),
-                    };
-                    button
-                        .kind(crate::button::Kind::Tonal)
-                        .size(Height::ExtraSmall)
-                        .selected(segment.selected)
-                        .on_press(Pick {
-                            message: segment.message,
-                            close: !stays,
-                        })
-                })
-                .collect(),
-        ))
-        .padding([4, 12])
-        .into(),
         Entry::Picture {
             image,
             label,

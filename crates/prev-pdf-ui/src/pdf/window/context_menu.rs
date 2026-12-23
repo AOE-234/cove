@@ -60,8 +60,9 @@ struct SplitClick {
 }
 
 /// What a command acts on, as it was when the menu opened.
-struct Guard {
-    split: bool,
+#[derive(Debug, Clone)]
+pub(super) struct Guard {
+    pub(super) split: bool,
     ticket: prev_pdf::worker::Ticket,
     epoch: u64,
     edits: u64,
@@ -72,7 +73,7 @@ struct Guard {
 }
 
 impl Guard {
-    fn of(viewer: &PdfViewer, split: bool) -> Self {
+    pub(super) fn of(viewer: &PdfViewer, split: bool) -> Self {
         Self {
             split,
             ticket: viewer.alive.clone(),
@@ -402,7 +403,7 @@ impl PdfWindow {
     }
 
     /// Whether what the menu's commands act on is as it was when it opened.
-    fn menu_holds(&self, guard: Option<&Guard>) -> bool {
+    pub(super) fn menu_holds(&self, guard: Option<&Guard>) -> bool {
         if self.rename_in_progress() || !self.tab_active {
             return false;
         }
@@ -410,6 +411,9 @@ impl PdfWindow {
             return true;
         };
         let viewer = if guard.split {
+            if self.page_commands_wait() {
+                return false;
+            }
             self.split_viewer.as_deref()
         } else {
             self.viewer()

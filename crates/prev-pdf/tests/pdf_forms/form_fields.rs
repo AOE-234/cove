@@ -255,6 +255,46 @@ fn a_tick_box_without_its_own_picture_still_asks_readers_to_draw_it() {
 }
 
 #[test]
+fn values_other_readers_must_draw_still_ask_for_it_once_added_to_another_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let grade = |form, value: &str| {
+        let extra = format!("/FT /Tx /V ({value})");
+        text_fields(form, "", &[("grade", "72 700 300 720", &extra)])
+    };
+    let (handle, _, path) = open_handle(&dir, "Review.pdf", &grade("", "91"));
+    insert_doc(&handle, 1, grade("/NeedAppearances true", "84"));
+    save_handle(&handle, &path);
+    assert!(qpdf_whole_file(&path).contains("/NeedAppearances true"));
+}
+
+/// A form with such a tick box keeps asking to be drawn. Cove draws it once,
+/// then only what changes, and must not take pages added later for drawn.
+#[test]
+fn a_form_still_asking_to_be_drawn_gets_the_pages_added_later_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let asking = |fields: &[_]| text_fields("/NeedAppearances true", "", fields);
+    let form = asking(&[
+        ("name", "72 700 300 720", "/FT /Tx /V (Ada)"),
+        ("done", "72 660 92 680", "/FT /Btn"),
+    ]);
+    let (handle, _, path) = open_handle(&dir, "Review.pdf", &form);
+    set_field(&handle, 0, "name", "Grace");
+    insert_doc(
+        &handle,
+        1,
+        asking(&[("grade", "72 700 300 720", "/FT /Tx /V (84)")]),
+    );
+    set_field(&handle, 0, "name", "Hedy");
+    save_handle(&handle, &path);
+    let saved = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
+    for page in 0..2 {
+        let boxes = saved.find_page(page).unwrap().get_dict("Annots").unwrap();
+        let first = boxes.unwrap().get_array(0).unwrap().unwrap();
+        assert!(first.get_dict("AP").unwrap().is_some(), "page {page}");
+    }
+}
+
+#[test]
 fn a_new_entry_replaces_the_styled_copy_of_the_old_one() {
     let dir = tempfile::tempdir().unwrap();
     let form = text_fields(

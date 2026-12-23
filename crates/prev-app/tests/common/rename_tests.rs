@@ -175,6 +175,7 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     assert!(bm.get(&old).is_empty() && bm.get(&new).len() == 1 && bm.get(&new)[0].page == 0);
 
     // Redactions erase versions under both paths.
+    add_redaction_and_settle(&mut driver, id, "redact-after-rename");
     driver.send_pdf(driver.prev.doc(id), pdf_window::Message::ApplyRedactions);
     wait_settled(&mut driver, id);
     assert!(versions.list(&new).is_empty() && versions.list(&old).is_empty());
@@ -1001,6 +1002,8 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
             .notice()
             .is_some_and(|n| n.starts_with("Could not delete earlier versions:"))
     );
+    assert!(!store.list(&old).is_empty());
+    add_redaction_and_settle(&mut driver, id, "redact-retry-2");
     driver.send_pdf(driver.prev.doc(id), pdf_window::Message::ApplyRedactions);
     wait_settled(&mut driver, id);
     assert!(

@@ -29,13 +29,9 @@ settings-colors = 顏色
 settings-windows = 視窗
 settings-default-app = 預設 App
 settings-default-app-label = 使用 prev 開啟檔案
-settings-default-app-note = 讓 prev 成為開啟 PDF、影像、SVG 繪圖和 Markdown 檔案的 App。
-settings-default-app-note-windows = Windows 只允許在其自身的「設定」中選擇預設 App。此按鈕會在那裡開啟 prev 的頁面。
 settings-default-app-note-macos = macOS 會要求逐一確認每種類型：PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP 和 AVIF。
 settings-default-app-status = { $total } 種檔案類型中有 { $set } 種使用 prev 開啟。
 settings-default-app-button = 設為預設
-settings-default-app-button-windows = 開啟設定
-settings-default-app-no-entry = prev 的桌面項目尚未安裝，因此系統無法用它開啟檔案。請透過套件或 scripts/install.sh 安裝 prev。
 settings-default-app-no-bundle = 請從 prev.app 開啟 prev，才能將其設為預設。
 settings-default-app-failed = 無法將 prev 設為預設：{ $error }
 settings-storage = 儲存位置
@@ -213,15 +209,8 @@ pdf-unlock = 解鎖
 pdf-sidebar = 側邊欄
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = 縮小
-pdf-zoom-in = 放大
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = 符合頁面
 pdf-fit-width = 符合寬度
-pdf-actual-size = 實際大小
-pdf-view-continuous = 連續捲動
-pdf-view-single-page = 單頁
 pdf-view-two-pages = 雙頁
 pdf-undo = 還原
 pdf-redo = 重做
@@ -229,9 +218,6 @@ pdf-rotate-left = 向左旋轉
 pdf-rotate-right = 向右旋轉
 pdf-inspector = 檢閱器
 pdf-markup = 標示
-# Tooltip of the button that opens the export dialog.
-pdf-export = 輸出
-pdf-settings = 設定
 
 # Search field.
 pdf-search = 搜尋
@@ -280,8 +266,6 @@ pdf-remove-bookmark = 移除書籤
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = 頁面
 pages-insert-blank = 插入空白頁面
 pages-insert-file = 從檔案插入…
 pages-copy = 複製頁面
@@ -370,8 +354,6 @@ action-settings = 設定
 
 ## Toolbar
 
-app-toolbar-keep-shown = 永遠顯示工具列
-app-toolbar-auto-hide = 指標離開時隱藏工具列
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = 更多
 
@@ -391,34 +373,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = 無效的連結 { $uri }：{ $error }
 app-link-open-failed = 無法開啟 { $uri }：{ $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = 請安裝 wl-clipboard 以貼上影像
-app-copy-needs-wl-clipboard = 請安裝 wl-clipboard 以複製影像
 app-copy-no-pixels = 該區域沒有像素
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy 沒有輸入內容
-app-copy-failed = wl-copy 失敗
-app-clipboard-open-failed = 無法開啟剪貼簿：{ $error }
-app-copy-image-failed = 無法複製影像：{ $error }
+app-copy-failed = 無法拷貝到剪貼板
 
 ## Printing
 
 print-failed = 無法列印：{ $error }
 print-stopped = 列印已中斷
 print-unavailable = 此系統尚不支援列印。
-print-no-window = 無法列印：沒有可顯示列印對話框的視窗
-print-dialog-failed = 無法顯示列印對話框：{ $error }
-# Shown after "Could not print:".
-print-job-not-started = 印表機未開始列印工作
-# Shown after "Could not print:".
-print-printer-stopped = 印表機已停止
-print-no-dialog = 列印需要桌面的列印對話框，它隨 xdg-desktop-portal-gtk 等 XDG 桌面入口提供。
-print-no-cups = 只能列印到檔案：印表機需要 CUPS，但尚未安裝。
-print-cups-stopped = 列印服務 CUPS 未執行，只能列印到檔案。
-print-no-printer = 尚未設定印表機，只能列印到檔案。請在印表機設定中或在 localhost:631 新增一台。
-print-not-set-up = 已在網路上找到 { $printer }，但尚未設定，列印對話框可能無法連上它。請在印表機設定中或在 localhost:631 新增。
 
 ## File dialogs
 
@@ -464,26 +427,15 @@ settings-input-language-note = 決定空白文字欄位從哪一側開始。你�
 settings-appearance-system = 系統
 settings-appearance-light = 淺色
 settings-appearance-dark = 深色
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = 顏色是根據「{ $theme }」的強調色產生。
 settings-system-accent-note = 顏色是根據系統的強調色產生。
 settings-system-accent-none = 系統沒有強調色，因此 prev 會使用下方選擇的顏色。
 settings-accent-chosen-note = 顏色是根據下方選擇的顏色產生。
-settings-auto-hide = 指標離開時隱藏工具列
-settings-auto-hide-note = 工具列會浮在文件上方，指標移到視窗外時會滑出隱藏。
 settings-animations = 動畫
 settings-animations-note = 滑動的列、面板和頁面，以及柔和淡入淡出的選單和對話框。
 settings-animations-reduced = 系統要求減少動態效果時會關閉。
 settings-recent-previews = 顯示最近檔案的預覽
 settings-recent-previews-note = 在開始視窗中為每個最近的 PDF 或影像顯示一張小圖。關閉時，各列只顯示其類型的圖塊，不讀取任何最近檔案。
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = 圓角半徑
-settings-corner-radius-note = 用於對話框和浮動工具列。
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = 覆疊透明度
-settings-overlay-note = 透過浮動工具列能看到多少頁面內容。
-settings-overlay-value = { $percent }%
 settings-storage-signatures = 簽名資料夾
 settings-storage-versions = 版本記錄資料夾
 settings-storage-bookmarks = 書籤檔案

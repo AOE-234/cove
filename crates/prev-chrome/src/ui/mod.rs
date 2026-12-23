@@ -1,29 +1,19 @@
-//! prev's interface: scramble-ui, the Material Design 3 components and
-//! desktop integration shared by Scramble Tools apps, and prev's own
-//! export dialog.
+//! prev's interface: scramble-ui's controls and Mac settings, and prev's own
+//! bars, menus, sidebars and dialogs.
 
 pub use scramble_ui::*;
 
-/// scramble-ui's styles, with Cove's own tooltip card. The names defined
-/// here take the place of the library's, so every tooltip in Cove uses them.
-pub mod style {
-    pub use scramble_ui::style::*;
+pub(crate) fn mix(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
+}
 
-    use iced::Theme;
-    use iced::widget::container;
-
-    /// The hover-help card: never the inverted dark card with
-    /// white text. In light mode it is the palest warm cream with the title
-    /// ink; in dark mode the menus' raised tone with the light title ink.
-    /// A faint warm outline and a soft shadow keep it apart from the page
-    /// and from the bars, and its text stays well over 4.5:1 on it.
-    pub fn tooltip(theme: &Theme) -> container::Style {
-        scramble_ui::style::tooltip(theme)
-    }
-
-    /// The tooltip card's fill and text colours for `scheme`.
-    pub fn tooltip_colors(scheme: &scramble_ui::Scheme) -> (iced::Color, iced::Color) {
-        scramble_ui::style::tooltip_colors(scheme)
+/// The place `t` of the way between two.
+pub(crate) fn mix_bounds(from: iced::Rectangle, to: iced::Rectangle, t: f32) -> iced::Rectangle {
+    iced::Rectangle {
+        x: mix(from.x, to.x, t),
+        y: mix(from.y, to.y, t),
+        width: mix(from.width, to.width, t),
+        height: mix(from.height, to.height, t),
     }
 }
 
@@ -57,15 +47,13 @@ pub mod popover {
     }
 }
 
-/// scramble-ui's components, with Cove's tooltip card in its plain tooltips.
+/// scramble-ui's components, and Cove's own.
 pub mod component {
     pub use scramble_ui::component::*;
 
     use iced::Element;
-    use iced::widget::{container, text, tooltip};
+    use iced::widget::{container, text};
     use scramble_ui::{Icon, Type, button, font};
-
-    const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
     /// The height a save-failure dialog needs to stack its three buttons
     /// cleanly below the 54 pt top bar with generous margins.
@@ -78,7 +66,7 @@ pub mod component {
     /// second line. With room they stack like a Mac alert (centered icon,
     /// title, body and equal full-width pill buttons); in a shorter or
     /// narrower window, Export a Copy… spans the card over Cancel and Close
-    /// Without Saving side by side, seated cleanly below macOS's 54 pt top
+    /// Without Saving side by side, seated cleanly below Cove's 54 pt top
     /// bar with real breathing room on all four sides.
     pub fn unsaved_dialog<'a, Message: Clone + 'a>(
         base: impl Into<Element<'a, Message>>,
@@ -196,44 +184,6 @@ pub mod component {
         iced::widget::stack![base.into(), overlay].into()
     }
 
-    fn card<'a, Message: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-        container(font::styled(label, Type::BodySmall))
-            .padding([4, 8])
-            .style(super::style::tooltip)
-            .into()
-    }
-
-    fn tip_at<'a, Message: 'a>(
-        content: impl Into<Element<'a, Message>>,
-        label: impl text::IntoFragment<'a>,
-        position: tooltip::Position,
-    ) -> Element<'a, Message> {
-        if tooltips_suppressed() {
-            return content.into();
-        }
-        tooltip(content, card(label), position)
-            .gap(4)
-            .delay(TOOLTIP_DELAY)
-            .into()
-    }
-
-    /// A plain tooltip below `content`.
-    pub fn tip<'a, Message: 'a>(
-        content: impl Into<Element<'a, Message>>,
-        label: impl text::IntoFragment<'a>,
-    ) -> Element<'a, Message> {
-        tip_at(content, label, tooltip::Position::Bottom)
-    }
-
-    /// A plain tooltip above `content`, for controls over something the
-    /// tooltip would cover below, such as a bar over a text field.
-    pub fn tip_above<'a, Message: 'a>(
-        content: impl Into<Element<'a, Message>>,
-        label: impl text::IntoFragment<'a>,
-    ) -> Element<'a, Message> {
-        tip_at(content, label, tooltip::Position::Top)
-    }
-
     /// An icon button with a tooltip naming it.
     pub fn tool<'a, Message: Clone + 'a>(
         glyph: Icon,
@@ -258,64 +208,7 @@ pub mod component {
         )
     }
 
-    /// The "More" button and its menu of the tools that did not fit.
-    pub fn overflow<'a, Message: Clone + 'a>(
-        hidden: Vec<Element<'a, Message>>,
-        open: bool,
-        on_toggle: Message,
-        on_close: Message,
-    ) -> Element<'a, Message> {
-        let anchor = tip(
-            button::icon_button(Icon::MoreVert)
-                .selected(open)
-                .on_press(on_toggle),
-            scramble_ui::labels::get().more,
-        );
-        let content = open.then(|| {
-            scramble_ui::popover::surface(
-                iced::widget::column(
-                    hidden
-                        .into_iter()
-                        .map(|group| container(group).padding([4, 12]).into()),
-                )
-                .spacing(4),
-            )
-        });
-        super::reading::popover::solid(
-            scramble_ui::popover::popover(anchor, content, on_close).close_on_choice(),
-        )
-    }
-
-    /// A connected button group where each button has its own tooltip.
-    pub fn connected_with_tips<'a, Message: Clone + 'a>(
-        buttons: Vec<(button::Button<'a, Message>, Option<text::Fragment<'a>>)>,
-    ) -> Element<'a, Message> {
-        use button::Position;
-        let count = buttons.len();
-        crate::ui::dir::row(
-            buttons
-                .into_iter()
-                .enumerate()
-                .map(|(index, (button, label))| {
-                    let position = match (index, count) {
-                        (_, 1) => Position::Alone,
-                        (0, _) => Position::First,
-                        (index, count) if index + 1 == count => Position::Last,
-                        _ => Position::Middle,
-                    };
-                    let button = button.position(position);
-                    match label {
-                        Some(label) => tip(button, label),
-                        None => button.into(),
-                    }
-                }),
-        )
-        .spacing(2)
-        .align_y(iced::Center)
-        .into()
-    }
-
-    /// A tab in [`tabs`]: the library's, so callers build it the same way.
+    /// A tab in [`tabs`].
     pub struct Tab<'a, Message> {
         pub label: &'a str,
         /// Shows the icon instead of the label, which becomes a tooltip.
@@ -324,9 +217,8 @@ pub mod component {
         pub on_press: Message,
     }
 
-    /// Primary tabs with an indicator under the selected one: the
-    /// library's tab row, laid out and drawn the same, whose icon tabs
-    /// name themselves in Cove's tooltip card rather than the library's.
+    /// Primary tabs with an indicator under the selected one. Icon tabs
+    /// name themselves in a tooltip.
     pub fn tabs<'a, Message: Clone + 'a>(tabs: Vec<Tab<'a, Message>>) -> Element<'a, Message> {
         tabs_with_type(tabs, Type::TitleSmall)
     }
@@ -413,11 +305,6 @@ pub mod tabs;
 pub mod text_field;
 
 use iced::Element;
-
-/// The open button a window's toolbar starts with.
-pub fn open_file<'a, Message: Clone + 'a>(message: Message) -> Element<'a, Message> {
-    component::tool(Icon::FolderOpen, crate::fl!("action-open"), Some(message))
-}
 
 /// Room for a transparent system title bar `height` tall above `body`, in
 /// the chrome color, so the bar shows prev's toolbar color behind its

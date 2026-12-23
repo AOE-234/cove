@@ -31,7 +31,7 @@ impl Prev {
             .spawn(move || {
                 let (files, _) =
                     prev::recents_macos::start_paths(paths.into_iter(), prev::recents_macos::KEPT);
-                let _ = found.send(files);
+                let _ = found.send(start::RecentFile::list(files));
             });
         if spawned.is_err() {
             return Task::none();
@@ -42,16 +42,44 @@ impl Prev {
         })
     }
 
+    #[cfg(headless)]
+    pub fn set_recent_files(&mut self, files: Vec<(PathBuf, std::fs::Metadata)>) -> Task<Message> {
+        self.list_recent_files(start::RecentFile::list(files))
+    }
+
     /// Lists `files` in the start windows, starts the previews of the rows
     /// shown, and fits the windows' smallest size to the new count.
-    pub fn set_recent_files(&mut self, files: Vec<(PathBuf, std::fs::Metadata)>) -> Task<Message> {
+    pub(super) fn list_recent_files(&mut self, files: Vec<start::RecentFile>) -> Task<Message> {
         let before = self.recent_files.len();
-        let on = self.previews_on();
-        self.recent_files = files
-            .into_iter()
-            .map(|(path, metadata)| start::RecentFile::new(path, &metadata, on))
-            .collect();
+        self.recent_files = files;
+        if !self.previews_on() {
+            self.recent_files.iter_mut().for_each(|f| f.preview = None);
+        }
         self.recents_changed(before)
+    }
+
+    /// Notes which files the document windows show; gives whether they
+    /// changed.
+    pub(super) fn note_open_files(&mut self) -> bool {
+        let seen = self.documents_seen.iter().map(PathBuf::as_path);
+        if shown_documents(&self.windows).eq(seen) {
+            return false;
+        }
+        self.documents_seen = shown_documents(&self.windows)
+            .map(Path::to_path_buf)
+            .collect();
+        self.documents_open.take();
+        true
+    }
+
+    /// The files noted, by name and by where each leads.
+    pub(super) fn open_files(&self) -> &std::collections::HashSet<PathBuf> {
+        self.documents_open.get_or_init(|| {
+            self.documents_seen
+                .iter()
+                .flat_map(|path| [prev_store::paths::canonical(path), path.clone()])
+                .collect()
+        })
     }
 
     /// Start hides pictures while a file is open. Discard the old identity
@@ -206,7 +234,7 @@ impl Prev {
                 };
             }
         }
-        let clear = self.set_recent_files(Vec::new());
+        let clear = self.list_recent_files(Vec::new());
         if interrupted && self.open_batches.is_empty() && !self.quit_in_progress() {
             return Task::batch([clear, self.new_start_window()]);
         }
@@ -237,16 +265,14 @@ impl Prev {
             return self.update_inner(Message::StartRecheck);
         }
         self.previews.switch_off();
-        {
-            if let Some(cancel) = &self.recheck_running {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            for file in &mut self.recent_files {
-                file.preview = None;
-            }
-            self.broadcast_recent_files();
-            self.start_generation += 1;
+        if let Some(cancel) = &self.recheck_running {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        for file in &mut self.recent_files {
+            file.preview = None;
+        }
+        self.broadcast_recent_files();
+        self.start_generation += 1;
         Task::none()
     }
 
@@ -259,11 +285,12 @@ impl Prev {
 
     /// The paths of the rows the start windows show, each once.
     pub(super) fn shown_recent_paths(&self) -> Vec<PathBuf> {
+        let open = self.open_files();
         let mut paths: Vec<PathBuf> = Vec::new();
         for rows in self.start_rows() {
             for file in start::shown_files(&self.recent_files, &rows) {
                 if start::preview::worth_trying(&file.path, 0)
-                    && showing(&self.windows, &file.path).is_none()
+                    && !file.is_in(open)
                     && !paths.contains(&file.path)
                 {
                     paths.push(file.path.clone());
@@ -315,12 +342,12 @@ impl Prev {
             let _ = self.previews.want(std::iter::empty());
             return Task::none();
         }
+        self.note_open_files();
+        let open = self.open_files();
         let wanted: Vec<_> = self
             .start_rows()
             .iter()
-            .flat_map(|rows| start::wanted_previews(self.recent(), rows))
-            // A file a document window shows keeps its tile.
-            .filter(|key| showing(&self.windows, &key.path).is_none())
+            .flat_map(|rows| start::wanted_previews(self.recent(), rows, open))
             .collect();
         self.previews
             .want(wanted)
@@ -335,8 +362,8 @@ impl Prev {
     /// Gives the start windows the smallest size for the current count of
     /// recent files, when it differs from the one for `before` files.
     pub(super) fn fit_start_min_sizes(&self, before: usize) -> Task<Message> {
-        let min_size = start::min_size(self.recent_files.len());
-        if min_size == start::min_size(before) {
+        let minimum = start::min_size(self.recent_files.len());
+        if minimum == start::min_size(before) {
             return Task::none();
         }
         Task::batch(
@@ -344,11 +371,8 @@ impl Prev {
                 .iter()
                 .filter(|(_, window)| matches!(window.active_tab().content, Content::Start(_)))
                 .map(|(id, window)| {
-                    let set_min = window::set_min_size(*id, min_size);
-                    if let Some(minimum) = min_size
-                        && (window.size.width < minimum.width
-                            || window.size.height < minimum.height)
-                    {
+                    let set_min = window::set_min_size(*id, Some(minimum));
+                    if window.size.width < minimum.width || window.size.height < minimum.height {
                         set_min.chain(window::resize(
                             *id,
                             Size::new(

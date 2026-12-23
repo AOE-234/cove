@@ -52,22 +52,18 @@ impl Compositor {
         compatible_window: Option<W>,
         shell: Shell,
     ) -> Result<Self, Error> {
-        let instance = wgpu::util::new_instance_with_webgpu_detection(
-            &wgpu::InstanceDescriptor {
-                backends: settings.backends,
-                flags: if cfg!(feature = "strict-assertions") {
-                    wgpu::InstanceFlags::debugging()
-                } else {
-                    wgpu::InstanceFlags::empty()
-                },
-                ..Default::default()
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: settings.backends,
+            flags: if cfg!(feature = "strict-assertions") {
+                wgpu::InstanceFlags::debugging()
+            } else {
+                wgpu::InstanceFlags::empty()
             },
-        )
-        .await;
+            ..Default::default()
+        });
 
         log::info!("{settings:#?}");
 
-        #[cfg(not(target_arch = "wasm32"))]
         if log::max_level() >= log::LevelFilter::Info {
             let available_adapters: Vec<_> = instance
                 .enumerate_adapters(settings.backends)
@@ -144,11 +140,6 @@ impl Compositor {
             "Selected format: {format:?} with alpha mode: {alpha_mode:?}"
         );
 
-        #[cfg(target_arch = "wasm32")]
-        let limits = [wgpu::Limits::downlevel_webgl2_defaults()
-            .using_resolution(adapter.limits())];
-
-        #[cfg(not(target_arch = "wasm32"))]
         let limits =
             [wgpu::Limits::default(), wgpu::Limits::downlevel_defaults()];
 

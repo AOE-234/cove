@@ -14,6 +14,10 @@ fn open_md(name: &str, source: &str) -> (tempfile::TempDir, PathBuf, MarkdownWin
     (dir, path, window)
 }
 
+fn typed(text: &str) -> edit::Buffer {
+    edit::Buffer::holding(&Arc::new(text.to_owned()))
+}
+
 #[test]
 fn repeated_find_keeps_counts_and_results_after_query_and_document_changes() {
     let (_dir, path, mut window) = open_md("notes.md", "Tea\n\nCafé and **cafe**\n\n# Tea\n");
@@ -33,9 +37,39 @@ fn repeated_find_keeps_counts_and_results_after_query_and_document_changes() {
 }
 
 #[test]
+fn the_reader_draws_every_word() {
+    let source = "One\n\n    indented\n\n\ttabbed\n\n<div>\nMy <b>tagged</b>\n</div>\n\n\
+        before ![graph](missing.png) after\n\n| a |\n|---|\n| upper<br>lower ![b](c.png) |\n\n\
+        - item\n\n      nested\n\n    last\n";
+    let (_dir, _, window) = open_md("words.md", source);
+    for word in [
+        "indented",
+        "tabbed",
+        "My tagged",
+        "before",
+        "after",
+        "upper lower",
+        "item",
+        "nested",
+        "last",
+    ] {
+        let _ = window.rendered(&Theme::Light, word, &window.found, 800.);
+        assert_eq!(window.found.get(), 1, "{word}");
+    }
+
+    // A long indented line wraps, so its end is on the page and on paper.
+    let height = |source: &str| {
+        let (_dir, _, window) = open_md("long.md", source);
+        *window.theme.borrow_mut() = Some(Theme::Light);
+        window.picture_layout().unwrap().bounds.height
+    };
+    let long = "word ".repeat(100);
+    assert!(height(&format!("    {long}")) > height("    word") * 2.);
+}
+
+#[test]
 fn stale_jobs_external_conflict_share_staleness_and_mid_save_leave() {
     use iced::futures::{StreamExt, executor::block_on};
-    use iced::widget::text_editor::Content;
 
     // 1. Returning to the same path rejects prior file, image, and math jobs.
     let dir = tempfile::tempdir().unwrap();
@@ -108,6 +142,9 @@ fn stale_jobs_external_conflict_share_staleness_and_mid_save_leave() {
         let (_dir, path, window) = open_md("notes.md", "first");
         assert!(window.share_status().permits(true));
         prev_store::atomic::write(&path, b"other student").unwrap();
+        // A menu refresh uses only the last known state. The actual
+        // action must refuse a replacement, even before the watcher runs.
+        assert!(window.held_share_status().permits(true));
         assert!(!window.share_status().permits(true) && window.share_status().stale);
     }
 
@@ -115,9 +152,9 @@ fn stale_jobs_external_conflict_share_staleness_and_mid_save_leave() {
     let (dir, path, mut window) = open_md("first.md", "initial");
     let next = dir.path().join("second.md");
     std::fs::write(&next, "next").unwrap();
-    window.edit.content = Some(Content::with_text("grade A"));
+    window.edit.content = Some(typed("grade A"));
     let first = window.start_save();
-    window.edit.content = Some(Content::with_text("grade A+"));
+    window.edit.content = Some(typed("grade A+"));
     window.edit.pending_leave = Some(edit::PendingLeave::FollowLink {
         path: next.clone(),
         section: None,
@@ -414,7 +451,7 @@ fn export_returns_the_edited_equation_to_preview() {
     let (_dir, _, mut window) = open_md("grade.md", "Notes");
     *window.theme.borrow_mut() = Some(Theme::Light);
     let _ = window.update(Message::ToggleEdit);
-    window.edit.content = Some(iced::widget::text_editor::Content::with_text("$$\nx^2\n$$"));
+    window.edit.content = Some(typed("$$\nx^2\n$$"));
     let task = window.update(Message::Export);
     let mut stream = iced_runtime::task::into_stream(task).expect("preview render");
     while let Some(action) = block_on(stream.next()) {
@@ -426,6 +463,28 @@ fn export_returns_the_edited_equation_to_preview() {
         window.rich.values().next(),
         Some(rich::RichOutput::Ready { .. })
     ));
+}
+
+#[test]
+fn a_delayed_equation_does_not_open_export_on_another_file() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (dir, _, mut window) = open_md("one.md", "$$\nx^2\n$$\n");
+    *window.theme.borrow_mut() = Some(Theme::Light);
+    let mut stream = iced_runtime::task::into_stream(window.update(Message::Export)).unwrap();
+    let next = dir.path().join("two.md");
+    std::fs::write(&next, "Second").unwrap();
+    let _ = window.switch_file(next.clone(), ReadingPlace::Link(None));
+    let _ = window.update(Message::Loaded(Ok(read_revision(&next).unwrap())));
+    let mut late = false;
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            late |= matches!(message, Message::OutputReady { .. });
+            let _ = window.update(message);
+        }
+    }
+    assert!(late && !window.export_open());
+    assert_eq!(window.source.as_str(), "Second");
+    assert!(window.rich.is_empty());
 }
 
 #[test]
@@ -542,4 +601,202 @@ fn source_find_uses_unsaved_spelling_and_selects_the_chosen_result() {
         ("One ", "CAFÉ", " to go.")
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "A cup of café.\n");
+}
+
+/// Starts a save of first.md, leaves for second.md without waiting, and
+/// returns the save's answer with `before_it` done to first.md beforehand.
+fn left_while_saving(
+    before_it: impl FnOnce(&Path),
+) -> (tempfile::TempDir, PathBuf, PathBuf, MarkdownWindow, Message) {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (dir, path, mut window) = open_md("first.md", "initial");
+    let next = dir.path().join("second.md");
+    std::fs::write(&next, "next").unwrap();
+    window.edit.content = Some(typed("grade A"));
+    before_it(&path);
+    let saving = window.start_save();
+    window.edit.pending_leave = Some(edit::PendingLeave::FollowLink {
+        path: next.clone(),
+        section: None,
+    });
+    let _ = window.update(Message::LeaveDecision(LeaveChoice::DontSave));
+    let _ = window.update(Message::FileLoaded(
+        window.load_generation,
+        next.clone(),
+        Ok(read_revision(&next).unwrap()),
+    ));
+    let mut stream = iced_runtime::task::into_stream(saving).unwrap();
+    let late = loop {
+        let action = block_on(stream.next()).expect("save reply");
+        if let iced_runtime::Action::Output(msg @ Message::SaveFinished(_)) = action {
+            break msg;
+        }
+    };
+    (dir, path, next, window, late)
+}
+
+#[test]
+fn a_late_save_never_changes_the_next_file() {
+    let (_dir, path, next, mut window, late) = left_while_saving(|_| {});
+    let _ = window.update(late);
+    assert_eq!(window.source.as_str(), "next");
+    assert!(!window.has_unsaved_edits());
+    // The next file still saves over the text it was opened with.
+    window.edit.content = Some(typed("next, graded"));
+    let saving = window.start_save();
+    // A second late answer must not end the save now under way.
+    let _ = window.update(Message::SaveFinished(
+        edit::SaveOutcome::Failed("late".into()).begun_in(path.clone(), 1),
+    ));
+    assert!(window.is_saving());
+    drop(saving);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "grade A");
+    assert_ne!(std::fs::read_to_string(&next).unwrap(), "grade A");
+}
+
+#[test]
+fn a_late_save_that_failed_names_its_own_file() {
+    let (_dir, path, _, mut window, late) =
+        left_while_saving(|path| std::fs::write(path, "from another program").unwrap());
+    let _ = window.update(late);
+    let notice = window.notice.clone().unwrap();
+    assert!(notice.contains("first.md"), "{notice}");
+    assert!(!window.save_failed() && !window.edit.conflict_sheet && !window.edit.external_change);
+    assert_eq!(window.source.as_str(), "next");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "from another program"
+    );
+}
+
+#[test]
+fn typing_inside_a_code_block_keeps_the_colours_below_it() {
+    use iced::advanced::text::Highlighter as _;
+    let lines = ["# Title", "```", "code", "more", "```", "# After", "[a](b)"];
+    let settings = ui::Scheme::of(&Theme::Light);
+    let kinds = |h: &mut edit::MarkdownHighlighter, from: usize| -> Vec<String> {
+        lines[from..]
+            .iter()
+            .map(|line| {
+                h.highlight_line(line)
+                    .map(|(range, kind)| format!("{range:?}{kind:?}"))
+                    .collect()
+            })
+            .collect()
+    };
+    let mut h = edit::MarkdownHighlighter::new(&settings);
+    let first = kinds(&mut h, 0);
+    for line in [2, 5, 1, 0] {
+        h.change_line(line);
+        assert_eq!(kinds(&mut h, line), first[line..], "from line {line}");
+    }
+    // A change below what was coloured so far goes on from there.
+    h.change_line(3);
+    h.change_line(6);
+    assert_eq!(h.current_line(), 3);
+    assert_eq!(kinds(&mut h, 3), first[3..]);
+    h.update(&ui::Scheme::of(&Theme::Dark));
+    let from = h.current_line();
+    assert_eq!(kinds(&mut h, from), first);
+}
+
+#[test]
+fn a_reload_keeps_the_place_at_the_same_list_table_or_quote() {
+    let (_dir, _, mut window) = open_md(
+        "notes.md",
+        "- tea\n- milk\n\nText\n\n- rice\n- beans\n\n> one\n\nText\n\n> two\n\n\
+         | a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |\n",
+    );
+    let keys: Vec<_> = (0..).map_while(|i| window.item_key(i)).collect();
+    let find = |words: &str| keys.iter().position(|key| key.starts_with(words)).unwrap();
+    let (rice, two, b) = (find("ricebeans"), find("two"), find("b2"));
+    let added = "- new\n\n> new\n\n| new |\n|---|\n| 0 |\n\n";
+    let _ = window.update(Message::Loaded(Ok((
+        format!("{added}{}", window.source),
+        window.edit.disk_identity.clone().unwrap(),
+    ))));
+    for index in [rice, two, b] {
+        let anchor = position::Geometry {
+            blocks: vec![Some((0., 0.)); index]
+                .into_iter()
+                .chain([Some((10., 10.))])
+                .collect(),
+            y: 12.,
+            ..Default::default()
+        }
+        .anchor()
+        .after_reload(Some(&keys[index]), |i| window.item_key(i));
+        assert_eq!(anchor.block, Some((index + 3, 0.2)), "{}", keys[index]);
+    }
+}
+
+#[test]
+fn scrolling_measures_the_page_only_when_it_was_laid_out_anew() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use iced::{Event, Point, Size, mouse};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    let (_dir, _, mut md) = open_md("long.md", &"# Part\n\nWords to read.\n\n".repeat(80));
+    let mut renderer = picture_renderer().unwrap();
+    let mut cache = Cache::default();
+    // One turn of the wheel: how often the page was measured, and where
+    // it says each block is.
+    let mut scroll = |md: &mut MarkdownWindow| {
+        let mut messages = Vec::new();
+        let mut ui = UserInterface::build(
+            md.document(&Theme::Light, 800.),
+            Size::new(800., 400.),
+            std::mem::take(&mut cache),
+            &mut renderer,
+        );
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Pixels { x: 0., y: -30. },
+            })],
+            mouse::Cursor::Available(Point::new(300., 200.)),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        let mut measured = 0;
+        for message in messages {
+            assert!(matches!(message, Message::Scrolled(_)), "{message:?}");
+            let task = md.update(message);
+            let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+                continue;
+            };
+            let mut operation = match block_on(stream.next()) {
+                Some(iced_runtime::Action::Widget(operation)) => operation,
+                None => continue,
+                Some(_) => panic!("expected a measurement"),
+            };
+            measured += 1;
+            let mut ui = UserInterface::build(
+                md.document(&Theme::Light, 800.),
+                Size::new(800., 400.),
+                std::mem::take(&mut cache),
+                &mut renderer,
+            );
+            ui.operate(&renderer, operation.as_mut());
+            cache = ui.into_cache();
+            let _ = operation.finish();
+            // The measurement's answer ends once nothing can add to it.
+            drop(operation);
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(message) = action {
+                    let _ = md.update(message);
+                }
+            }
+        }
+        (measured, md.geometry.y, md.geometry.blocks.clone())
+    };
+    let (first, y, blocks) = scroll(&mut md);
+    assert_eq!((first, y, blocks.len()), (1, 30., 160));
+    assert!(blocks.iter().all(Option::is_some));
+    assert_eq!(scroll(&mut md), (0, 60., blocks.clone()));
+    let _ = md.set_font(24);
+    let (again, _, larger) = scroll(&mut md);
+    assert_eq!(again, 1);
+    assert!(larger[100] > blocks[100]);
+    assert_eq!(scroll(&mut md).0, 0);
 }

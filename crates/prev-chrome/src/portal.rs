@@ -1,27 +1,9 @@
-//! Opening links and printing on macOS, in prev's own words. The
-//! desktop's settings (accent color and animations) are read by scramble-ui.
+//! Opening links and printing, in prev's own words. The Mac's settings
+//! (accent color and animations) are read by scramble-ui.
 
 use std::path::PathBuf;
 
 pub use scramble_ui::desktop::{accent_changes, accent_color, animations_enabled};
-
-/// Where a print without the dialog went.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Sent {
-    /// The printer, when the system says which.
-    pub printer: Option<String>,
-    /// Whether the print dialog showed instead.
-    pub dialog: bool,
-}
-
-/// The printers a print without the dialog can go to.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Printers {
-    pub names: Vec<String>,
-    pub default: Option<String>,
-    /// Whether prints can only go through the print dialog.
-    pub dialog_only: bool,
-}
 
 /// Builds a Google web-search URL for selected text, collapsing runs of
 /// whitespace, capping length safely at 512 characters, and percent-encoding
@@ -77,27 +59,6 @@ pub async fn print(path: PathBuf, title: String) -> Result<(), String> {
     receiver
         .await
         .unwrap_or_else(|_| Err(crate::fl!("print-unavailable")))
-}
-
-/// Prints the PDF at `path` without the dialog, named `title` in the
-/// print queue, to `printer` or the system's default.
-pub async fn send(path: PathBuf, title: String, printer: Option<String>) -> Result<Sent, String> {
-    let (sender, receiver) = iced::futures::channel::oneshot::channel();
-    crate::print_macos::on_main(move |mtm| {
-        let _ = sender.send(crate::print_macos::print_to_on_main(
-            mtm,
-            &path,
-            &title,
-            printer.as_deref(),
-        ));
-    });
-    let printer = receiver
-        .await
-        .unwrap_or_else(|_| Err(crate::fl!("print-unavailable")))?;
-    Ok(Sent {
-        printer: Some(printer),
-        dialog: false,
-    })
 }
 
 #[cfg(test)]

@@ -172,13 +172,10 @@ impl Prev {
             let mut selected = None;
             for (index, ready) in tabs.into_iter().enumerate() {
                 let current = ready.tab.current;
-                let content = Content::Document(Document {
-                    path: ready.tab.files[current].path.clone(),
-                    kind: Ok(Some(ready.kinds[current])),
-                    pdf: None,
-                    markdown: None,
-                    images: None,
-                });
+                let content = Content::Document(Document::new(
+                    ready.tab.files[current].path.clone(),
+                    Ok(Some(ready.kinds[current])),
+                ));
                 let (doc, opened) = self.insert_document(content, target);
                 tasks.push(opened);
                 self.session.sleeping.insert(doc, ready);
@@ -216,7 +213,7 @@ impl Prev {
         }
         if skipped {
             let target = front
-                .or_else(|| self.focused.and_then(|id| self.active(id)))
+                .or_else(|| self.front_doc())
                 .or_else(|| self.windows.values().next().map(|w| w.active_tab().id));
             if let Some(tab) = target.and_then(|id| self.tab_mut(id)) {
                 tab.notice = Some(prev::fl!("session-file-unavailable"));

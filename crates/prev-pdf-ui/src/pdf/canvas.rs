@@ -124,10 +124,6 @@ pub fn handle_interaction(handle: Handle) -> mouse::Interaction {
     }
 }
 
-/// A page's rectangle, moved and sized to whole device pixels on screen:
-/// its tiles are drawn pixel for pixel, so no edge falls between pixels
-/// and lets the shadow behind the page show. The scrollable draws the
-/// content moved by `viewport - bounds`, which the snapping must include.
 /// Where a link's peek shows: under the force-clicked point, or above it
 /// when there is no room below, kept inside the view.
 fn peek_rect(viewer: &PdfViewer, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
@@ -155,6 +151,10 @@ fn peek_rect(viewer: &PdfViewer, bounds: Rectangle, viewport: &Rectangle) -> Opt
     ))
 }
 
+/// A page's rectangle, moved and sized to whole device pixels on screen:
+/// its tiles are drawn pixel for pixel, so no edge falls between pixels
+/// and lets the shadow behind the page show. The scrollable draws the
+/// content moved by `viewport - bounds`, which the snapping must include.
 fn snapped_page(
     bounds: Rectangle,
     viewport: &Rectangle,

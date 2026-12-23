@@ -56,7 +56,18 @@ impl ImageWindow {
         self.notice = Some(crate::fl!("reading-save-metadata-first"));
     }
 
+    /// Always recheck the file for a share, drag, or other file action.
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
+        let mut status = self.held_share_status();
+        status.stale |= self
+            .shown()
+            .and_then(|shown| shown.image.revision.as_ref())
+            .is_some_and(|revision| !revision.matches(self.current_path()));
+        status
+    }
+
+    /// For repainting menus only. A transfer must call share_status.
+    pub fn held_share_status(&self) -> crate::share_macos::ShareStatus {
         // Until decode confirms the file and its editability, Share cannot
         // promise to write these edits or offer the original without them.
         if self.pending_edits.iter().any(|(i, ..)| *i == self.current)
@@ -87,11 +98,7 @@ impl ImageWindow {
                     // exported, as the export may have gone to another file.
                     markup.has_content()
                 }),
-            stale: !self.current_file_available()
-                || self
-                    .shown()
-                    .and_then(|shown| shown.image.revision.as_ref())
-                    .is_some_and(|revision| !revision.matches(self.current_path())),
+            stale: !self.current_file_available(),
         }
     }
 
@@ -105,7 +112,7 @@ impl ImageWindow {
     }
 
     /// The same, with whether a full-size render for those edits is under
-    /// way: a colour changed with the keyboard shows only a preview, and
+    /// way, or next: a colour changed with the keyboard shows only a preview, and
     /// nothing draws the full-size image until something asks.
     pub(super) fn unsaved_rendering(&self) -> impl Iterator<Item = (usize, u64, bool, bool)> + '_ {
         self.items.iter().enumerate().filter_map(|(index, item)| {
@@ -121,7 +128,9 @@ impl ImageWindow {
                 index,
                 editor.generation,
                 shown.kept_generation == editor.generation,
-                shown.full_rendering == Some(editor.generation),
+                shown
+                    .full_rendering
+                    .is_some_and(|drawing| drawing == editor.generation || shown.full_wanted),
             ))
         })
     }

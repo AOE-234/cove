@@ -100,20 +100,62 @@ impl MarkdownWindow {
         }
     }
 
-    /// Prints the document, drawn on pages of paper.
-    pub(super) fn print(&mut self) -> Task<Message> {
+    /// Drawing a missing diagram can be much slower than laying out the page.
+    /// Finish those drawings off the window thread before measuring or printing.
+    pub(super) fn start_output(&mut self, print: bool) -> Task<Message> {
         let preview = self.prepare_output();
-        if self.items.is_empty() {
+        if !self.has_content() {
             return preview;
         }
-        let printing = match self.printout() {
+        let dark = !print
+            && self
+                .theme
+                .borrow()
+                .as_ref()
+                .is_some_and(|t| ui::Scheme::of(t).dark);
+        let missing = self.missing_rich(dark);
+        let output = if missing.is_empty() {
+            self.finish_output(print)
+        } else {
+            let source = Arc::clone(&self.source);
+            let load = self.edit.load;
+            let font_size = self.font_size;
+            Task::perform(
+                crate::bg::spawn(move || rich::render_all(missing)),
+                move |result| Message::OutputReady {
+                    print,
+                    load,
+                    source: source.clone(),
+                    font_size,
+                    pictures: result.ok(),
+                },
+            )
+        };
+        Task::batch([preview, output])
+    }
+
+    pub(super) fn finish_output(&mut self, print: bool) -> Task<Message> {
+        if !print {
+            self.export_height = self
+                .picture_layout()
+                .map_or(0.0, |layout| layout.bounds.height);
+            self.export
+                .get_or_insert_with(|| ExportChoice {
+                    format: "png".to_owned(),
+                    quality: crate::picture_export::DEFAULT_QUALITY_CHOICE.to_owned(),
+                    size: PICTURE_SIZES[1].0.to_owned(),
+                    open: false,
+                })
+                .open = true;
+            return Task::none();
+        }
+        match self.printout() {
             Ok((printout, title)) => Task::perform(printout.print(title), Message::PrintFinished),
             Err(error) => {
                 self.notice = Some(error);
                 Task::none()
             }
-        };
-        Task::batch([preview, printing])
+        }
     }
 
     /// The document drawn on pages of paper, with the name the print

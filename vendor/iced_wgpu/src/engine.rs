@@ -42,11 +42,7 @@ impl Engine {
             ),
 
             #[cfg(any(feature = "image", feature = "svg"))]
-            image_pipeline: {
-                let backend = _adapter.get_info().backend;
-
-                crate::image::Pipeline::new(&device, format, backend)
-            },
+            image_pipeline: crate::image::Pipeline::new(&device, format),
 
             primitive_storage: Arc::new(RwLock::new(
                 primitive::Storage::default(),

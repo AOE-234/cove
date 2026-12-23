@@ -392,24 +392,20 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
         selected: Some(ZoomOut),
         ..Default::default()
     };
-    let left_m = s
-        .key_full(&Key::Named(Named::ArrowLeft), &standard)
-        .unwrap();
+    let left_m = s.key(&Key::Named(Named::ArrowLeft), &standard).unwrap();
     assert_eq!(left_m.left.last(), Some(&ZoomOut));
     assert_eq!(
-        s.key_full(&Key::Named(Named::ArrowRight), &left_m)
+        s.key(&Key::Named(Named::ArrowRight), &left_m)
             .unwrap()
             .middle
             .first(),
         Some(&ZoomOut)
     );
     s.selected = Some(Redo);
-    let right_m = s
-        .key_full(&Key::Named(Named::ArrowRight), &standard)
-        .unwrap();
+    let right_m = s.key(&Key::Named(Named::ArrowRight), &standard).unwrap();
     assert_eq!(right_m.right.first(), Some(&Redo));
     assert!(
-        s.key_full(&Key::Named(Named::Backspace), &right_m)
+        s.key(&Key::Named(Named::Backspace), &right_m)
             .unwrap()
             .tray()
             .contains(&Redo)

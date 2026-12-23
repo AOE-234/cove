@@ -34,7 +34,6 @@ pub mod input;
 mod error;
 mod proxy;
 mod window;
-#[cfg(target_os = "macos")]
 use winit::platform::macos::WindowExtMacOS;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,27 +155,19 @@ where
     struct Runner<Message: 'static, F> {
         instance: std::pin::Pin<Box<F>>,
         context: task::Context<'static>,
-        id: Option<String>,
         sender: mpsc::UnboundedSender<Event<Action<Message>>>,
         receiver: mpsc::UnboundedReceiver<Control>,
         error: Option<Error>,
         system_theme: Option<oneshot::Sender<theme::Mode>>,
-
-        #[cfg(target_arch = "wasm32")]
-        canvas: Option<web_sys::HtmlCanvasElement>,
     }
 
-    let runner = Runner {
+    let mut runner = Runner {
         instance,
         context,
-        id: settings.id,
         sender: event_sender,
         receiver: control_receiver,
         error: None,
         system_theme: Some(system_theme_sender),
-
-        #[cfg(target_arch = "wasm32")]
-        canvas: None,
     };
 
     boot_span.finish();
@@ -214,13 +205,6 @@ where
             window_id: winit::window::WindowId,
             event: winit::event::WindowEvent,
         ) {
-            #[cfg(target_os = "windows")]
-            let is_move_or_resize = matches!(
-                event,
-                winit::event::WindowEvent::Resized(_)
-                    | winit::event::WindowEvent::Moved(_)
-            );
-
             self.process_event(
                 event_loop,
                 Event::EventLoopAwakened(winit::event::Event::WindowEvent {
@@ -228,22 +212,6 @@ where
                     event,
                 }),
             );
-
-            // TODO: Remove when unnecessary
-            // On Windows, we emulate an `AboutToWait` event after every `Resized` event
-            // since the event loop does not resume during resize interaction.
-            // More details: https://github.com/rust-windowing/winit/issues/3272
-            #[cfg(target_os = "windows")]
-            {
-                if is_move_or_resize {
-                    self.process_event(
-                        event_loop,
-                        Event::EventLoopAwakened(
-                            winit::event::Event::AboutToWait,
-                        ),
-                    );
-                }
-            }
         }
 
         fn user_event(
@@ -322,95 +290,29 @@ where
 
                                 let visible = settings.visible;
 
-                                #[cfg(target_arch = "wasm32")]
-                                let target =
-                                    settings.platform_specific.target.clone();
-
-                                let window_attributes =
+                                let mut window_attributes =
                                     conversion::window_attributes(
                                         settings,
                                         &title,
                                         scale_factor,
                                         monitor
                                             .or(event_loop.primary_monitor()),
-                                        self.id.clone(),
                                     )
                                     .with_visible(false);
-
-                                #[cfg(target_arch = "wasm32")]
-                                let window_attributes = {
-                                    use winit::platform::web::WindowAttributesExtWebSys;
-                                    window_attributes
-                                        .with_canvas(self.canvas.take())
-                                };
 
                                 log::info!(
                                     "Window attributes for id `{id:#?}`: {window_attributes:#?}"
                                 );
 
-                                // On macOS, the `position` in `WindowAttributes` represents the "inner"
-                                // position of the window; while on other platforms it's the "outer" position.
-                                // We fix the inconsistency on macOS by positioning the window after creation.
-                                #[cfg(target_os = "macos")]
-                                let mut window_attributes = window_attributes;
-
-                                #[cfg(target_os = "macos")]
-                                let position =
-                                    window_attributes.position.take();
+                                // AppKit takes an inner position here. Set the outer position after creation.
+                                let position = window_attributes.position.take();
 
                                 let window = event_loop
                                     .create_window(window_attributes)
                                     .expect("Create window");
 
-                                #[cfg(target_os = "macos")]
                                 if let Some(position) = position {
                                     window.set_outer_position(position);
-                                }
-
-                                #[cfg(target_arch = "wasm32")]
-                                {
-                                    use winit::platform::web::WindowExtWebSys;
-
-                                    let canvas = window
-                                        .canvas()
-                                        .expect("Get window canvas");
-
-                                    let _ = canvas.set_attribute(
-                                        "style",
-                                        "display: block; width: 100%; height: 100%",
-                                    );
-
-                                    let window = web_sys::window().unwrap();
-                                    let document = window.document().unwrap();
-                                    let body = document.body().unwrap();
-
-                                    let target = target.and_then(|target| {
-                                        body.query_selector(&format!(
-                                            "#{target}"
-                                        ))
-                                        .ok()
-                                        .unwrap_or(None)
-                                    });
-
-                                    match target {
-                                        Some(node) => {
-                                            let _ = node
-                                                .replace_with_with_node_1(
-                                                    &canvas,
-                                                )
-                                                .expect(&format!(
-                                                    "Could not replace #{}",
-                                                    node.id()
-                                                ));
-                                        }
-                                        None => {
-                                            let _ = body
-                                                .append_child(&canvas)
-                                                .expect(
-                                                "Append canvas to HTML body",
-                                            );
-                                        }
-                                    };
                                 }
 
                                 self.process_event(
@@ -427,7 +329,6 @@ where
                             Control::Exit => {
                                 // Keep consuming tasks while AppKit waits for
                                 // the app to answer its termination request.
-                                #[cfg(target_os = "macos")]
                                 if winit::platform::termination::is_pending() {
                                     continue;
                                 }
@@ -439,15 +340,9 @@ where
                                 self.error = Some(error);
                                 event_loop.exit();
                             }
-                            Control::SetAutomaticWindowTabbing(_enabled) => {
-                                #[cfg(target_os = "macos")]
-                                {
-                                    use winit::platform::macos::ActiveEventLoopExtMacOS;
-                                    event_loop
-                                        .set_allows_automatic_window_tabbing(
-                                            _enabled,
-                                        );
-                                }
+                            Control::SetAutomaticWindowTabbing(enabled) => {
+                                use winit::platform::macos::ActiveEventLoopExtMacOS;
+                                event_loop.set_allows_automatic_window_tabbing(enabled);
                             }
                         },
                         _ => {
@@ -463,21 +358,9 @@ where
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut runner = runner;
-        let _ = event_loop.run_app(&mut runner);
+    let _ = event_loop.run_app(&mut runner);
 
-        runner.error.map(Err).unwrap_or(Ok(()))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        use winit::platform::web::EventLoopExtWebSys;
-        let _ = event_loop.spawn_app(runner);
-
-        Ok(())
-    }
+    runner.error.map(Err).unwrap_or(Ok(()))
 }
 
 #[derive(Debug)]
@@ -519,7 +402,7 @@ async fn run_instance<P>(
     is_daemon: bool,
     graphics_settings: graphics::Settings,
     default_fonts: Vec<Cow<'static, [u8]>>,
-    mut _system_theme: oneshot::Receiver<theme::Mode>,
+    mut system_theme_receiver: oneshot::Receiver<theme::Mode>,
 ) where
     P: Program + 'static,
     P::Theme: theme::Base,
@@ -540,43 +423,12 @@ async fn run_instance<P>(
     let mut user_interfaces = ManuallyDrop::new(FxHashMap::default());
     let mut clipboard = Clipboard::unconnected();
 
-    #[cfg(all(feature = "linux-theme-detection", target_os = "linux"))]
-    let mut system_theme = {
-        let to_mode = |color_scheme| match color_scheme {
-            mundy::ColorScheme::NoPreference => theme::Mode::None,
-            mundy::ColorScheme::Light => theme::Mode::Light,
-            mundy::ColorScheme::Dark => theme::Mode::Dark,
-        };
-
-        runtime.run(
-            mundy::Preferences::stream(mundy::Interest::ColorScheme)
-                .map(move |preferences| {
-                    Action::System(system::Action::NotifyTheme(to_mode(
-                        preferences.color_scheme,
-                    )))
-                })
-                .boxed(),
-        );
-
-        runtime
-            .enter(|| {
-                mundy::Preferences::once_blocking(
-                    mundy::Interest::ColorScheme,
-                    core::time::Duration::from_millis(200),
-                )
-            })
-            .map(|preferences| to_mode(preferences.color_scheme))
-            .unwrap_or_default()
-    };
-
-    #[cfg(not(all(feature = "linux-theme-detection", target_os = "linux")))]
     let mut system_theme =
-        _system_theme.try_recv().ok().flatten().unwrap_or_default();
+        system_theme_receiver.try_recv().ok().flatten().unwrap_or_default();
 
     log::info!("System theme: {system_theme:?}");
 
     let mut replay = std::collections::VecDeque::new();
-    #[cfg(target_os = "macos")]
     let mut gesture_groups = Vec::new();
     'next_event: loop {
         // Empty the queue if possible
@@ -647,10 +499,6 @@ async fn run_instance<P>(
                         }
                     };
 
-                    #[cfg(target_arch = "wasm32")]
-                    wasm_bindgen_futures::spawn_local(create_compositor);
-
-                    #[cfg(not(target_arch = "wasm32"))]
                     runtime.block_on(create_compositor);
 
                     match compositor_receiver
@@ -717,7 +565,6 @@ async fn run_instance<P>(
                         id,
                     ),
                 );
-                #[cfg(target_os = "macos")]
                 window
                     .raw
                     .set_document_pacing(prev_frame_timing::can_pace(id));
@@ -744,7 +591,6 @@ async fn run_instance<P>(
             }
             Event::EventLoopAwakened(event) => {
                 match event {
-                    #[cfg(target_os = "macos")]
                     event::Event::WindowEvent {
                         window_id,
                         event: event::WindowEvent::MacScrollReceived { sample },
@@ -765,7 +611,6 @@ async fn run_instance<P>(
                             );
                         }
                     }
-                    #[cfg(target_os = "macos")]
                     event::Event::WindowEvent {
                         window_id,
                         event: event::WindowEvent::MacScrollBatch { samples, refresh },
@@ -875,7 +720,6 @@ async fn run_instance<P>(
                         }
                     }
                     event::Event::UserEvent(action) => {
-                        #[cfg(target_os = "macos")]
                         if let Action::Output(ref message) = action
                             && prev_frame_timing::is_external_command(message)
                             && let Some((window_id, samples)) =
@@ -946,7 +790,6 @@ async fn run_instance<P>(
                             continue;
                         };
 
-                        #[cfg(target_os = "macos")]
                         if pass == Pass::Ordinary && window.raw.document_link_running() {
                             continue;
                         }
@@ -1013,7 +856,6 @@ async fn run_instance<P>(
                         // window receives an input update or redraw for this display tick.
                         #[allow(unused_mut)]
                         let mut widgets_stale = false;
-                        #[cfg(target_os = "macos")]
                         if pass != Pass::Ordinary {
                             for (anchor, allows_zoom, is_pinch, touch, mut inputs, broadcast) in
                                 gesture_groups.drain(..)
@@ -1051,7 +893,6 @@ async fn run_instance<P>(
                             winit::platform::pinch::set_wheel_zoom_allowed(true);
                             winit::platform::pinch::set_pinch_active(false);
                         }
-                        #[cfg(target_os = "macos")]
                         if events.is_empty() {
                             winit::platform::scroll_touch::sync_buttons_from_os();
                         }
@@ -1213,7 +1054,6 @@ async fn run_instance<P>(
                             },
                             cursor,
                         );
-                        #[cfg(target_os = "macos")]
                         if let Some(plan) = winit::platform::macos::take_title_bar_drag_plan() {
                             window.raw.set_title_bar_drag_regions(
                                 plan.draggable,
@@ -1232,7 +1072,6 @@ async fn run_instance<P>(
                         } = state
                         {
                             let redraw_request = paced_redraw(id, redraw_request);
-                            #[cfg(target_os = "macos")]
                             if redraw_request == window::RedrawRequest::NextFrame {
                                 window.raw.animate_document();
                             }
@@ -1339,9 +1178,6 @@ async fn run_instance<P>(
                         };
 
                         match &window_event {
-                            #[cfg(not(target_os = "macos"))]
-                            winit::event::WindowEvent::MouseWheel { .. }
-                            | winit::event::WindowEvent::PinchGesture { .. } => prev_frame_timing::input(id),
                             winit::event::WindowEvent::Focused(true) => {
                                 prev_frame_timing::focus(id);
                                 if window.mouse_interaction == mouse::Interaction::Hidden {
@@ -1423,7 +1259,6 @@ async fn run_instance<P>(
                             continue;
                         }
 
-                        #[cfg(target_os = "macos")]
                         if events.is_empty()
                             && let Some(id) = prev_frame_timing::render_result_window(&messages)
                             && let Some(window) = window_manager.get(id)
@@ -1458,7 +1293,6 @@ async fn run_instance<P>(
                                 let _ = user_interfaces
                                     .insert(id, rebuild_window(&program, id, window, cache));
                             }
-                            #[cfg(target_os = "macos")]
                             let had_buttons = winit::platform::scroll_touch::button_down();
                             let (ui_state, statuses) = window_events.update(
                                 user_interfaces.get_mut(&id).expect("Get user interface"),
@@ -1467,7 +1301,6 @@ async fn run_instance<P>(
                                 &mut clipboard,
                                 &mut messages,
                             );
-                            #[cfg(target_os = "macos")]
                             if had_buttons && !winit::platform::scroll_touch::button_down() {
                                 window.request_redraw(window::RedrawRequest::NextFrame);
                             }
@@ -2201,7 +2034,6 @@ where
 {
     let size = window.state.logical_size();
     let interface = build_user_interface(program, cache, &mut window.renderer, size, id);
-    #[cfg(target_os = "macos")]
     window
         .raw
         .set_document_pacing(prev_frame_timing::can_pace(id));
@@ -2212,10 +2044,9 @@ where
 /// exit.
 pub fn user_force_quit(
     event: &winit::event::WindowEvent,
-    _modifiers: winit::keyboard::ModifiersState,
+    modifiers: winit::keyboard::ModifiersState,
 ) -> bool {
     match event {
-        #[cfg(target_os = "macos")]
         winit::event::WindowEvent::KeyboardInput {
             event:
                 winit::event::KeyEvent {
@@ -2224,7 +2055,7 @@ pub fn user_force_quit(
                     ..
                 },
             ..
-        } if c == "q" && _modifiers.super_key() => true,
+        } if c == "q" && modifiers.super_key() => true,
         _ => false,
     }
 }

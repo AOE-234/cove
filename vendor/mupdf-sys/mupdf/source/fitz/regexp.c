@@ -22,13 +22,6 @@
 
 #include "mupdf/fitz/config.h"
 
-#if FZ_ENABLE_JS
-
-/* nothing to do here */
-
-#else
 
 #include "../../thirdparty/mujs/regexp.c"
 #include "../../thirdparty/mujs/utf.c"
-
-#endif

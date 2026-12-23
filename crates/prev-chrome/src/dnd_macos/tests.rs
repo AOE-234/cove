@@ -1,5 +1,4 @@
 use super::*;
-use objc2::ClassType;
 use prev_pdf::engine::{Bitmap, Engine};
 use prev_pdf::geometry::Size;
 use prev_pdf::mupdf_engine::MupdfEngine;
@@ -80,27 +79,25 @@ fn modifiers_drag_mask_and_green_plus_operations() {
         | NSDragOperation::Move
         | NSDragOperation::Delete;
     let copy = NSDragOperation::Copy;
-    for phase in [Phase::Entered, Phase::Updated] {
-        assert_eq!(shown_operation(phase, true, true, copy, finder), copy);
-        assert_eq!(
-            shown_operation(phase, true, true, NSDragOperation::Move, finder),
-            NSDragOperation::Move
-        );
-        assert_eq!(
-            shown_operation(phase, false, true, copy, finder),
-            NSDragOperation::None
-        );
-        let off = shown_operation(phase, true, false, copy, finder);
-        assert_eq!(off, NSDragOperation::Generic);
-        assert!(!off.contains(copy) && !off.contains(NSDragOperation::Move));
-    }
+    assert_eq!(shown_operation(true, true, copy, finder), copy);
+    assert_eq!(
+        shown_operation(true, true, NSDragOperation::Move, finder),
+        NSDragOperation::Move
+    );
+    assert_eq!(
+        shown_operation(false, true, copy, finder),
+        NSDragOperation::None
+    );
+    let off = shown_operation(true, false, copy, finder);
+    assert_eq!(off, NSDragOperation::Generic);
+    assert!(!off.contains(copy) && !off.contains(NSDragOperation::Move));
     let internal = source_mask(NSDraggingContext::WithinApplication, false, || false);
     assert_eq!(
-        shown_operation(Phase::Entered, true, false, copy, internal),
+        shown_operation(true, false, copy, internal),
         NSDragOperation::Generic
     );
     assert_eq!(
-        shown_operation(Phase::Entered, true, false, copy, copy),
+        shown_operation(true, false, copy, copy),
         NSDragOperation::None
     );
 
@@ -316,19 +313,11 @@ fn finder_entry_and_updates_use_visible_cards_before_queued_events() {
     );
     let copy = NSDragOperation::Copy;
     let plain = NSDragOperation::Generic;
-    let feedback = |phase, at| {
-        shown_operation(
-            phase,
-            true,
-            surface_badge_at(surface, at),
-            copy,
-            copy | plain,
-        )
-    };
-    assert_eq!(feedback(Phase::Entered, blank), plain);
-    assert_eq!(feedback(Phase::Updated, target), copy);
+    let feedback = |at| shown_operation(true, surface_badge_at(surface, at), copy, copy | plain);
+    assert_eq!(feedback(blank), plain);
+    assert_eq!(feedback(target), copy);
     set_surface_takes_drop(surface, true); // Now the app handles the move onto the card.
-    assert_eq!(feedback(Phase::Updated, blank), plain);
+    assert_eq!(feedback(blank), plain);
     set_surface_takes_drop(surface, false);
     clear_surface_drag(surface);
     assert!(!surface_badge_at(surface, target));

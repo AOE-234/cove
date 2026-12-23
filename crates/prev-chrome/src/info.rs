@@ -130,7 +130,7 @@ fn fact_row<'a, Message: 'a>(label: String, value: Element<'a, Message>) -> Elem
     .into()
 }
 
-/// Bytes as a short size, in the units file managers use.
+/// Bytes as a short size, in Finder's units.
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1000 {
         return crate::fl!("app-size-bytes", count = bytes);

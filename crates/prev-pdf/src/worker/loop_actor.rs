@@ -23,9 +23,11 @@ impl DocumentThread {
             displays: HashMap::new(),
             recent: VecDeque::new(),
             searches: VecDeque::new(),
+            words: ReadWords::default(),
             next: None,
             edited: false,
             typing_on_disk: false,
+            page_order_lost: false,
         }
     }
 
@@ -66,10 +68,19 @@ impl DocumentThread {
         Ok(display)
     }
 
+    /// Drops what was kept of every page, which no longer holds. A search
+    /// still reading an old page adds its words to the old list.
+    pub(super) fn forget_pages(&mut self) {
+        self.displays.clear();
+        self.recent.clear();
+        self.words = ReadWords::default();
+    }
+
     fn markup(&self, page: usize) -> Result<PageMarkup> {
+        let (annotations, fields) = self.document.marks_and_fields(page)?;
         Ok(PageMarkup {
-            annotations: self.document.annotations(page)?,
-            fields: self.document.fields(page)?,
+            annotations: annotations?,
+            fields,
         })
     }
 
@@ -110,6 +121,7 @@ impl DocumentThread {
     }
 
     fn edit(&mut self, page: usize, edit: Edit) -> Result<Edited> {
+        self.require_page_order()?;
         let mut removed = None;
         let mut other_pages = Vec::new();
         match &edit {
@@ -144,6 +156,7 @@ impl DocumentThread {
         self.displays
             .retain(|p, _| *p != page && !other_pages.contains(p));
         self.recent.retain(|p| self.displays.contains_key(p));
+        self.words = ReadWords::default();
         Ok(Edited {
             other_pages,
             page,
@@ -167,8 +180,7 @@ impl DocumentThread {
                 Err(error) => {
                     for undo in completed.iter().rev() {
                         if rollback(self.document.as_mut(), undo).is_err() {
-                            self.stopped = Some(WriteStop::Failed);
-                            return Err(Error::WritesStopped(WriteStop::Failed));
+                            return Err(self.lose_page_order());
                         }
                     }
                     return Err(error);
@@ -178,10 +190,35 @@ impl DocumentThread {
         Ok(completed)
     }
 
+    fn lose_page_order(&mut self) -> Error {
+        self.page_order_lost = true;
+        self.stopped = Some(WriteStop::Failed);
+        Error::WritesStopped(WriteStop::Failed)
+    }
+
+    pub(super) fn require_page_order(&self) -> Result<()> {
+        if self.page_order_lost {
+            return Err(Error::WritesStopped(WriteStop::Failed));
+        }
+        Ok(())
+    }
+
+    /// A page change that fails leaves the window with the pages it had. If
+    /// the document's are not those, a mark made next would land on another
+    /// page, so nothing more is written.
     fn page_edit(&mut self, edit: PageEdit) -> Result<Restructured> {
+        self.require_page_order()?;
+        let before = self.document.page_count()?;
+        let result = self.change_pages(edit);
+        if result.is_err() && self.document.page_count() != Ok(before) {
+            return Err(self.lose_page_order());
+        }
+        result
+    }
+
+    fn change_pages(&mut self, edit: PageEdit) -> Result<Restructured> {
         // Page numbers change, so nothing cached by number holds.
-        self.displays.clear();
-        self.recent.clear();
+        self.forget_pages();
         for search in self.searches.drain(..) {
             search.ticket.cancel();
         }
@@ -263,10 +300,13 @@ impl DocumentThread {
             }
             PageEdit::ApplyRedactions => PageOutcome::Redacted(self.document.apply_redactions()?),
         };
+        // The edit succeeded. If the window cannot learn the new order,
+        // even a matching page count no longer makes a save safe.
         self.figures.remap(mapping, &outcome);
+        let info = self.info().map_err(|_| self.lose_page_order())?;
         Ok(Restructured {
             figures: self.figures.active.clone(),
-            info: self.info()?,
+            info,
             outcome,
         })
     }
@@ -277,10 +317,10 @@ impl DocumentThread {
             let request = if let Some(request) = self.next.take() {
                 Some(request)
             } else if !self.searches.is_empty() {
-                match requests.recv_timeout(Duration::ZERO) {
+                match requests.try_recv() {
                     Ok(request) => Some(request),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return,
                 }
             } else {
                 match requests.recv() {
@@ -401,6 +441,7 @@ impl DocumentThread {
                 let origin = origin.min(total.saturating_sub(1));
                 self.searches.push_back(ActiveSearch {
                     view,
+                    letters: crate::find::letters(needle.chars()),
                     needle,
                     ticket,
                     events,
@@ -430,30 +471,54 @@ impl DocumentThread {
             // Remember the page the reader asked about. A long background
             // sweep may fill free slots but must not push reading pages out.
             let first = search.searched == 0 && search.ahead.is_empty();
-            let display = if first || self.displays.len() < DISPLAY_CACHE_PAGES {
-                self.display(page)
-            } else if let Some(cached) = self.displays.get(&page) {
-                Ok(Arc::clone(cached))
-            } else {
-                self.document.display(page)
-            };
-            let needle = search.needle.clone();
             let (sender, found) = mpsc::channel();
-            drop(search_pool().submit(0, search.ticket.clone(), move || {
-                let hits = display
-                    .as_ref()
-                    .ok()
-                    .and_then(|display| display.search(&needle).ok())
-                    .unwrap_or_default();
-                let needs_reading = display
-                    .is_ok_and(|display| display.needs_reading(!hits.is_empty()).unwrap_or(false));
+            search.ahead.push_back(found);
+            let words = self.words.lock().unwrap();
+            let read = words.get(&page).map(|words| {
+                let possible = words.letters.contains(&search.letters);
+                (possible, words.needs_reading)
+            });
+            drop(words);
+            if let Some((false, needs_reading)) = read {
                 let _ = sender.send(Found {
                     page,
-                    hits,
+                    hits: Vec::new(),
                     needs_reading,
                 });
-            }));
-            search.ahead.push_back(found);
+            } else {
+                let display = if first || self.displays.len() < DISPLAY_CACHE_PAGES {
+                    self.display(page)
+                } else if let Some(cached) = self.displays.get(&page) {
+                    Ok(Arc::clone(cached))
+                } else {
+                    self.document.display(page)
+                };
+                let needle = search.needle.clone();
+                let words = read.is_none().then(|| Arc::clone(&self.words));
+                drop(search_pool().submit(0, search.ticket.clone(), move || {
+                    let Ok(text) = display.and_then(|display| display.shared_text()) else {
+                        let _ = sender.send(Found {
+                            page,
+                            hits: Vec::new(),
+                            needs_reading: false,
+                        });
+                        return;
+                    };
+                    let hits = text.search(&needle);
+                    let _ = sender.send(Found {
+                        page,
+                        needs_reading: text.needs_reading(!hits.is_empty()),
+                        hits,
+                    });
+                    if let Some(words) = words {
+                        let read = PageWords {
+                            letters: text.letters(),
+                            needs_reading: text.needs_reading(false),
+                        };
+                        words.lock().unwrap().insert(page, read);
+                    }
+                }));
+            }
         } else if let Some(next) = search.ahead.pop_front() {
             if let Ok(found) = next.recv() {
                 search.report(found);

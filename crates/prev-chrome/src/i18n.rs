@@ -104,7 +104,6 @@ pub fn set_language(tag: Option<&str>) {
     select(&LOADER);
     // scramble-ui's components name their own buttons.
     crate::ui::labels::set(crate::ui::labels::Labels {
-        close: crate::fl!("common-close"),
         more: crate::fl!("app-toolbar-more"),
     });
 }
@@ -237,9 +236,6 @@ impl Describe for prev_image::decode::DecodeError {
             }
             DecodeError::TooLarge(None) => crate::fl!("error-image-too-large"),
             DecodeError::TooLarge(Some(detail)) => detail.clone(),
-            DecodeError::MissingLibrary(library) => {
-                crate::fl!("error-image-missing-library", library = library.as_str())
-            }
             DecodeError::Unsupported(format) => {
                 crate::fl!("error-image-unsupported", format = format_name(*format))
             }

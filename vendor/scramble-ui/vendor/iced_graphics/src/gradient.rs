@@ -80,21 +80,7 @@ impl Linear {
         self
     }
 
-    /// Adds multiple [`ColorStop`]s to the gradient.
-    ///
-    /// Any stop added after the 8th will be silently ignored.
-    pub fn add_stops(
-        mut self,
-        stops: impl IntoIterator<Item = ColorStop>,
-    ) -> Self {
-        for stop in stops {
-            self = self.add_stop(stop.offset, stop.color);
-        }
-
-        self
-    }
-
-    /// Packs the [`Gradient`] for use in shader code.
+    /// Packs the linear gradient for use in shader code.
     pub fn pack(&self) -> Packed {
         let mut colors = [[0u32; 2]; 8];
         let mut offsets = [f16::from(0u8); 8];

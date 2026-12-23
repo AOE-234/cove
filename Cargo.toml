@@ -21,7 +21,8 @@ prev-image = { path = "crates/prev-image", version = "2.2.2" }
 prev-pdf = { path = "crates/prev-pdf", version = "2.2.2" }
 prev-store = { path = "crates/prev-store", version = "2.2.2" }
 prev-assist = { path = "crates/prev-assist", version = "2.2.2" }
-# iced's own defaults less its Linux windows and theme detection.
+# iced_wgpu selects Metal. Tiny Skia also runs the offscreen checks.
+# web-colors preserves the color space used by the Mac interface.
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "canvas", "image-without-codecs", "lazy"] }
 # Material Design 3 for iced, shared by Scramble Tools apps.
 scramble-ui = { path = "vendor/scramble-ui", version = "0.1.0" }
@@ -166,6 +167,5 @@ iced_wgpu = { path = "vendor/iced_wgpu" }
 # its vendor/PATCHES.md.
 iced_graphics = { path = "vendor/scramble-ui/vendor/iced_graphics" }
 iced_widget = { path = "vendor/scramble-ui/vendor/iced_widget" }
-# The keyboard layout in use, for the side empty text fields start on; see
-# vendor/PATCHES.md.
+# AppKit event and input patches. See vendor/PATCHES.md.
 winit = { path = "vendor/winit" }

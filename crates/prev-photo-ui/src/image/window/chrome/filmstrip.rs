@@ -207,14 +207,11 @@ impl ImageWindow {
             return doc::menu(column![]);
         };
         use bar::context_menu::command;
-        let mut menu = column![];
-        {
-            menu = menu.push(command(
-                Icon::FolderOpen,
-                crate::fl!("reading-reveal-file"),
-                Message::FilmstripReveal(target),
-            ));
-        }
+        let mut menu = column![command(
+            Icon::FolderOpen,
+            crate::fl!("reading-reveal-file"),
+            Message::FilmstripReveal(target),
+        )];
         // An SVG copies as a PNG at twice its size, named as on its page.
         menu = menu.push(doc::menu_row(
             Icon::ContentCopy,

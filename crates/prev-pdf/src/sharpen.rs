@@ -79,14 +79,11 @@ pub struct Enhancement {
 
 pub type Enhancements = BTreeMap<usize, Vec<Enhancement>>;
 
-fn engine(error: mupdf::Error) -> Error {
-    Error::Engine(error.to_string())
-}
 fn mismatch() -> Error {
     Error::Engine("Could not safely identify the same image in the copy.".into())
 }
 
-pub(crate) use replay::{FigureIndex, diagram_pixels, enhanced, figure_at, hit, page_list, pixels};
+pub(crate) use replay::{FigureIndex, diagram_pixels, enhanced, figure_at, page_list, pixels};
 
 /// Called only on a private, whole-document copy. MuPDF assigns a fresh
 /// resource name to each invocation and recursively instances shared forms.
@@ -96,18 +93,18 @@ pub(crate) fn apply(
     password: Option<&str>,
 ) -> Result<Vec<u8>> {
     use mupdf::pdf::{PdfDocument, PdfWriteOptions};
-    let doc = PdfDocument::from_bytes(bytes).map_err(engine)?;
+    let doc = PdfDocument::from_bytes(bytes)?;
     let mut expected = Vec::new();
     for (&index, edits) in changes {
-        let mut page = doc.load_pdf_page(index as i32).map_err(engine)?;
-        let mut before = replay::images(&page.to_display_list(false).map_err(engine)?)?;
-        let page_ctm = page.ctm().map_err(engine)?;
+        let mut page = doc.load_pdf_page(index as i32)?;
+        let mut before = replay::images(&page.to_display_list(false)?)?;
+        let page_ctm = page.ctm()?;
         let mut seen = 0;
         let mut replaced = 0;
         let mut matched = true;
         page.filter_image_instances(|ctm, image| {
             // PDF image coordinates have their origin at the bottom left.
-            let m = Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * &page_ctm;
+            let m = Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * page_ctm.clone();
             let id = ImageId::new(seen, image, &m);
             matched &= before
                 .get(seen)
@@ -120,8 +117,7 @@ pub(crate) fn apply(
                 return Ok(Some(result));
             }
             Ok(None)
-        })
-        .map_err(engine)?;
+        })?;
         if !matched || seen != before.len() || replaced != edits.len() {
             return Err(mismatch());
         }
@@ -133,29 +129,20 @@ pub(crate) fn apply(
         .set_compress(true)
         .set_compress_images(true);
     if let Some(password) = password {
-        if password.is_empty() || password.len() > 127 || password.as_bytes().contains(&0) {
-            return Err(Error::PasswordProtected);
-        }
-        options
-            .set_encryption(mupdf::pdf::Encryption::Aes256)
-            .set_user_password(password)
-            .set_owner_password(password)
-            .set_permissions(mupdf::pdf::Permission::all());
+        crate::mupdf_pages::protect(&mut options, password)?;
     }
-    let mut out = Vec::new();
-    doc.write_to_with_options(&mut out, options)
-        .map_err(engine)?;
+    let out = crate::mupdf_pages::write(&doc, options)?;
     // Re-identify every invocation on each rewritten page, including the
     // new native dimensions, before the writer can publish any bytes.
-    let mut reopened = PdfDocument::from_bytes(&out).map_err(engine)?;
+    let mut reopened = PdfDocument::from_bytes(&out)?;
     if let Some(password) = password
-        && !reopened.authenticate(password).map_err(engine)?
+        && !reopened.authenticate(password)?
     {
         return Err(Error::PasswordProtected);
     }
     for (index, wanted) in expected {
-        let page = reopened.load_pdf_page(index as i32).map_err(engine)?;
-        let actual = replay::images(&page.to_display_list(false).map_err(engine)?)?;
+        let page = reopened.load_pdf_page(index as i32)?;
+        let actual = replay::images(&page.to_display_list(false)?)?;
         if actual.len() != wanted.len() || actual.iter().zip(wanted).any(|(a, b)| !a.matches(b)) {
             return Err(mismatch());
         }
@@ -169,15 +156,10 @@ pub(crate) fn validate(
     pages: usize,
     password: Option<&str>,
 ) -> Result<Box<dyn crate::engine::Document>> {
-    use crate::engine::Engine;
-    let mut doc = crate::mupdf_engine::MupdfEngine.open_bytes(bytes)?;
-    if doc.needs_password() != password.is_some() || password.is_some_and(|p| !doc.authenticate(p))
-    {
-        return Err(Error::SavedUnreadable);
-    }
-    if pages == 0 || doc.was_repaired() || doc.page_count()? != pages {
-        return Err(Error::SavedUnreadable);
-    }
+    let engine = &crate::mupdf_engine::MupdfEngine;
+    let doc = crate::worker::opened_whole(engine, bytes, password, pages)
+        .filter(|_| pages > 0)
+        .ok_or(Error::SavedUnreadable)?;
     for n in 0..pages {
         let page = doc.display(n)?;
         let size = page.size();

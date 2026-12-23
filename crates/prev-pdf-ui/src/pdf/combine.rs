@@ -172,6 +172,23 @@ fn read_verified_file(
     Ok(bytes)
 }
 
+/// How many pages the PDF `bytes` has, `None` when it needs a password.
+fn unlocked_pages(
+    bytes: &[u8],
+    failed: impl Fn(String) -> String,
+) -> Result<Option<usize>, String> {
+    let doc = MupdfEngine
+        .open_bytes(bytes)
+        .map_err(|e| failed(e.to_string()))?;
+    if doc.needs_password() {
+        return Ok(None);
+    }
+    match doc.page_count().map_err(|e| failed(e.to_string()))? {
+        0 => Err(failed("PDF has no pages".to_owned())),
+        pages => Ok(Some(pages)),
+    }
+}
+
 /// Turns one [`CombineSource`] into PDF bytes + page count.
 /// Returns `Ok(None)` when the file is a password-protected PDF so callers can
 /// record and report it without failing the remaining inputs.
@@ -182,17 +199,7 @@ fn source_to_pdf_bytes(
     match source {
         CombineSource::Memory { name, bytes } => {
             let failed = |err: String| format!("{name}: {err}");
-            let doc = MupdfEngine
-                .open_bytes(bytes)
-                .map_err(|e| failed(e.to_string()))?;
-            if doc.needs_password() {
-                return Ok(None);
-            }
-            let pages = doc.page_count().map_err(|e| failed(e.to_string()))?;
-            if pages == 0 {
-                return Err(failed("PDF has no pages".to_owned()));
-            }
-            Ok(Some((bytes.clone(), pages)))
+            Ok(unlocked_pages(bytes, failed)?.map(|pages| (bytes.clone(), pages)))
         }
         CombineSource::File {
             path,
@@ -208,19 +215,7 @@ fn source_to_pdf_bytes(
                 .map_err(|e| failed(e.to_string()))?
                 .ok_or_else(|| failed("Unsupported file type".to_owned()))?;
             match kind {
-                FileKind::Pdf => {
-                    let doc = MupdfEngine
-                        .open_bytes(&bytes)
-                        .map_err(|e| failed(e.to_string()))?;
-                    if doc.needs_password() {
-                        return Ok(None);
-                    }
-                    let pages = doc.page_count().map_err(|e| failed(e.to_string()))?;
-                    if pages == 0 {
-                        return Err(failed("PDF has no pages".to_owned()));
-                    }
-                    Ok(Some((bytes, pages)))
-                }
+                FileKind::Pdf => Ok(unlocked_pages(&bytes, failed)?.map(|pages| (bytes, pages))),
                 FileKind::Image(format @ prev_image::ImageFormat::Tiff)
                     if prev_image::decode::copy_only(&bytes, format)
                         == Some(prev_image::decode::CopyOnly::MultiPage) =>
@@ -251,7 +246,7 @@ fn source_to_pdf_bytes(
                     Ok(Some((pdf, 1)))
                 }
                 FileKind::Svg => {
-                    let svg = prev_image::svg::Svg::parse(&bytes, path.parent())
+                    let svg = prev_image::svg::Svg::parse_isolated(&bytes)
                         .map_err(|e| failed(e.to_string()))?;
                     let (w, h) = svg.size();
                     let scale = (2048.0 / w.max(h).max(1.0)).clamp(1.0, 4.0);

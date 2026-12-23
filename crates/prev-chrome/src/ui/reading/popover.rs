@@ -665,18 +665,13 @@ pub(super) fn file_card<'a, M: 'a>(
     })
 }
 
-/// Delayed hover help is the same warm card as every tooltip.
-fn explanation_style(theme: &Theme) -> iced::widget::container::Style {
-    crate::ui::style::tooltip(theme)
-}
-
 #[test]
 fn walkthrough_delayed_help_has_readable_theme_colors() {
     use crate::ui::scheme::{COVE_SEED, CoveTone, contrast_ratio, theme_with_tone};
     for dark in [false, true] {
         for tone in [CoveTone::WarmCream, CoveTone::SoftStone] {
             let theme = theme_with_tone("Cove".into(), COVE_SEED, dark, true, tone);
-            let card = explanation_style(&theme);
+            let card = crate::ui::style::tooltip(&theme);
             let Some(iced::Background::Color(fill)) = card.background else {
                 panic!()
             };
@@ -693,20 +688,19 @@ fn walkthrough_delayed_help_has_readable_theme_colors() {
                 assert_eq!(fill, scheme.surface_container_low);
             }
             assert!(card.border.width > 0.);
-            assert_eq!(
-                card.background,
-                crate::ui::style::tooltip(&theme).background
-            );
         }
     }
 }
 
+/// Delayed hover help, on the same warm card as every tooltip.
 pub fn explanation<'a, M: 'a>(
     anchor: impl Into<Element<'a, M>>,
     text: impl Into<String>,
     placement: super::FilePlacement,
 ) -> Element<'a, M> {
-    let card = super::tip_body(text.into()).style(explanation_style).into();
+    let card = super::tip_body(text.into())
+        .style(crate::ui::style::tooltip)
+        .into();
     Element::new(Anchored {
         anchor: anchor.into(),
         content: Some(card),

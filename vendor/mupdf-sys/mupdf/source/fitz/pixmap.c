@@ -1972,32 +1972,6 @@ fz_md5_pixmap(fz_context *ctx, fz_pixmap *pix, unsigned char digest[16])
 	fz_md5_final(&md5, digest);
 }
 
-#ifdef HAVE_VALGRIND
-int fz_valgrind_pixmap(const fz_pixmap *pix)
-{
-	int w, h, n, total;
-	int ww, hh, nn;
-	int stride;
-	const unsigned char *p = pix->samples;
-
-	if (pix == NULL)
-		return 0;
-
-	total = 0;
-	ww = pix->w;
-	hh = pix->h;
-	nn = pix->n;
-	stride = pix->stride - ww*nn;
-	for (h = 0; h < hh; h++)
-	{
-		for (w = 0; w < ww; w++)
-			for (n = 0; n < nn; n++)
-				if (*p++) total ++;
-		p += stride;
-	}
-	return total;
-}
-#endif /* HAVE_VALGRIND */
 
 fz_pixmap *
 fz_convert_indexed_pixmap_to_base(fz_context *ctx, const fz_pixmap *src)

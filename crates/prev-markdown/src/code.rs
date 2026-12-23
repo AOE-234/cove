@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 
 use iced::Color;
 use iced::widget::markdown::Uri;
@@ -17,7 +16,7 @@ struct Piece {
     color: Option<Color>,
 }
 
-type Lines = Rc<Vec<Vec<Piece>>>;
+type Lines = Vec<Vec<Piece>>;
 
 /// Highlighted code blocks, by theme, language and code.
 #[derive(Default)]
@@ -40,12 +39,14 @@ impl Highlights {
         let mut hasher = DefaultHasher::new();
         (dark, language, code).hash(&mut hasher);
         let key = hasher.finish();
-        let lines = self
-            .blocks
-            .borrow_mut()
+        let mut cache = self.blocks.borrow_mut();
+        // Do not keep every intermediate version of a long editing session.
+        if cache.len() >= 256 && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        let lines = cache
             .entry(key)
-            .or_insert_with(|| Rc::new(highlight(language, code, dark)))
-            .clone();
+            .or_insert_with(|| highlight(language, code, dark));
         lines
             .iter()
             .map(|line| {

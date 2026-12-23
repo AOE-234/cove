@@ -11,7 +11,7 @@ use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSImage};
 use objc2_foundation::{NSInteger, NSSize};
 
 /// A bitmap with room for `width` by `height` pixels, four bytes each.
-pub(crate) fn empty(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
+fn empty(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
     // SAFETY: a null plane pointer asks AppKit to allocate the packed pixels.
     unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
@@ -28,6 +28,20 @@ pub(crate) fn empty(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep
             32,
         )
     }
+}
+
+/// A clear bitmap to draw in, with `scale` pixels to the point.
+pub(crate) fn clear(width: usize, height: usize, scale: f64) -> Option<Retained<NSBitmapImageRep>> {
+    let rep = empty(u32::try_from(width).ok()?, u32::try_from(height).ok()?)?;
+    let pixels = rep.bitmapData();
+    if pixels.is_null() {
+        return None;
+    }
+    let length = usize::try_from(rep.bytesPerRow()).ok()? * height;
+    // SAFETY: `rep` owns `length` writable bytes at `pixels`.
+    unsafe { pixels.write_bytes(0, length) };
+    rep.setSize(NSSize::new(width as f64 / scale, height as f64 / scale));
+    Some(rep)
 }
 
 /// `rgba`, `width` by `height`, as a bitmap: what shows through is left clear,

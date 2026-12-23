@@ -1,10 +1,10 @@
-//! Reading metadata for the inspector, and the edits Preview offers: remove
+//! Reading metadata for the inspector, and the edits it offers: remove
 //! location, and set keywords and a description (stored in XMP).
 
 use std::io::Cursor;
 
 use bytes::Bytes;
-use img_parts::{DynImage, ImageEXIF};
+use img_parts::ImageEXIF;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -29,7 +29,7 @@ pub struct MetaField {
     pub value: Value,
 }
 
-/// The inspector's groups, like Preview's.
+/// The inspector's groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Camera,
@@ -95,7 +95,7 @@ pub enum ColorSpace {
     Other(u32),
 }
 
-/// EXIF fields shown in the inspector, grouped like Preview's.
+/// EXIF fields shown in the inspector.
 const SHOWN: &[(Section, Label, exif::Tag)] = &[
     (Section::Camera, Label::Make, exif::Tag::Make),
     (Section::Camera, Label::Model, exif::Tag::Model),
@@ -134,13 +134,15 @@ const SHOWN: &[(Section, Label, exif::Tag)] = &[
     (Section::Image, Label::Copyright, exif::Tag::Copyright),
 ];
 
+fn text_of(field: &exif::Field) -> Option<String> {
+    let text = field.display_value().to_string();
+    let text = text.trim_matches('"').trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// The value of `field`, which is shown as `label`.
 fn value_of(label: Label, field: &exif::Field, exif: &exif::Exif) -> Option<Value> {
-    let bare = || {
-        let text = field.display_value().to_string();
-        let text = text.trim_matches('"').trim().to_owned();
-        (!text.is_empty()).then_some(text)
-    };
+    let bare = || text_of(field);
     let number = || field.value.get_uint(0);
     Some(match label {
         Label::ExposureTime => Value::Seconds(bare()?),
@@ -187,17 +189,9 @@ pub fn read(file: &[u8]) -> Details {
             }
         }
         details.location = gps_location(&exif);
-        if let Some(field) = exif.get_field(exif::Tag::ImageDescription, exif::In::PRIMARY) {
-            let text = field
-                .display_value()
-                .to_string()
-                .trim_matches('"')
-                .trim()
-                .to_owned();
-            if !text.is_empty() {
-                details.description = Some(text);
-            }
-        }
+        details.description = exif
+            .get_field(exif::Tag::ImageDescription, exif::In::PRIMARY)
+            .and_then(text_of);
     }
     if let Some(packet) = crate::xmp::extract(file)
         && let Ok(text) = std::str::from_utf8(&packet)
@@ -226,7 +220,8 @@ fn gps_location(exif: &exif::Exif) -> Option<(f64, f64)> {
             Some(field) if field.display_value().to_string().contains(negative) => -1.0,
             _ => 1.0,
         };
-        Some(value * sign)
+        // A camera without a fix writes 0/0, which is no place.
+        value.is_finite().then_some(value * sign)
     };
     Some((
         degrees(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef, "S")?,
@@ -272,7 +267,7 @@ fn xmp_location(document: &roxmltree::Document) -> Option<(f64, f64)> {
                 })
         })?;
         let text = text.trim();
-        let (number, direction) = text.split_at(text.len().checked_sub(1)?);
+        let (number, direction) = text.split_at_checked(text.len().checked_sub(1)?)?;
         let (whole, minutes) = number.split_once(',')?;
         let degrees = whole.parse::<f64>().ok()? + minutes.parse::<f64>().ok()? / 60.0;
         Some(if matches!(direction, "S" | "W") {
@@ -312,44 +307,80 @@ impl std::fmt::Display for MetadataError {
 impl std::error::Error for MetadataError {}
 
 /// Whether keywords and descriptions can be written to this file.
-pub fn supports_xmp(file: &[u8]) -> bool {
-    crate::xmp::embed(file.to_vec(), b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>") != file
+pub fn supports_xmp(file: Vec<u8>) -> bool {
+    crate::xmp::open(file).is_some_and(|image| crate::xmp::checked_packet(&image).is_ok())
 }
 
 /// Removes GPS data from EXIF (overwriting it) and from XMP.
 pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
     let failed = MetadataError::RemoveLocation;
-    let mut out = file;
-    if let Ok(Some(mut image)) = DynImage::from_bytes(Bytes::from(out.clone())) {
-        if let Some(exif) = image.exif() {
-            let mut exif = exif.to_vec();
-            if crate::exif_edit::remove_gps(&mut exif).map_err(failed)? {
-                image.set_exif(Some(Bytes::from(exif)));
-                out = image.encoder().bytes().to_vec();
-            }
+    let file = Bytes::from(file);
+    let Some(mut image) = crate::xmp::open(file.clone()) else {
+        if !crate::tiff_meta::is_tiff(&file) {
+            return Err(MetadataError::LocationUnsupported);
         }
-    } else if out.starts_with(b"II*\0") || out.starts_with(b"MM\0*") {
         // A TIFF file is itself the structure EXIF uses.
-        crate::exif_edit::remove_gps(&mut out).map_err(failed)?;
-    } else {
-        return Err(MetadataError::LocationUnsupported);
-    }
-    if let Some(packet) = crate::xmp::extract(&out) {
-        let text = String::from_utf8_lossy(&packet).into_owned();
-        let cleaned = remove_xmp_properties(&text, EXIF_NS, |name| name.starts_with("GPS"));
-        if cleaned != text {
-            out = crate::xmp::embed(out, cleaned.as_bytes());
+        let mut tiff = Vec::from(file);
+        strip_tiff_location(&mut tiff)?;
+        return Ok(tiff);
+    };
+    let packet =
+        crate::xmp::checked_packet(&image).map_err(|_| failed(crate::exif_edit::ExifError))?;
+    let mut changed = false;
+    if let Some(exif) = image.exif() {
+        let mut exif = exif.to_vec();
+        if strip_tiff_location(&mut exif)? {
+            image.set_exif(Some(exif.into()));
+            changed = true;
         }
     }
-    Ok(crate::xmp::normalize_jpeg(out))
+    if let Some(packet) = packet
+        && let Some(cleaned) = without_location(&packet)?
+    {
+        if !crate::xmp::set_packet(&mut image, cleaned.as_bytes()) {
+            return Err(failed(crate::exif_edit::ExifError));
+        }
+        changed = true;
+    }
+    Ok(if changed {
+        crate::xmp::into_bytes(image)
+    } else {
+        file.into()
+    })
+}
+
+/// An EXIF block is a TIFF too and can have its own second GPS record.
+/// Clear unused bytes as well as the references to the old data.
+fn strip_tiff_location(tiff: &mut [u8]) -> Result<bool, MetadataError> {
+    let gps = crate::exif_edit::remove_gps(tiff).map_err(MetadataError::RemoveLocation)?;
+    if let Some(packet) = crate::exif_edit::xmp_packet(tiff)
+        && let Some(text) = without_location(packet)?
+    {
+        packet.fill(b' ');
+        packet[..text.len()].copy_from_slice(text.as_bytes());
+        return Ok(true);
+    }
+    Ok(gps)
+}
+
+/// The packet without its GPS properties, if it has any.
+fn without_location(packet: &[u8]) -> Result<Option<String>, MetadataError> {
+    let malformed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
+    let text = std::str::from_utf8(packet).map_err(|_| malformed())?;
+    let text = text.trim_end_matches('\0');
+    let cleaned =
+        remove_properties(text, EXIF_NS, |name| name.starts_with("GPS")).ok_or_else(malformed)?;
+    Ok((cleaned != text).then_some(cleaned))
 }
 
 /// Deletes properties of namespace `namespace` whose local name matches,
 /// whether written as elements or as attributes, leaving the rest intact.
-fn remove_xmp_properties(text: &str, namespace: &str, matches: impl Fn(&str) -> bool) -> String {
-    let Ok(document) = roxmltree::Document::parse(text) else {
-        return text.to_owned();
-    };
+pub(crate) fn remove_properties(
+    text: &str,
+    namespace: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let document = roxmltree::Document::parse(text).ok()?;
     let mut cuts: Vec<std::ops::Range<usize>> = Vec::new();
     for node in document.descendants() {
         if node.is_element()
@@ -364,12 +395,18 @@ fn remove_xmp_properties(text: &str, namespace: &str, matches: impl Fn(&str) -> 
             }
         }
     }
-    splice(
-        text,
-        cuts.into_iter()
-            .map(|range| (range, String::new()))
-            .collect(),
-    )
+    // A parent property may contain properties of its own. Keep the
+    // outermost cut so none of the parent's text survives.
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for cut in cuts {
+        if cut.start >= from {
+            out.push_str(&text[from..cut.start]);
+            from = cut.end;
+        }
+    }
+    out.push_str(&text[from..]);
+    Some(out)
 }
 
 /// Applies non-overlapping replacements, last first so offsets stay valid.
@@ -422,21 +459,21 @@ pub fn set_description_and_keywords(
     description: Option<&str>,
     keywords: &[String],
 ) -> Result<Vec<u8>, MetadataError> {
-    if !supports_xmp(&file) {
+    let mut image = crate::xmp::open(file).ok_or(MetadataError::XmpUnsupported)?;
+    let elements = dc_elements(description, keywords);
+    let packet =
+        match crate::xmp::checked_packet(&image).map_err(|_| MetadataError::XmpUnsupported)? {
+            Some(existing) => std::str::from_utf8(&existing)
+                .ok()
+                .and_then(|text| update_packet(text, &elements))
+                .ok_or(MetadataError::XmpUnsupported)?,
+            None => new_packet(&elements),
+        };
+
+    if !crate::xmp::set_packet(&mut image, packet.as_bytes()) {
         return Err(MetadataError::XmpUnsupported);
     }
-    let elements = dc_elements(description, keywords);
-    let packet = match crate::xmp::extract(&file).and_then(|packet| String::from_utf8(packet).ok())
-    {
-        Some(existing) => {
-            update_packet(&existing, &elements).unwrap_or_else(|| new_packet(&elements))
-        }
-        None => new_packet(&elements),
-    };
-    Ok(crate::xmp::normalize_jpeg(crate::xmp::embed(
-        file,
-        packet.as_bytes(),
-    )))
+    Ok(crate::xmp::into_bytes(image))
 }
 
 fn new_packet(elements: &str) -> String {
@@ -513,9 +550,9 @@ mod tests {
     }
 
     fn with_gps(file: Vec<u8>) -> Vec<u8> {
-        let mut image = DynImage::from_bytes(Bytes::from(file)).unwrap().unwrap();
-        image.set_exif(Some(Bytes::from(crate::exif_edit::fixture::exif(1))));
-        image.encoder().bytes().to_vec()
+        let mut image = crate::xmp::open(file).unwrap();
+        image.set_exif(Some(crate::exif_edit::fixture::exif(1).into()));
+        crate::xmp::into_bytes(image)
     }
 
     #[test]
@@ -597,7 +634,24 @@ mod tests {
             delay: Duration::ZERO,
         };
         let tiff = encode(&frame, SaveFormat::Tiff).unwrap();
-        assert!(!supports_xmp(&tiff));
+        assert!(!supports_xmp(tiff.clone()));
         assert!(set_description_and_keywords(tiff, Some("x"), &[]).is_err());
+    }
+    #[test]
+    fn a_webp_keyword_edit_preserves_alpha_and_other_notes() {
+        let mut file = Cursor::new(Vec::new());
+        let pixels = image::RgbaImage::from_pixel(11, 7, image::Rgba([5, 11, 17, 43]));
+        pixels
+            .write_to(&mut file, image::ImageFormat::WebP)
+            .unwrap();
+        let file =
+            set_description_and_keywords(file.into_inner(), Some("diagram"), &["lab".into()])
+                .unwrap();
+        assert_eq!(read(&file).keywords, ["lab"]);
+        assert_eq!(read(&file).description.as_deref(), Some("diagram"));
+        assert!(image::load_from_memory(&file).unwrap().into_rgba8() == pixels);
+        assert_eq!(&file[12..16], b"VP8X");
+        assert_eq!(file[20] & 0x14, 0x14);
+        assert!(set_description_and_keywords(jpeg(), Some(&"x".repeat(70_000)), &[]).is_err());
     }
 }

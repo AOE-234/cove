@@ -422,11 +422,14 @@ fn sync_folder(folder: &Path) {
     let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
 }
 
+/// A name of its own beside `path`. macOS allows 255 characters, so a long
+/// document name is cut short here to leave room for the rest.
 fn temp_sibling(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy())
         .unwrap_or_default();
+    let name = &name[..name.floor_char_boundary(200)];
     let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     path.with_file_name(format!(".{name}.prev-{}-{unique}.tmp", std::process::id()))
 }
@@ -646,6 +649,31 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"second");
         let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(leftovers.len(), 1, "no temp files left behind");
+    }
+
+    #[test]
+    fn the_longest_names_save_and_still_protect_another_files_revision() {
+        for name in [
+            format!("{}.pdf", "a".repeat(251)),
+            format!("{}.pdf", "é".repeat(251)),
+            // Its 200th byte falls inside an emoji.
+            format!("ab{}.pdf", "😀".repeat(62)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            write_checked(&path, b"first").unwrap();
+            write(&path, b"second").unwrap();
+            let opened = FileIdentity::of_path(&path).unwrap();
+            let saved = write_if_unchanged(&path, b"grade", Some(&opened)).unwrap();
+            NO_SWAP.set(true);
+            let last = write_if_unchanged(&path, b"grades", Some(&saved));
+            NO_SWAP.set(false);
+            last.unwrap();
+            assert!(write_if_unchanged(&path, b"late", Some(&saved)).is_err());
+            assert!(write_create_new(&path, b"other").is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"grades");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]

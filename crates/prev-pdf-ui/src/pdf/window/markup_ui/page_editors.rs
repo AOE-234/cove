@@ -87,7 +87,8 @@ impl PdfWindow {
             }
             // The bar stays by the box as it is, whatever the pointer tries.
             let (_, kept) = viewer.typing_box()?;
-            let (_, annotation) = viewer.shown_box()?;
+            let preview = viewer.preview_style(edit.page, &kept);
+            let annotation = preview.as_ref().unwrap_or(&kept);
             let corner = |rect: prev_pdf::geometry::Rect| {
                 to_view(edit.page, prev_pdf::geometry::Point::new(rect.x0, rect.y0))
             };
@@ -107,7 +108,7 @@ impl PdfWindow {
                 0.0
             };
             let inset = 2.0 * border * scale;
-            let drop = live_text::drop(&annotation) * size;
+            let drop = live_text::drop(annotation) * size;
             let wrapping = if annotation.style.wrap_width.is_some()
                 && annotation.rect.width() < viewer.info.page_sizes[edit.page].width
             {
@@ -127,6 +128,7 @@ impl PdfWindow {
             let editor_id = self.text_editor_id.clone();
             return Some(
                 responsive(move |viewport| {
+                    let annotation = preview.as_ref().unwrap_or(&kept);
                     // A box taller than the window scrolls inside the editor.
                     let room = if card_at.1 < TEXT_RUN_BAR_HEIGHT + text_bar::GAP {
                         (viewport.height
@@ -193,6 +195,21 @@ impl PdfWindow {
                             }),
                     )
                     .width(field_width);
+                    // Keep the editor mounted for keyboard focus, at its real
+                    // position even when the top of the page scrolls away.
+                    let field = pin(field)
+                        .x(field_pos.0)
+                        .y(field_pos.1)
+                        .width(Fill)
+                        .height(Fill);
+                    let mut layers = stack![field];
+                    if card_at.1 + card.height() * scale <= 0.
+                        || card_at.1 >= viewport.height
+                        || card_at.0 + card.width() * scale <= 0.
+                        || card_at.0 >= viewport.width
+                    {
+                        return container(layers).clip(true).into();
+                    }
                     let bar = text_bar::Bar::new(viewer, &kept, viewport);
                     let at = text_run_bar_position(
                         card_at.0 + card.width() * scale / 2.,
@@ -201,13 +218,12 @@ impl PdfWindow {
                         bar.width,
                         viewport,
                     );
-                    let mut layers =
-                        stack![placed(field.into(), field_pos), placed(bar.controls(), at)];
+                    layers = layers.push(placed(bar.controls(), at));
                     if let Some(menu) = &viewer.edit.open.menu {
                         let (choices, at) = bar.choices(menu, at, card_at.1, card_height);
                         layers = layers.push(placed(choices, at));
                     }
-                    layers.into()
+                    container(layers).clip(true).into()
                 })
                 .into(),
             );

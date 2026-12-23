@@ -37,8 +37,9 @@ fn commit() -> String {
     }
 }
 
-/// The time of the build, in UTC, as "YYYY-MM-DD HH:MM".
-fn built_at() -> String {
+/// The time of the build, in UTC, as "YYYY-MM-DD HH:MM" and as a readable
+/// date, e.g. "Dec 4, 2026".
+fn built() -> (String, String) {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as i64);
@@ -53,33 +54,14 @@ fn built_at() -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        rest / 3600,
-        rest % 3600 / 60
-    )
-}
-
-/// Human-readable build date, e.g. "Dec 4, 2026".
-fn built_date() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64);
-    let days = seconds.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let name = MONTHS.get((month - 1) as usize).copied().unwrap_or("");
-    format!("{name} {day}, {year:04}")
+    let (hour, minute) = (rest / 3600, rest % 3600 / 60);
+    (
+        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}"),
+        format!("{} {day}, {year:04}", MONTHS[(month - 1) as usize]),
+    )
 }
 
 fn main() {
@@ -123,15 +105,16 @@ fn main() {
     println!("cargo:rustc-env=COVE_VERSION={version}");
     println!("cargo:rustc-env=COVE_BUILD={build}");
     println!("cargo:rustc-env=PREV_COMMIT={}", commit());
+    let (built_at, built_date) = built();
     println!(
         "cargo:rustc-env=PREV_BUILT={}",
         if stamp_release {
-            built_at()
+            built_at
         } else {
             "dev".to_owned()
         }
     );
-    println!("cargo:rustc-env=COVE_BUILT_DATE={}", built_date());
+    println!("cargo:rustc-env=COVE_BUILT_DATE={built_date}");
     // Watch version/build metadata on every build. Only watch
     // git HEAD/index and workspace source directories on release/local-install
     // or explicitly stamped builds (COVE_STAMP_BUILD=1) so committing, staging,

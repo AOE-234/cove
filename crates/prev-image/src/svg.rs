@@ -22,20 +22,7 @@ pub const MAX_EXPORT_SIDE: u32 = 8192;
 
 fn demultiply_pixmap(pixmap: tiny_skia::Pixmap) -> Vec<u8> {
     let mut data = pixmap.take();
-    for chunk in data.as_chunks_mut::<4>().0 {
-        let a = chunk[3];
-        if a == 0 {
-            chunk[0] = 0;
-            chunk[1] = 0;
-            chunk[2] = 0;
-        } else if a < 255 {
-            let a32 = u32::from(a);
-            let half = a32 >> 1;
-            chunk[0] = ((u32::from(chunk[0]) * 255 + half) / a32).min(255) as u8;
-            chunk[1] = ((u32::from(chunk[1]) * 255 + half) / a32).min(255) as u8;
-            chunk[2] = ((u32::from(chunk[2]) * 255 + half) / a32).min(255) as u8;
-        }
-    }
+    crate::unpremultiply(&mut data);
     data
 }
 
@@ -70,6 +57,14 @@ impl std::fmt::Debug for Svg {
     }
 }
 
+/// Whether the file gives its own size, rather than a share of the page's.
+fn declares_size(root: usvg::roxmltree::Node<'_, '_>) -> bool {
+    ["width", "height"].into_iter().all(|key| {
+        root.attribute(key)
+            .is_some_and(|value| !value.trim_end().ends_with('%'))
+    })
+}
+
 fn svg_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, DecodeError> {
     use std::io::Read;
     if !bytes.starts_with(&[0x1f, 0x8b]) {
@@ -89,12 +84,33 @@ fn svg_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, DecodeError> {
     Ok(xml.into())
 }
 
+/// An embedded image can itself be a drawing containing text, even when
+/// compressed. Generated diagrams cannot reference embedded images.
+fn drawing_fonts(
+    document: &roxmltree::Document<'_>,
+    embedded: bool,
+) -> Arc<usvg::fontdb::Database> {
+    if document.descendants().any(|node| {
+        let name = node.tag_name().name();
+        name == "text" || embedded && matches!(name, "image" | "feImage")
+    }) {
+        fonts()
+    } else {
+        empty_fonts()
+    }
+}
+
 impl Svg {
     /// File drawings and previews only resolve images embedded as data.
     pub fn parse(bytes: &[u8], _resources: Option<&Path>) -> Result<Self, DecodeError> {
+        let xml = svg_xml(bytes)?;
+        let xml =
+            std::str::from_utf8(&xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let document = usvg::roxmltree::Document::parse(xml)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         let embedded = usvg::ImageHrefResolver::default_data_resolver();
         let options = usvg::Options {
-            fontdb: fonts(),
+            fontdb: drawing_fonts(&document, true),
             image_href_resolver: usvg::ImageHrefResolver {
                 resolve_data: Box::new(move |mime, data, options| {
                     // Nested SVGZ must go through the same bounded inflater.
@@ -112,16 +128,8 @@ impl Svg {
             },
             ..usvg::Options::default()
         };
-        let xml = svg_xml(bytes)?;
-        let xml =
-            std::str::from_utf8(&xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let document = usvg::roxmltree::Document::parse(xml)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         let root = document.root_element();
-        let declares_size = ["width", "height"].into_iter().all(|key| {
-            root.attribute(key)
-                .is_some_and(|value| !value.trim_end().ends_with('%'))
-        });
+        let declares_size = declares_size(root);
         let tree = usvg::Tree::from_xmltree(&document, &options)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         Ok(Self {
@@ -152,12 +160,9 @@ impl Svg {
         };
         let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let needs_fonts = document
-            .descendants()
-            .any(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case("text"));
         let options = usvg::Options {
             resources_dir: None,
-            fontdb: if needs_fonts { fonts() } else { empty_fonts() },
+            fontdb: drawing_fonts(&document, false),
             image_href_resolver: usvg::ImageHrefResolver {
                 resolve_data: Box::new(|_, _, _| None),
                 resolve_string: Box::new(|_, _| None),
@@ -165,10 +170,7 @@ impl Svg {
             ..usvg::Options::default()
         };
         let root = document.root_element();
-        let declares_size = ["width", "height"].into_iter().all(|key| {
-            root.attribute(key)
-                .is_some_and(|value| !value.trim_end().ends_with('%'))
-        });
+        let declares_size = declares_size(root);
         let tree = usvg::Tree::from_xmltree(&document, &options)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         let size = tree.size();
@@ -192,7 +194,7 @@ impl Svg {
 
     pub fn parse_file(path: &Path) -> Result<Self, DecodeError> {
         let bytes = std::fs::read(path).map_err(|error| DecodeError::Io(error.to_string()))?;
-        Self::parse(&bytes, path.parent())
+        Self::parse_isolated(&bytes)
     }
 
     /// Intrinsic size in CSS pixels.
@@ -328,7 +330,7 @@ impl Svg {
         origin_y: i32,
         width: u32,
         height: u32,
-        live: impl Fn() -> bool,
+        live: impl Fn() -> bool + Sync,
     ) -> Result<Frame, DecodeError> {
         let check = || {
             live()
@@ -357,16 +359,33 @@ impl Svg {
         pixels
             .try_reserve_exact(area as usize * 4)
             .map_err(|_| too_large())?;
-        for first in (0..height).step_by(rows as usize) {
+        let strip = |first: u32| -> Result<_, DecodeError> {
             check()?;
             let top = first.saturating_sub(BLEED);
             let end = (first + rows).min(height);
             let bottom = (end + BLEED).min(height);
             let y = origin_y.checked_add(top as i32).ok_or_else(too_large)?;
             let strip = self.render_region(scale, origin_x, y, width, bottom - top)?;
-            pixels.extend_from_slice(
-                &strip.pixels[(first - top) as usize * stride..(end - top) as usize * stride],
-            );
+            let wanted = (first - top) as usize * stride..(end - top) as usize * stride;
+            Ok((strip, wanted))
+        };
+        // Four at a time, so the strips in the making stay under 50 MB.
+        const TOGETHER: usize = 4;
+        let firsts: Vec<u32> = (0..height).step_by(rows as usize).collect();
+        for firsts in firsts.chunks(TOGETHER) {
+            let strips = std::thread::scope(|scope| {
+                let drawing: Vec<_> = firsts
+                    .iter()
+                    .map(|&first| scope.spawn(move || strip(first)))
+                    .collect();
+                drawing
+                    .into_iter()
+                    .map(|strip| strip.join().expect("a strip was not drawn"))
+                    .collect::<Result<Vec<_>, DecodeError>>()
+            })?;
+            for (strip, wanted) in strips {
+                pixels.extend_from_slice(&strip.pixels[wanted]);
+            }
         }
         Ok(Frame {
             width,
@@ -415,13 +434,6 @@ impl Svg {
             pixels: demultiply_pixmap(pixmap),
             delay: Duration::ZERO,
         })
-    }
-
-    /// Alpha-weighted average perceived brightness (`0.0` black .. `1.0` white)
-    /// of the drawing's visible ink, used to pick an automatically legible
-    /// backdrop and JPEG background color for pure-white or pure-black icons.
-    pub fn average_ink_luminance(&self) -> Option<f32> {
-        self.ink().map(|ink| ink.luminance)
     }
 
     /// The drawing's ink, measured on a small render: how bright it is and
@@ -502,6 +514,34 @@ mod tests {
     fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
         let offset = ((y * frame.width + x) * 4) as usize;
         frame.pixels[offset..offset + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn compressed_embedded_text_uses_the_system_fonts() {
+        use std::io::Write;
+        let inner = br#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="50"><text x="5" y="32" font-family="Helvetica" font-size="24">Grade</text></svg>"#;
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        packed.write_all(inner).unwrap();
+        let data: String = packed
+            .finish()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("%{byte:02X}"))
+            .collect();
+        let drawing = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="50"><image width="120" height="50" xlink:href="data:image/svg+xml,{data}"/></svg>"#
+        );
+        let page = Svg::parse_isolated(drawing.as_bytes())
+            .unwrap()
+            .render(2.)
+            .unwrap();
+        assert!(
+            page.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0)
+        );
     }
 
     #[test]
@@ -655,10 +695,9 @@ mod tests {
         )
         .unwrap();
         let (width, height) = (5120, 2880);
-        let live = std::cell::Cell::new(2);
+        let checks = std::sync::atomic::AtomicUsize::new(0);
         let cancelled = svg.render_viewport_while(2., 1000, 800, width, height, || {
-            live.set(live.get() - 1);
-            live.get() >= 0
+            checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2
         });
         assert!(
             cancelled.is_err(),
@@ -676,6 +715,40 @@ mod tests {
                 .all(|row| row == reference.pixels)
         );
         assert!(svg.render_viewport(2., 0, 0, u32::MAX, u32::MAX).is_err());
+    }
+
+    /// Strips are drawn on several cores, but where one ends and the next
+    /// begins, and so every pixel, is as when they were drawn in turn.
+    #[test]
+    fn strips_drawn_together_join_in_order() {
+        let svg = Svg::parse(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1500">
+            <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#e33"/><stop offset="1" stop-color="#36f" stop-opacity=".3"/></linearGradient>
+            <filter id="b"><feGaussianBlur stdDeviation="4"/></filter></defs>
+            <path d="M0 0L1400 700L200 1500Z" fill="url(#g)"/>
+            <circle cx="700" cy="750" r="500" fill="none" stroke="#063" stroke-width="7" filter="url(#b)"/>
+            </svg>"##,
+            None,
+        )
+        .unwrap();
+        let (width, height) = (2800u32, 3000u32);
+        let view = svg.render_viewport(2., 0, 0, width, height).unwrap();
+        // The strips' own size and overlap, drawn one after another.
+        let rows = 3 * 1024 * 1024 / width - 128;
+        let mut expected = Vec::new();
+        for first in (0..height).step_by(rows as usize) {
+            let top = first.saturating_sub(64);
+            let end = (first + rows).min(height);
+            let bottom = (end + 64).min(height);
+            let strip = svg
+                .render_region(2., 0, top as i32, width, bottom - top)
+                .unwrap();
+            let row = width as usize * 4;
+            expected.extend_from_slice(
+                &strip.pixels[(first - top) as usize * row..(end - top) as usize * row],
+            );
+        }
+        assert!(view.pixels == expected);
     }
 
     #[test]
@@ -707,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn average_ink_luminance_distinguishes_white_and_black_icons() {
+    fn ink_distinguishes_white_and_black_icons() {
         let white = Svg::parse(
             br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="4" y="4" width="16" height="16" fill="#ffffff"/></svg>"##,
             None,
@@ -718,8 +791,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(white.average_ink_luminance().unwrap() > 0.9);
-        assert!(black.average_ink_luminance().unwrap() < 0.15);
+        assert!(white.ink().unwrap().luminance > 0.9);
+        assert!(black.ink().unwrap().luminance < 0.15);
     }
 
     #[test]

@@ -58,6 +58,7 @@ impl PdfWindow {
         }
         let mut other = Self::with_handle(self.path.clone(), owner.handle.clone());
         other.bookmarks = self.bookmarks.clone();
+        other.outgoing_pages = self.outgoing_pages.clone();
         other.markup_tools = self.markup_tools;
         other.live_text_enabled = self.live_text_enabled;
         other.width_margins = self.width_margins;

@@ -50,9 +50,6 @@ pub(super) const SETTLE_OPEN: Duration = Duration::from_millis(160);
 /// How far the pointer may wander while resting on a card: a window
 /// carried slowly across one never counts as resting there.
 const STILL: f32 = 6.0;
-/// How often a window drag looks at the pointer: every frame at 120 Hz, so
-/// what it brings up follows smoothly.
-const TICK: Duration = window_motion::FRAME;
 /// A top-bar drag starts within this height of the window's top, below
 /// the band where its top edge is pulled to resize it.
 const TOP_BAR: std::ops::Range<f32> = 6.0..60.0;
@@ -196,6 +193,38 @@ pub struct WindowDrop {
     pub up_frames: u8,
 }
 
+impl WindowDrop {
+    /// A drag of `docs`, `doc` the one showing, out of `source`, with the
+    /// pointer at `pointer` and nothing chosen yet.
+    fn new(
+        source: window::Id,
+        doc: DocId,
+        docs: Vec<DocId>,
+        origin: Origin,
+        pointer: Point,
+    ) -> Self {
+        Self {
+            source,
+            doc,
+            docs,
+            origin,
+            pointer,
+            over: None,
+            armed: None,
+            spot: None,
+            rest: pointer,
+            chosen: false,
+            cancelled: false,
+            shown: 1.0,
+            shown_since: Instant::now(),
+            pictured: false,
+            serial: next_serial(),
+            touched: std::collections::BTreeSet::from([source]),
+            up_frames: 0,
+        }
+    }
+}
+
 /// The next drag's number.
 fn next_serial() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -222,13 +251,7 @@ pub enum Dropped {
 }
 
 fn tick(serial: u64) -> Task<Message> {
-    thread_local! {
-        static DUE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
-    }
-    let wait = DUE.with(|due| window_motion::until_next(due, TICK));
-    Task::perform(futures_timer::Delay::new(wait), move |()| {
-        Message::WindowDropTick(serial)
-    })
+    window_motion::next_tick(Some(serial))
 }
 
 #[cfg(headless)]

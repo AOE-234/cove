@@ -311,13 +311,9 @@ int fz_lock_taken[FZ_LOCK_DEBUG_CONTEXT_MAX][FZ_LOCK_MAX] = { { 0 } };
  * when threads are involved. */
 static int ms_clock(void)
 {
-#ifdef _WIN32
-	return (int)GetTickCount();
-#else
 	struct timeval tp;
 	gettimeofday(&tp, NULL);
 	return (tp.tv_sec*1000) + (tp.tv_usec/1000);
-#endif
 }
 
 static void dump_lock_times(void)

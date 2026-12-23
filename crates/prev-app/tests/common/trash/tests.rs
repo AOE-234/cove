@@ -51,11 +51,7 @@ fn recent_folder(prev: &mut Prev, names: &[&str]) -> (tempfile::TempDir, Vec<Pat
         .collect();
     prev.recent_files = paths
         .iter()
-        .map(|path| start::RecentFile {
-            path: path.clone(),
-            preview: None,
-            modified: None,
-        })
+        .map(|path| start::RecentFile::at(path.clone()))
         .collect();
     (dir, paths)
 }
@@ -310,18 +306,22 @@ fn start_trash_handles_replaced_missing_pending_save_and_dont_ask_again() {
     assert!(prev.settings.ask_before_trash);
 
     // 4. Files wait for an in-flight final save of a closed PDF before moving.
-    let mut prev = bare();
-    let (_dir, files) = recent_folder(&mut prev, &["a.pdf"]);
-    let id = start_window(&mut prev);
-    pick(&mut prev, id, &files[0], start::Pick::Toggle);
-    let _ = prev.update(Message::Key(id, key, mods));
-    prev.pending_saves += 1;
-    answer(&mut prev, true, false);
-    let _ = prev.update(Message::Nothing);
-    assert!(files[0].exists() && prev.trash_batches.len() == 1);
-    let _ = prev.update(Message::FinalSaveDone);
-    let _landed = Landed(std::mem::take(&mut prev.trash_landed));
-    assert!(!files[0].exists() && prev.trash_batches.is_empty());
+    let (_folder, path) = form_in_folder();
+    let (mut d, pdf) = Driver::new().with_file(&path);
+    let release = d.block_pdf_worker(pdf, LIMIT);
+    d.edit(pdf, note("Keep this grade"));
+    d.send(Message::WindowClosed(pdf));
+    let (_dir, files) = recent_folder(&mut d.prev, &["a.pdf"]);
+    let id = start_window(&mut d.prev);
+    pick(&mut d.prev, id, &files[0], start::Pick::Toggle);
+    d.send(Message::Key(id, key, mods));
+    answer(&mut d.prev, true, false);
+    assert!(files[0].exists() && d.prev.trash_batches.len() == 1);
+    release();
+    assert!(d.run_until(LIMIT, |d| d.prev.trash_batches.is_empty()));
+    let _landed = Landed(std::mem::take(&mut d.prev.trash_landed));
+    assert!(!files[0].exists());
+    assert_eq!(notes_on_disk(&path), ["Keep this grade"]);
 }
 
 #[test]

@@ -215,7 +215,7 @@ impl Prev {
                     section
                 }
             }
-            SettingsTab::Storage => self.storage_settings(),
+            SettingsTab::Storage => column![self.storage_view()].spacing(12),
         };
         let save_error = self
             .settings_error
@@ -286,11 +286,6 @@ impl Prev {
         )
         .on_press(Message::CloseSettings(id))
         .into()
-    }
-
-    /// Where prev keeps its files.
-    fn storage_settings(&self) -> iced::widget::Column<'_, Message> {
-        column![self.storage_view()].spacing(12)
     }
 }
 

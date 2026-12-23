@@ -1,9 +1,6 @@
 //! M3 styles for iced's built-in widgets.
 
-use iced::widget::{
-    checkbox as checkbox_widget, container, rule, scrollable, slider as slider_widget, text_input,
-    toggler,
-};
+use iced::widget::{container, rule, scrollable, slider as slider_widget, text_input, toggler};
 use iced::{Background, Border, Color, Theme, border};
 
 use super::{Scheme, blend, elevation, faded, shape, state_layer};
@@ -21,29 +18,10 @@ pub fn surface(theme: &Theme) -> container::Style {
     filled(scheme.surface, scheme.on_surface)
 }
 
-pub fn surface_container_low(theme: &Theme) -> container::Style {
-    let scheme = Scheme::of(theme);
-    filled(scheme.surface_container_low, scheme.on_surface)
-}
-
-pub fn surface_container(theme: &Theme) -> container::Style {
-    let scheme = Scheme::of(theme);
-    filled(scheme.surface_container, scheme.on_surface)
-}
-
 /// The window's chrome: toolbars, side panels and the like.
 pub fn chrome(theme: &Theme) -> container::Style {
     let scheme = Scheme::of(theme);
     filled(scheme.chrome, scheme.on_surface)
-}
-
-/// A Markdown code block: a rounded panel a step above the page.
-pub fn code_block(theme: &Theme) -> container::Style {
-    let scheme = Scheme::of(theme);
-    container::Style {
-        border: iced::border::rounded(super::shape::SMALL),
-        ..filled(scheme.surface_container_high, scheme.on_surface)
-    }
 }
 
 /// A modal dialog.
@@ -57,10 +35,9 @@ pub fn dialog(theme: &Theme) -> container::Style {
 }
 
 /// Dims the window behind a dialog.
-pub fn scrim(theme: &Theme) -> container::Style {
-    let scheme = Scheme::of(theme);
+pub fn scrim(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(faded(scheme.scrim, 0.32))),
+        background: Some(Background::Color(faded(Color::BLACK, 0.32))),
         ..container::Style::default()
     }
 }
@@ -319,42 +296,10 @@ pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
     }
 }
 
-/// The M3 checkbox: an outlined box that fills with the primary color.
-pub fn checkbox(theme: &Theme, status: checkbox_widget::Status) -> checkbox_widget::Style {
-    let scheme = Scheme::of(theme);
-    let (checked, hovered, disabled) = match status {
-        checkbox_widget::Status::Active { is_checked } => (is_checked, false, false),
-        checkbox_widget::Status::Hovered { is_checked } => (is_checked, true, false),
-        checkbox_widget::Status::Disabled { is_checked } => (is_checked, false, true),
-    };
-    let fade = |color: Color| if disabled { faded(color, 0.38) } else { color };
-    let fill = if checked {
-        scheme.primary
-    } else if hovered {
-        faded(scheme.on_surface, state_layer::HOVERED)
-    } else {
-        Color::TRANSPARENT
-    };
-    checkbox_widget::Style {
-        background: Background::Color(fade(fill)),
-        icon_color: fade(scheme.on_primary),
-        border: Border {
-            color: fade(if checked {
-                scheme.primary
-            } else {
-                scheme.on_surface_variant
-            }),
-            width: 2.0,
-            radius: 2.0.into(),
-        },
-        text_color: Some(fade(scheme.on_surface)),
-    }
-}
-
 /// Cove's warm scroll bar: a coral thumb on a faint warm rail, the same at
 /// rest, pointed at and dragged, so it never darkens to grey. The rail is the chrome with 12% of its ink; the thumb is the accent
 /// over it at 66% in light schemes and 72% in dark, as the reading bars are.
-pub fn scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+pub fn scrollbar(theme: &Theme, _status: scrollable::Status) -> scrollable::Style {
     let scheme = Scheme::of(theme);
     let under = blend(scheme.chrome, scheme.on_surface_variant, 0.12);
     let thumb = blend(under, scheme.primary, if scheme.dark { 0.72 } else { 0.66 });
@@ -371,7 +316,6 @@ pub fn scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style
         vertical_rail: rail,
         horizontal_rail: rail,
         gap: None,
-        auto_scroll: scrollable::default(theme, status).auto_scroll,
     }
 }
 

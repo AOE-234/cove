@@ -126,14 +126,6 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 cursor.land().position().is_none_or(|p| bounds.contains(p))
             }
             Mouse(mouse::Event::CursorMoved { position }) => bounds.contains(*position),
-            iced::Event::Touch(touch) => {
-                use iced::touch::Event::*;
-                let (FingerPressed { position, .. }
-                | FingerMoved { position, .. }
-                | FingerLifted { position, .. }
-                | FingerLost { position, .. }) = touch;
-                bounds.contains(*position)
-            }
             _ => false,
         };
         // The PDF and image canvases normally arm native pinch zoom on hover.
@@ -231,41 +223,80 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        if self.paused && self.state.frozen_now.is_none() {
-            return;
-        }
         let bounds = layout.bounds();
-        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(demo) = &self.state.demo {
+            let wake = &demo.wake;
+            self.paint(
+                renderer,
+                bounds,
+                &demo.trail,
+                wake,
+                demo.dot,
+                false,
+                0.,
+                demo.now,
+            );
             return;
         }
         let local = tree.state.downcast_ref::<LaserOverlayState>();
-        let use_local = self.state.frozen_now.is_none()
-            && local.seen_clear_seq == self.state.clear_seq
-            && (local.dot().is_some() || !local.trail.is_empty() || !local.wake.is_empty());
-        let local_wake_vec: Vec<(Point, Instant)>;
-        let (trail_src, wake_src, cursor_pos, dragging, now) = if use_local {
-            local_wake_vec = local.wake.iter().copied().collect();
-            (
-                &local.trail,
-                local_wake_vec.as_slice(),
-                local.dot(),
-                local.dragging,
-                Instant::now(),
-            )
-        } else {
-            (
-                &self.state.trail,
-                self.state.demo_wake.as_slice(),
-                self.state.cursor,
-                self.state.dragging,
-                self.state.effective_now(),
-            )
-        };
+        if self.paused || local.seen_clear_seq != self.state.clear_seq {
+            return;
+        }
+        let wake: Vec<_> = local.wake.iter().copied().collect();
+        self.paint(
+            renderer,
+            bounds,
+            &local.trail,
+            &wake,
+            local.dot(),
+            local.dragging,
+            local.flight.map_or(0., |flight| flight.squash),
+            Instant::now(),
+        );
+    }
 
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        // Over a scroll bar too: `veil` shows the pointer there, from
+        // outside the stack.
+        // Return `None` so Iced's `Stack` does not levitate the cursor over the
+        // scrollable underneath (keeping wheel scrolling and pinch-zoom native).
+        // `PageCanvas` (PDF) and `laser::veil` (Markdown, Photo, SVG) hide the
+        // OS cursor while Laser is active and not paused.
+        mouse::Interaction::None
+    }
+}
+
+impl LaserOverlay<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The live Laser and the picture tests' still one differ in all of these"
+    )]
+    fn paint(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        trail: &Trail,
+        wake: &[(Point, Instant)],
+        dot: Option<Point>,
+        dragging: bool,
+        squash: f32,
+        now: Instant,
+    ) {
+        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return;
+        }
         let buffers = build_strokes_mesh(
-            trail_src.iter(),
-            wake_src,
-            cursor_pos,
+            trail.iter(),
+            wake,
+            dot,
             dragging,
             self.state.tail,
             self.state.trail_lifetime(),
@@ -290,14 +321,10 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         }
 
         // A brief squash on a bounce. The usual pointer stays circular.
-        if let Some(pos) = cursor_pos {
+        if let Some(pos) = dot {
             renderer.with_layer(bounds, |renderer| {
                 let d = dot_radius * 2.0;
-                let stretch = if use_local {
-                    local.flight.map_or(1., |f| 1. + 0.28 * f.squash)
-                } else {
-                    1.
-                };
+                let stretch = 1. + 0.28 * squash;
                 let border = if relative_luminance(self.state.color) > LIGHT_DOT_LUMINANCE_THRESHOLD
                 {
                     let rim = Color::from_rgba(core.r * 0.62, core.g * 0.62, core.b * 0.62, 0.70);
@@ -321,23 +348,6 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 );
             });
         }
-    }
-
-    fn mouse_interaction(
-        &self,
-        _tree: &Tree,
-        _layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
-    ) -> mouse::Interaction {
-        // Over a scroll bar too: `veil` shows the pointer there, from
-        // outside the stack.
-        // Return `None` so Iced's `Stack` does not levitate the cursor over the
-        // scrollable underneath (keeping wheel scrolling and pinch-zoom native).
-        // `PageCanvas` (PDF) and `laser::veil` (Markdown, Photo, SVG) hide the
-        // OS cursor while Laser is active and not paused.
-        mouse::Interaction::None
     }
 }
 
@@ -414,14 +424,10 @@ pub fn veil<'a, M: 'a>(
 
 /// Shared transparent laser drawing overlay for PDF, Markdown, Photo, and SVG.
 /// `bars` are the scroll bars under it, which it leaves to the pointer.
-pub fn overlay<'a>(state: &'a LaserState, paused: bool, bars: Vec<BarZone>) -> Element<'a, Event> {
-    overlay_with_pinch_zoom(state, paused, false, bars, None)
-}
-
 pub fn overlay_with_pinch_zoom<'a>(
     state: &'a LaserState,
     paused: bool,
-    _pinch_zoom: bool,
+    pinch_zoom: bool,
     bars: Vec<BarZone>,
     split: Option<SplitCanvases<'a>>,
 ) -> Element<'a, Event> {
@@ -431,7 +437,7 @@ pub fn overlay_with_pinch_zoom<'a>(
     Element::new(LaserOverlay {
         state,
         paused,
-        pinch_zoom: _pinch_zoom,
+        pinch_zoom,
         bars,
         split,
     })

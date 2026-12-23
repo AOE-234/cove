@@ -4,7 +4,7 @@ use crate::core::{mouse, theme, window};
 use crate::graphics::Viewport;
 use crate::program::{self, Program};
 
-use winit::event::{Touch, WindowEvent};
+use winit::event::WindowEvent;
 use winit::window::Window;
 
 use std::fmt::{Debug, Formatter};
@@ -163,10 +163,7 @@ where
                 );
                 self.surface_version += 1;
             }
-            WindowEvent::CursorMoved { position, .. }
-            | WindowEvent::Touch(Touch {
-                location: position, ..
-            }) => {
+            WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_position = Some(*position);
             }
             WindowEvent::CursorLeft { .. } => {
@@ -226,33 +223,17 @@ where
             .unwrap_or_default();
 
         if self.theme_mode != new_mode {
-            #[cfg(not(target_os = "linux"))]
-            {
-                window.set_theme(conversion::window_theme(new_mode));
+            window.set_theme(conversion::window_theme(new_mode));
 
-                // Assume the old mode matches the system one
-                // We will be notified otherwise
-                if new_mode == theme::Mode::None {
-                    self.default_theme =
-                        <P::Theme as theme::Base>::default(self.theme_mode);
+            // Assume the old mode matches the system one
+            // We will be notified otherwise
+            if new_mode == theme::Mode::None {
+                self.default_theme =
+                    <P::Theme as theme::Base>::default(self.theme_mode);
 
-                    if self.theme.is_none() {
-                        self.style = program.style(&self.default_theme);
-                    }
+                if self.theme.is_none() {
+                    self.style = program.style(&self.default_theme);
                 }
-            }
-
-            #[cfg(target_os = "linux")]
-            {
-                // mundy always notifies system theme changes, so we
-                // just restore the default theme mode.
-                let new_mode = if new_mode == theme::Mode::None {
-                    theme::Base::mode(&self.default_theme)
-                } else {
-                    new_mode
-                };
-
-                window.set_theme(conversion::window_theme(new_mode));
             }
 
             self.theme_mode = new_mode;

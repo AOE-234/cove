@@ -590,11 +590,10 @@ fn a_pdf_made_shorter_keeps_its_counter_in_view_after_full_screen() {
                 counter_in_view(&mut app),
                 "{what}: page {counter} outside view"
             );
-            let kept = KEEP_PLACE
-                && !matches!(
-                    (shorter, into),
-                    ("pages deleted near the end", _) | ("zoomed right out", false)
-                );
+            let kept = !matches!(
+                (shorter, into),
+                ("pages deleted near the end", _) | ("zoomed right out", false)
+            );
             assert_eq!(counter, if kept { page } else { 0 }, "{what}");
             if kept {
                 assert!(app.offset().y > 0.0, "{what}");
@@ -694,7 +693,6 @@ fn only_the_reading_pdf_may_keep_its_place() {
         keep_scrolling(owners.window()).is_some(),
         "the owner's case"
     );
-    assert_eq!(may_keep(owners.window()), keep_scrolling(owners.window()));
     let mut marked = App::open("scan.png", picture);
     let task = marked.prev.update(Message::Image(
         marked.doc(),
@@ -718,7 +716,7 @@ fn only_the_reading_pdf_may_keep_its_place() {
         ("start window", start),
     ] {
         for window in app.prev.windows.values() {
-            assert_eq!(may_keep(window), None, "{kind}");
+            assert_eq!(keep_scrolling(window), None, "{kind}");
         }
     }
 }

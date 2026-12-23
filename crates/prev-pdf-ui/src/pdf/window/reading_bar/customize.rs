@@ -112,19 +112,11 @@ impl Customizing {
         self.drag.filter(|drag| drag.started)
     }
 
-    pub(super) fn press(&mut self, p: Point, g: &Geometry, layout: &Layout) -> bool {
-        self.press_with(p, g, |item| layout.location(item))
-    }
-
-    pub(super) fn press_full(&mut self, p: Point, g: &Geometry, layout: &FullLayout) -> bool {
-        self.press_with(p, g, |item| layout.location(item))
-    }
-
-    fn press_with(
+    pub(super) fn press<const WIDE: bool>(
         &mut self,
         p: Point,
         g: &Geometry,
-        locate: impl Fn(Item) -> Option<(Zone, usize)>,
+        layout: &BarLayout<WIDE>,
     ) -> bool {
         let hit = g
             .tools
@@ -134,7 +126,9 @@ impl Customizing {
                 (
                     item,
                     rect,
-                    locate(item).map_or(Source::Tray, |(z, i)| Source::Bar(z, i)),
+                    layout
+                        .location(item)
+                        .map_or(Source::Tray, |(z, i)| Source::Bar(z, i)),
                 )
             })
             .or_else(|| {
@@ -154,7 +148,9 @@ impl Customizing {
                     let source = if strip {
                         Source::Strip
                     } else {
-                        locate(item).map_or(Source::Tray, |(z, i)| Source::Bar(z, i))
+                        layout
+                            .location(item)
+                            .map_or(Source::Tray, |(z, i)| Source::Bar(z, i))
                     };
                     (item, rect, source)
                 })

@@ -28,13 +28,9 @@ settings-colors = Barvy
 settings-windows = Okna
 settings-default-app = Výchozí aplikace
 settings-default-app-label = Otevírat soubory v prev
-settings-default-app-note = Nastavit prev jako aplikaci, která otevírá soubory PDF, obrázky, kresby SVG a soubory Markdown.
-settings-default-app-note-windows = Windows umožňují vybrat výchozí aplikace jen ve vlastním Nastavení. Tímto tam otevřete stránku aplikace prev.
 settings-default-app-note-macos = macOS vás požádá o potvrzení každého typu: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP a AVIF.
 settings-default-app-status = V prev se otevírá { $set } z { $total } typů souborů.
 settings-default-app-button = Nastavit jako výchozí
-settings-default-app-button-windows = Otevřít Nastavení
-settings-default-app-no-entry = Soubor .desktop aplikace prev není nainstalovaný, proto v ní systém nemůže otevírat soubory. Nainstalujte prev z balíčku nebo pomocí scripts/install.sh.
 settings-default-app-no-bundle = Chcete-li prev nastavit jako výchozí, spusťte jej z prev.app.
 settings-default-app-failed = prev se nepodařilo nastavit jako výchozí: { $error }
 settings-storage = Úložiště
@@ -172,14 +168,8 @@ pdf-unlock = Odemknout
 
 pdf-sidebar = Postranní panel
 pdf-page-of = z { $count }
-pdf-zoom-out = Oddálit
-pdf-zoom-in = Přiblížit
-pdf-zoom-percent = { $percent } %
 pdf-fit-page = Přizpůsobit stránce
 pdf-fit-width = Přizpůsobit šířce
-pdf-actual-size = Skutečná velikost
-pdf-view-continuous = Plynulé posouvání
-pdf-view-single-page = Jedna stránka
 pdf-view-two-pages = Dvě stránky
 pdf-undo = Zpět
 pdf-redo = Znovu
@@ -187,8 +177,6 @@ pdf-rotate-left = Otočit doleva
 pdf-rotate-right = Otočit doprava
 pdf-inspector = Inspektor
 pdf-markup = Anotace
-pdf-export = Exportovat
-pdf-settings = Nastavení
 
 pdf-search = Hledat
 pdf-searching = Hledání…
@@ -233,7 +221,6 @@ pdf-remove-bookmark = Odebrat záložku
 
 ## Page editing
 
-pages-menu = Stránky
 pages-insert-blank = Vložit prázdnou stránku
 pages-insert-file = Vložit ze souboru…
 pages-copy = { $count ->
@@ -343,8 +330,6 @@ action-settings = Nastavení
 
 ## Toolbar
 
-app-toolbar-keep-shown = Stále zobrazovat panel nástrojů
-app-toolbar-auto-hide = Skrýt panel nástrojů, když ukazatel opustí okno
 app-toolbar-more = Další
 
 ## File facts
@@ -366,30 +351,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Neplatný odkaz { $uri }: { $error }
 app-link-open-failed = Nepodařilo se otevřít { $uri }: { $error }
-app-paste-needs-wl-clipboard = pro vkládání obrázků nainstalujte wl-clipboard
-app-copy-needs-wl-clipboard = pro kopírování obrázků nainstalujte wl-clipboard
 app-copy-no-pixels = oblast nemá žádné pixely
-app-copy-no-input = wl-copy nemá žádný vstup
-app-copy-failed = wl-copy selhal
-app-clipboard-open-failed = Schránku se nepodařilo otevřít: { $error }
-app-copy-image-failed = Obrázek se nepodařilo zkopírovat: { $error }
+app-copy-failed = Zkopírování do schránky se nezdařilo
 
 ## Printing
 
 print-failed = Nepodařilo se tisknout: { $error }
 print-stopped = Tisk byl přerušen
 print-unavailable = Tisk zatím v tomto systému není k dispozici.
-print-no-window = Nepodařilo se tisknout: chybí okno, nad kterým by se zobrazil dialog tisku
-print-dialog-failed = Dialog tisku se nepodařilo zobrazit: { $error }
-print-job-not-started = tiskárna úlohu nespustila
-print-printer-stopped = tiskárna se zastavila
-print-no-dialog = Tisk potřebuje tiskový dialog prostředí, který přináší portál XDG, například xdg-desktop-portal-gtk.
-print-no-cups = Funguje jen tisk do souboru: tiskárny potřebují CUPS, který není nainstalovaný.
-print-cups-stopped = Dokud tisková služba CUPS neběží, funguje jen tisk do souboru.
-print-no-printer = Není nastavená žádná tiskárna, takže funguje jen tisk do souboru. Přidejte ji v nastavení tiskáren nebo na localhost:631.
-print-not-set-up = Tiskárna { $printer } byla nalezena v síti, ale není nastavená, takže se k ní tiskový dialog nemusí dostat. Přidejte ji v nastavení tiskáren nebo na localhost:631.
 
 ## File dialogs
 
@@ -429,24 +399,15 @@ settings-input-language-note = Určuje, na které straně začíná prázdné te
 settings-appearance-system = Podle systému
 settings-appearance-light = Světlý
 settings-appearance-dark = Tmavý
-settings-omarchy-note = Barvy vycházejí ze zvýrazňující barvy motivu „{ $theme }“.
 settings-system-accent-note = Barvy vycházejí ze zvýrazňující barvy systému.
 settings-system-accent-none = Systém nemá žádnou zvýrazňující barvu, proto prev používá barvu vybranou níže.
 settings-accent-chosen-note = Barvy vycházejí z barvy vybrané níže.
-settings-auto-hide = Skrýt panel nástrojů, když ukazatel opustí okno
-settings-auto-hide-note = Panel nástrojů se vznáší nad dokumentem a zasune se, když je ukazatel mimo okno.
 settings-animations = Animace
 settings-animations-note = Vysouvací lišty a panely, plynulý pohyb stránek a jemně prolínané nabídky a dialogy.
 settings-animations-reduced = Vypnuto, dokud systém požaduje omezení pohybu.
 settings-recent-previews = Zobrazovat náhledy nedávných souborů
 settings-recent-previews-note = Malý obrázek každého nedávného PDF nebo obrázku v úvodním okně. Když je vypnuto, řádky ukazují dlaždici svého typu a žádný nedávný soubor se nečte.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Zaoblení rohů
-settings-corner-radius-note = Pro dialogy a plovoucí panel nástrojů.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Průhlednost překryvu
-settings-overlay-note = Nakolik stránka prosvítá plovoucím panelem nástrojů.
-settings-overlay-value = { $percent } %
 settings-storage-signatures = Složka podpisů
 settings-storage-versions = Složka historie verzí
 settings-storage-bookmarks = Soubor záložek

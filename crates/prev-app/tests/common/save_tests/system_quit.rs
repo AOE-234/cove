@@ -425,7 +425,7 @@ fn menu_quit_can_stop_waiting_for_a_closed_windows_last_write() {
     let release = d.block_pdf_worker(w, LIMIT);
     d.edit(w, note("Still mine"));
     d.send(Message::WindowClosed(w));
-    assert_eq!(d.prev.pending_saves, 1);
+    assert_eq!(d.prev.pending_saves.len(), 1);
     d.quit(survivor);
     wait_for(&mut d, "other window settled", |d| {
         d.prev.closing.is_empty()
@@ -434,11 +434,11 @@ fn menu_quit_can_stop_waiting_for_a_closed_windows_last_write() {
     let ticket = d.prev.system_quit_ticket;
     d.send(Message::SystemQuitWaitOver(ticket));
     let stopped = !d.prev.quit_in_progress();
-    assert_eq!(d.prev.pending_saves, 1);
+    assert_eq!(d.prev.pending_saves.len(), 1);
     assert!(!d.exited);
     release();
     wait_for(&mut d, "closed window's save", |d| {
-        d.prev.pending_saves == 0
+        d.prev.pending_saves.is_empty()
     });
     assert!(stopped && !d.exited);
     assert_eq!(notes_on_disk(&a), ["Still mine"]);

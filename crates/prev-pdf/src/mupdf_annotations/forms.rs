@@ -78,8 +78,7 @@ fn draw_field(widget: &mut PdfWidget, field: &Field, form: Option<&PdfObject>) -
         } if field.font_size == 0. => {
             let size = field.text_size(&field.value);
             let da = object
-                .get_dict_inheritable("DA")
-                .map_err(engine_error)?
+                .get_dict_inheritable("DA")?
                 .or_else(|| form?.get_dict("DA").ok().flatten())
                 .and_then(|s| s.as_string().ok())
                 .unwrap_or_default();
@@ -91,10 +90,8 @@ fn draw_field(widget: &mut PdfWidget, field: &Field, form: Option<&PdfObject>) -
         _ => None,
     };
     let old = if let Some((key, value)) = replacement {
-        let original = object.get_dict(key).map_err(engine_error)?;
-        object
-            .dict_put(key, PdfObject::new_string(&value).map_err(engine_error)?)
-            .map_err(engine_error)?;
+        let original = object.get_dict(key)?;
+        object.dict_put(key, PdfObject::new_string(&value)?)?;
         Some((key, original))
     } else {
         None
@@ -104,10 +101,9 @@ fn draw_field(widget: &mut PdfWidget, field: &Field, form: Option<&PdfObject>) -
         match original {
             Some(value) => object.dict_put(key, value),
             None => object.dict_delete(key),
-        }
-        .map_err(engine_error)?;
+        }?;
     }
-    result.map_err(engine_error)?;
+    result?;
     Ok(())
 }
 
@@ -116,33 +112,27 @@ pub(super) fn refresh_fields(
     page: &PdfPage,
     widgets: &[PdfObject],
     pages: &[usize],
+    all_drawn: &mut bool,
 ) -> Result<()> {
-    let form = document
-        .catalog()
-        .and_then(|c| c.get_dict("AcroForm"))
-        .map_err(engine_error)?;
-    let all = form
-        .as_ref()
-        .and_then(|f| f.get_dict("NeedAppearances").ok().flatten())
-        .is_some_and(|v| v.as_bool().unwrap_or(false));
+    let form = document.catalog().and_then(|c| c.get_dict("AcroForm"))?;
+    let all = !*all_drawn
+        && form
+            .as_ref()
+            .and_then(|f| f.get_dict("NeedAppearances").ok().flatten())
+            .is_some_and(|v| v.as_bool().unwrap_or(false));
     let mut undrawn = false;
     let mut refresh = |p: &PdfPage| -> Result<()> {
         let space = Space::of(p)?;
         for mut widget in p.widgets() {
-            let id = widget.xref().map_err(engine_error)?;
+            let id = widget.xref()?;
             let changed = widgets.iter().any(|w| w.as_indirect().ok() == Some(id));
             if !changed && !all {
                 continue;
             }
-            let kind = widget.r#type().map_err(engine_error)?;
+            let kind = widget.r#type()?;
             if !matches!(kind, WidgetType::Text | WidgetType::Combobox) {
                 undrawn |= kind != WidgetType::Signature
-                    && widget
-                        .annotation()
-                        .object()
-                        .get_dict("AP")
-                        .map_err(engine_error)?
-                        .is_none();
+                    && widget.annotation().object().get_dict("AP")?.is_none();
                 continue;
             }
             let field = read_field(&widget, kind, space)?;
@@ -153,19 +143,20 @@ pub(super) fn refresh_fields(
         Ok(())
     };
     if all {
-        for index in 0..document.page_count().map_err(engine_error)? {
-            refresh(&document.load_pdf_page(index).map_err(engine_error)?)?;
+        for index in 0..document.page_count()? {
+            refresh(&document.load_pdf_page(index)?)?;
         }
         // Cove draws text and drop-downs. Other readers still have to draw
         // a tick box or list that came without a picture of its own.
         if !undrawn && let Some(mut form) = form {
-            form.dict_delete("NeedAppearances").map_err(engine_error)?;
+            form.dict_delete("NeedAppearances")?;
         }
+        *all_drawn = true;
     } else if pages.is_empty() {
         refresh(page)?;
     } else {
         for &index in pages {
-            refresh(&document.load_pdf_page(index as i32).map_err(engine_error)?)?;
+            refresh(&document.load_pdf_page(index as i32)?)?;
         }
     }
     Ok(())

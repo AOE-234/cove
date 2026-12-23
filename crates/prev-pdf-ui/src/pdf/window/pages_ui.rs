@@ -18,7 +18,7 @@ use iced::{Element, Fill, Point, Task};
 use prev_pdf::engine::{ExportOptions, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
-use super::drag_ui::PagesDragFile;
+use super::drag_ui::{PageOrder, PagesDragFile};
 use super::{Message, PdfWindow, State, THUMBNAIL_SPACING, thumbnail_height};
 use crate::bg::spawn;
 use crate::dialog;

@@ -19,21 +19,7 @@ use prev_pdf::worker::{DocumentHandle, Opened, RenderPool, flatten};
 const VIEW: (f32, f32) = (1728.0, 1070.0);
 const DEVICE_SCALE: f32 = 2.0;
 
-fn ms(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
-}
-
-fn summary(values: &[f64]) -> String {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
-    format!(
-        "median {median:7.1} ms  (min {:6.1}, max {:6.1}, n={})",
-        sorted.first().copied().unwrap_or(0.0),
-        sorted.last().copied().unwrap_or(0.0),
-        sorted.len()
-    )
-}
+use crate::{ms, summary};
 
 /// Runs the viewer's tasks until every visible tile is sharp, then lets the
 /// rest finish; gives the time to sharp.

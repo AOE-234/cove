@@ -184,7 +184,7 @@ const PIXELS_PER_ZOOM_STEP: f32 = 3.0;
 
 /// How many zoom steps a wheel event makes. A mouse wheel moves by whole
 /// lines, and a slow notch reported as a fraction of one still counts for
-/// a step; touchpads, and on macOS most mice, move by pixels.
+/// a step; trackpads and most mice on a Mac move by pixels.
 pub fn wheel_steps(delta: &ScrollDelta) -> f32 {
     match *delta {
         ScrollDelta::Lines { y, .. } if y != 0.0 => y.signum() * y.abs().max(1.0),

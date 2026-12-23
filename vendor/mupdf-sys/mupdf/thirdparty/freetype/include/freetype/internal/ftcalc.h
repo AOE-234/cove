@@ -106,75 +106,10 @@ FT_BEGIN_HEADER
        /* !( __CC_ARM || __ARMCC__ )      */
 
 
-#if defined( __i386__ )
-
-#define FT_MULFIX_ASSEMBLER  FT_MulFix_i386
-
-  /* documentation is in freetype.h */
-
-  static __inline__ FT_Int32
-  FT_MulFix_i386( FT_Int32  a,
-                  FT_Int32  b )
-  {
-    FT_Int32  result;
-
-
-    __asm__ __volatile__ (
-      "imul  %%edx\n"
-      "movl  %%edx, %%ecx\n"
-      "sarl  $31, %%ecx\n"
-      "addl  $0x8000, %%ecx\n"
-      "addl  %%ecx, %%eax\n"
-      "adcl  $0, %%edx\n"
-      "shrl  $16, %%eax\n"
-      "shll  $16, %%edx\n"
-      "addl  %%edx, %%eax\n"
-      : "=a"(result), "=d"(b)
-      : "a"(a), "d"(b)
-      : "%ecx", "cc" );
-    return result;
-  }
-
-#endif /* i386 */
 
 #endif /* __GNUC__ */
 
 
-#ifdef _MSC_VER /* Visual C++ */
-
-#ifdef _M_IX86
-
-#define FT_MULFIX_ASSEMBLER  FT_MulFix_i386
-
-  /* documentation is in freetype.h */
-
-  static __inline FT_Int32
-  FT_MulFix_i386( FT_Int32  a,
-                  FT_Int32  b )
-  {
-    FT_Int32  result;
-
-    __asm
-    {
-      mov eax, a
-      mov edx, b
-      imul edx
-      mov ecx, edx
-      sar ecx, 31
-      add ecx, 8000h
-      add eax, ecx
-      adc edx, 0
-      shr eax, 16
-      shl edx, 16
-      add eax, edx
-      mov result, eax
-    }
-    return result;
-  }
-
-#endif /* _M_IX86 */
-
-#endif /* _MSC_VER */
 
 
 #if defined( __GNUC__ ) && defined( __x86_64__ )
@@ -405,61 +340,6 @@ FT_BEGIN_HEADER
 #define FT_MSB( x )  ( 31 - __builtin_clzl( x ) )
 
 #endif
-
-#elif defined( _MSC_VER ) && _MSC_VER >= 1400
-
-#if defined( _WIN32_WCE )
-
-#include <cmnintrin.h>
-#pragma intrinsic( _CountLeadingZeros )
-
-#define FT_MSB( x )  ( 31 - _CountLeadingZeros( x ) )
-
-#elif defined( _M_ARM64 ) || defined( _M_ARM ) || defined( _M_ARM64EC )
-
-#include <intrin.h>
-#pragma intrinsic( _CountLeadingZeros )
-
-#define FT_MSB( x )  ( 31 - _CountLeadingZeros( x ) )
-
-#elif defined( _M_IX86 ) || defined( _M_AMD64 ) || defined( _M_IA64 )
-
-#include <intrin.h>
-#pragma intrinsic( _BitScanReverse )
-
-  static __inline FT_Int32
-  FT_MSB_i386( FT_UInt32  x )
-  {
-    unsigned long  where;
-
-
-    _BitScanReverse( &where, x );
-
-    return (FT_Int32)where;
-  }
-
-#define FT_MSB( x )  FT_MSB_i386( x )
-
-#endif
-
-#elif defined( __WATCOMC__ ) && defined( __386__ )
-
-  extern __inline FT_Int32
-  FT_MSB_i386( FT_UInt32  x );
-
-#pragma aux FT_MSB_i386 =             \
-  "bsr eax, eax"                      \
-  __parm [__eax] __nomemory           \
-  __value [__eax]                     \
-  __modify __exact [__eax] __nomemory;
-
-#define FT_MSB( x )  FT_MSB_i386( x )
-
-#elif defined( __SunOS_5_11 )
-
-#include <string.h>
-
-#define FT_MSB( x )  ( fls( x ) - 1 )
 
 #elif defined( __DECC ) || defined( __DECCXX )
 

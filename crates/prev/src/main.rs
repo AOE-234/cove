@@ -3,11 +3,9 @@
 
 use std::path::PathBuf;
 
-use iced::futures::channel::mpsc::UnboundedSender;
 use prev::instance::{self, Role};
 use prev::ui;
-use prev_app::post;
-use prev_app::{External, app, send};
+use prev_app::{External, app, post};
 
 fn usage_help() -> String {
     let help = prev::fl!("usage-help");
@@ -82,7 +80,7 @@ fn main() -> iced::Result {
         }
         paths.push(PathBuf::from(argument));
     }
-    let sender = prev_app::event_channel();
+    prev_app::event_channel();
     let _pressure = memory_pressure();
 
     if let Some(socket) =
@@ -91,9 +89,9 @@ fn main() -> iced::Result {
         match instance::claim_or_forward(&socket, &paths) {
             Ok(Role::Forwarded) => return Ok(()),
             Ok(Role::Primary(listener)) => {
-                let files = sender.clone();
-                listener.spawn(move |paths| send(&files, External::OpenPaths(paths)));
-                serve_control(&sender);
+                listener.spawn(|paths| post(External::OpenPaths(paths)));
+                #[cfg(feature = "mcp")]
+                serve_control();
             }
             Err(error) => eprintln!("prev: running without single instance: {error}"),
         }
@@ -113,78 +111,58 @@ fn main() -> iced::Result {
             let _ = iced::advanced::graphics::text::font_system();
         });
 
-    // Files Finder and the Dock hand the app, which macOS sends to the
-    // running prev instead of starting another.
-    {
-        prev::title_bar_macos::disable_automatic_window_tabbing();
-        prev_frame_timing::set_render_result_filter(|message| {
-            use prev::pdf::{viewer::PdfMessage, window::Message::Viewer};
-            let app::Message::Pdf(id, Viewer(mut_ref)) = message.downcast_ref::<app::Message>()?
-            else {
-                return None;
-            };
-            let mut result = mut_ref;
-            while let PdfMessage::Fresh(_, inner) = result {
-                result = inner;
-            }
-            matches!(
-                result,
-                PdfMessage::DisplayReady(..)
-                    | PdfMessage::PreviewReady(..)
-                    | PdfMessage::TileReady(..)
-                    | PdfMessage::TextReady(..)
-                    | PdfMessage::LinksReady(..)
-            )
-            .then(|| app::paced_window(*id))
-            .flatten()
-        });
-        prev_frame_timing::set_external_command_filter(|message| {
-            matches!(
-                message.downcast_ref::<app::Message>(),
-                Some(app::Message::External(
-                    External::Control(_)
-                        | External::Assistant(_, _)
-                        | External::OpenPaths(_)
-                        | External::OpenRecentInNewTab(_)
-                        | External::OpenRecentInNewWindow(_)
-                        | External::OpenFinderInNewWindow
-                        | External::SaveForShare
-                        | External::SystemQuitRequested
-                ))
-            )
-        });
-        let files = sender.clone();
-        winit::platform::open_files::set_handler(move |paths| {
-            send(&files, External::OpenPaths(paths))
-        });
-        let termination = sender.clone();
-        winit::platform::termination::set_handler(move || {
-            send(&termination, External::SystemQuitRequested)
-        });
-        let menu = sender.clone();
-        prev::menu_macos::set_handler(move |action| send(&menu, External::Menu(action)));
-        prev::share_macos::set_save_handler(|| post(External::SaveForShare));
-        prev::share_macos::set_event_handler(|event| post(External::Share(event)));
-        prev::recents_macos::enable_durable_store();
-        prev::recents_macos::set_handler(|event| match event {
-            prev::recents_macos::Event::OpenInNewTab(path) => {
-                post(External::OpenRecentInNewTab(path))
-            }
-            prev::recents_macos::Event::OpenInNewWindow(path) => {
-                post(External::OpenRecentInNewWindow(path))
-            }
-            prev::recents_macos::Event::OpenFinderInNewWindow => {
-                post(External::OpenFinderInNewWindow)
-            }
-            prev::recents_macos::Event::Cleared => post(External::RecentsCleared),
-        });
-    }
-
-    {
-        let sender = sender.clone();
-        prev::dnd::set_accepted_mimes(prev::drag::accepted_types());
-        prev::dnd::set_drag_handler(move |event| send(&sender, External::Drag(event)));
-    }
+    prev::title_bar_macos::disable_automatic_window_tabbing();
+    prev_frame_timing::set_render_result_filter(|message| {
+        use prev::pdf::{viewer::PdfMessage, window::Message::Viewer};
+        let app::Message::Pdf(id, Viewer(mut_ref)) = message.downcast_ref::<app::Message>()? else {
+            return None;
+        };
+        let mut result = mut_ref;
+        while let PdfMessage::Fresh(_, inner) = result {
+            result = inner;
+        }
+        matches!(
+            result,
+            PdfMessage::DisplayReady(..)
+                | PdfMessage::PreviewReady(..)
+                | PdfMessage::TileReady(..)
+                | PdfMessage::TextReady(..)
+                | PdfMessage::LinksReady(..)
+        )
+        .then(|| app::paced_window(*id))
+        .flatten()
+    });
+    prev_frame_timing::set_external_command_filter(|message| {
+        matches!(
+            message.downcast_ref::<app::Message>(),
+            Some(app::Message::External(
+                External::Control(_)
+                    | External::Assistant(_, _)
+                    | External::OpenPaths(_)
+                    | External::OpenRecentInNewTab(_)
+                    | External::OpenRecentInNewWindow(_)
+                    | External::OpenFinderInNewWindow
+                    | External::SaveForShare
+                    | External::SystemQuitRequested
+            ))
+        )
+    });
+    winit::platform::open_files::set_handler(|paths| post(External::OpenPaths(paths)));
+    winit::platform::termination::set_handler(|| post(External::SystemQuitRequested));
+    prev::menu_macos::set_handler(|action| post(External::Menu(action)));
+    prev::share_macos::set_save_handler(|| post(External::SaveForShare));
+    prev::share_macos::set_event_handler(|event| post(External::Share(event)));
+    prev::recents_macos::enable_durable_store();
+    prev::recents_macos::set_handler(|event| match event {
+        prev::recents_macos::Event::OpenInNewTab(path) => post(External::OpenRecentInNewTab(path)),
+        prev::recents_macos::Event::OpenInNewWindow(path) => {
+            post(External::OpenRecentInNewWindow(path))
+        }
+        prev::recents_macos::Event::OpenFinderInNewWindow => post(External::OpenFinderInNewWindow),
+        prev::recents_macos::Event::Cleared => post(External::RecentsCleared),
+    });
+    prev::dnd::set_accepted_mimes(prev::drag::accepted_types());
+    prev::dnd::set_drag_handler(|event| post(External::Drag(event)));
 
     iced::daemon(
         move || app::Prev::boot(paths.clone()),
@@ -208,14 +186,12 @@ fn main() -> iced::Result {
 
 /// Opens the control channel, whose calls the app answers. prev runs
 /// without it if it cannot be opened.
-fn serve_control(sender: &UnboundedSender<External>) {
-    let sender = sender.clone();
+#[cfg(feature = "mcp")]
+fn serve_control() {
     let opened = prev::control::address()
         // A call the app can no longer take is dropped, which answers it
         // with an error.
-        .and_then(|address| {
-            prev::control::serve(address, move |call| send(&sender, External::Control(call)))
-        });
+        .and_then(|address| prev::control::serve(address, |call| post(External::Control(call))));
     if let Err(error) = opened {
         eprintln!("prev: running without the control channel: {error}");
     }

@@ -1,8 +1,8 @@
 use super::*;
 use stream::invalid;
 
-fn inline_png(bytes: &[u8]) -> Value {
-    json!({"inlineData":{"mimeType":"image/png","data":png_b64(bytes)}})
+fn inline_png(encoded: &str) -> Value {
+    json!({"inlineData":{"mimeType":"image/png","data":encoded}})
 }
 
 fn call(part: &Value) -> Call {

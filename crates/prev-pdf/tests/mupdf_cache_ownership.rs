@@ -11,9 +11,8 @@
 )]
 
 use mupdf_sys::{
-    mupdf_drop_base_context, mupdf_new_base_context, pdf_create_document, pdf_drop_document,
-    pdf_drop_font, pdf_drop_obj, pdf_find_item, pdf_font_desc, pdf_new_dict, pdf_new_font_desc,
-    pdf_store_item,
+    fz_drop_context, mupdf_new_base_context, pdf_create_document, pdf_drop_document, pdf_drop_font,
+    pdf_drop_obj, pdf_find_item, pdf_font_desc, pdf_new_dict, pdf_new_font_desc, pdf_store_item,
 };
 
 #[test]
@@ -49,7 +48,7 @@ fn a_cached_item_is_found_only_by_its_own_document() {
         pdf_drop_obj(ctx, original);
         pdf_drop_document(ctx, second);
         pdf_drop_document(ctx, first);
-        mupdf_drop_base_context(ctx);
+        fz_drop_context(ctx);
         found
     };
     assert_eq!(

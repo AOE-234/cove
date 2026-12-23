@@ -1,5 +1,21 @@
 use super::*;
 
+/// The document `bytes` hold, if it opens without repair, asks for
+/// `password` (or for none), and has `pages` pages.
+pub(crate) fn opened_whole(
+    engine: &dyn Engine,
+    bytes: &[u8],
+    password: Option<&str>,
+    pages: usize,
+) -> Option<Box<dyn Document>> {
+    let mut copy = engine.open_bytes(bytes).ok()?;
+    let unlocked = match password {
+        Some(password) => copy.needs_password() && copy.authenticate(password),
+        None => !copy.needs_password(),
+    };
+    (unlocked && copy.page_count().ok() == Some(pages) && !copy.was_repaired()).then_some(copy)
+}
+
 impl DocumentThread {
     pub(super) fn save(
         &mut self,
@@ -81,17 +97,17 @@ impl DocumentThread {
 
     fn validated_save(&mut self) -> Result<(Vec<u8>, Box<dyn Document>, usize)> {
         let pages = self.document.page_count()?;
-        let notes = notes_of(self.document.as_ref(), pages);
-        let fields = field_values(self.document.as_ref(), pages)?;
+        let (notes, fields) = contents_of(self.document.as_ref(), pages)?;
         let bytes = self.document.save()?;
         let mut checked = self.check(&bytes, pages)?;
         // Every note the open document has must be in what would replace
         // the file. A save that lost one is refused, and the
         // open document, which still has it, stays for an export.
-        if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
+        let (saved_notes, saved_fields) = contents_of(checked.as_ref(), pages)?;
+        if !notes_kept(&notes, &saved_notes) {
             return Err(Error::SavedLostNotes);
         }
-        if field_values(checked.as_ref(), pages)? != fields {
+        if saved_fields != fields {
             return Err(Error::Engine(
                 "The saved PDF did not keep every form field value.".into(),
             ));
@@ -156,8 +172,7 @@ impl DocumentThread {
         // different file and lose this window's edits.
         self.document = checked;
         let new_stamp = write(&bytes, self.expected_stamp.as_ref()).map_err(|error| {
-            self.displays.clear();
-            self.recent.clear();
+            self.forget_pages();
             Error::Write(error)
         })?;
         self.set_expected_stamp(new_stamp);
@@ -191,22 +206,11 @@ impl DocumentThread {
         Ok(outcome)
     }
 
-    /// The document `bytes` hold, if it opens without repair, asks for the
-    /// password this one was unlocked with (or for none, as this one), and
-    /// has `pages` pages.
+    /// The document a save's `bytes` hold: it asks for the password this one
+    /// was unlocked with (or for none, as this one).
     fn check(&self, bytes: &[u8], pages: usize) -> Result<Box<dyn Document>> {
-        let mut copy = self
-            .engine
-            .open_bytes(bytes)
-            .map_err(|_| Error::SavedUnreadable)?;
-        let unlocked = match &self.password {
-            Some(password) => copy.needs_password() && copy.authenticate(password),
-            None => !copy.needs_password(),
-        };
-        if !unlocked || copy.page_count().ok() != Some(pages) || copy.was_repaired() {
-            return Err(Error::SavedUnreadable);
-        }
-        Ok(copy)
+        opened_whole(self.engine.as_ref(), bytes, self.password.as_deref(), pages)
+            .ok_or(Error::SavedUnreadable)
     }
 
     pub(super) fn enhanced_copy(
@@ -214,6 +218,7 @@ impl DocumentThread {
         edits: crate::sharpen::Enhancements,
         write: EnhancedWriter,
     ) -> Result<()> {
+        self.require_page_order()?;
         if edits.values().all(Vec::is_empty) {
             return Err(Error::Engine("No images are sharpened.".into()));
         }
@@ -238,6 +243,10 @@ impl DocumentThread {
     }
 
     pub(super) fn export(&mut self, options: &ExportOptions, write: Writer) -> Result<()> {
+        // A whole, unmodified copy remains available for recovery.
+        if options.pages.is_some() || !self.figures.active.is_empty() {
+            self.require_page_order()?;
+        }
         let pages = match &options.pages {
             Some(pages) => pages.len(),
             None => self.document.page_count()?,
@@ -263,16 +272,10 @@ impl DocumentThread {
     /// without repair, asking for the password chosen for it (or for
     /// none), with `pages` pages.
     fn check_export(&self, bytes: &[u8], options: &ExportOptions, pages: usize) -> Result<()> {
-        let failed = || Error::Engine("the copy did not come out as it should".into());
-        let mut copy = self.engine.open_bytes(bytes).map_err(|_| failed())?;
-        let unlocked = match options.password.as_deref().filter(|p| !p.is_empty()) {
-            Some(password) => copy.needs_password() && copy.authenticate(password),
-            None => !copy.needs_password(),
-        };
-        if !unlocked || copy.page_count().ok() != Some(pages) || copy.was_repaired() {
-            return Err(failed());
-        }
-        Ok(())
+        let password = options.password.as_deref().filter(|p| !p.is_empty());
+        opened_whole(self.engine.as_ref(), bytes, password, pages)
+            .map(drop)
+            .ok_or_else(|| Error::Engine("the copy did not come out as it should".into()))
     }
 
     /// The open document copied whole into a new one, every edit
@@ -282,12 +285,9 @@ impl DocumentThread {
     fn copy_whole(&self) -> Result<(Vec<u8>, Box<dyn Document>)> {
         let pages = self.document.page_count()?;
         let bytes = self.document.copy_whole()?;
-        let copy = self.engine.open_bytes(&bytes)?;
-        if copy.needs_password() || copy.page_count()? != pages {
-            return Err(Error::Engine(
-                "the copy of the document did not come out whole".into(),
-            ));
-        }
+        let copy = opened_whole(self.engine.as_ref(), &bytes, None, pages).ok_or_else(|| {
+            Error::Engine("the copy of the document did not come out whole".into())
+        })?;
         Ok((bytes, copy))
     }
 
@@ -298,27 +298,32 @@ impl DocumentThread {
     pub(super) fn print_copy(&self) -> Result<Vec<u8>> {
         let pages: Vec<usize> = (0..self.document.page_count()?).collect();
         let bytes = self.extract_visible(&pages)?;
-        let copy = self.engine.open_bytes(&bytes)?;
-        if copy.needs_password() || copy.page_count()? != pages.len() {
-            return Err(Error::Engine(
-                "the copy for printing did not come out whole".into(),
-            ));
-        }
-        Ok(bytes)
+        opened_whole(self.engine.as_ref(), &bytes, None, pages.len())
+            .map(|_| bytes)
+            .ok_or_else(|| Error::Engine("the copy for printing did not come out whole".into()))
     }
 }
 
+/// Each page's notes, as [`notes_of`] gives them, and every field's page,
+/// number and value.
+type Contents = (Vec<Option<Vec<String>>>, Vec<(usize, i32, String)>);
+
 /// Whole saves preserve widget numbers. Compare the actual values, including
 /// empty fields, without depending on the order of widgets on a page.
-fn field_values(document: &dyn Document, pages: usize) -> Result<Vec<(usize, i32, String)>> {
+fn contents_of(document: &dyn Document, pages: usize) -> Result<Contents> {
+    let mut notes = Vec::with_capacity(pages);
     let mut values = Vec::new();
     for page in 0..pages {
-        for field in document.fields(page)? {
-            values.push((page, field.id, field.value));
-        }
+        let (marks, fields) = document.marks_and_fields(page)?;
+        notes.push(marks.ok().map(note_marks));
+        values.extend(
+            fields
+                .into_iter()
+                .map(|field| (page, field.id, field.value)),
+        );
     }
     values.sort_unstable();
-    Ok(values)
+    Ok((notes, values))
 }
 
 /// Each page's notes, to tell whether a saved copy kept them: a note with
@@ -327,14 +332,14 @@ fn field_values(document: &dyn Document, pages: usize) -> Result<Vec<(usize, i32
 /// could not be read.
 fn notes_of(document: &dyn Document, pages: usize) -> Vec<Option<Vec<String>>> {
     (0..pages)
-        .map(|page| {
-            document.annotations(page).ok().map(|notes| {
-                let mut marks: Vec<String> = notes.iter().map(note_mark).collect();
-                marks.sort();
-                marks
-            })
-        })
+        .map(|page| document.annotations(page).ok().map(note_marks))
         .collect()
+}
+
+fn note_marks(notes: Vec<crate::annotation::Annotation>) -> Vec<String> {
+    let mut marks: Vec<String> = notes.iter().map(note_mark).collect();
+    marks.sort();
+    marks
 }
 
 fn note_mark(note: &crate::annotation::Annotation) -> String {

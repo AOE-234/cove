@@ -245,10 +245,7 @@ fn horizontal_page_drags_write_exact_pages_live_grades_and_refuse_unreadable() {
                 );
             }
         }
-        w.outgoing_pages = Some(OutgoingPages {
-            pages: exported,
-            handled: false,
-        });
+        w.set_outgoing_pages(exported);
         assert!(iced_runtime::task::into_stream(w.drag_ended(Some(Action::Copy))).is_none());
         assert!(
             w.viewer().unwrap().page_count() == SOURCE_PAGES
@@ -293,7 +290,7 @@ fn horizontal_page_drags_write_exact_pages_live_grades_and_refuse_unreadable() {
     assert!(
         w.notice() == Some("Could not drag the pages: the copy did not come out as it should")
             && !w.take_drag_started()
-            && w.outgoing_pages.is_none()
+            && w.outgoing_page_count().is_none()
     );
 }
 

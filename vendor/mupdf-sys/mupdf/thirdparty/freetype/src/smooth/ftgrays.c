@@ -362,24 +362,6 @@ typedef ptrdiff_t  FT_PtrDist;
     }                                                              \
   FT_END_STMNT
 
-#if defined( __GNUC__ ) && __GNUC__ < 7 && defined( __arm__ )
-  /* Work around a bug specific to GCC which make the compiler fail to */
-  /* optimize a division and modulo operation on the same parameters   */
-  /* into a single call to `__aeabi_idivmod'.  See                     */
-  /*                                                                   */
-  /*  https://gcc.gnu.org/bugzilla/show_bug.cgi?id=43721               */
-#undef FT_DIV_MOD
-#define FT_DIV_MOD( type, dividend, divisor, quotient, remainder ) \
-  FT_BEGIN_STMNT                                                   \
-    (quotient)  = (type)( (dividend) / (divisor) );                \
-    (remainder) = (type)( (dividend) - (quotient) * (divisor) );   \
-    if ( (remainder) < 0 )                                         \
-    {                                                              \
-      (quotient)--;                                                \
-      (remainder) += (type)(divisor);                              \
-    }                                                              \
-  FT_END_STMNT
-#endif /* __arm__ */
 
 
   /* Calculating coverages for a slanted line requires a division each */
@@ -479,13 +461,6 @@ typedef ptrdiff_t  FT_PtrDist;
 #define FT_MAX_GRAY_SPANS  16
 
 
-#if defined( _MSC_VER )      /* Visual C++ (and Intel C++) */
-  /* We disable the warning `structure was padded due to   */
-  /* __declspec(align())' in order to compile cleanly with */
-  /* the maximum level of warnings.                        */
-#pragma warning( push )
-#pragma warning( disable : 4324 )
-#endif /* _MSC_VER */
 
   typedef struct  gray_TWorker_
   {
@@ -514,9 +489,6 @@ typedef ptrdiff_t  FT_PtrDist;
 
   } gray_TWorker, *gray_PWorker;
 
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
 
 #ifndef FT_STATIC_RASTER
 #define ras  (*worker)

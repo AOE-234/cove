@@ -30,8 +30,8 @@ pub(crate) const PLATE_X: f32 = 5.;
 pub(crate) const PLATE_Y: f32 = 4.;
 pub(crate) const CHEVRON_SPACE: f32 = 13.;
 
-/// Where a two-line heading's ink sits in its box, in points from the box's
-/// top-left corner.
+/// Where a heading's ink sits in its box, in points from the box's top-left
+/// corner.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct HeadingInk {
     pub left: f32,
@@ -40,33 +40,25 @@ pub struct HeadingInk {
     pub name_baseline: f32,
     /// The name's cap top.
     pub cap_top: f32,
-    /// The second line's baseline, or the name's when there is no second line.
-    pub baseline: f32,
 }
 
 impl HeadingInk {
-    /// A name at `name_px` in the name face over an optional second line at
-    /// `second_px` in the text face; each line's ink is `(left, right)` from
-    /// the box's left edge.
-    pub fn new(name: (f32, f32), name_px: f32, second: Option<(f32, f32)>, second_px: f32) -> Self {
+    /// A name at `name_px` in the name face over an optional second line;
+    /// each line's ink is `(left, right)` from the box's left edge.
+    pub fn new(
+        name: (f32, f32),
+        name_px: f32,
+        second: Option<(f32, f32)>,
+        _second_px: f32,
+    ) -> Self {
         let first = line_metrics(name_px, name_font());
-        match second {
-            Some((left, right)) => Self {
-                left: name.0.min(left),
-                right: name.1.max(right),
-                name,
-                name_baseline: first.baseline,
-                cap_top: first.cap_top,
-                baseline: first.height + line_metrics(second_px, crate::ui::font::TEXT).baseline,
-            },
-            None => Self {
-                left: name.0,
-                right: name.1,
-                name,
-                name_baseline: first.baseline,
-                cap_top: first.cap_top,
-                baseline: first.baseline,
-            },
+        let (left, right) = second.unwrap_or(name);
+        Self {
+            left: name.0.min(left),
+            right: name.1.max(right),
+            name,
+            name_baseline: first.baseline,
+            cap_top: first.cap_top,
         }
     }
 }
@@ -159,11 +151,11 @@ fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents>
                     .unwrap_or_default()
                 {
                     use cosmic_text::Command;
-                    let points = match *command {
-                        Command::MoveTo(p) | Command::LineTo(p) => vec![p],
-                        Command::QuadTo(a, b) => vec![a, b],
-                        Command::CurveTo(a, b, c) => vec![a, b, c],
-                        Command::Close => vec![],
+                    let points: &[_] = match *command {
+                        Command::MoveTo(p) | Command::LineTo(p) => &[p],
+                        Command::QuadTo(a, b) => &[a, b],
+                        Command::CurveTo(a, b, c) => &[a, b, c],
+                        Command::Close => &[],
                     };
                     for p in points {
                         left = left.min(origin + p.x);
@@ -193,7 +185,6 @@ pub fn sf_symbol_ink(
     if let Some(found) = symbols_macos::sf_symbol_ink(sf_name, point, side_pt, medium) {
         return found;
     }
-    let _ = (sf_name, medium);
     let side = side_pt as f32;
     let width = point as f32 * 0.5;
     ((side - width) / 2., (side + width) / 2.)

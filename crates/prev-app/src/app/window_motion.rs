@@ -151,7 +151,7 @@ impl Prev {
             return Task::none();
         }
         self.motion_ticking = true;
-        motion_tick()
+        next_tick(None)
     }
 
     /// A frame: every movement under way steps on; finished pictures go.
@@ -226,37 +226,37 @@ impl Prev {
 
 /// Sets how strongly window `id` shows.
 fn set_window_alpha(id: window::Id, alpha: f64) -> Task<Message> {
-    {
-        window::run(id, move |window| {
-            if let Ok(handle) = window.window_handle() {
-                prev::title_bar_macos::set_alpha(handle, alpha);
-            }
-        })
-        .discard()
-    }
+    window::run(id, move |window| {
+        if let Ok(handle) = window.window_handle() {
+            prev::title_bar_macos::set_alpha(handle, alpha);
+        }
+    })
+    .discard()
 }
 
-fn motion_tick() -> Task<Message> {
+/// Drag and animation clocks stay independent when a drag starts or
+/// finishes with a frame already queued. Count from the previous deadline
+/// to avoid accumulating the time spent drawing each frame.
+pub(super) fn next_tick(drag: Option<u64>) -> Task<Message> {
+    use std::cell::Cell;
     thread_local! {
-        static DUE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+        static DRAG: Cell<Option<Instant>> = const { Cell::new(None) };
+        static MOTION: Cell<Option<Instant>> = const { Cell::new(None) };
     }
-    let wait = DUE.with(|due| until_next(due, FRAME));
-    Task::perform(futures_timer::Delay::new(wait), |()| Message::MotionTick)
-}
-
-/// How long until the next frame, `period` after the last one was due
-/// rather than after it was done, so the frames keep a steady pace
-/// (120 a second, not 95); after a pause, one `period` from now.
-pub(super) fn until_next(due: &std::cell::Cell<Option<Instant>>, period: Duration) -> Duration {
+    let due = if drag.is_some() { &DRAG } else { &MOTION };
     let now = Instant::now();
     let next = due
         .get()
-        .map(|last| last + period)
-        .filter(|next| *next + period > now)
-        .unwrap_or(now + period);
+        .map(|last| last + FRAME)
+        .filter(|next| *next + FRAME > now)
+        .unwrap_or(now + FRAME);
     due.set(Some(next));
-    next.saturating_duration_since(now)
-        .max(Duration::from_millis(1))
+    let wait = next
+        .saturating_duration_since(now)
+        .max(Duration::from_millis(1));
+    Task::perform(futures_timer::Delay::new(wait), move |()| {
+        drag.map_or(Message::MotionTick, Message::WindowDropTick)
+    })
 }
 
 /// With `PREV_TRACE_DRAG` set, notes `what` and when on the error output, to

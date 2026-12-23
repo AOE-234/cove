@@ -263,11 +263,7 @@ typedef struct
 	int32_t  last_pixel;	/* last pixel number */
 } index_t;
 
-#if ARCH_HAS_NEON
-typedef int16_t weight_t;
-#else
 typedef int32_t weight_t;
-#endif
 
 typedef void (zoom_y_fn)(uint8_t        *            dst,
 			const uint8_t  * __restrict tmp,
@@ -292,12 +288,6 @@ typedef void (zoom_x_fn)(uint8_t        * __restrict tmp,
 /* Include the cores */
 #include "deskew_c.h"
 
-#if ARCH_HAS_SSE
-#include "deskew_sse.h"
-#endif
-#if ARCH_HAS_NEON
-#include "deskew_neon.h"
-#endif
 
 enum {
 	SUB_PIX_X = 4,
@@ -691,13 +681,7 @@ fz_new_deskewer(fz_context *ctx,
 
 #define SIMD_SWITCH_CONDITION 1
 
-#if ARCH_HAS_SSE
-#define SIMD_SWITCH(A,B,C) (SIMD_SWITCH_CONDITION ? (A) : (C))
-#elif ARCH_HAS_NEON
-#define SIMD_SWITCH(A,B,C) (SIMD_SWITCH_CONDITION ? (B) : (C))
-#else
 #define SIMD_SWITCH(A,B,C) (C)
-#endif
 
 	deskewer = fz_malloc_struct(ctx, fz_deskewer);
 

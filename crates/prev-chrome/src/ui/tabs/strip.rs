@@ -143,7 +143,7 @@ impl Strip {
                 bar::fit_name_and_detail(&pill.name, folder, width, |s| bar::measure(s, 12.0, font))
                     .0
             } else {
-                bar::fit_tab_name(&pill.name, |name| bar::measure(name, 12.0, font) <= width)
+                bar::fit_name(&pill.name, |name| bar::measure(name, 12.0, font) <= width)
             };
             *name = ShownName {
                 original: pill.name.clone(),
@@ -180,7 +180,6 @@ impl Strip {
         self.pressed.get().is_some()
     }
 
-    /// Forgets a drag under way, as when its tab leaves the window.
     /// If tab `doc` is pulled out of the row and carried, ends
     /// that drag and says where its press began (window coordinates), for
     /// the app to land it as a let-go its row never heard.
@@ -210,6 +209,7 @@ impl Strip {
         }));
     }
 
+    /// Forgets a drag under way, as when its tab leaves the window.
     pub fn end_drag(&self) {
         self.drag.set(None);
         self.pressed.set(None);

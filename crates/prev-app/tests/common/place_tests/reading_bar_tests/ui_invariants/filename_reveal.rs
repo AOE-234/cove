@@ -173,11 +173,7 @@ fn ui_invariant_tab_recents_start_and_photo_sidebar_reveals() {
     let mut app = two_tab_app(920.);
     let file = app._dir.path().join(LONG);
     numbered_packet(&file, &[(612, 792); 3]);
-    app.prev.recent_files = vec![start::RecentFile {
-        path: file.clone(),
-        preview: None,
-        modified: None,
-    }];
+    app.prev.recent_files = vec![start::RecentFile::at(file.clone())];
     let doc = app.doc();
     app.send(Message::Strip(app.id, StripMessage::PlusTogglePin(doc)));
     let row = elision(&mut app, "W");

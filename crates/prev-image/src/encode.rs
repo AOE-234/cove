@@ -236,30 +236,6 @@ fn write_tiff(image: &Pixels<'_>, out: &mut Vec<u8>) -> tiff::TiffResult<()> {
     photo.write_data(image)
 }
 
-/// Serializes `target`. img-parts writes an extended WebP header for
-/// metadata without the alpha flag, so readers would discard the lossless
-/// stream's alpha; set the flag when that stream has alpha.
-fn into_bytes(mut target: DynImage) -> Vec<u8> {
-    use img_parts::riff::RiffContent;
-    use img_parts::webp::{CHUNK_VP8L, CHUNK_VP8X};
-
-    const ALPHA: u8 = 0x10;
-    if let DynImage::WebP(webp) = &mut target
-        && let Some(data) = webp
-            .chunk_by_id(CHUNK_VP8L)
-            .and_then(|c| c.content().data())
-        && data.get(4).is_some_and(|flags| flags & ALPHA != 0)
-        && let Some(header) = webp.chunks_mut().iter_mut().find(|c| c.id() == CHUNK_VP8X)
-        && let RiffContent::Data(flags) = header.content_mut()
-        && !flags.is_empty()
-    {
-        let mut bytes = flags.to_vec();
-        bytes[0] |= ALPHA;
-        *flags = bytes.into();
-    }
-    target.encoder().bytes().to_vec()
-}
-
 /// BMP offsets in the V5 header are relative to the DIB, after the 14-byte
 /// file header. Only embedded data is usable. Never follow a linked profile.
 pub(crate) fn bmp_profile(file: &[u8]) -> Option<&[u8]> {
@@ -291,74 +267,72 @@ fn bmp_in_srgb(out: Vec<u8>, profile: Option<&[u8]>) -> Vec<u8> {
 }
 
 /// Copies EXIF, the ICC color profile and XMP from `original` into
-/// `encoded`, and resets the EXIF orientation because edits apply to the
-/// upright image. BMP has no profile: its colours are converted to sRGB.
+/// `encoded`, less what described the picture before: how it was turned and
+/// its small preview. BMP has no profile: its colours are converted to sRGB.
 pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
-    let tiff = crate::tiff_meta::is_tiff(original);
-    let bmp = original.starts_with(b"BM");
     let tiff_out = crate::tiff_meta::is_tiff(&encoded);
-    let bmp_out = encoded.starts_with(b"BM");
     // img-parts handles JPEG, PNG and WebP. For other formats keep
     // just the colour description, never the layout of the original.
     let source = (original.starts_with(b"\xff\xd8")
         || original.starts_with(b"\x89PNG")
         || original.starts_with(b"RIFF"))
-    .then(|| {
-        DynImage::from_bytes(Bytes::copy_from_slice(original))
-            .ok()
-            .flatten()
-    })
+    .then(|| crate::xmp::open(Bytes::copy_from_slice(original)))
     .flatten();
     let profile = if let Some(source) = &source {
         source.icc_profile()
-    } else if bmp {
+    } else if original.starts_with(b"BM") {
         bmp_profile(original).map(Bytes::copy_from_slice)
     } else {
         // A camera RAW file can have a TIFF header. Only carry layout
         // metadata from a regular TIFF, never from the sensor image.
         let native = crate::apple::profile(original);
-        if tiff && native.is_none() && tiff_out {
+        if native.is_none() && tiff_out && crate::tiff_meta::is_tiff(original) {
             return crate::tiff_meta::carry(original, &encoded).unwrap_or(encoded);
         }
         native
             .or_else(|| crate::tiff_meta::profile(original))
             .map(Bytes::from)
     };
-    // Cross-format TIFF and BMP exports contain RGB samples. A grayscale
-    // or CMYK profile would mislabel those channels.
-    let profile = if tiff || bmp || tiff_out || bmp_out {
-        profile.filter(|p| p.get(16..20) == Some(b"RGB "))
-    } else {
-        profile
-    };
+    // The pixels are written as RGB. A grayscale scan's profile, or a CMYK
+    // one, would say they mean something else.
+    let profile = profile.filter(|p| p.get(16..20) == Some(b"RGB "));
     if tiff_out {
         return profile
-            .and_then(|p| crate::tiff_meta::with_profile(&encoded, p.to_vec()))
+            .and_then(|p| crate::tiff_meta::with_profile(&encoded, p.into()))
             .unwrap_or(encoded);
     }
-    if bmp_out {
+    if encoded.starts_with(b"BM") {
         return bmp_in_srgb(encoded, profile.as_deref());
     }
-    let xmp = crate::xmp::extract(original);
-    if source.is_none() && profile.is_none() && xmp.is_none() {
+    let xmp = match &source {
+        Some(source) => crate::xmp::packet(source),
+        None => crate::tiff_meta::xmp(original),
+    };
+    let exif = source.and_then(|source| source.exif());
+    if profile.is_none() && xmp.is_none() && exif.is_none() {
         return encoded;
     }
-    let Ok(Some(mut target)) = DynImage::from_bytes(Bytes::from(encoded.clone())) else {
-        return encoded;
+    let encoded = Bytes::from(encoded);
+    let Some(mut target) = crate::xmp::open(encoded.clone()) else {
+        return encoded.into();
     };
     target.set_icc_profile(profile);
-    if let Some(source) = source {
-        target.set_exif(source.exif().map(|exif| {
-            let mut exif = exif.to_vec();
-            crate::exif_edit::reset_orientation(&mut exif);
-            Bytes::from(exif)
-        }));
+    // A JPEG has room for so much and no more. Notes that do not fit, which
+    // only another format can hold, stay behind.
+    let most = match target {
+        DynImage::Jpeg(_) => crate::xmp::JPEG_SEGMENT - b"Exif\0\0".len(),
+        _ => usize::MAX,
+    };
+    if let Some(exif) = exif
+        .and_then(|e| crate::tiff_meta::edited_exif(&e))
+        .filter(|e| e.len() <= most)
+    {
+        target.set_exif(Some(exif.into()));
     }
-    let mut out = into_bytes(target);
     if let Some(packet) = xmp {
-        out = crate::xmp::embed(out, &packet);
+        let _ = crate::xmp::set_packet(&mut target, &crate::xmp::for_edited(packet));
     }
-    crate::xmp::normalize_jpeg(out)
+    crate::xmp::into_bytes(target)
 }
 
 #[cfg(test)]
@@ -508,7 +482,7 @@ mod tests {
         let bytes = encode(&frame(), SaveFormat::Jpeg { quality: 90 }).unwrap();
         let mut jpeg = DynImage::from_bytes(Bytes::from(bytes)).unwrap().unwrap();
         jpeg.set_exif(Some(Bytes::from(crate::exif_edit::fixture::exif(6))));
-        jpeg.set_icc_profile(Some(Bytes::from_static(b"fake icc profile")));
+        jpeg.set_icc_profile(Some(Bytes::from_static(b"0123456789abcdefRGB ")));
         crate::xmp::embed(jpeg.encoder().bytes().to_vec(), b"<x:xmpmeta/>")
     }
 
@@ -588,7 +562,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             parsed.icc_profile().as_deref(),
-            Some(&b"fake icc profile"[..])
+            Some(&b"0123456789abcdefRGB "[..])
         );
         let DynImage::Jpeg(jpeg) = &parsed else {
             panic!("not a JPEG")
@@ -730,9 +704,9 @@ mod tests {
         };
         // macOS's own BMP writer turns Display P3 (204, 102, 51) into sRGB
         // (219, 94, 32) (`sips -s format bmp`).
-        for (profile, shown) in [
-            ("Display P3", [219, 94, 32]),
-            ("sRGB Profile", [204, 102, 51]),
+        for (profile, shown, off_by) in [
+            ("Display P3", [219, 94, 32, 255], 1),
+            ("sRGB Profile", [204, 102, 51, 255], 0),
         ] {
             let original = photo(profile);
             let frame = decode(&original, ImageFormat::Png)
@@ -747,49 +721,84 @@ mod tests {
             );
             let opened = crate::apple::copy(&std::sync::Arc::new(bmp), |(w, h)| w.max(h))
                 .unwrap_or_else(|| panic!("ImageIO cannot open the {profile} BMP"));
-            let pixel = &opened.frame.pixels[..3];
+            let pixel = &opened.frame.pixels[..4];
             assert!(
-                pixel.iter().zip(shown).all(|(a, b)| a.abs_diff(b) <= 1),
+                pixel
+                    .iter()
+                    .zip(shown)
+                    .all(|(a, b)| a.abs_diff(b) <= off_by),
                 "{profile}: {pixel:?}, expected {shown:?}"
             );
         }
     }
-}
 
-#[cfg(test)]
-#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
-mod review_321_bmp {
-    /// An ordinary photo tagged sRGB (as many are), exported as BMP.
     #[test]
-    fn review_321_bmp_from_an_ordinary_srgb_tagged_png() {
-        use image::{ImageEncoder, codecs::png::PngEncoder};
-        let icc = std::fs::read("/System/Library/ColorSync/Profiles/sRGB Profile.icc").unwrap();
-        let pixels = [204u8, 102, 51, 255].repeat(64 * 48);
-        let mut png = Vec::new();
-        let mut encoder = PngEncoder::new(&mut png);
-        encoder.set_icc_profile(icc).unwrap();
-        encoder
-            .write_image(&pixels, 64, 48, image::ExtendedColorType::Rgba8)
-            .unwrap();
-        let frame = crate::decode::decode_owned(png.clone(), crate::ImageFormat::Png)
+    fn rgb_exports_leave_out_gray_profiles() {
+        let mut file = DynImage::from_bytes(original_jpeg().into())
             .unwrap()
-            .frames
-            .remove(0);
-        let bmp = crate::encode::carry_metadata(
-            &png,
-            crate::encode::encode(&frame, crate::encode::SaveFormat::Bmp).unwrap(),
-        );
-        let opened = crate::apple::copy(&std::sync::Arc::new(bmp.clone()), |(w, h)| w.max(h));
-        assert_eq!(
-            opened.expect("ImageIO opens it").frame.pixels[..4],
-            [204, 102, 51, 255]
-        );
-        if let Ok(out) = std::env::var("REVIEW_OUT") {
-            std::fs::write(
-                std::path::Path::new(&out).join("srgb-tagged-export.bmp"),
-                bmp,
-            )
             .unwrap();
+        let gray =
+            std::fs::read("/System/Library/ColorSync/Profiles/Generic Gray Profile.icc").unwrap();
+        file.set_icc_profile(Some(gray.into()));
+        let file = file.encoder().bytes();
+        for format in [SaveFormat::Jpeg { quality: 90 }, SaveFormat::Png] {
+            let saved = carry_metadata(&file, encode(&frame(), format).unwrap());
+            let saved = DynImage::from_bytes(saved.into()).unwrap().unwrap();
+            assert_eq!(saved.icc_profile().map(|p| p.len()), None);
+            assert!(saved.exif().is_some());
         }
+    }
+
+    #[test]
+    fn edited_photos_exclude_camera_and_xmp_previews() {
+        use crate::edit::{CropRect, EditStack, Operation};
+        use crate::exif_edit::fixture::{PREVIEW, with_preview};
+        let mut file = DynImage::from_bytes(original_jpeg().into())
+            .unwrap()
+            .unwrap();
+        file.set_exif(Some(with_preview(6).into()));
+        let packet = br#"<meta xmlns:p="http://ns.adobe.com/xap/1.0/" p:Rating="3"><p:Thumbnails>original-name</p:Thumbnails></meta>"#;
+        let file = crate::xmp::embed(file.encoder().bytes().into(), packet);
+        let mut edits = EditStack::default();
+        edits.push(Operation::Crop(CropRect {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 4,
+        }));
+        let photo = decode(&file, ImageFormat::Jpeg).unwrap();
+        let cropped = edits.apply(&photo.frames[0]);
+        for format in [
+            SaveFormat::Jpeg { quality: 90 },
+            SaveFormat::Png,
+            SaveFormat::WebP,
+        ] {
+            let saved = carry_metadata(&file, encode(&cropped, format).unwrap());
+            assert!(!saved.windows(PREVIEW.len()).any(|p| p == PREVIEW));
+            let text = String::from_utf8(crate::xmp::extract(&saved).unwrap()).unwrap();
+            assert!(!text.contains("original-name") && text.contains("Rating"));
+            let exif = exif::Reader::new()
+                .read_from_container(&mut Cursor::new(&saved))
+                .unwrap();
+            assert!(exif.get_field(exif::Tag::Make, exif::In::PRIMARY).is_some());
+            let reopened = image::load_from_memory(&saved).unwrap().into_rgba8();
+            assert_eq!(reopened.dimensions(), (3, 4));
+            if !matches!(format, SaveFormat::Jpeg { .. }) {
+                assert!(reopened.as_raw() == &cropped.pixels);
+            }
+        }
+    }
+
+    /// Photoshop writes packets longer than a JPEG can hold.
+    #[test]
+    fn a_photo_with_very_long_notes_is_still_exported_as_a_jpeg() {
+        let long = format!("<x:xmpmeta>{}</x:xmpmeta>", "history ".repeat(9000));
+        let png = crate::xmp::embed(encode(&frame(), SaveFormat::Png).unwrap(), long.as_bytes());
+        let jpeg = encode(&frame(), SaveFormat::Jpeg { quality: 90 }).unwrap();
+        let saved = carry_metadata(&png, jpeg);
+        assert_eq!(crate::xmp::extract(&saved), None);
+        assert!(decode(&saved, ImageFormat::Jpeg).is_ok());
+        let again = carry_metadata(&png, encode(&frame(), SaveFormat::Png).unwrap());
+        assert_eq!(crate::xmp::extract(&again), Some(long.into_bytes()));
     }
 }

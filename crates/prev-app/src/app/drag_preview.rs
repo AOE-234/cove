@@ -71,6 +71,23 @@ pub struct Thumbnail {
     pub height: u32,
 }
 
+/// Draws `shot` into `frame`'s picture away from the window's own work.
+pub(super) fn shrink(
+    shot: window::Screenshot,
+    frame: PreviewFrame,
+    ready: impl FnOnce(Option<Thumbnail>) -> Message + Send + 'static,
+) -> Task<Message> {
+    // A mid grey hairline reads on light and dark windows alike.
+    let edge = [128, 128, 128, 96];
+    let Size { width, height } = shot.size;
+    Task::perform(
+        prev::bg::spawn(move || {
+            thumbnail(&shot.rgba, width, height, shot.scale_factor, frame, edge)
+        }),
+        move |picture| ready(picture.ok().flatten()),
+    )
+}
+
 /// `shot` (RGBA, `width` by `height` pixels, `density` pixels to the
 /// point) drawn into `frame`'s picture: the tab row left out, shrunk by
 /// averaging, its corners rounded and edged with a hairline.
@@ -253,22 +270,9 @@ impl Prev {
         else {
             return Task::none();
         };
-        let frame = preview.frame;
-        // A mid grey hairline reads on light and dark windows alike.
-        let edge = [128, 128, 128, 96];
-        Task::perform(
-            async move {
-                thumbnail(
-                    &shot.rgba,
-                    shot.size.width,
-                    shot.size.height,
-                    shot.scale_factor,
-                    frame,
-                    edge,
-                )
-            },
-            move |picture| Message::DragPreviewReady(ticket, picture),
-        )
+        shrink(shot, preview.frame, move |picture| {
+            Message::DragPreviewReady(ticket, picture)
+        })
     }
 
     /// The picture is drawn: put it under the pointer.

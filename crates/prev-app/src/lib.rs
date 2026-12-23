@@ -75,7 +75,7 @@ static EXTERNAL_SENDER: OnceLock<UnboundedSender<External>> = OnceLock::new();
 /// Sends `event` to the app from any thread.
 pub fn post(event: External) {
     if let Some(sender) = EXTERNAL_SENDER.get() {
-        send(sender, event);
+        let _ = sender.unbounded_send(event);
     }
 }
 
@@ -83,16 +83,13 @@ pub const VERSION: &str = env!("COVE_VERSION");
 pub const COMMIT: &str = env!("PREV_COMMIT");
 pub const BUILT: &str = env!("PREV_BUILT");
 
-/// Connect the launcher's platform handlers to the app subscription.
-pub fn event_channel() -> UnboundedSender<External> {
-    let (sender, receiver) = mpsc::unbounded();
-    let _ = EXTERNAL_SENDER.set(sender.clone());
-    *EXTERNAL_EVENTS.lock().unwrap() = Some(receiver);
-    sender
-}
-
-pub fn send(sender: &UnboundedSender<External>, event: External) {
-    let _ = sender.unbounded_send(event);
+/// Connect AppKit and the other event sources to the app subscription.
+pub fn event_channel() {
+    EXTERNAL_SENDER.get_or_init(|| {
+        let (sender, receiver) = mpsc::unbounded();
+        *EXTERNAL_EVENTS.lock().unwrap() = Some(receiver);
+        sender
+    });
 }
 
 /// Hands the receiver to the subscription once.

@@ -30,13 +30,9 @@ settings-colors = Rangi
 settings-windows = Madirisha
 settings-default-app = Programu chaguomsingi
 settings-default-app-label = Fungua faili kwa prev
-settings-default-app-note = Fanya prev iwe programu inayofungua PDF, picha, michoro ya SVG na faili za Markdown.
-settings-default-app-note-windows = Windows hukuruhusu kuchagua programu chaguomsingi katika Mipangilio yake tu. Kitufe hiki kinafungua ukurasa wa prev huko.
 settings-default-app-note-macos = macOS hukuomba uthibitishe kila aina: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP na AVIF.
 settings-default-app-status = Aina za faili { $set } kati ya { $total } hufunguka kwa prev.
 settings-default-app-button = Fanya Chaguomsingi
-settings-default-app-button-windows = Fungua Mipangilio
-settings-default-app-no-entry = Kiingizo cha eneo-kazi cha prev hakijasakinishwa, kwa hivyo mfumo hauwezi kufungua faili kwacho. Sakinisha prev kutoka kwa kifurushi au kwa scripts/install.sh.
 settings-default-app-no-bundle = Fungua prev kutoka prev.app ili uifanye kuwa chaguomsingi.
 settings-default-app-failed = Imeshindwa kufanya prev kuwa chaguomsingi: { $error }
 settings-storage = Hifadhi ya faili
@@ -174,14 +170,8 @@ pdf-unlock = Fungua kufuli
 
 pdf-sidebar = Upau wa pembeni
 pdf-page-of = kati ya { $count }
-pdf-zoom-out = Sogeza mbali
-pdf-zoom-in = Vuta karibu
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Tosheleza ukurasa
 pdf-fit-width = Tosheleza upana
-pdf-actual-size = Ukubwa halisi
-pdf-view-continuous = Usogezaji endelevu
-pdf-view-single-page = Ukurasa mmoja
 pdf-view-two-pages = Kurasa mbili
 pdf-undo = Tendua
 pdf-redo = Rudia
@@ -189,8 +179,6 @@ pdf-rotate-left = Zungusha kushoto
 pdf-rotate-right = Zungusha kulia
 pdf-inspector = Kikaguzi
 pdf-markup = Alama
-pdf-export = Hamisha
-pdf-settings = Mipangilio
 
 pdf-search = Tafuta
 pdf-searching = Inatafuta…
@@ -233,7 +221,6 @@ pdf-remove-bookmark = Ondoa alamisho
 
 ## Page editing
 
-pages-menu = Kurasa
 pages-insert-blank = Ingiza Ukurasa Tupu
 pages-insert-file = Ingiza kutoka kwa Faili…
 pages-copy = { $count ->
@@ -332,8 +319,6 @@ action-settings = Mipangilio
 
 ## Toolbar
 
-app-toolbar-keep-shown = Onyesha upau wa zana kila wakati
-app-toolbar-auto-hide = Ficha upau wa zana kielekezi kinapoondoka
 app-toolbar-more = Zaidi
 
 ## File facts
@@ -350,30 +335,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Kiungo { $uri } si sahihi: { $error }
 app-link-open-failed = Imeshindwa kufungua { $uri }: { $error }
-app-paste-needs-wl-clipboard = sakinisha wl-clipboard ili kubandika picha
-app-copy-needs-wl-clipboard = sakinisha wl-clipboard ili kunakili picha
 app-copy-no-pixels = eneo halina pikseli
-app-copy-no-input = wl-copy haina ingizo
-app-copy-failed = wl-copy imeshindwa
-app-clipboard-open-failed = Imeshindwa kufungua ubao wa kunakili: { $error }
-app-copy-image-failed = Imeshindwa kunakili picha: { $error }
+app-copy-failed = Imeshindikana kunakili kwenye ubao wa kunakili
 
 ## Printing
 
 print-failed = Imeshindwa kuchapisha: { $error }
 print-stopped = Uchapishaji umesimama
 print-unavailable = Uchapishaji bado haupatikani kwenye mfumo huu.
-print-no-window = Imeshindwa kuchapisha: hakuna dirisha la kuonyesha kidirisha cha kuchapisha juu yake
-print-dialog-failed = Imeshindwa kuonyesha kidirisha cha kuchapisha: { $error }
-print-job-not-started = printa haikuanza kazi
-print-printer-stopped = printa imesimama
-print-no-dialog = Uchapishaji unahitaji dirisha la kuchapisha la eneo-kazi, linalokuja na lango la eneo-kazi la XDG kama xdg-desktop-portal-gtk.
-print-no-cups = Kuchapisha kwenye faili tu ndiko kunakofanya kazi: printa zinahitaji CUPS, ambayo haijasakinishwa.
-print-cups-stopped = Kuchapisha kwenye faili tu ndiko kunakofanya kazi wakati CUPS, huduma ya uchapishaji, haifanyi kazi.
-print-no-printer = Hakuna printa iliyowekwa, kwa hivyo kuchapisha kwenye faili tu ndiko kunakofanya kazi. Ongeza moja katika mipangilio ya printa au kwenye localhost:631.
-print-not-set-up = { $printer } imepatikana kwenye mtandao lakini haijawekwa, kwa hivyo dirisha la kuchapisha huenda lisiifikie. Iongeze katika mipangilio ya printa au kwenye localhost:631.
 
 ## File dialogs
 
@@ -413,24 +383,15 @@ settings-input-language-note = Huweka upande ambao sehemu tupu ya maandishi inaa
 settings-appearance-system = Mfumo
 settings-appearance-light = Angavu
 settings-appearance-dark = Giza
-settings-omarchy-note = Rangi zinatokana na rangi ya msisitizo ya “{ $theme }”.
 settings-system-accent-note = Rangi zinatokana na rangi ya msisitizo ya mfumo.
 settings-system-accent-none = Mfumo hauna rangi ya msisitizo, kwa hivyo prev inatumia rangi iliyochaguliwa hapa chini.
 settings-accent-chosen-note = Rangi zinatokana na rangi iliyochaguliwa hapa chini.
-settings-auto-hide = Ficha upau wa zana kielekezi kinapoondoka
-settings-auto-hide-note = Upau wa zana huelea juu ya hati na huteleza mbali wakati kielekezi kiko nje ya dirisha.
 settings-animations = Uhuishaji
 settings-animations-note = Pau, paneli na kurasa zinazoteleza, na menyu na vidirisha vinavyofifia taratibu.
 settings-animations-reduced = Umezimwa wakati mfumo unaomba mwendo uliopunguzwa.
 settings-recent-previews = Onyesha onyesho la awali la faili za hivi karibuni
 settings-recent-previews-note = Picha ndogo ya kila PDF au picha ya hivi karibuni katika dirisha la kuanza. Ikizimwa, safu zinaonyesha kigae cha aina yake na hakuna faili ya hivi karibuni inayosomwa.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Mviringo wa pembe
-settings-corner-radius-note = Kwa vidirisha na upau wa zana unaoelea.
-settings-corner-radius-value = pikseli { $radius }
-settings-overlay = Uwazi wa kiwekelezo
-settings-overlay-note = Kiasi cha ukurasa kinachoonekana kupitia upau wa zana unaoelea.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Folda ya sahihi
 settings-storage-versions = Folda ya historia ya matoleo
 settings-storage-bookmarks = Faili ya alamisho

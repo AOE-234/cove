@@ -26,7 +26,6 @@ pub type Batch = Vec<Image>;
 #[derive(Debug, Clone)]
 pub struct Pipeline {
     raw: wgpu::RenderPipeline,
-    backend: wgpu::Backend,
     nearest_sampler: wgpu::Sampler,
     linear_sampler: wgpu::Sampler,
     texture_layout: wgpu::BindGroupLayout,
@@ -37,7 +36,6 @@ impl Pipeline {
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-        backend: wgpu::Backend,
     ) -> Self {
         let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -197,7 +195,6 @@ impl Pipeline {
 
         Pipeline {
             raw: pipeline,
-            backend,
             nearest_sampler,
             linear_sampler,
             texture_layout,
@@ -214,7 +211,6 @@ impl Pipeline {
         Cache::new(
             device,
             queue,
-            self.backend,
             self.texture_layout.clone(),
             shell,
         )

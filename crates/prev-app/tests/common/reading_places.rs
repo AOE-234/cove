@@ -116,6 +116,68 @@ mod tests {
         assert_eq!(std::fs::metadata(&pdf).unwrap().modified().unwrap(), mtime);
     }
 
+    /// The list of reading places is busy while tabs close, as when the disk
+    /// is slow. Closing one must not hold the window; Quit must still wait.
+    #[test]
+    fn closing_a_tab_does_not_wait_for_the_reading_places_and_quit_does() {
+        let limit = Duration::from_secs(5);
+        let dir = crate::app::test_folder();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let list = root.join("places.toml");
+        let files = ["a.pdf", "b.pdf", "c.pdf"].map(|name| root.join(name));
+        files.iter().for_each(|file| packet(file));
+        let mut driver = Driver::new();
+        driver.prev.places = prev_store::places::Places::new(Some(list.clone()));
+        let window = driver.open(&files[0]);
+        for file in &files[1..] {
+            let open = driver
+                .prev
+                .open_from(vec![file.clone()], tab_open::OpenFrom::Strip(window));
+            driver.add(open);
+            assert!(driver.run_until(limit, |d| {
+                d.prev.tab_showing(file) == Some(d.prev.doc(window))
+                    && d.pdf(window).and_then(PdfWindow::viewer).is_some()
+            }));
+        }
+        let [a, b, c] = files
+            .each_ref()
+            .map(|file| driver.prev.tab_showing(file).unwrap());
+        for doc in [a, b, c] {
+            let to = PdfMessage::GoTo {
+                page: 2,
+                point: None,
+            };
+            send(&mut driver, doc, to);
+        }
+        let lock = std::fs::File::create(list.with_extension("lock")).unwrap();
+        lock.try_lock().unwrap();
+        let started = std::time::Instant::now();
+        driver.send(Message::Strip(window, tabs::StripMessage::Close(b)));
+        let held = started.elapsed();
+        // The list gives up on a busy file after 250 ms.
+        assert!(
+            held < Duration::from_millis(240),
+            "the window froze {held:?}"
+        );
+        assert!(driver.run_until(limit, |d| d.prev.tab(b).is_none()));
+        // Opened again at once, it goes back to its page.
+        assert_eq!(driver.prev.places.get(&files[1]).unwrap().page, 2);
+        lock.unlock().unwrap();
+        driver.send(Message::Strip(window, tabs::StripMessage::Close(c)));
+        let _ = driver.prev.places.drain();
+
+        lock.try_lock().unwrap();
+        let busy = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            lock.unlock().unwrap();
+        });
+        driver.quit_and_wait(window, limit);
+        let mut disk = prev_store::places::Places::new(Some(list));
+        assert_eq!(disk.get(&files[0]).map(|place| place.page), Some(2));
+        assert_eq!(disk.get(&files[2]).map(|place| place.page), Some(2));
+        busy.join().unwrap();
+    }
+
     #[test]
     fn clear_recents_aborts_every_dirty_tab_and_only_new_input_writes_a_place() {
         let dir = crate::app::test_folder();

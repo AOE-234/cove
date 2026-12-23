@@ -322,6 +322,9 @@ impl ImageWindow {
         let mut reduced = Task::none();
         let state = match result {
             Ok(mut image) => {
+                if index != self.current {
+                    image.opening_svg = None;
+                }
                 item.awaiting_restore = false;
                 item.reloading_after_revert = false;
                 item.thumbnail = Some(image.thumbnail.clone());

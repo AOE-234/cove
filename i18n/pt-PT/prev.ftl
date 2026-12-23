@@ -29,13 +29,9 @@ settings-colors = Cores
 settings-windows = Janelas
 settings-default-app = Aplicação predefinida
 settings-default-app-label = Abrir ficheiros com o prev
-settings-default-app-note = Torne o prev a aplicação que abre PDF, imagens, desenhos SVG e ficheiros Markdown.
-settings-default-app-note-windows = O Windows só permite escolher as aplicações predefinidas nas suas próprias Definições. Este botão abre lá a página do prev.
 settings-default-app-note-macos = O macOS pede que confirme cada tipo: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP e AVIF.
 settings-default-app-status = { $set } de { $total } tipos de ficheiro abrem com o prev.
 settings-default-app-button = Tornar predefinida
-settings-default-app-button-windows = Abrir Definições
-settings-default-app-no-entry = A entrada de ambiente de trabalho do prev não está instalada, pelo que o sistema não consegue abrir ficheiros com ele. Instale o prev a partir de um pacote ou com scripts/install.sh.
 settings-default-app-no-bundle = Abra o prev a partir de prev.app para o tornar predefinido.
 settings-default-app-failed = Não foi possível tornar o prev predefinido: { $error }
 settings-storage = Armazenamento
@@ -173,14 +169,8 @@ pdf-unlock = Desbloquear
 
 pdf-sidebar = Barra lateral
 pdf-page-of = de { $count }
-pdf-zoom-out = Reduzir
-pdf-zoom-in = Ampliar
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Ajustar à página
 pdf-fit-width = Ajustar à largura
-pdf-actual-size = Tamanho real
-pdf-view-continuous = Deslocamento contínuo
-pdf-view-single-page = Página única
 pdf-view-two-pages = Duas páginas
 pdf-undo = Anular
 pdf-redo = Refazer
@@ -188,8 +178,6 @@ pdf-rotate-left = Rodar para a esquerda
 pdf-rotate-right = Rodar para a direita
 pdf-inspector = Inspetor
 pdf-markup = Marcações
-pdf-export = Exportar
-pdf-settings = Definições
 
 pdf-search = Pesquisar
 pdf-searching = A pesquisar…
@@ -232,7 +220,6 @@ pdf-remove-bookmark = Remover marcador
 
 ## Page editing
 
-pages-menu = Páginas
 pages-insert-blank = Inserir página em branco
 pages-insert-file = Inserir a partir de ficheiro…
 pages-copy = { $count ->
@@ -331,8 +318,6 @@ action-settings = Definições
 
 ## Toolbar
 
-app-toolbar-keep-shown = Manter a barra de ferramentas visível
-app-toolbar-auto-hide = Ocultar a barra de ferramentas quando o ponteiro sai
 app-toolbar-more = Mais
 
 ## File facts
@@ -352,30 +337,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Ligação inválida { $uri }: { $error }
 app-link-open-failed = Não foi possível abrir { $uri }: { $error }
-app-paste-needs-wl-clipboard = instale o wl-clipboard para colar imagens
-app-copy-needs-wl-clipboard = instale o wl-clipboard para copiar imagens
 app-copy-no-pixels = a área não tem píxeis
-app-copy-no-input = o wl-copy não recebeu dados
-app-copy-failed = o wl-copy falhou
-app-clipboard-open-failed = Não foi possível abrir a área de transferência: { $error }
-app-copy-image-failed = Não foi possível copiar a imagem: { $error }
+app-copy-failed = Não foi possível copiar para a área de transferência
 
 ## Printing
 
 print-failed = Não foi possível imprimir: { $error }
 print-stopped = A impressão foi interrompida
 print-unavailable = A impressão ainda não está disponível neste sistema.
-print-no-window = Não foi possível imprimir: não há nenhuma janela sobre a qual mostrar a caixa de diálogo de impressão
-print-dialog-failed = Não foi possível mostrar a caixa de diálogo de impressão: { $error }
-print-job-not-started = a impressora não iniciou o trabalho
-print-printer-stopped = a impressora parou
-print-no-dialog = Para imprimir, é necessária a caixa de diálogo de impressão do ambiente de trabalho, que vem com um portal de ambiente de trabalho XDG como o xdg-desktop-portal-gtk.
-print-no-cups = Só é possível imprimir para um ficheiro: as impressoras precisam do CUPS, que não está instalado.
-print-cups-stopped = Só é possível imprimir para um ficheiro enquanto o CUPS, o serviço de impressão, não estiver em execução.
-print-no-printer = Não há nenhuma impressora configurada, por isso só é possível imprimir para um ficheiro. Adicione uma nas definições de impressoras ou em localhost:631.
-print-not-set-up = { $printer } foi encontrada na rede, mas não está configurada, por isso a caixa de diálogo de impressão pode não a alcançar. Adicione-a nas definições de impressoras ou em localhost:631.
 
 ## File dialogs
 
@@ -415,24 +385,15 @@ settings-input-language-note = Define o lado em que começa um campo de texto va
 settings-appearance-system = Sistema
 settings-appearance-light = Claro
 settings-appearance-dark = Escuro
-settings-omarchy-note = As cores são criadas a partir da cor de destaque de «{ $theme }».
 settings-system-accent-note = As cores são criadas a partir da cor de destaque do sistema.
 settings-system-accent-none = O sistema não tem cor de destaque, pelo que o prev utiliza a cor escolhida abaixo.
 settings-accent-chosen-note = As cores são criadas a partir da cor escolhida abaixo.
-settings-auto-hide = Ocultar a barra de ferramentas quando o ponteiro sai
-settings-auto-hide-note = A barra de ferramentas flutua sobre o documento e recolhe-se enquanto o ponteiro está fora da janela.
 settings-animations = Animações
 settings-animations-note = Barras, painéis e páginas deslizantes, e menus e caixas de diálogo que aparecem e desaparecem suavemente.
 settings-animations-reduced = Desativadas enquanto o sistema pedir movimento reduzido.
 settings-recent-previews = Mostrar pré-visualizações dos ficheiros recentes
 settings-recent-previews-note = Uma pequena imagem de cada PDF ou imagem recente na janela inicial. Desligado, as linhas mostram o mosaico do seu tipo e nenhum ficheiro recente é lido.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Raio dos cantos
-settings-corner-radius-note = Para caixas de diálogo e a barra de ferramentas flutuante.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparência da sobreposição
-settings-overlay-note = Quanto da página se vê através da barra de ferramentas flutuante.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Pasta das assinaturas
 settings-storage-versions = Pasta do histórico de versões
 settings-storage-bookmarks = Ficheiro de marcadores

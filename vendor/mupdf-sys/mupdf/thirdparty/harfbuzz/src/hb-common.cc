@@ -37,14 +37,10 @@
 
 #include <locale.h>
 #ifdef HAVE_XLOCALE_H
-#include <xlocale.h> // Needed on BSD/OS X for uselocale
+#include <xlocale.h>
 #endif
 
-#ifdef WIN32
-#define hb_locale_t _locale_t
-#else
 #define hb_locale_t locale_t
-#endif
 #define hb_setlocale setlocale
 #define hb_uselocale uselocale
 
@@ -737,8 +733,6 @@ hb_version_atleast (unsigned int major,
 {
   return HB_VERSION_ATLEAST (major, minor, micro);
 }
-
-
 
 /* hb_feature_t and hb_variation_t */
 

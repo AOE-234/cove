@@ -367,23 +367,25 @@ impl PdfWindow {
                 Task::batch([apply, sync])
             }
             Message::NoteColorReady {
-                page,
                 id,
                 color,
                 ticket,
                 annotation,
             } => {
                 self.pending_note_colors = self.pending_note_colors.saturating_sub(1);
-                let is_latest = self
+                // Only outstanding picks are kept. The page follows reorders
+                // and a later pick replaces the earlier ticket.
+                let target = self
                     .latest_note_color
-                    .get(&(page, id.clone()))
-                    .is_some_and(|&(latest_ticket, _)| latest_ticket == ticket);
+                    .iter()
+                    .find_map(|((page, name), &latest)| {
+                        (ticket == latest && *name == id).then_some(*page)
+                    });
                 let mut tasks = Vec::new();
-                if is_latest
-                    && self
-                        .viewer()
-                        .is_some_and(|v| !v.page_change_pending() && page < v.page_count())
-                {
+                if let Some(page) = target {
+                    self.latest_note_color.remove(&(page, id.clone()));
+                }
+                if let Some(page) = target.filter(|&page| self.can_edit_page_note(page)) {
                     if self
                         .viewer()
                         .and_then(|v| v.annotation(page, &id))

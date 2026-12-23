@@ -4,16 +4,18 @@ use super::*;
 use std::collections::BTreeMap;
 use stream::{Pending, finish_pending, invalid};
 
-fn user_with_images(text: &str, images: Vec<String>, ollama: bool) -> Value {
+fn user_with_images(text: &str, images: &[&str], ollama: bool) -> Value {
     if images.is_empty() {
         json!({"role":"user","content":text})
     } else if ollama {
         json!({"role":"user","content":text,"images":images})
     } else {
         let mut content = vec![json!({"type":"text","text":text})];
-        content.extend(images.into_iter().map(|s| {
-            json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{s}")}})
-        }));
+        content.extend(
+            images
+                .iter()
+                .map(|s| json!({"type":"image_url","image_url":{"url":png_url(s)}})),
+        );
         json!({"role":"user","content":content})
     }
 }
@@ -63,8 +65,8 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
     for m in history {
         match m {
             Message::User(text, images) => {
-                let b64 = images.iter().map(|png| png_b64(png)).collect();
-                messages.push(user_with_images(text, b64, ollama));
+                let b64: Vec<_> = images.iter().map(String::as_str).collect();
+                messages.push(user_with_images(text, &b64, ollama));
             }
             Message::Assistant(parts) => messages.push(assistant(parts, ollama)),
             Message::Results(blocks) => {
@@ -72,7 +74,7 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
                 for b in blocks {
                     for p in &b.content {
                         if let Content::Png(bytes) = p {
-                            images.push(png_b64(bytes));
+                            images.push(bytes.as_str());
                         }
                     }
                     let mut result = json!({"role":"tool","content":b.text()});
@@ -86,7 +88,7 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
                 if !images.is_empty() {
                     messages.push(user_with_images(
                         "The pictures the tools gave:",
-                        images,
+                        &images,
                         ollama,
                     ));
                 }

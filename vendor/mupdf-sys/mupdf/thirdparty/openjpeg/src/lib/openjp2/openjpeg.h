@@ -54,9 +54,7 @@ The inline keyword is supported by C99 but not by C90.
 Most compilers implement their own version of this keyword ...
 */
 #ifndef INLINE
-#if defined(_MSC_VER)
-#define INLINE __forceinline
-#elif defined(__GNUC__)
+#if   defined(__GNUC__)
 #define INLINE __inline__
 #elif defined(__MWERKS__)
 #define INLINE inline
@@ -69,8 +67,6 @@ Most compilers implement their own version of this keyword ...
 /* deprecated attribute */
 #ifdef __GNUC__
 #define OPJ_DEPRECATED(func) func __attribute__ ((deprecated))
-#elif defined(_MSC_VER)
-#define OPJ_DEPRECATED(func) __declspec(deprecated) func
 #else
 #pragma message("WARNING: You need to implement DEPRECATED for this compiler")
 #define OPJ_DEPRECATED(func) func
@@ -82,9 +78,8 @@ Most compilers implement their own version of this keyword ...
 #define OPJ_DEPRECATED_STRUCT_MEMBER(memb, msg) memb
 #endif
 
-#if defined(OPJ_STATIC) || !defined(_WIN32)
 /* http://gcc.gnu.org/wiki/Visibility */
-#   if !defined(_WIN32) && __GNUC__ >= 4
+#   if __GNUC__ >= 4
 #       if defined(OPJ_STATIC) /* static library uses "hidden" */
 #           define OPJ_API    __attribute__ ((visibility ("hidden")))
 #       else
@@ -96,22 +91,6 @@ Most compilers implement their own version of this keyword ...
 #       define OPJ_LOCAL
 #   endif
 #   define OPJ_CALLCONV
-#else
-#   define OPJ_CALLCONV __stdcall
-/*
-The following ifdef block is the standard way of creating macros which make exporting
-from a DLL simpler. All files within this DLL are compiled with the OPJ_EXPORTS
-symbol defined on the command line. this symbol should not be defined on any project
-that uses this DLL. This way any other project whose source files include this file see
-OPJ_API functions as being imported from a DLL, whereas this DLL sees symbols
-defined with this macro as being exported.
-*/
-#   if defined(OPJ_EXPORTS) || defined(DLL_EXPORT)
-#       define OPJ_API __declspec(dllexport)
-#   else
-#       define OPJ_API __declspec(dllimport)
-#   endif /* OPJ_EXPORTS */
-#endif /* !OPJ_STATIC || !_WIN32 */
 
 typedef int OPJ_BOOL;
 #define OPJ_TRUE 1

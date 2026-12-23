@@ -1,11 +1,8 @@
-use std::{ffi::CString, io::Read, ptr::NonNull};
+use std::ptr::NonNull;
 
 use mupdf_sys::*;
 
-use crate::{
-    array::FzArray, context, non_null, rust_vec_from_ffi_ptr, Buffer, Colorspace, Cookie, Device,
-    DisplayListImage, Error, Image, Matrix, Pixmap, Quad, Rect, TextPage, TextPageFlags,
-};
+use crate::{context, non_null, Device, Error, Matrix, Rect, TextPage};
 
 #[derive(Debug)]
 pub struct DisplayList {
@@ -27,7 +24,7 @@ impl DisplayList {
         self.inner.as_ptr()
     }
 
-    pub fn new(media_box: Rect) -> Result<Self, Error> {
+    pub(crate) fn new(media_box: Rect) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_new_display_list(context(), media_box.into())) }
             .and_then(|inner| unsafe { Self::from_raw(inner) })
     }
@@ -37,65 +34,11 @@ impl DisplayList {
         rect.into()
     }
 
-    pub fn to_pixmap(&self, ctm: &Matrix, cs: &Colorspace, alpha: bool) -> Result<Pixmap, Error> {
-        unsafe {
-            ffi_try!(mupdf_display_list_to_pixmap(
-                context(),
-                self.as_ptr(),
-                ctm.into(),
-                cs.inner,
-                alpha
-            ))
-        }
-        .map(|inner| unsafe { Pixmap::from_raw(inner) })
-    }
-
-    pub fn to_svg(&self, ctm: &Matrix) -> Result<String, Error> {
-        let inner = unsafe {
-            ffi_try!(mupdf_display_list_to_svg(
-                context(),
-                self.as_ptr(),
-                ctm.into(),
-                std::ptr::null_mut()
-            ))
-        }?;
-        let mut buf = unsafe { Buffer::from_raw(inner) };
-        let mut svg = String::new();
-        buf.read_to_string(&mut svg)?;
-        Ok(svg)
-    }
-
-    pub fn to_svg_with_cookie(&self, ctm: &Matrix, cookie: &Cookie) -> Result<String, Error> {
-        let inner = unsafe {
-            ffi_try!(mupdf_display_list_to_svg(
-                context(),
-                self.as_ptr(),
-                ctm.into(),
-                cookie.inner
-            ))
-        }?;
-        let mut buf = unsafe { Buffer::from_raw(inner) };
-        let mut svg = String::new();
-        buf.read_to_string(&mut svg)?;
-        Ok(svg)
-    }
-
-    pub fn to_text_page(&self, opts: TextPageFlags) -> Result<TextPage, Error> {
-        let inner = unsafe {
-            ffi_try!(mupdf_display_list_to_text_page(
-                context(),
-                self.as_ptr(),
-                opts.bits() as _
-            ))?
-        };
-
-        let inner = non_null(inner)?;
-
-        Ok(TextPage { inner })
-    }
-
-    pub fn to_image(&self, width: f32, height: f32) -> Result<DisplayListImage<'_>, Error> {
-        Image::from_display_list(self, width, height)
+    pub fn to_text_page(&self) -> Result<TextPage, Error> {
+        let inner = unsafe { ffi_try!(mupdf_display_list_to_text_page(context(), self.as_ptr())) }?;
+        Ok(TextPage {
+            inner: non_null(inner)?,
+        })
     }
 
     pub fn run(&self, device: &Device, ctm: &Matrix, area: Rect) -> Result<(), Error> {
@@ -105,13 +48,12 @@ impl DisplayList {
                 self.as_ptr(),
                 device.dev,
                 ctm.into(),
-                area.into(),
-                std::ptr::null_mut()
+                area.into()
             ))
         }
     }
 
-    /// Draw wide RGB objects for the Mac's untagged display surface.
+    /// Draw wide RGB objects for the untagged display surface.
     pub fn run_for_display(&self, device: &Device, ctm: &Matrix, area: Rect) -> Result<(), Error> {
         unsafe {
             ffi_try!(mupdf_display_list_run_for_display(
@@ -123,45 +65,6 @@ impl DisplayList {
             ))
         }
     }
-
-    pub fn run_with_cookie(
-        &self,
-        device: &Device,
-        ctm: &Matrix,
-        area: Rect,
-        cookie: &Cookie,
-    ) -> Result<(), Error> {
-        unsafe {
-            ffi_try!(mupdf_display_list_run(
-                context(),
-                self.as_ptr(),
-                device.dev,
-                ctm.into(),
-                area.into(),
-                cookie.inner
-            ))
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        unsafe { fz_display_list_is_empty(context(), self.as_ptr()) > 0 }
-    }
-
-    pub fn search(&self, needle: &str, hit_max: u32) -> Result<FzArray<Quad>, Error> {
-        let c_needle = CString::new(needle)?;
-        let hit_max = if hit_max < 1 { 16 } else { hit_max };
-        let mut hit_count = 0;
-        unsafe {
-            ffi_try!(mupdf_search_display_list(
-                context(),
-                self.as_ptr(),
-                c_needle.as_ptr(),
-                hit_max as i32,
-                &mut hit_count
-            ))
-        }
-        .and_then(|quads| unsafe { rust_vec_from_ffi_ptr(quads, hit_count) })
-    }
 }
 
 impl Drop for DisplayList {
@@ -172,73 +75,9 @@ impl Drop for DisplayList {
     }
 }
 
-// SAFETY: MuPDF display lists may be used by multiple threads once recording has completed. Safe
-// APIs that keep a display-list pointer alive carry Rust borrows for the retained access:
-// `Device::from_display_list` returns a recording device with a mutable borrow, and
-// `Image::from_display_list` returns an image with a shared borrow.
+// SAFETY: MuPDF display lists may be used by multiple threads once recording has completed, and
+// `Device::recording` hands its list out only then.
 unsafe impl Send for DisplayList {}
 
 // SAFETY: See the `Send` impl.
 unsafe impl Sync for DisplayList {}
-
-#[cfg(test)]
-mod test {
-    use crate::{document::test_document, Document};
-
-    #[test]
-    fn test_display_list_search() {
-        use crate::{Point, Quad};
-
-        let doc = test_document!("..", "files/dummy.pdf").unwrap();
-        let page0 = doc.load_page(0).unwrap();
-        let list = page0.to_display_list(false).unwrap();
-        let hits = list.search("Dummy", 1).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(
-            &*hits,
-            [Quad {
-                ul: Point {
-                    x: 56.8,
-                    y: 69.32953
-                },
-                ur: Point {
-                    x: 115.85159,
-                    y: 69.32953
-                },
-                ll: Point {
-                    x: 56.8,
-                    y: 87.29713
-                },
-                lr: Point {
-                    x: 115.85159,
-                    y: 87.29713
-                }
-            }]
-        );
-
-        let hits = list.search("Not Found", 1).unwrap();
-        assert_eq!(hits.len(), 0);
-    }
-
-    #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn test_multi_threaded_display_list_search() {
-        use crossbeam_utils::thread;
-
-        let doc = test_document!("..", "files/dummy.pdf").unwrap();
-        let page0 = doc.load_page(0).unwrap();
-        let list = page0.to_display_list(false).unwrap();
-
-        thread::scope(|scope| {
-            for _ in 0..5 {
-                scope.spawn(|_| {
-                    let hits = list.search("Dummy", 1).unwrap();
-                    assert_eq!(hits.len(), 1);
-                    let hits = list.search("Not Found", 1).unwrap();
-                    assert_eq!(hits.len(), 0);
-                });
-            }
-        })
-        .unwrap();
-    }
-}

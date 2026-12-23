@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::text_editor;
-use iced::{Color, Font, Theme};
+use iced::{Font, Theme};
 use prev_store::atomic::{self, FileIdentity};
 
 use crate::ui::Scheme;
@@ -38,30 +38,107 @@ pub enum SaveOutcome {
     Saved {
         saved_text: String,
         identity: FileIdentity,
+        /// The [`EditState::load`] the save was begun in.
+        load: Option<u64>,
     },
     ExternalConflict,
     Failed(String),
+    /// A save that did not succeed, with its file and the
+    /// [`EditState::load`] it was begun in.
+    NotSaved {
+        path: PathBuf,
+        load: u64,
+        why: Box<SaveOutcome>,
+    },
+}
+
+impl SaveOutcome {
+    /// Marks which file, and which reading of it, this save was for: the
+    /// window may show another by the time it ends.
+    pub(super) fn begun_in(self, path: PathBuf, load: u64) -> Self {
+        match self {
+            SaveOutcome::Saved {
+                saved_text,
+                identity,
+                ..
+            } => SaveOutcome::Saved {
+                saved_text,
+                identity,
+                load: Some(load),
+            },
+            why => SaveOutcome::NotSaved {
+                path,
+                load,
+                why: Box::new(why),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum SaveCopyOutcome {
     Saved(PathBuf),
-    Cancelled,
     Failed(String),
 }
 
-type Snapshot = (String, text_editor::Cursor);
+/// The editor and the words in it. Reading them out copies the whole file,
+/// so that is done once per change, and the rest of the window shares them.
+pub struct Buffer {
+    pub editor: text_editor::Content,
+    text: Arc<String>,
+}
+
+impl Buffer {
+    pub(super) fn holding(text: &Arc<String>) -> Self {
+        let editor = text_editor::Content::with_text(text);
+        let read = editor.text();
+        let text = if read == **text {
+            Arc::clone(text)
+        } else {
+            Arc::new(read)
+        };
+        Self { editor, text }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        (Arc::clone(&self.text), self.editor.cursor())
+    }
+}
+
+type Snapshot = (Arc<String>, text_editor::Cursor);
+
+/// New lines end as the file's do. The editor ends its own with a line feed
+/// alone and the clipboard with a carriage return as well, so a file would
+/// hold both. A file of one line has no ending to follow.
+fn ended_alike(editor: &text_editor::Content, action: text_editor::Action) -> text_editor::Action {
+    use text_editor::{Action, Edit, LineEnding};
+    let ending = match editor.line(0).map(|line| line.ending) {
+        Some(ending) if ending != LineEnding::None => ending.as_str(),
+        _ => return action,
+    };
+    match action {
+        Action::Edit(Edit::Enter) => Action::Edit(Edit::Paste(Arc::new(ending.to_owned()))),
+        Action::Edit(Edit::Paste(text)) if text.contains(['\r', '\n']) => {
+            let plain = text.replace("\r\n", "\n").replace('\r', "\n");
+            Action::Edit(Edit::Paste(Arc::new(plain.replace('\n', ending))))
+        }
+        action => action,
+    }
+}
 
 pub struct EditState {
     pub active: bool,
     pub pane: EditPane,
     /// Only created on entering Edit. Keep it across Done, including any
     /// unsaved changes and the selection to return to.
-    pub content: Option<text_editor::Content>,
+    pub content: Option<Buffer>,
     pub editor_id: iced::widget::Id,
     pub sheet_id: iced::widget::Id,
     /// Exact text last loaded from or saved to disk.
     pub saved_text: Arc<String>,
+    /// Counts the texts read into this window. A save begun in an earlier
+    /// one says nothing about the text shown now.
+    pub(super) load: u64,
     /// File identity recorded when `saved_text` was loaded or written.
     pub disk_identity: Option<FileIdentity>,
     /// Whether an atomic save is currently running on the worker thread.
@@ -98,6 +175,7 @@ impl Default for EditState {
             editor_id: iced::widget::Id::unique(),
             sheet_id: iced::widget::Id::unique(),
             saved_text: Arc::default(),
+            load: 0,
             disk_identity: None,
             saving: false,
             external_change: false,
@@ -117,11 +195,12 @@ impl Default for EditState {
 
 impl EditState {
     pub fn reset_from_disk(&mut self, text: Arc<String>, identity: Option<FileIdentity>) {
+        self.load += 1;
         self.saved_text = text;
         self.disk_identity = identity;
         self.content = None;
         if self.active {
-            self.editor_mut();
+            self.buffer();
         }
         self.external_change = false;
         self.conflict_sheet = false;
@@ -133,41 +212,60 @@ impl EditState {
         self.redo_stack.clear();
     }
 
-    pub(super) fn editor_mut(&mut self) -> &mut text_editor::Content {
+    fn buffer(&mut self) -> &mut Buffer {
         self.content
-            .get_or_insert_with(|| text_editor::Content::with_text(&self.saved_text))
+            .get_or_insert_with(|| Buffer::holding(&self.saved_text))
     }
 
-    pub fn current_text(&self) -> String {
-        self.content.as_ref().map_or_else(
-            || self.saved_text.as_ref().clone(),
-            text_editor::Content::text,
-        )
+    /// For the cursor and selection only. Words change in `perform` and
+    /// `replay`, which keep the shared copy of them in step.
+    pub(super) fn editor_mut(&mut self) -> &mut text_editor::Content {
+        &mut self.buffer().editor
+    }
+
+    pub(super) fn text(&self) -> &Arc<String> {
+        self.content.as_ref().map_or(&self.saved_text, |buffer| {
+            debug_assert_eq!(*buffer.text, buffer.editor.text());
+            &buffer.text
+        })
+    }
+
+    pub fn current_text(&self) -> &str {
+        self.text()
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.content
-            .as_ref()
-            .is_some_and(|editor| editor.text() != *self.saved_text)
+        *self.text() != self.saved_text
     }
 
-    fn snapshot(&mut self) -> Snapshot {
-        let editor = self.editor_mut();
-        (editor.text(), editor.cursor())
+    /// The file now holds `text`, which the buffer may have moved on from.
+    pub(super) fn saved(&mut self, text: String, identity: FileIdentity) {
+        self.saved_text = if text == **self.text() {
+            Arc::clone(self.text())
+        } else {
+            Arc::new(text)
+        };
+        self.disk_identity = Some(identity);
     }
 
     pub fn perform(&mut self, action: text_editor::Action) -> bool {
         use text_editor::{Action, Edit};
         let last = self.typing.take();
         let now = Instant::now();
-        let before = action.is_edit().then(|| self.snapshot());
+        let edit = action.is_edit();
         let insert = matches!(action, Action::Edit(Edit::Insert(_)));
         let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
-        self.editor_mut().perform(action);
-        let Some(before) = before else { return false };
-        if before.0 == self.current_text() {
+        let buffer = self.buffer();
+        let before = buffer.snapshot();
+        buffer.editor.perform(ended_alike(&buffer.editor, action));
+        if !edit {
             return false;
         }
+        let text = buffer.editor.text();
+        if text == *before.0 {
+            return false;
+        }
+        buffer.text = Arc::new(text);
         // The space ends the preceding word. Movement, paste and deletion break a run.
         if !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
             self.undo_stack.push(before);
@@ -184,7 +282,7 @@ impl EditState {
 
     pub(super) fn replay(&mut self, redo: bool) {
         self.typing = None;
-        let now = self.snapshot();
+        let now = self.buffer().snapshot();
         let (from, to) = if redo {
             (&mut self.redo_stack, &mut self.undo_stack)
         } else {
@@ -192,9 +290,9 @@ impl EditState {
         };
         if let Some((text, cursor)) = from.pop() {
             to.push(now);
-            let mut editor = text_editor::Content::with_text(&text);
-            editor.move_to(cursor);
-            self.content = Some(editor);
+            let mut buffer = Buffer::holding(&text);
+            buffer.editor.move_to(cursor);
+            self.content = Some(buffer);
         }
     }
 }
@@ -224,6 +322,7 @@ pub fn atomic_save_markdown(
         Ok(identity) => SaveOutcome::Saved {
             saved_text: contents.to_owned(),
             identity,
+            load: None,
         },
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             SaveOutcome::ExternalConflict
@@ -255,29 +354,6 @@ pub fn slugify_heading(title: &str) -> String {
     slug.trim_end_matches('-').to_owned()
 }
 
-/// Lightweight per-line Markdown syntax highlighter for `iced::widget::text_editor`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HighlightSettings {
-    pub dark: bool,
-    pub primary: Color,
-    pub title: Color,
-    pub ink: Color,
-    pub hint: Color,
-}
-
-impl HighlightSettings {
-    pub fn from_theme(theme: &Theme) -> Self {
-        let s = Scheme::of(theme);
-        Self {
-            dark: s.dark,
-            primary: s.primary,
-            title: s.on_surface,
-            ink: s.on_surface_variant,
-            hint: s.hint,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub enum TokenKind {
     Heading,
@@ -288,48 +364,45 @@ pub enum TokenKind {
 }
 
 pub struct MarkdownHighlighter {
-    settings: HighlightSettings,
-    current_line: usize,
-    in_fence: bool,
+    /// Whether each line coloured so far, and the next one, starts inside a
+    /// code block. An edit colours again from its own line, not the top.
+    fenced: Vec<bool>,
 }
 
 impl Highlighter for MarkdownHighlighter {
-    type Settings = HighlightSettings;
+    // Cove uses one theme name in both appearances. The editor must
+    // invalidate the visible lines when the actual colours change.
+    type Settings = Scheme;
     type Highlight = TokenKind;
     type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Self::Highlight)>;
 
-    fn new(settings: &Self::Settings) -> Self {
+    fn new(_: &Self::Settings) -> Self {
         Self {
-            settings: settings.clone(),
-            current_line: 0,
-            in_fence: false,
+            fenced: vec![false],
         }
     }
 
-    fn update(&mut self, new_settings: &Self::Settings) {
-        self.settings = new_settings.clone();
+    fn update(&mut self, _: &Self::Settings) {
+        self.change_line(0);
     }
 
     fn change_line(&mut self, line: usize) {
-        self.current_line = line;
-        if line == 0 {
-            self.in_fence = false;
-        }
+        self.fenced.truncate(line + 1);
     }
 
     fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
         let mut spans = Vec::new();
+        let in_fence = self.fenced.last() == Some(&true);
         let trimmed = line.trim_start();
         let lead = line.len() - trimmed.len();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            self.in_fence = !self.in_fence;
+            self.fenced.push(!in_fence);
             spans.push((0..line.len(), TokenKind::Marker));
-            self.current_line += 1;
             return spans.into_iter();
         }
-        if self.in_fence {
+        self.fenced.push(in_fence);
+        if in_fence {
             spans.push((0..line.len(), TokenKind::Code));
-            self.current_line += 1;
             return spans.into_iter();
         }
         if trimmed.starts_with('#') {
@@ -345,7 +418,6 @@ impl Highlighter for MarkdownHighlighter {
                 if marker_end < line.len() {
                     spans.push((marker_end..line.len(), TokenKind::Heading));
                 }
-                self.current_line += 1;
                 return spans.into_iter();
             }
         }
@@ -354,7 +426,6 @@ impl Highlighter for MarkdownHighlighter {
             if lead + 1 < line.len() {
                 spans.push((lead + 1..line.len(), TokenKind::Quote));
             }
-            self.current_line += 1;
             return spans.into_iter();
         }
         if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
@@ -384,12 +455,11 @@ impl Highlighter for MarkdownHighlighter {
             }
             i += 1;
         }
-        self.current_line += 1;
         spans.into_iter()
     }
 
     fn current_line(&self) -> usize {
-        self.current_line
+        self.fenced.len() - 1
     }
 }
 

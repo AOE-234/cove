@@ -16,9 +16,7 @@
 //! the letter visible. Annotations (highlights, notes, form fields) never
 //! hide page text, and text under a scanned picture stays findable.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 pub(crate) mod paper;
 
@@ -418,8 +416,8 @@ impl Recorder {
         let inked = matches!(kind, Kind::Filled | Kind::Stroked) && alpha > TRANSPARENT && !in_mask;
         for span in text.spans() {
             let trm = span.trm();
-            for item in span.items() {
-                let origin = matrix.transform_xy(item.x(), item.y());
+            for at in span.origins() {
+                let origin = matrix.transform_xy(at.x, at.y);
                 let corner = |u: f32, v: f32| {
                     let (x, y) = (u * trm.a + v * trm.c, u * trm.b + v * trm.d);
                     (
@@ -493,18 +491,10 @@ fn rgb(colorspace: &Colorspace, color: &[f32], params: ColorParams) -> Option<[f
     if color.len() < colorspace.n() as usize {
         return None;
     }
-    let converted = colorspace
-        .convert_color(color, &Colorspace::device_rgb(), None, params)
-        .ok()?;
-    match converted.as_slice() {
-        [r, g, b, ..] => Some([*r, *g, *b]),
-        _ => None,
-    }
+    colorspace.to_rgb(color, params).ok()
 }
 
-struct Watch(Rc<RefCell<Recorder>>);
-
-impl NativeDevice for Watch {
+impl NativeDevice for Recorder {
     fn fill_path(
         &mut self,
         path: &Path,
@@ -515,14 +505,12 @@ impl NativeDevice for Watch {
         alpha: f32,
         params: ColorParams,
     ) {
-        let mut recorder = self.0.borrow_mut();
-        let solid = alpha * recorder.group().alpha >= OPAQUE
-            && recorder.group().plain
-            && recorder.page_content();
+        let solid =
+            alpha * self.group().alpha >= OPAQUE && self.group().plain && self.page_content();
         let Some((outline, bounds)) = shape(path, matrix.clone(), even_odd) else {
             // Too detailed to follow: it covers nothing for certain.
-            if let Ok(rect) = path.bounds(&StrokeState::default(), &matrix) {
-                recorder.paint(Bounds::from_rect(rect), None);
+            if let Ok(rect) = path.bounds(None, &matrix) {
+                self.paint(Bounds::from_rect(rect), None);
             }
             return;
         };
@@ -530,7 +518,7 @@ impl NativeDevice for Watch {
             .then(|| rgb(colorspace, color, params))
             .flatten()
             .map(|rgb| (outline, rgb));
-        recorder.paint(bounds, cover);
+        self.paint(bounds, cover);
     }
 
     fn stroke_path(
@@ -543,17 +531,16 @@ impl NativeDevice for Watch {
         _: f32,
         _: ColorParams,
     ) {
-        if let Ok(rect) = path.bounds(stroke, &matrix) {
-            self.0.borrow_mut().paint(Bounds::from_rect(rect), None);
+        if let Ok(rect) = path.bounds(Some(stroke), &matrix) {
+            self.paint(Bounds::from_rect(rect), None);
         }
     }
 
     fn clip_path(&mut self, path: &Path, even_odd: bool, matrix: Matrix, scissor: Rect) {
-        let mut recorder = self.0.borrow_mut();
         match shape(path, matrix.clone(), even_odd) {
-            Some((Shape::Rect(bounds), _)) => recorder.push_clip(bounds, true),
-            Some((_, bounds)) => recorder.push_clip(bounds, false),
-            None => recorder.push_clip(Bounds::from_rect(scissor), false),
+            Some((Shape::Rect(bounds), _)) => self.push_clip(bounds, true),
+            Some((_, bounds)) => self.push_clip(bounds, false),
+            None => self.push_clip(Bounds::from_rect(scissor), false),
         }
     }
 
@@ -565,10 +552,10 @@ impl NativeDevice for Watch {
         scissor: Rect,
     ) {
         let bounds = path
-            .bounds(stroke, &matrix)
+            .bounds(Some(stroke), &matrix)
             .map(Bounds::from_rect)
             .unwrap_or(Bounds::from_rect(scissor));
-        self.0.borrow_mut().push_clip(bounds, false);
+        self.push_clip(bounds, false);
     }
 
     fn fill_text(
@@ -581,9 +568,7 @@ impl NativeDevice for Watch {
         params: ColorParams,
     ) {
         let rgb = rgb(colorspace, color, params);
-        self.0
-            .borrow_mut()
-            .glyphs(text, matrix, Kind::Filled, alpha, rgb);
+        self.glyphs(text, matrix, Kind::Filled, alpha, rgb);
     }
 
     fn stroke_text(
@@ -596,37 +581,31 @@ impl NativeDevice for Watch {
         alpha: f32,
         _: ColorParams,
     ) {
-        self.0
-            .borrow_mut()
-            .glyphs(text, matrix, Kind::Stroked, alpha, None);
+        self.glyphs(text, matrix, Kind::Stroked, alpha, None);
     }
 
     fn clip_text(&mut self, text: &Text, matrix: Matrix, scissor: Rect) {
-        let mut recorder = self.0.borrow_mut();
-        recorder.glyphs(text, matrix, Kind::Clipping, 1.0, None);
-        recorder.push_clip(Bounds::from_rect(scissor), false);
+        self.glyphs(text, matrix, Kind::Clipping, 1.0, None);
+        self.push_clip(Bounds::from_rect(scissor), false);
     }
 
     fn clip_stroke_text(&mut self, text: &Text, _: &StrokeState, matrix: Matrix, scissor: Rect) {
-        let mut recorder = self.0.borrow_mut();
-        recorder.glyphs(text, matrix, Kind::Clipping, 1.0, None);
-        recorder.push_clip(Bounds::from_rect(scissor), false);
+        self.glyphs(text, matrix, Kind::Clipping, 1.0, None);
+        self.push_clip(Bounds::from_rect(scissor), false);
     }
 
     fn ignore_text(&mut self, text: &Text, matrix: Matrix) {
-        self.0
-            .borrow_mut()
-            .glyphs(text, matrix, Kind::Invisible, 1.0, None);
+        self.glyphs(text, matrix, Kind::Invisible, 1.0, None);
     }
 
     fn fill_shade(&mut self, _: &Shade, _: Matrix, _: f32, _: ColorParams) {
         // A shading fills whatever the clip allows.
-        self.0.borrow_mut().paint(Bounds::ALL, None);
+        self.paint(Bounds::ALL, None);
     }
 
     fn fill_image(&mut self, _: &Image, matrix: Matrix, _: f32, _: ColorParams) {
         // Never a cover: recognised text may sit under its own scan.
-        self.0.borrow_mut().paint(unit_square(matrix), None);
+        self.paint(unit_square(matrix), None);
     }
 
     fn fill_image_mask(
@@ -638,26 +617,25 @@ impl NativeDevice for Watch {
         _: f32,
         _: ColorParams,
     ) {
-        self.0.borrow_mut().paint(unit_square(matrix), None);
+        self.paint(unit_square(matrix), None);
     }
 
     fn clip_image_mask(&mut self, _: &Image, matrix: Matrix, _: Rect) {
-        self.0.borrow_mut().push_clip(unit_square(matrix), false);
+        self.push_clip(unit_square(matrix), false);
     }
 
     fn pop_clip(&mut self) {
-        self.0.borrow_mut().clips.pop();
+        self.clips.pop();
     }
 
     fn begin_mask(&mut self, area: Rect, _: bool, _: &Colorspace, _: &[f32], _: ColorParams) {
-        self.0.borrow_mut().masks.push(Bounds::from_rect(area));
+        self.masks.push(Bounds::from_rect(area));
     }
 
     fn end_mask(&mut self, _: &mupdf::Function) {
-        let mut recorder = self.0.borrow_mut();
-        let area = recorder.masks.pop().unwrap_or(Bounds::ALL);
+        let area = self.masks.pop().unwrap_or(Bounds::ALL);
         // The mask now clips what follows, until its pop_clip.
-        recorder.push_clip(area, false);
+        self.push_clip(area, false);
     }
 
     fn begin_group(
@@ -669,39 +647,27 @@ impl NativeDevice for Watch {
         blendmode: BlendMode,
         alpha: f32,
     ) {
-        let mut recorder = self.0.borrow_mut();
-        let parent = recorder.group();
-        recorder.groups.push(Group {
+        let parent = self.group();
+        self.groups.push(Group {
             alpha: parent.alpha * alpha,
-            plain: parent.plain && alpha >= OPAQUE && blendmode == BlendMode::Normal,
+            plain: parent.plain && alpha >= OPAQUE && blendmode == BlendMode::NORMAL,
         });
     }
 
     fn end_group(&mut self) {
-        self.0.borrow_mut().groups.pop();
+        self.groups.pop();
     }
 
-    fn begin_tile(
-        &mut self,
-        _: Rect,
-        _: Rect,
-        _: f32,
-        _: f32,
-        _: Matrix,
-        _: Option<std::num::NonZero<i32>>,
-        _: Option<std::num::NonZero<i32>>,
-    ) -> Option<std::num::NonZero<i32>> {
-        self.0.borrow_mut().tiles += 1;
-        None
+    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix) {
+        self.tiles += 1;
     }
 
     fn end_tile(&mut self) {
-        let mut recorder = self.0.borrow_mut();
-        recorder.tiles = recorder.tiles.saturating_sub(1);
+        self.tiles = self.tiles.saturating_sub(1);
     }
 
     fn set_default_colorspaces(&mut self, _: &DefaultColorspaces) {
-        self.0.borrow_mut().runs += 1;
+        self.runs += 1;
     }
 }
 
@@ -740,12 +706,7 @@ impl Visibility {
     /// Replays `list` to learn what can be seen. `None` keeps every letter
     /// when the page needs no filtering or cannot be checked reliably.
     pub(crate) fn of(list: &DisplayList, on_paper: bool) -> Option<Visibility> {
-        let recorder = Rc::new(RefCell::new(Recorder::default()));
-        {
-            let device = Device::from_native(Watch(Rc::clone(&recorder))).ok()?;
-            list.run(&device, &Matrix::IDENTITY, Rect::INF).ok()?;
-        }
-        let recorder = Rc::try_unwrap(recorder).ok()?.into_inner();
+        let recorder = list.replay(Recorder::default(), &Matrix::IDENTITY).ok()?;
         if recorder.overflow {
             return None;
         }
@@ -811,46 +772,36 @@ impl Visibility {
         Some(visibility)
     }
 
-    /// Paint near `middle`, other than drawing step `seq` itself.
-    fn touching(&self, middle: &[(f32, f32); 4], seq: u32) -> Vec<&Paint> {
-        let Some(bounds) = Bounds::of_points(*middle) else {
-            return Vec::new();
-        };
-        let mut candidates: Vec<usize> = Vec::new();
-        let (x0, y0, x1, y1) = (
-            (bounds.x0 / CELL).floor() as i32,
-            (bounds.y0 / CELL).floor() as i32,
-            (bounds.x1 / CELL).floor() as i32,
-            (bounds.y1 / CELL).floor() as i32,
-        );
-        let width = i64::from(x1) - i64::from(x0) + 1;
-        let height = i64::from(y1) - i64::from(y0) + 1;
-        if width.saturating_mul(height) > 4_096 {
-            return Vec::new();
-        }
-        for cx in x0..=x1 {
-            for cy in y0..=y1 {
-                if let Some(indices) = self.cells.get(&(cx, cy)) {
-                    candidates.extend(indices);
-                }
-            }
-        }
-        candidates.sort_unstable();
-        candidates.dedup();
-        candidates
+    /// Paint indices near the glyph, possibly repeated across adjacent
+    /// cells. The callers need only existence or the last drawing index.
+    fn touching(&self, bounds: Bounds, seq: u32) -> impl Iterator<Item = usize> + '_ {
+        let cells = cell_range(bounds, bounds).filter(|&(x0, y0, x1, y1)| {
+            let width = i64::from(x1) - i64::from(x0) + 1;
+            let height = i64::from(y1) - i64::from(y0) + 1;
+            width.saturating_mul(height) <= 4_096
+        });
+        cells
             .into_iter()
-            .map(|index| &self.paints[index])
-            .filter(|paint| paint.seq != seq && paint.bounds.overlaps(bounds))
-            .collect()
+            .flat_map(|(x0, y0, x1, y1)| {
+                (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+            })
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .copied()
+            .filter(move |&index| {
+                let paint = &self.paints[index];
+                paint.seq != seq && paint.bounds.overlaps(bounds)
+            })
     }
 
     /// Whether something drawn at `middle` (ink, a picture, letters, the
     /// edge of a shape) can show words there: anything but one solid
     /// colour filling the whole of it.
     fn shown(&self, middle: &[(f32, f32); 4], seq: u32) -> bool {
-        self.touching(middle, seq)
-            .iter()
-            .any(|paint| !fills(paint, middle, None))
+        Bounds::of_points(*middle).is_some_and(|bounds| {
+            self.touching(bounds, seq)
+                .any(|index| !fills(&self.paints[index], middle, None))
+        })
     }
 
     /// Whether the letter extracted at `origin`, with outline `quad`, cannot
@@ -859,9 +810,9 @@ impl Visibility {
         let (x, y) = (origin.x, origin.y);
         let key = origin_key((x, y));
         let mut drawn = false;
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                let Some(indices) = self.by_origin.get(&(key.0 + dx, key.1 + dy)) else {
+        for column in key.0.saturating_sub(1)..=key.0.saturating_add(1) {
+            for row in key.1.saturating_sub(1)..=key.1.saturating_add(1) {
+                let Some(indices) = self.by_origin.get(&(column, row)) else {
                     continue;
                 };
                 for &index in indices {
@@ -880,12 +831,8 @@ impl Visibility {
     }
 
     fn glyph_hidden(&self, glyph: &Glyph, quad: &mupdf::Quad) -> bool {
-        self.why_hidden(glyph, quad).is_some()
-    }
-
-    fn why_hidden(&self, glyph: &Glyph, quad: &mupdf::Quad) -> Option<&'static str> {
         if glyph.in_mask {
-            return Some("mask");
+            return true;
         }
         // The letter's middle, away from its edges and neighbours.
         let at = |u: f32, v: f32| {
@@ -903,44 +850,42 @@ impl Visibility {
             )
         };
         let core = [at(0.2, 0.3), at(0.8, 0.3), at(0.2, 0.75), at(0.8, 0.75)];
-        let bounds = Bounds::of_points(core)?;
+        let Some(bounds) = Bounds::of_points(core) else {
+            return false;
+        };
         if !bounds.overlaps(glyph.clip) {
-            return Some("clipped away");
+            return true;
         }
         // Invisible on purpose: findable where something drawn (a scan,
         // handwriting, letters) shows its words, before or after it. Paint
         // over it never hides it: scanners often write the recognised words
         // first, then the white page and the scanned picture on top.
         if glyph.invisible() {
-            return self
-                .blank_runs
-                .contains(&glyph.seq)
-                .then_some("invisible over blank");
+            return self.blank_runs.contains(&glyph.seq);
         }
-        let touching = self.touching(&core, glyph.seq);
-        // Painted over later by solid page content.
-        if touching
-            .iter()
-            .any(|paint| paint.seq > glyph.seq && fills(paint, &core, None))
-        {
-            return Some("covered");
+        let mut below = None;
+        let mut over = false;
+        for index in self.touching(bounds, glyph.seq) {
+            let paint = &self.paints[index];
+            if paint.seq > glyph.seq {
+                if fills(paint, &core, None) {
+                    return true;
+                }
+                over = true;
+            } else {
+                below = below.max(Some(index));
+            }
         }
-        // Drawn in the colour of what is already beneath it, with nothing
+        // Drawn in the colour of the last paint beneath it, with nothing
         // drawn on top to show it.
-        let (Kind::Filled, true, Some(rgb)) = (glyph.kind, glyph.plain, glyph.rgb) else {
-            return None;
+        let (Kind::Filled, true, Some(rgb), false) = (glyph.kind, glyph.plain, glyph.rgb, over)
+        else {
+            return false;
         };
-        if touching
-            .iter()
-            .any(|paint| paint.seq > glyph.seq && !fills(paint, &core, None))
-        {
-            return None;
-        }
-        let hidden = match touching.iter().rfind(|paint| paint.seq < glyph.seq) {
-            Some(paint) => fills(paint, &core, Some(rgb)),
+        match below {
+            Some(index) => fills(&self.paints[index], &core, Some(rgb)),
             None => self.on_paper && same_colour(rgb, [1.0, 1.0, 1.0]),
-        };
-        hidden.then_some("same colour")
+        }
     }
 }
 
@@ -979,10 +924,11 @@ mod tests {
             blank_runs: Default::default(),
         };
         let n = f32::MAX;
-        assert!(
-            visibility
-                .touching(&[(-n, -n), (n, -n), (n, n), (-n, n)], 0)
-                .is_empty()
-        );
+        for coordinate in [n, -n] {
+            let point = mupdf::Point::new(coordinate, coordinate);
+            let quad = mupdf::Quad::new(point, point, point, point);
+            assert!(!visibility.hides(point, &quad));
+        }
+        assert!(!visibility.shown(&[(-n, -n), (n, -n), (n, n), (-n, n)], 0));
     }
 }

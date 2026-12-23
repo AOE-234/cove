@@ -35,20 +35,33 @@ pub struct Editor {
     pub original_kept: bool,
 }
 
-fn scaled_copy((w, h): (u32, u32), pixels: &[u8], delay: std::time::Duration) -> Frame {
-    let scale = PREVIEW_SIDE as f32 / w.max(h) as f32;
-    let image =
-        image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(w, h, pixels).expect("frame size");
+/// A copy whose longest side is `side`, made from `pixels` where they are.
+/// `None` if there are fewer of them than the size says.
+pub(super) fn shrunk(
+    (w, h): (u32, u32),
+    pixels: &[u8],
+    side: u32,
+    delay: std::time::Duration,
+) -> Option<Frame> {
+    let scale = side as f32 / w.max(h).max(1) as f32;
+    let image = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(w, h, pixels)?;
     let width = ((w as f32 * scale).round() as u32).max(1);
     let height = ((h as f32 * scale).round() as u32).max(1);
-    let small =
-        image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
-    Frame {
+    let half = if width.checked_mul(2) == Some(w) && height.checked_mul(2) == Some(h) {
+        super::window::half::preview(pixels, w, h)
+    } else {
+        None
+    };
+    let pixels = half.unwrap_or_else(|| {
+        image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle)
+            .into_raw()
+    });
+    Some(Frame {
         width,
         height,
-        pixels: small.into_raw(),
+        pixels,
         delay,
-    }
+    })
 }
 
 impl Editor {
@@ -121,8 +134,9 @@ impl Editor {
             if full_width.max(full_height) <= PREVIEW_SIDE {
                 return stack.apply_pixels(full_width, full_height, &source, delay);
             }
-            let source =
-                preview.get_or_init(|| scaled_copy((full_width, full_height), &source, delay));
+            let source = preview.get_or_init(|| {
+                shrunk((full_width, full_height), &source, PREVIEW_SIDE, delay).expect("frame size")
+            });
             // Crops and resizes are in full-size pixels; scale them down.
             let scale = source.width as f32 / full_width.max(1) as f32;
             let scale_y = source.height as f32 / full_height.max(1) as f32;
@@ -164,21 +178,24 @@ pub fn markup_scale(width: u32, height: u32) -> f32 {
     (width.max(height) as f32 / MARKUP_PAGE).max(1.0)
 }
 
-/// Writes a one-page PDF of `frame` to a private temporary file, for
+/// Writes a one-page PDF of a picture to a private temporary file, for
 /// marking it up with the PDF tools. Dropping the path deletes it.
-pub fn markup_document(frame: &Frame) -> Result<tempfile::TempPath, String> {
-    let scale = markup_scale(frame.width, frame.height);
-    let size =
-        prev_pdf::geometry::Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
-    markup_document_at_size(frame, size)
+pub fn markup_document(
+    (width, height): (u32, u32),
+    pixels: &[u8],
+) -> Result<tempfile::TempPath, String> {
+    let scale = markup_scale(width, height);
+    let page = prev_pdf::geometry::Size::new(width as f32 / scale, height as f32 / scale);
+    markup_document_at_size((width, height), pixels, page)
 }
 
 pub(super) fn markup_document_at_size(
-    frame: &Frame,
-    size: prev_pdf::geometry::Size,
+    (width, height): (u32, u32),
+    pixels: &[u8],
+    page: prev_pdf::geometry::Size,
 ) -> Result<tempfile::TempPath, String> {
-    let bytes = prev_pdf::markup_document(frame.width, frame.height, &frame.pixels, size)
-        .map_err(|error| error.describe())?;
+    let bytes =
+        prev_pdf::markup_document(width, height, pixels, page).map_err(|error| error.describe())?;
     use std::io::Write;
     let mut file = tempfile::Builder::new()
         .prefix("prev-markup-")
@@ -194,8 +211,25 @@ fn markup_failed(error: impl std::fmt::Display) -> String {
 }
 
 /// `frame` with `layer`, RGBA pixels of the same size, drawn over it.
-pub fn burn_in(frame: &Frame, layer: &[u8]) -> Frame {
-    let mut pixels = frame.pixels.clone();
+pub fn burn_in(mut frame: Frame, layer: &[u8]) -> Frame {
+    let count = frame.pixels.len().min(layer.len()) / 4;
+    if count < 1_000_000 {
+        blend(&mut frame.pixels, layer);
+    } else {
+        let band = count.div_ceil(4) * 4;
+        std::thread::scope(|scope| {
+            let mut bands = frame.pixels.chunks_mut(band).zip(layer.chunks(band));
+            let (pixels, marks) = bands.next().unwrap();
+            for (under, over) in bands {
+                scope.spawn(move || blend(under, over));
+            }
+            blend(pixels, marks);
+        });
+    }
+    frame
+}
+
+fn blend(pixels: &mut [u8], layer: &[u8]) {
     for (under, over) in pixels
         .as_chunks_mut::<4>()
         .0
@@ -227,12 +261,6 @@ pub fn burn_in(frame: &Frame, layer: &[u8]) -> Frame {
             under[channel] = value.round().clamp(0.0, 255.0) as u8;
         }
         under[3] = (alpha * 255.0).round() as u8;
-    }
-    Frame {
-        width: frame.width,
-        height: frame.height,
-        pixels,
-        delay: frame.delay,
     }
 }
 
@@ -313,10 +341,31 @@ mod tests {
         };
         // Clear, half-covering blue, and blue over a transparent pixel.
         let layer = [0, 0, 0, 0, 0, 0, 255, 128, 0, 0, 255, 255];
-        let burned = burn_in(&frame, &layer);
+        let burned = burn_in(frame, &layer);
         assert_eq!(&burned.pixels[0..4], &[200, 100, 0, 255]);
         assert_eq!(&burned.pixels[4..8], &[100, 50, 128, 255]);
         assert_eq!(&burned.pixels[8..12], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn parallel_burn_in_keeps_every_mark_across_band_edges() {
+        let count = 1001 * 1003;
+        let mut frame = Frame {
+            width: 1001,
+            height: 1003,
+            pixels: [200, 100, 0, 255].repeat(count),
+            delay: Duration::ZERO,
+        };
+        let marks = [0, 0, 255, 128].repeat(count);
+        frame = burn_in(frame, &marks);
+        assert!(
+            frame
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [100, 50, 128, 255])
+        );
     }
 
     #[test]
@@ -329,7 +378,7 @@ mod tests {
             pixels: vec![255; 1600 * 1200 * 4],
             delay: Duration::ZERO,
         };
-        let path = markup_document(&frame).unwrap();
+        let path = markup_document((frame.width, frame.height), &frame.pixels).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let name = path.to_path_buf();
         drop(path);
@@ -367,7 +416,7 @@ mod tests {
                 expected.extend(pixel);
             }
         }
-        assert!(burn_in(&frame, &layer).pixels == expected);
+        assert!(burn_in(frame, &layer).pixels == expected);
     }
 
     #[test]
@@ -392,7 +441,7 @@ mod tests {
                     if transparent { (i / 13) as u8 } else { 255 },
                 ];
             }
-            let page = markup_document(&frame).unwrap();
+            let page = markup_document((frame.width, frame.height), &frame.pixels).unwrap();
             let mut now = prev_pdf::mupdf_engine::PhotoEngine::default()
                 .open(&page)
                 .unwrap();

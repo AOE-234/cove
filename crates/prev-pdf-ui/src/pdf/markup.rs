@@ -617,24 +617,6 @@ pub fn shape_annotation(shape: Shape, start: Point, end: Point, style: Style) ->
     annotation
 }
 
-/// Drops points closer than `min_gap` to the previous one, so strokes stay
-/// small without changing their look.
-pub fn thin(points: &[Point], min_gap: f32) -> Vec<Point> {
-    let mut kept: Vec<Point> = Vec::with_capacity(points.len());
-    for point in points {
-        match kept.last() {
-            Some(last) if (point.x - last.x).hypot(point.y - last.y) < min_gap => {}
-            _ => kept.push(*point),
-        }
-    }
-    if let (Some(last), Some(end)) = (kept.last().copied(), points.last())
-        && last != *end
-    {
-        kept.push(*end);
-    }
-    kept
-}
-
 pub fn bounds(points: &[Point]) -> Rect {
     points.iter().fold(
         Rect::new(
@@ -920,6 +902,24 @@ mod tests {
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::new(x0, y0, x1, y1)
+    }
+
+    /// Drops points closer than `min_gap` to the previous one, so strokes stay
+    /// small without changing their look.
+    fn thin(points: &[Point], min_gap: f32) -> Vec<Point> {
+        let mut kept: Vec<Point> = Vec::with_capacity(points.len());
+        for point in points {
+            match kept.last() {
+                Some(last) if (point.x - last.x).hypot(point.y - last.y) < min_gap => {}
+                _ => kept.push(*point),
+            }
+        }
+        if let (Some(last), Some(end)) = (kept.last().copied(), points.last())
+            && last != *end
+        {
+            kept.push(*end);
+        }
+        kept
     }
 
     #[test]

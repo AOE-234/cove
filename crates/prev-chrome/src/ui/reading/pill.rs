@@ -94,14 +94,7 @@ impl State {
         let Some(from) = self.from else {
             return rest;
         };
-        let t = self.progress.value();
-        let mix = |from: f32, to: f32| from + (to - from) * t;
-        Rectangle {
-            x: mix(from.x, rest.x),
-            y: mix(from.y, rest.y),
-            width: mix(from.width, rest.width),
-            height: mix(from.height, rest.height),
-        }
+        crate::ui::mix_bounds(from, rest, self.progress.value())
     }
 }
 

@@ -1,8 +1,6 @@
-//! The two EXIF edits prev makes, done in place on the TIFF structure of
-//! an EXIF block (or a whole TIFF file): resetting the orientation, and
-//! removing GPS data, including overwriting it.
+//! Find embedded XMP and erase GPS data in TIFF files and EXIF blocks.
 
-const ORIENTATION: u16 = 0x0112;
+const XMP: u16 = 700;
 const GPS_POINTER: u16 = 0x8825;
 const ENTRY: usize = 12;
 
@@ -101,21 +99,12 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// Sets the orientation to 1 (upright). Returns whether it changed.
-pub fn reset_orientation(tiff: &mut [u8]) -> bool {
-    let Some(mut tiff) = Tiff::new(tiff) else {
-        return false;
-    };
-    let Some(ifd) = tiff.first_ifd() else {
-        return false;
-    };
-    let Some(entry) = tiff.find(ifd, ORIENTATION) else {
-        return false;
-    };
-    if tiff.u16(entry + 2) != Some(3) || tiff.u16(entry + 8) == Some(1) {
-        return false;
-    }
-    tiff.put_u16(entry + 8, 1).is_some()
+/// The XMP packet inside a TIFF file.
+pub(crate) fn xmp_packet(tiff: &mut [u8]) -> Option<&mut [u8]> {
+    let tiff = Tiff::new(tiff)?;
+    let entry = tiff.find(tiff.first_ifd()?, XMP)?;
+    let (offset, length) = tiff.external_value(entry)?;
+    tiff.data.get_mut(offset..offset + length)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +136,8 @@ pub fn remove_gps(tiff: &mut [u8]) -> Result<bool, ExifError> {
     let gps = tiff.u32(entries[position] + 8).ok_or(malformed.clone())? as usize;
 
     // Overwrite the GPS values, then the GPS directory itself.
-    if let Some((gps_count, gps_entries)) = tiff.entries(gps) {
+    {
+        let (gps_count, gps_entries) = tiff.entries(gps).ok_or(malformed.clone())?;
         for entry in gps_entries {
             if let Some((offset, length)) = tiff.external_value(entry) {
                 tiff.zero(offset, length).ok_or(malformed.clone())?;
@@ -181,6 +171,23 @@ pub(crate) mod fixture {
 
     pub const LATITUDE: [u32; 6] = [52, 1, 30, 1, 0, 1];
     pub const LONGITUDE: [u32; 6] = [13, 1, 24, 1, 0, 1];
+
+    pub const PREVIEW: &[u8] = b"the photo as it was";
+
+    /// The same, with a small preview after it.
+    pub fn with_preview(orientation: u16) -> Vec<u8> {
+        let mut out = exif(orientation);
+        let directory = out.len() as u32;
+        out[46..50].copy_from_slice(&directory.to_le_bytes());
+        let data = directory + 2 + 3 * 12 + 4;
+        out.extend_from_slice(&3u16.to_le_bytes());
+        entry(&mut out, 0x0103, 3, 1, 6);
+        entry(&mut out, 0x0201, 4, 1, data);
+        entry(&mut out, 0x0202, 4, 1, PREVIEW.len() as u32);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(PREVIEW);
+        out
+    }
 
     /// Make "prevcam", the given orientation, and GPS 52°30' N, 13°24' W.
     pub fn exif(orientation: u16) -> Vec<u8> {
@@ -218,22 +225,6 @@ mod tests {
 
     fn read(tiff: &[u8]) -> exif::Exif {
         exif::Reader::new().read_raw(tiff.to_vec()).unwrap()
-    }
-
-    #[test]
-    fn resets_orientation() {
-        let mut data = fixture::exif(6);
-        assert!(reset_orientation(&mut data));
-        let exif = read(&data);
-        assert_eq!(
-            exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
-                .unwrap()
-                .value
-                .get_uint(0),
-            Some(1)
-        );
-        assert!(!reset_orientation(&mut data), "already upright");
-        assert!(!reset_orientation(&mut b"not tiff".to_vec()));
     }
 
     #[test]
@@ -281,7 +272,7 @@ mod tests {
             let mut cut = fixture::exif(6);
             cut.truncate(length);
             let _ = remove_gps(&mut cut);
-            let _ = reset_orientation(&mut cut);
+            let _ = crate::tiff_meta::edited_exif(&cut);
         }
     }
 }

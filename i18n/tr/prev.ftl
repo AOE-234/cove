@@ -29,13 +29,9 @@ settings-colors = Renkler
 settings-windows = Pencereler
 settings-default-app = Varsayılan uygulama
 settings-default-app-label = Dosyaları prev ile aç
-settings-default-app-note = PDF'leri, görüntüleri, SVG çizimlerini ve Markdown dosyalarını açan uygulama prev olsun.
-settings-default-app-note-windows = Windows varsayılan uygulamaları yalnızca kendi Ayarlar'ında seçmenize izin verir. Bu, orada prev'in sayfasını açar.
 settings-default-app-note-macos = macOS her tür için onay ister: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP ve AVIF.
 settings-default-app-status = { $total } dosya türünden { $set } tanesi prev ile açılıyor.
 settings-default-app-button = Varsayılan yap
-settings-default-app-button-windows = Ayarlar'ı aç
-settings-default-app-no-entry = prev'in masaüstü girdisi yüklü değil, bu yüzden sistem dosyaları onunla açamıyor. prev'i bir paketten veya scripts/install.sh ile yükleyin.
 settings-default-app-no-bundle = prev'i varsayılan yapmak için prev.app'ten açın.
 settings-default-app-failed = prev varsayılan yapılamadı: { $error }
 settings-storage = Depolama
@@ -214,15 +210,8 @@ pdf-unlock = Kilidi Aç
 pdf-sidebar = Kenar çubuğu
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = Uzaklaştır
-pdf-zoom-in = Yakınlaştır
-# The zoom level, such as 150%.
-pdf-zoom-percent = %{ $percent }
 pdf-fit-page = Sayfayı sığdır
 pdf-fit-width = Genişliği sığdır
-pdf-actual-size = Gerçek boyut
-pdf-view-continuous = Sürekli kaydırma
-pdf-view-single-page = Tek sayfa
 pdf-view-two-pages = İki sayfa
 pdf-undo = Geri al
 pdf-redo = Yinele
@@ -230,9 +219,6 @@ pdf-rotate-left = Sola döndür
 pdf-rotate-right = Sağa döndür
 pdf-inspector = Denetçi
 pdf-markup = İşaretleme
-# Tooltip of the button that opens the export dialog.
-pdf-export = Dışa aktar
-pdf-settings = Ayarlar
 
 # Search field.
 pdf-search = Ara
@@ -284,8 +270,6 @@ pdf-remove-bookmark = Yer işaretini kaldır
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Sayfalar
 pages-insert-blank = Boş Sayfa Ekle
 pages-insert-file = Dosyadan Ekle…
 pages-copy = { $count ->
@@ -395,8 +379,6 @@ action-settings = Ayarlar
 
 ## Toolbar
 
-app-toolbar-keep-shown = Araç çubuğunu her zaman göster
-app-toolbar-auto-hide = İşaretçi ayrılınca araç çubuğunu gizle
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = Diğer
 
@@ -416,34 +398,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Geçersiz bağlantı { $uri }: { $error }
 app-link-open-failed = { $uri } açılamadı: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = resim yapıştırmak için wl-clipboard paketini yükleyin
-app-copy-needs-wl-clipboard = resim kopyalamak için wl-clipboard paketini yükleyin
 app-copy-no-pixels = alanda hiç piksel yok
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy için girdi yok
-app-copy-failed = wl-copy başarısız oldu
-app-clipboard-open-failed = Pano açılamadı: { $error }
-app-copy-image-failed = Resim kopyalanamadı: { $error }
+app-copy-failed = Panoya kopyalanamadı
 
 ## Printing
 
 print-failed = Yazdırılamadı: { $error }
 print-stopped = Yazdırma durdu
 print-unavailable = Bu sistemde yazdırma henüz kullanılamıyor.
-print-no-window = Yazdırılamadı: yazdırma iletişim kutusunu gösterecek bir pencere yok
-print-dialog-failed = Yazdırma iletişim kutusu gösterilemedi: { $error }
-# Shown after "Could not print:".
-print-job-not-started = yazıcı işi başlatmadı
-# Shown after "Could not print:".
-print-printer-stopped = yazıcı durdu
-print-no-dialog = Yazdırmak için masaüstünün yazdırma penceresi gerekir; bu pencere xdg-desktop-portal-gtk gibi bir XDG masaüstü portalıyla gelir.
-print-no-cups = Yalnızca dosyaya yazdırma çalışıyor: yazıcılar için CUPS gerekir ve yüklü değil.
-print-cups-stopped = Yazdırma hizmeti CUPS çalışmadığı sürece yalnızca dosyaya yazdırma çalışır.
-print-no-printer = Kurulu bir yazıcı yok, bu yüzden yalnızca dosyaya yazdırma çalışıyor. Yazıcı ayarlarından veya localhost:631 adresinden bir yazıcı ekleyin.
-print-not-set-up = { $printer } ağda bulundu ancak kurulu değil, bu yüzden yazdırma penceresi ona ulaşamayabilir. Yazıcı ayarlarından veya localhost:631 adresinden ekleyin.
 
 ## File dialogs
 
@@ -489,26 +452,15 @@ settings-input-language-note = Boş bir metin alanının hangi taraftan başlaya
 settings-appearance-system = Sistem
 settings-appearance-light = Açık
 settings-appearance-dark = Koyu
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Renkler “{ $theme }” temasının vurgu renginden oluşturulur.
 settings-system-accent-note = Renkler sistemin vurgu renginden oluşturulur.
 settings-system-accent-none = Sistemin vurgu rengi yok, bu yüzden prev aşağıda seçilen rengi kullanıyor.
 settings-accent-chosen-note = Renkler aşağıda seçilen renkten oluşturulur.
-settings-auto-hide = İşaretçi ayrılınca araç çubuğunu gizle
-settings-auto-hide-note = Araç çubuğu belgenin üzerinde durur ve işaretçi pencerenin dışındayken kayarak gizlenir.
 settings-animations = Animasyonlar
 settings-animations-note = Kayan çubuklar, paneller ve sayfalar ile yumuşakça belirip kaybolan menüler ve iletişim kutuları.
 settings-animations-reduced = Sistem hareketin azaltılmasını istediğinde kapalıdır.
 settings-recent-previews = Son dosyaların önizlemelerini göster
 settings-recent-previews-note = Başlangıç penceresinde her son PDF veya görüntünün küçük bir resmi. Kapalıyken satırlar türlerinin kutucuğunu gösterir ve hiçbir son dosya okunmaz.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Köşe yarıçapı
-settings-corner-radius-note = İletişim kutuları ve yüzen araç çubuğu için.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Katman saydamlığı
-settings-overlay-note = Yüzen araç çubuğunun arkasından sayfanın ne kadarının görüneceği.
-settings-overlay-value = %{ $percent }
 settings-storage-signatures = İmzalar klasörü
 settings-storage-versions = Sürüm geçmişi klasörü
 settings-storage-bookmarks = Yer işaretleri dosyası

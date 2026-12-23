@@ -40,6 +40,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use tile::Tile;
 
+use iced::advanced::graphics::text::{Version, font_system};
 use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::{Layout, Widget, layout, renderer, widget::Tree};
 use iced::widget::{button, container, image::Handle, text, text_input, tooltip};
@@ -50,15 +51,9 @@ use iced::{Color, Element, Length, Rectangle, Size, Theme, mouse};
 /// tests no `NSApplication` event loop is running, so we return true to let
 /// synthetic press/drag sequences run cleanly.
 pub fn left_mouse_button_down() -> bool {
-    {
-        if let Some(mtm) = objc2::MainThreadMarker::new() {
-            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-            if app.isRunning() {
-                return (objc2_app_kit::NSEvent::pressedMouseButtons() & 1) != 0;
-            }
-        }
-        true
-    }
+    let running = objc2::MainThreadMarker::new()
+        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning());
+    !running || (objc2_app_kit::NSEvent::pressedMouseButtons() & 1) != 0
 }
 
 /// Roboto Flex at weight 600, cut from the bundled variable font, so the
@@ -87,7 +82,7 @@ const TIP_MARGIN: f32 = 5.0;
 pub const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The one hover-help card: the interface library's tooltip, with its 12 pt
-/// type, inverse theme colours, corner radius and padding.
+/// type, warm paper, corner radius and padding.
 pub fn tip_card<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
     tip_body(label).style(crate::ui::style::tooltip).into()
 }
@@ -247,6 +242,7 @@ pub fn file_reveal<'a, M: 'a>(
         });
     popover::file_card(control, card, placement)
 }
+
 /// A recent file's hover card, on the warm hover-help paper
 ///: its full name, then where it lives as Finder's path bar
 /// reads, then a quiet note when it can no longer be found.
@@ -642,25 +638,23 @@ pub fn document_tool<'a, M: Clone + 'a>(
     action: Option<M>,
 ) -> Element<'a, M> {
     use crate::ui::{Icon, component};
-    {
-        let glyph = match icon {
-            Icon::LeftPanelOpen | Icon::LeftPanelClose => Some(Glyph::Sidebar),
-            Icon::FitPage => Some(Glyph::Page),
-            Icon::RotateRight => Some(Glyph::Rotate),
-            Icon::EditDocument => Some(Glyph::Pen),
-            Icon::Info => Some(Glyph::Info),
-            Icon::SmartToy => Some(Glyph::Assistant),
-            _ => None,
-        };
-        if let Some(glyph) = glyph {
-            return glyph_button(
-                glyph,
-                name,
-                action,
-                selected,
-                component::TOOL_WIDTH - glyph.width(),
-            );
-        }
+    let glyph = match icon {
+        Icon::LeftPanelOpen | Icon::LeftPanelClose => Some(Glyph::Sidebar),
+        Icon::FitPage => Some(Glyph::Page),
+        Icon::RotateRight => Some(Glyph::Rotate),
+        Icon::EditDocument => Some(Glyph::Pen),
+        Icon::Info => Some(Glyph::Info),
+        Icon::SmartToy => Some(Glyph::Assistant),
+        _ => None,
+    };
+    if let Some(glyph) = glyph {
+        return glyph_button(
+            glyph,
+            name,
+            action,
+            selected,
+            component::TOOL_WIDTH - glyph.width(),
+        );
     }
     let tool = match action {
         Some(msg) if selected => component::toggle_tool(icon, name, true, msg),
@@ -672,19 +666,32 @@ pub fn document_tool<'a, M: Clone + 'a>(
 /// The height of a window's tab row, drawn right under the bar.
 pub const TAB_ROW_HEIGHT: f32 = 32.;
 
-/// Shortens a filename while keeping a steady suffix and its extension.
-pub fn fit_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
-    fit_filename(content, fits)
-}
-
 /// In a compact file menu, keep the distinguishing part (a folder or
 /// section) visible even when the name alone would fill the row.
 pub fn file_label(name: &str, detail: Option<&str>, size: f32, room: f32) -> (String, bool) {
     let width = |s: &str| document::measure(s, size, crate::ui::font::TEXT).ceil() + 1.;
     let Some(detail) = detail.filter(|s| !s.is_empty()) else {
+        // Fitting measures a name a dozen times, and a list of files asks for
+        // the same ones on every rebuild.
+        type Asked = (Version, u32, u32, String);
+        thread_local! {
+            static FITTED: RefCell<HashMap<Asked, (String, bool)>> = RefCell::default();
+        }
+        let version = font_system().read().expect("read font version").version();
+        let asked = (version, size.to_bits(), room.to_bits(), name.to_owned());
+        if let Some(fitted) = FITTED.with_borrow(|known| known.get(&asked).cloned()) {
+            return fitted;
+        }
         let label = fit_name(name, |s| width(s) <= room);
         let shortened = label != name;
-        return (label, shortened);
+        let fitted = (label, shortened);
+        FITTED.with_borrow_mut(|known| {
+            if known.len() >= 1024 {
+                known.clear();
+            }
+            known.insert(asked, fitted.clone());
+        });
+        return fitted;
     };
     fit_name_and_detail(name, detail, room, width)
 }
@@ -710,13 +717,9 @@ pub fn fit_name_and_detail(
     (format!("{prefix}{suffix}"), true)
 }
 
-/// A tab's name, shortened as a title is: its first letter
-/// stays, so tabs of similar files still say which is which.
-pub fn fit_tab_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
-    fit_filename(content, fits)
-}
-
-fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+/// Shortens a filename while keeping a steady suffix and its extension. Its
+/// first letter stays where it can, so similar files still say which is which.
+pub fn fit_name(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     use unicode_segmentation::UnicodeSegmentation;
 
     if fits(content) {
@@ -851,7 +854,6 @@ mod fit_name_tests {
     /// tab name starts with its first letter, as the title does.
     #[test]
     fn a_shortened_tab_name_keeps_its_first_letter_like_the_title() {
-        use super::fit_tab_name;
         for name in [
             "Week 14 Coastlines Section.md",
             "Week 14 Field Photo Lab.png",
@@ -860,9 +862,8 @@ mod fit_name_tests {
             let first = name.chars().next().unwrap();
             for room in 7..name.chars().count() {
                 let fits = |text: &str| text.chars().count() <= room;
-                let shown = fit_tab_name(name, fits);
+                let shown = fit_name(name, fits);
                 assert!(shown.starts_with(first), "{name} in {room}: {shown}");
-                assert_eq!(shown, fit_name(name, fits), "tabs shorten as titles do");
             }
         }
     }

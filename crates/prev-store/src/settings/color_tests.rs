@@ -48,7 +48,7 @@ language = "fr"
 open-in-tabs = false
 "#,
     ] {
-        let mut settings: Settings = toml::from_str(raw).unwrap();
+        let mut settings = Settings::parse(raw).unwrap();
         assert_eq!(settings.colors, None);
         assert_eq!(settings.color_choice(), ColorChoice::Cove);
         assert_eq!(settings.language, "fr");

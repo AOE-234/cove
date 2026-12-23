@@ -206,11 +206,11 @@ impl ImageWindow {
                 Arc::new(std::sync::Mutex::new(Some(Box::new(editor.render_full())))),
                 editor.output_size(),
             ),
-            (None, None) => Pixels::Raster(shown.current_frame()?),
+            (None, None) => shown.current_pixels()?,
         };
         let (width, height) = match &pixels {
             Pixels::Raster(frame) => (frame.width, frame.height),
-            Pixels::Edits(_, size) => *size,
+            Pixels::Edits(_, size) | Pixels::Opened(size, _) => *size,
             Pixels::Svg(_) => (shown.image.width, shown.image.height),
         };
         Some(ShownImage {
@@ -263,10 +263,7 @@ impl ImageWindow {
     }
 
     pub(super) fn shown(&self) -> Option<&Shown> {
-        match &self.items.get(self.current)?.state {
-            ItemState::Loaded(shown) => Some(shown),
-            _ => None,
-        }
+        self.item_shown(self.current)
     }
 
     pub(super) fn shown_mut(&mut self, index: usize) -> Option<&mut Shown> {

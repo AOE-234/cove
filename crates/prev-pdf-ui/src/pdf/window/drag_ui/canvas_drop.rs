@@ -487,19 +487,25 @@ impl PdfWindow {
                     return (commit, Vec::new(), false);
                 };
                 let gap = on_pages_gap.unwrap_or_else(|| viewer.page_count());
-                // Pages of this window, dragged out and back: moved or
-                // copied here.
-                if let Some(outgoing) = self.outgoing_pages.as_mut() {
+                // Pages of this document, dragged out of this view or
+                // another one and dropped here: moved or copied in one step.
+                let own = self.outgoing_pages.borrow_mut().as_mut().map(|outgoing| {
                     outgoing.handled = true;
-                    if action == Action::Move {
-                        let pages = outgoing.pages.clone();
-                        let task = viewer.move_pages(&pages, gap);
-                        return (
-                            Task::batch([commit, self.viewer_task(task)]),
-                            Vec::new(),
-                            true,
-                        );
+                    outgoing.clone()
+                });
+                if let Some(own) = own
+                    && action == Action::Move
+                {
+                    if !own.order.still_in(viewer) {
+                        self.shell.notice = Some(PAGES_NOT_MOVED.into());
+                        return (commit, Vec::new(), false);
                     }
+                    let task = viewer.move_pages(&own.pages, gap);
+                    return (
+                        Task::batch([commit, self.viewer_task(task)]),
+                        Vec::new(),
+                        true,
+                    );
                 }
                 let task = viewer.insert_document(gap, bytes);
                 (

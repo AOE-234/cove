@@ -429,22 +429,17 @@ impl Reading {
         ]
     }
 
-    /// One choice from a group, checked while it is in effect.
-    fn choice<'a, M: Clone + 'a>(
+    /// One way for linked panes to scroll, checked while it is in effect.
+    fn link_mode<'a, M: Clone + 'a>(
         self,
         control: Control,
-        enabled: bool,
         send: fn(Control) -> M,
     ) -> Element<'a, M> {
         let selected = self.selected(control);
         let icon = if selected {
             Icon::Check
         } else {
-            match control {
-                Link(_) => Icon::TwoPager,
-                Speed(_) => Icon::Speed,
-                _ => Icon::Lock,
-            }
+            Icon::TwoPager
         };
         explain(
             choice_row(
@@ -453,7 +448,7 @@ impl Reading {
                 &crate::shortcuts::label(crate::shortcuts::Action::Reading(control))
                     .unwrap_or_default(),
                 selected,
-                enabled.then(|| send(control)),
+                Some(send(control)),
             ),
             control.help(),
         )
@@ -493,16 +488,11 @@ impl Reading {
 }
 
 fn lock_appearance(locked: bool) -> (&'static str, bar::SymbolTint) {
-    let tint = if locked {
-        bar::SymbolTint::Active
+    if locked {
+        ("lock.fill", bar::SymbolTint::Active)
     } else {
-        bar::SymbolTint::Ink
-    };
-    (lock_symbol(locked), tint)
-}
-
-fn lock_symbol(locked: bool) -> &'static str {
-    if locked { "lock.fill" } else { "lock.open" }
+        ("lock.open", bar::SymbolTint::Ink)
+    }
 }
 
 #[test]
@@ -528,8 +518,6 @@ fn reading_locks_have_distinct_open_and_closed_symbols() {
             }
         );
     }
-    assert_eq!(lock_symbol(false), "lock.open");
-    assert_eq!(lock_symbol(true), "lock.fill");
 }
 
 /// While a flyout is pinned, keep the space beside More for its options.
@@ -742,7 +730,7 @@ impl Reading {
             ));
             if self.linked.enabled {
                 rows = rows
-                    .extend(MODES.map(|mode| self.choice(mode, true, send)))
+                    .extend(MODES.map(|mode| self.link_mode(mode, send)))
                     .push(document::divider());
                 for pane in [Pane::First, Pane::Second] {
                     let side = pane.name(orientation);

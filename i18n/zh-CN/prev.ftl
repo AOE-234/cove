@@ -29,13 +29,9 @@ settings-colors = 颜色
 settings-windows = 窗口
 settings-default-app = 默认应用
 settings-default-app-label = 用 prev 打开文件
-settings-default-app-note = 让 prev 成为打开 PDF、图像、SVG 图形和 Markdown 文件的应用。
-settings-default-app-note-windows = Windows 只允许在其自身的“设置”中选择默认应用。此按钮会在那里打开 prev 的页面。
 settings-default-app-note-macos = macOS 会要求逐一确认每种类型：PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP 和 AVIF。
 settings-default-app-status = { $total } 种文件类型中有 { $set } 种用 prev 打开。
 settings-default-app-button = 设为默认
-settings-default-app-button-windows = 打开设置
-settings-default-app-no-entry = prev 的桌面条目未安装，因此系统无法用它打开文件。请通过软件包或 scripts/install.sh 安装 prev。
 settings-default-app-no-bundle = 请从 prev.app 打开 prev，才能将其设为默认。
 settings-default-app-failed = 无法将 prev 设为默认：{ $error }
 settings-storage = 存储位置
@@ -213,15 +209,8 @@ pdf-unlock = 解锁
 pdf-sidebar = 边栏
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = 缩小
-pdf-zoom-in = 放大
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = 适合页面
 pdf-fit-width = 适合宽度
-pdf-actual-size = 实际大小
-pdf-view-continuous = 连续滚动
-pdf-view-single-page = 单页
 pdf-view-two-pages = 双页
 pdf-undo = 撤销
 pdf-redo = 重做
@@ -229,9 +218,6 @@ pdf-rotate-left = 向左旋转
 pdf-rotate-right = 向右旋转
 pdf-inspector = 检查器
 pdf-markup = 标记
-# Tooltip of the button that opens the export dialog.
-pdf-export = 导出
-pdf-settings = 设置
 
 # Search field.
 pdf-search = 搜索
@@ -280,8 +266,6 @@ pdf-remove-bookmark = 移除书签
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = 页面
 pages-insert-blank = 插入空白页
 pages-insert-file = 从文件插入…
 pages-copy = 复制页面
@@ -370,8 +354,6 @@ action-settings = 设置
 
 ## Toolbar
 
-app-toolbar-keep-shown = 始终显示工具栏
-app-toolbar-auto-hide = 指针离开时隐藏工具栏
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = 更多
 
@@ -391,34 +373,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = 无效链接 { $uri }：{ $error }
 app-link-open-failed = 无法打开 { $uri }：{ $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = 请安装 wl-clipboard 以粘贴图像
-app-copy-needs-wl-clipboard = 请安装 wl-clipboard 以复制图像
 app-copy-no-pixels = 该区域没有像素
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy 没有输入
-app-copy-failed = wl-copy 失败
-app-clipboard-open-failed = 无法打开剪贴板：{ $error }
-app-copy-image-failed = 无法复制图像：{ $error }
+app-copy-failed = 无法拷贝到剪贴板
 
 ## Printing
 
 print-failed = 无法打印：{ $error }
 print-stopped = 打印已中断
 print-unavailable = 此系统暂不支持打印。
-print-no-window = 无法打印：没有可显示打印对话框的窗口
-print-dialog-failed = 无法显示打印对话框：{ $error }
-# Shown after "Could not print:".
-print-job-not-started = 打印机未开始打印任务
-# Shown after "Could not print:".
-print-printer-stopped = 打印机已停止
-print-no-dialog = 打印需要桌面的打印对话框，它随 xdg-desktop-portal-gtk 等 XDG 桌面门户提供。
-print-no-cups = 只能打印到文件：打印机需要 CUPS，但它未安装。
-print-cups-stopped = 打印服务 CUPS 未运行，只能打印到文件。
-print-no-printer = 尚未设置打印机，只能打印到文件。请在打印机设置中或在 localhost:631 添加一台。
-print-not-set-up = 已在网络上找到 { $printer }，但尚未设置，打印对话框可能无法连接到它。请在打印机设置中或在 localhost:631 添加。
 
 ## File dialogs
 
@@ -464,26 +427,15 @@ settings-input-language-note = 决定空文本框从哪一侧开始。你键入�
 settings-appearance-system = 系统
 settings-appearance-light = 浅色
 settings-appearance-dark = 深色
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = 颜色根据“{ $theme }”的强调色生成。
 settings-system-accent-note = 颜色根据系统的强调色生成。
 settings-system-accent-none = 系统没有强调色，因此 prev 使用下方选择的颜色。
 settings-accent-chosen-note = 颜色根据下方选择的颜色生成。
-settings-auto-hide = 指针离开时隐藏工具栏
-settings-auto-hide-note = 工具栏浮在文档上方，指针位于窗口外时会滑出隐藏。
 settings-animations = 动画
 settings-animations-note = 滑动的栏、面板和页面，以及柔和淡入淡出的菜单和对话框。
 settings-animations-reduced = 系统要求减弱动态效果时关闭。
 settings-recent-previews = 显示最近文件的预览
 settings-recent-previews-note = 在开始窗口中为每个最近的 PDF 或图像显示一张小图。关闭时，各行只显示其类型的图块，不读取任何最近文件。
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = 圆角半径
-settings-corner-radius-note = 用于对话框和浮动工具栏。
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = 叠层透明度
-settings-overlay-note = 透过浮动工具栏能看到多少页面内容。
-settings-overlay-value = { $percent }%
 settings-storage-signatures = 签名文件夹
 settings-storage-versions = 版本历史记录文件夹
 settings-storage-bookmarks = 书签文件

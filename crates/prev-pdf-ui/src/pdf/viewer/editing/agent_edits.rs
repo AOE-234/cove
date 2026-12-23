@@ -41,6 +41,18 @@ impl PdfViewer {
     }
 
     pub(in crate::pdf::viewer) fn editing(&mut self, message: EditMessage) -> Task<PdfMessage> {
+        let new_mark = matches!(
+            message,
+            EditMessage::Agent(_)
+                | EditMessage::PlaceStamp { .. }
+                | EditMessage::PasteImage(..)
+                | EditMessage::PasteText(..)
+                | EditMessage::PasteOnPage { .. }
+                | EditMessage::LoupeRendered(_)
+        );
+        if new_mark && self.marks_wait() {
+            return Task::none();
+        }
         match message {
             EditMessage::Agent(edit) => match *edit {
                 AgentEdit::Add { page, annotation } => self.add(page, annotation, None),
@@ -110,21 +122,7 @@ impl PdfViewer {
                 } else {
                     change.apply(&mut self.edit.style);
                 }
-                let Some((page, before)) = self
-                    .selected_annotation()
-                    .map(|(page, annotation)| (page, annotation.clone()))
-                else {
-                    return Task::none();
-                };
-                if before.kind == Kind::Stamp {
-                    return Task::none();
-                }
-                let mut after = before.clone();
-                change.apply(&mut after.style);
-                if after.kind == Kind::FreeText {
-                    self.refitted(page, &mut after, before.has_spare_height());
-                }
-                self.change(page, before, after, None, None)
+                self.restyle_selected(change)
             }
             EditMessage::ToolSetting(setting, activate) => self.set_tool_setting(setting, activate),
             EditMessage::Delete => {
@@ -132,6 +130,10 @@ impl PdfViewer {
                     self.edit.text = None;
                     self.edit.open = OpenText::default();
                     self.edit.selected = None;
+                    // Autosave may already have put the draft in the PDF.
+                    if !self.edit.image_mode {
+                        self.requests.push(Request::Changed);
+                    }
                     return Task::none();
                 }
                 let Some((page, annotation)) = self
@@ -351,7 +353,7 @@ impl PdfViewer {
                 Task::none()
             }
             EditMessage::PasteOnPage { page, point, clip } => {
-                if page >= self.page_count() || self.page_change_pending() {
+                if page >= self.page_count() {
                     return Task::none();
                 }
                 match *clip {

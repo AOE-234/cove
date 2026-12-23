@@ -51,80 +51,19 @@ fn is_hidden(entry: &std::fs::DirEntry) -> bool {
     false
 }
 
-/// Compares two filenames using Finder's natural name order
-/// (`NSString.localizedStandardCompare` on macOS, numeric-aware fallback
-/// elsewhere) with a deterministic raw filename tie-breaker.
+/// Use Finder's order and a deterministic tie-breaker for equivalent names.
 pub fn compare_names(a: &str, b: &str) -> Ordering {
-    {
-        use objc2_foundation::{NSComparisonResult, NSString};
-        let left = NSString::from_str(a);
-        let right = NSString::from_str(b);
-        match left.localizedStandardCompare(&right) {
-            NSComparisonResult::Ascending => Ordering::Less,
-            NSComparisonResult::Descending => Ordering::Greater,
-            NSComparisonResult::Same => a.cmp(b),
-        }
-    }
+    use objc2_foundation::NSString;
+    finder_order(&NSString::from_str(a), &NSString::from_str(b)).then_with(|| a.cmp(b))
 }
 
-#[cfg(test)]
-fn natural_compare_fallback(a: &str, b: &str) -> Ordering {
-    let mut ai = a.chars().peekable();
-    let mut bi = b.chars().peekable();
-    loop {
-        match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ac), Some(bc)) if ac.is_ascii_digit() && bc.is_ascii_digit() => {
-                let mut an = String::new();
-                while let Some(&c) = ai.peek() {
-                    if c.is_ascii_digit() {
-                        an.push(c);
-                        ai.next();
-                    } else {
-                        break;
-                    }
-                }
-                let mut bn = String::new();
-                while let Some(&c) = bi.peek() {
-                    if c.is_ascii_digit() {
-                        bn.push(c);
-                        bi.next();
-                    } else {
-                        break;
-                    }
-                }
-                let at = an.trim_start_matches('0');
-                let bt = bn.trim_start_matches('0');
-                let ord = at
-                    .len()
-                    .cmp(&bt.len())
-                    .then_with(|| at.cmp(bt))
-                    .then_with(|| an.len().cmp(&bn.len()));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(ac), Some(bc)) => {
-                ai.next();
-                bi.next();
-                let ord = ac
-                    .to_lowercase()
-                    .cmp(bc.to_lowercase())
-                    .then_with(|| ac.cmp(&bc));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-        }
+fn finder_order(a: &objc2_foundation::NSString, b: &objc2_foundation::NSString) -> Ordering {
+    use objc2_foundation::NSComparisonResult;
+    match a.localizedStandardCompare(b) {
+        NSComparisonResult::Ascending => Ordering::Less,
+        NSComparisonResult::Descending => Ordering::Greater,
+        NSComparisonResult::Same => Ordering::Equal,
     }
-}
-
-fn filename_key(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// Lists immediate non-hidden image files in `opened_path`'s parent directory
@@ -192,12 +131,16 @@ pub fn discover_siblings(
         return None;
     }
 
-    entries.sort_by(|(a, _), (b, _)| {
-        let an = filename_key(a);
-        let bn = filename_key(b);
-        compare_names(&an, &bn).then_with(|| a.cmp(b))
-    });
-    Some(entries)
+    // Bridge each name to Foundation once, not twice per comparison.
+    let mut keyed: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let name = entry.0.file_name().unwrap_or_default().to_string_lossy();
+            (objc2_foundation::NSString::from_str(&name), entry)
+        })
+        .collect();
+    keyed.sort_by(|(a, left), (b, right)| finder_order(a, b).then_with(|| left.0.cmp(&right.0)));
+    Some(keyed.into_iter().map(|(_, item)| item).collect())
 }
 
 #[cfg(test)]
@@ -244,19 +187,13 @@ mod tests {
     }
 
     #[test]
-    fn fallback_natural_compare_matches_finder_numeric_order() {
+    fn finder_compares_numeric_and_mixed_case_names() {
+        assert_eq!(compare_names("IMG_2.jpg", "IMG_10.jpg"), Ordering::Less);
         assert_eq!(
-            natural_compare_fallback("IMG_2.jpg", "IMG_10.jpg"),
+            compare_names("photo_02.png", "photo_10.png"),
             Ordering::Less
         );
-        assert_eq!(
-            natural_compare_fallback("photo_02.png", "photo_10.png"),
-            Ordering::Less
-        );
-        assert_eq!(
-            natural_compare_fallback("apple.png", "Banana.png"),
-            Ordering::Less
-        );
+        assert_eq!(compare_names("apple.png", "Banana.png"), Ordering::Less);
     }
 
     fn write_png(path: &Path, width: u32, height: u32, color: [u8; 4]) {
@@ -594,7 +531,8 @@ mod tests {
         assert_eq!(window.current_path(), paths[0]);
         let frame = window
             .item_shown(index)
-            .and_then(|shown| shown.current_frame());
+            .and_then(|shown| shown.latest_frame())
+            .map(|frame| frame.draw().unwrap());
         drop(window);
 
         let saved = ::image::open(&paths[target]).unwrap().to_rgba8();

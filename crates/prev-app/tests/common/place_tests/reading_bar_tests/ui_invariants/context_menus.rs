@@ -60,7 +60,7 @@ pub(super) fn handout_app(width: f32, height: f32) -> App {
     app
 }
 
-fn wait_page_text(app: &mut App, page: usize) {
+pub(super) fn wait_page_text(app: &mut App, page: usize) {
     let started = Instant::now();
     while !app.viewer().texts.contains_key(&page) {
         assert!(

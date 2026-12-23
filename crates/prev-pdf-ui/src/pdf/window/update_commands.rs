@@ -573,7 +573,7 @@ impl PdfWindow {
                 self.clear_notes()
             }
             Message::ConfirmClearNotes(edits, Ok(notes)) => self.confirm_clear_notes(edits, notes),
-            Message::ConfirmClearNotes(_, Err(error)) | Message::PrintReady(Err(error)) => {
+            Message::ConfirmClearNotes(_, Err(error)) => {
                 self.notice = Some(error);
                 Task::none()
             }
@@ -929,10 +929,15 @@ impl PdfWindow {
                 }
                 Task::none()
             }
-            Message::PrintFinished(result) | Message::OpenUriFinished(result) => {
-                self.notice = result.err();
+            Message::PrintReady(Err(error))
+            | Message::PrintFinished(Err(error))
+            | Message::OpenUriFinished(Err(error)) => {
+                if self.shown_notice().is_none() {
+                    self.notice = Some(error);
+                }
                 Task::none()
             }
+            Message::PrintFinished(Ok(())) | Message::OpenUriFinished(Ok(())) => Task::none(),
             Message::DragDocumentTitle => {
                 if !self.image_mode
                     && self.path.exists()

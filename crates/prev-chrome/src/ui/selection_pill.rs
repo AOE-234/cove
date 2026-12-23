@@ -215,13 +215,12 @@ pub fn overlay<'a, Message: Clone + 'a>(
     super::fade::slot(Some(pill), super::fade::Look::DIALOG).into()
 }
 
-fn sf_name_for_icon(icon: Icon) -> Option<&'static str> {
+fn sf_name(icon: Icon) -> Option<&'static str> {
     match icon {
         Icon::ContentCopy => Some("doc.on.doc"),
         Icon::StickyNote => Some("note.text"),
         Icon::Search => Some("character.book.closed"),
         Icon::OpenInNew => Some("arrow.up.right.square"),
-        Icon::Check => Some("checkmark"),
         _ => None,
     }
 }
@@ -252,41 +251,24 @@ fn pill_button<'a, Message: Clone + 'a>(
                 });
             container(dot).center(BUTTON_SIZE).into()
         }
-        PillGlyph::Icon(icon) => {
-            if let Some(sf_name) = sf_name_for_icon(icon) {
-                return wrap_pill_button(
-                    sf_pill_icon(sf_name, false, alpha),
-                    action.tip,
-                    action.on_press,
-                    tip_pos,
-                    shift_faded,
-                    alpha,
-                );
-            }
-            container(super::icon(icon, 15.0))
+        PillGlyph::Icon(icon) => match sf_name(icon) {
+            Some(name) => sf_pill_icon(name, false, alpha),
+            None => container(super::icon(icon, 15.0))
                 .center(BUTTON_SIZE)
-                .into()
-        }
-        PillGlyph::CopiedCheck => {
-            return wrap_pill_button(
-                sf_pill_icon("checkmark", true, alpha),
-                action.tip,
-                action.on_press,
-                tip_pos,
-                shift_faded,
-                alpha,
-            );
-        }
+                .into(),
+        },
+        PillGlyph::CopiedCheck => sf_pill_icon("checkmark", true, alpha),
     };
-
-    wrap_pill_button(
-        face,
-        action.tip,
-        action.on_press,
-        tip_pos,
-        shift_faded,
-        alpha,
-    )
+    let button = button(face)
+        .width(BUTTON_SIZE)
+        .height(BUTTON_SIZE)
+        .padding(0)
+        .on_press_maybe((!shift_faded).then_some(action.on_press))
+        .style(move |theme, status| pill_button_style(theme, status, shift_faded, alpha));
+    if shift_faded {
+        return button.into();
+    }
+    bar::tip_at(button, action.tip, tip_pos)
 }
 
 fn sf_pill_icon<'a, Message: 'a>(
@@ -314,7 +296,7 @@ fn sf_pill_icon<'a, Message: 'a>(
 }
 
 /// One pill button's look: the theme's own hover and pressed surfaces, as
-/// the reading bar's controls use, so the pill stays warm on Cove's paper.
+/// the reading bar's controls use.
 pub fn pill_button_style(
     theme: &Theme,
     status: button::Status,
@@ -339,27 +321,6 @@ pub fn pill_button_style(
         border: iced::border::rounded(12.0),
         ..Default::default()
     }
-}
-
-fn wrap_pill_button<'a, Message: Clone + 'a>(
-    face: Element<'a, Message>,
-    tip: String,
-    on_press: Message,
-    tip_pos: tooltip::Position,
-    shift_faded: bool,
-    alpha: f32,
-) -> Element<'a, Message> {
-    let btn = button(face)
-        .width(BUTTON_SIZE)
-        .height(BUTTON_SIZE)
-        .padding(0)
-        .on_press_maybe((!shift_faded).then_some(on_press))
-        .style(move |theme, status| pill_button_style(theme, status, shift_faded, alpha));
-
-    if shift_faded {
-        return btn.into();
-    }
-    bar::tip_at(btn, tip, tip_pos)
 }
 
 /// Positions `child` at `bounds` inside a full-area transparent layer, forwarding

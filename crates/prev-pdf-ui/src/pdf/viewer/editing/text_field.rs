@@ -130,15 +130,29 @@ impl PdfViewer {
         annotation
     }
 
+    /// Whether a new mark must wait, telling the reader so. Marks name their
+    /// page by number, and a page change still on its way to the document may
+    /// give that number to another page.
+    pub(super) fn marks_wait(&mut self) -> bool {
+        let wait = self.page_change_pending();
+        if wait {
+            self.requests.push(Request::Notice(
+                "Wait for the page change to finish, then add this again.".into(),
+            ));
+        }
+        wait
+    }
+
     /// Marks the selected text for redaction, one mark per line.
     pub fn redact_selection(&mut self) -> Task<PdfMessage> {
         let Some(selection) = self.selection() else {
             return Task::none();
         };
-        let first = selection.anchor.0.min(selection.focus.0);
-        let last = selection.anchor.0.max(selection.focus.0);
+        if self.marks_wait() {
+            return Task::none();
+        }
         let mut tasks = Vec::new();
-        for page in first..=last {
+        for page in selection.pages() {
             let (Some(range), Some(text)) = (self.page_selection(page), self.texts.get(&page))
             else {
                 continue;
@@ -157,10 +171,11 @@ impl PdfViewer {
         let Some(selection) = self.selection() else {
             return Task::none();
         };
-        let first = selection.anchor.0.min(selection.focus.0);
-        let last = selection.anchor.0.max(selection.focus.0);
+        if self.marks_wait() {
+            return Task::none();
+        }
         let mut tasks = Vec::new();
-        for page in first..=last {
+        for page in selection.pages() {
             let Some((text, range, quads)) = self.selection_with_quads(page) else {
                 continue;
             };
@@ -429,12 +444,17 @@ impl PdfViewer {
     /// The box as it is drawn: with the choice under the pointer, if any.
     pub fn shown_box(&self) -> Option<(usize, Annotation)> {
         let (page, draft) = self.typing_box()?;
-        Some(match &self.edit.open.hover {
-            Some(choice) if self.edit.open.menu.is_some() => {
-                (page, self.restyled(page, &draft, choice))
-            }
-            _ => (page, draft),
-        })
+        Some((page, self.preview_style(page, &draft).unwrap_or(draft)))
+    }
+
+    pub(in crate::pdf) fn preview_style(
+        &self,
+        page: usize,
+        draft: &Annotation,
+    ) -> Option<Annotation> {
+        self.edit.open.menu.as_ref()?;
+        let choice = self.edit.open.hover.as_ref()?;
+        Some(self.restyled(page, draft, choice))
     }
 
     /// `draft` with a `BoxStyle`, `TextRun` or `ToggleWrap` made to it.

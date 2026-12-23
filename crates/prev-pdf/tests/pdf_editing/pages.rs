@@ -3,7 +3,7 @@
 use crate::common::{self, assemble_pdf, stream_object};
 use crate::harness::{
     display_of, edit_doc, export_handle, markup_of, note, open_handle, page_edit, page_text,
-    render_pixel, save_handle,
+    page_words, picture_size, qpdf_check, render_pixel, save_handle,
 };
 
 use std::path::Path;
@@ -332,11 +332,11 @@ q 200 0 0 100 72 400 cm /Im1 Do Q\n\
 
 #[test]
 fn redaction_removes_content_partial_images_and_custom_fills() {
+    use mupdf::Matrix;
     use mupdf::pdf::{
-        PdfDocument, PdfRedactImageMethod, PdfRedactLineArtMethod, PdfRedactOptions,
-        PdfRedactTextMethod, PdfWriteOptions,
+        PdfAnnotationType, PdfDocument, PdfRedactImageMethod, PdfRedactLineArtMethod,
+        PdfRedactOptions, PdfRedactTextMethod, PdfWriteOptions,
     };
-    use mupdf::{Colorspace, Matrix, TextExtractOptions};
 
     // 1. Applying redactions permanently strips text, images, and drawings while keeping visible text.
     let dir = tempfile::tempdir().unwrap();
@@ -399,9 +399,12 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
     let doc = PdfDocument::from_bytes(&partial_pdf).unwrap();
     {
         let mut page = doc.load_pdf_page(0).unwrap();
-        page.add_redact_annotation(mupdf::Rect::new(290.0, 430.0, 352.0, 550.0))
-            .unwrap();
-        page.apply_redactions_with_options(PdfRedactOptions {
+        page.add_box_annotation(
+            PdfAnnotationType::Redact,
+            mupdf::Rect::new(290.0, 430.0, 352.0, 550.0),
+        )
+        .unwrap();
+        page.redact_with_options(PdfRedactOptions {
             image_method: PdfRedactImageMethod::Pixels,
             ..PdfRedactOptions::mupdf_default()
         })
@@ -419,7 +422,7 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
     let pix = reopened
         .load_page(0)
         .unwrap()
-        .to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true)
+        .to_pixmap(&Matrix::IDENTITY)
         .unwrap();
     let is_red = |x: usize, y: usize| {
         let i = y * pix.stride() as usize + x * pix.n() as usize;
@@ -450,10 +453,8 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
     let sample_rgb = |pdf_bytes: &[u8]| -> (String, [u8; 3]) {
         let saved = PdfDocument::from_bytes(pdf_bytes).unwrap();
         let page = saved.load_page(0).unwrap();
-        let text = page.text(TextExtractOptions::default()).unwrap();
-        let pixels = page
-            .to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true)
-            .unwrap();
+        let text = page_words(&page);
+        let pixels = page.to_pixmap(&Matrix::IDENTITY).unwrap();
         let offset = 90 * pixels.stride() as usize + 70 * pixels.n() as usize;
         (
             text,
@@ -464,11 +465,7 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
         let doc = PdfDocument::from_bytes(&fill_fixture(fill)).unwrap();
         {
             let mut page = doc.load_pdf_page(0).unwrap();
-            assert!(
-                page.text(TextExtractOptions::default())
-                    .unwrap()
-                    .contains("SECRET")
-            );
+            assert!(page_words(&page).contains("SECRET"));
             page.redact_with_options(PdfRedactOptions {
                 black_boxes: true,
                 image_method: PdfRedactImageMethod::Pixels,
@@ -586,6 +583,212 @@ fn a_text_box_over_the_edge_of_its_page_keeps_its_words_there() {
     }
 }
 
+/// Cove merges equal objects itself, because MuPDF's own merging (clean-up
+/// level 3) took ten seconds for a tagged textbook. The file is the same.
+#[test]
+fn an_export_merges_what_mupdf_would() {
+    let fixture = |page: &str| {
+        let page = format!(
+            "<< {page} /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 9 0 R /Resources \
+<< /Font << /A 5 0 R /B 6 0 R >> >> /Odd [10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 99 0 R] >>"
+        );
+        assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+            page.clone().into_bytes(),
+            page.into_bytes(),
+            // Equal in any order, once what they lead to has merged.
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Note 7 0 R >>".to_vec(),
+            b"<< /Note 8 0 R /BaseFont /Helvetica /Subtype /Type1 /Type /Font >>".to_vec(),
+            b"[(note) 1.5 true null 99 0 R]".to_vec(),
+            b"[(note) 1.5 true null 98 0 R]".to_vec(),
+            stream_object("", b"BT /A 12 Tf 20 100 Td (Two pages) Tj ET"),
+            // Alike, but not equal. Streams never merge.
+            b"[1 4294967297]".to_vec(),
+            b"[1 4294967298]".to_vec(),
+            b"[1 (4294967297)]".to_vec(),
+            stream_object("", b"the same"),
+            stream_object("", b"the same"),
+        ])
+    };
+    let export = |bytes: &[u8]| {
+        let mut document = MupdfEngine.open_bytes(bytes).unwrap();
+        let export = document.export(&ExportOptions::default()).unwrap();
+        String::from_utf8_lossy(&export).into_owned()
+    };
+    let pages = fixture("/Type /Page");
+    let mut slow = mupdf::pdf::PdfWriteOptions::default();
+    slow.set_garbage_level(3)
+        .set_compress(true)
+        .set_compress_fonts(true)
+        .set_compress_images(true);
+    let mut wanted = Vec::new();
+    mupdf::pdf::PdfDocument::from_bytes(&pages)
+        .unwrap()
+        .write_to_with_options(&mut wanted, slow)
+        .unwrap();
+    let merged = export(&pages);
+    assert_eq!(merged, String::from_utf8_lossy(&wanted));
+    assert_eq!(merged.matches("/Helvetica").count(), 1);
+    // MuPDF makes one page of two alike that do not say they are pages, so a
+    // mark on one would show on both.
+    assert!(export(&fixture("")).contains("/Kids[3 0 R 4 0 R]"));
+}
+
+#[test]
+fn a_picture_on_two_pages_is_reduced_for_the_larger() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = |side: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] /Contents 5 0 R \
+/Resources << /XObject << /Im1 6 0 R >> >> >>"
+        )
+        .into_bytes()
+    };
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(72),
+        page(288),
+        stream_object("", b"q 72 0 0 72 0 0 cm /Im1 Do Q\n"),
+        stream_object(
+            "/Type /XObject /Subtype /Image /Width 1000 /Height 1000 \
+/ColorSpace /DeviceGray /BitsPerComponent 8",
+            &(0..1000 * 1000)
+                .map(|at| ((at / 1000 * 7) ^ (at % 1000 * 13)) as u8)
+                .collect::<Vec<_>>(),
+        ),
+    ]);
+    let (handle, _, _) = open_handle(&dir, "two.pdf", &pdf);
+    let reduced = dir.path().join("reduced.pdf");
+    let options = ExportOptions {
+        reduce: Some(Reduce::DEFAULT),
+        ..Default::default()
+    };
+    export_handle(&handle, options, &reduced);
+    let reduced = mupdf::pdf::PdfDocument::open(reduced.to_str().unwrap()).unwrap();
+    assert_eq!(picture_size(&reduced, 1), [600, 600]);
+}
+
+/// A PDF can claim more pages than it has. Counted wrong, the pages after it
+/// would each be another than the window shows, and a grade go to the next
+/// student.
+#[test]
+fn a_pdf_that_claims_too_many_pages_opens_and_joins_with_those_it_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let claims = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 5 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+/Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_vec(),
+        stream_object("", b"BT /F1 12 Tf 20 100 Td (Only page) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ]);
+    let (handle, info, _) = open_handle(&dir, "claims.pdf", &claims);
+    assert_eq!(info.page_sizes.len(), 1);
+    drop(handle);
+
+    let (handle, info, path) = open_handle(&dir, "class.pdf", &common::navigation_fixture());
+    let words = |handle: &DocumentHandle, pages: usize| -> Vec<String> {
+        (0..pages)
+            .map(|page| page_text(&*display_of(handle, page)))
+            .collect()
+    };
+    let before = words(&handle, info.page_sizes.len());
+    let inserted = page_edit(
+        &handle,
+        PageEdit::Insert {
+            at: 1,
+            bytes: Arc::new(claims),
+        },
+    );
+    assert_eq!(inserted.outcome, PageOutcome::Inserted { at: 1, count: 1 });
+    assert_eq!(inserted.info.page_sizes.len(), before.len() + 1);
+    save_handle(&handle, &path);
+    let after = words(&handle, before.len() + 1);
+    assert!(after[1].contains("Only page"));
+    assert_eq!([&after[..1], &after[2..]].concat(), before);
+}
+
+/// A reference to an object the file does not have means nothing is there.
+/// It once stopped the PDF from being exported, or joined to another.
+#[test]
+fn a_pdf_that_names_missing_objects_exports_and_joins() {
+    let dir = tempfile::tempdir().unwrap();
+    let gaps = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /StructTreeRoot 98 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Thumb 97 0 R /Contents 6 0 R \
+/Resources << /Font << /F1 7 0 R /F2 96 0 R >> >> /Annots [95 0 R 8 0 R] >>"
+            .to_vec(),
+        b"<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>".to_vec(),
+        b"<< /Parent 4 0 R /Title (Gone) /Dest [99 0 R /Fit] >>".to_vec(),
+        stream_object("", b"BT /F1 12 Tf 20 100 Td (Homework) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 50 50] /Contents (Theirs) /Popup 94 0 R >>"
+            .to_vec(),
+    ]);
+    let (handle, _, _) = open_handle(&dir, "gaps.pdf", &gaps);
+    edit_doc(&handle, 0, Edit::Add(note("Grade: A-", 10.0), None));
+    let copy = dir.path().join("copy.pdf");
+    let (joined, _, joined_path) = open_handle(&dir, "class.pdf", &common::navigation_fixture());
+    page_edit(
+        &joined,
+        PageEdit::Insert {
+            at: 0,
+            bytes: Arc::new(gaps),
+        },
+    );
+    save_handle(&joined, &joined_path);
+    for flatten in [false, true] {
+        let options = ExportOptions {
+            flatten,
+            ..Default::default()
+        };
+        export_handle(&handle, options, &copy);
+        qpdf_check(&copy);
+        let exported = MupdfEngine.open(&copy).unwrap();
+        assert!(page_text(&*exported.display(0).unwrap()).contains("Homework"));
+        let marks = exported.annotations(0).unwrap();
+        let has = |words: &str| marks.iter().any(|mark| mark.contents == words);
+        assert_eq!([has("Grade: A-"), has("Theirs")], [!flatten; 2]);
+    }
+    let joined = MupdfEngine.open(&joined_path).unwrap();
+    assert_eq!(joined.page_count().unwrap(), 4);
+    assert!(page_text(&*joined.display(0).unwrap()).contains("Homework"));
+    let marks = joined.annotations(0).unwrap();
+    assert!(marks.iter().any(|mark| mark.contents == "Theirs"));
+}
+
+/// A PDF has room for 127 bytes of password.
+#[test]
+fn a_password_too_long_for_a_pdf_is_refused_and_the_edits_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(&dir, "grades.pdf", &common::navigation_fixture());
+    edit_doc(&handle, 0, Edit::Add(note("Grade: A-", 10.0), None));
+    let copy = dir.path().join("copy.pdf");
+    let export = |password: String| {
+        let target = copy.clone();
+        let options = ExportOptions {
+            password: Some(password),
+            ..Default::default()
+        };
+        flatten(block_on(handle.export(
+            options,
+            Box::new(move |bytes| std::fs::write(&target, bytes).map_err(|e| e.to_string())),
+        )))
+    };
+    assert!(export("é".repeat(64)).is_err());
+    assert!(!copy.exists());
+    let longest = "x".repeat(127);
+    export(longest.clone()).unwrap();
+    assert!(MupdfEngine.open(&copy).unwrap().authenticate(&longest));
+    save_handle(&handle, &path);
+    let saved = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
+    assert!(saved.iter().any(|mark| mark.contents == "Grade: A-"));
+}
+
 #[test]
 fn exports_encrypt_reduce_flatten_and_lift() {
     let dir = tempfile::tempdir().unwrap();
@@ -628,23 +831,14 @@ fn exports_encrypt_reduce_flatten_and_lift() {
     assert!(
         std::fs::metadata(&reduced).unwrap().len() * 4 < std::fs::metadata(&plain).unwrap().len()
     );
-    let reduced_img = &mupdf::pdf::PdfDocument::open(reduced.to_str().unwrap())
-        .unwrap()
-        .load_pdf_page(0)
-        .unwrap()
-        .images()
-        .unwrap()[0];
-    assert_eq!((reduced_img.width, reduced_img.height), (600, 600));
-    assert_eq!(
-        mupdf::pdf::PdfDocument::open(path.to_str().unwrap())
-            .unwrap()
-            .load_pdf_page(0)
-            .unwrap()
-            .images()
-            .unwrap()[0]
-            .width,
-        1000
-    );
+    let picture_in = |path: &Path| {
+        picture_size(
+            &mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap(),
+            0,
+        )
+    };
+    assert_eq!(picture_in(&reduced), [600, 600]);
+    assert_eq!(picture_in(&path), [1000, 1000]);
     let sample_px =
         |p: &Path| render_pixel(&*MupdfEngine.open(p).unwrap().display(0).unwrap(), 216, 144);
     let (before, after) = (sample_px(&plain), sample_px(&reduced));
@@ -729,6 +923,85 @@ fn exports_encrypt_reduce_flatten_and_lift() {
             .iter()
             .any(|a| a.id == square.id)
     );
+}
+
+/// A book's pages share its fonts and pictures. Written again for each page,
+/// they made a joined book, or a chapter taken out of it, many times larger.
+#[test]
+fn what_pages_share_is_written_once_in_joined_and_extracted_copies() {
+    let mut noise = 1u32;
+    let picture: Vec<u8> = (0..100 * 100 * 3)
+        .map(|_| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (noise >> 24) as u8
+        })
+        .collect();
+    let kids: String = (5..15).map(|id| format!("{id} 0 R ")).collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Count 10 /Kids [{kids}] /MediaBox [0 0 100 100] /Resources << /XObject << /I 3 0 R >> >> >>").into_bytes(),
+        stream_object(
+            "/Type /XObject /Subtype /Image /Width 100 /Height 100 /BitsPerComponent 8 /ColorSpace /DeviceRGB",
+            &picture,
+        ),
+        stream_object("", b"q 100 0 0 100 0 0 cm /I Do Q"),
+    ];
+    objects.resize(
+        14,
+        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_vec(),
+    );
+    let book = assemble_pdf(&objects);
+    let small = book.len() + picture.len() / 2;
+
+    let mut joined = MupdfEngine.open_bytes(&common::form_fixture()).unwrap();
+    let before = joined.page_count().unwrap();
+    joined.insert_document(before, &book).unwrap();
+    let source = MupdfEngine.open_bytes(&book).unwrap();
+    let pages: Vec<usize> = (0..10).collect();
+    for (copy, first) in [
+        (joined.save().unwrap(), before),
+        (source.extract_pages(&pages).unwrap(), 0),
+    ] {
+        assert!(copy.len() < small, "{} of {}", copy.len(), book.len());
+        let copy = MupdfEngine.open_bytes(&copy).unwrap();
+        assert_eq!(copy.page_count().unwrap(), first + 10);
+        for page in 0..10 {
+            assert_eq!(
+                render_pixel(&*copy.display(first + page).unwrap(), 50, 50),
+                render_pixel(&*source.display(page).unwrap(), 50, 50)
+            );
+        }
+    }
+}
+
+/// Some stamps are drawn with what the page they are on has.
+#[test]
+fn a_lifted_mark_keeps_what_it_borrows_from_its_page() {
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 6 0 R /Annots [4 0 R] \
+          /Resources << /XObject << /Seal 7 0 R >> >> >>"
+            .to_vec(),
+        b"<< /Type /Annot /Subtype /Stamp /NM (mark) /Rect [20 20 120 50] /AP << /N 5 0 R >> >>"
+            .to_vec(),
+        stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 30]",
+            b"/Seal Do",
+        ),
+        stream_object("", b"BT /F 20 Tf 5 70 Td (Essay) Tj ET"),
+        stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 30]",
+            b"BT /F 20 Tf 5 8 Td (Graded) Tj ET",
+        ),
+    ]);
+    let lifted = MupdfEngine
+        .open_bytes(&pdf)
+        .unwrap()
+        .lift_annotation(0, "mark")
+        .unwrap();
+    assert_eq!(page_text(&*lifted.alone), "Graded");
+    assert_eq!(page_text(&*lifted.without), "Essay");
 }
 
 #[test]

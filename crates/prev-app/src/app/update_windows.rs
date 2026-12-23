@@ -171,8 +171,7 @@ impl Prev {
         if window.kept_frame {
             return Task::none();
         }
-        // Room for the taskbar and window borders; Start takes at
-        // most 80% of the screen.
+        // Leave room for the Dock and menu bar. Start takes at most 80%.
         let room = if matches!(window.active_tab().content, Content::Start(_)) {
             Size::new(monitor.width * 0.8, monitor.height * 0.8)
         } else {
@@ -262,6 +261,8 @@ impl Prev {
         let Some(window) = self.windows.remove(&id) else {
             return self.exit_if_done();
         };
+        self.combine_dialog
+            .take_if(|dialog| dialog.window == Some(id) && !dialog.is_busy());
         if self.windows.is_empty() && !self.quit_in_progress() {
             let _ = self.remember_frame(&window);
         }
@@ -276,32 +277,77 @@ impl Prev {
             prev::dnd::set_surface_blocked(surface, false);
         }
         let mut saves = Vec::new();
-        for tab in window.tabs {
+        for mut tab in window.tabs {
             self.session.forget_tab(tab.id);
             self.doc_gone(tab.id);
             self.carried.remove(&tab.id);
             self.closing.remove(&tab.id);
             self.close_prompts.remove(&tab.id);
-            if let Content::Document(Document {
-                pdf: Some(mut pdf), ..
-            }) = tab.content
-            {
+            let doc = tab.id;
+            if let Some(pdf) = tab.pdf_mut() {
                 if let Some(place) = pdf.take_pending_sidebar_place() {
-                    self.dirty_places.remove(&tab.id);
+                    self.dirty_places.remove(&doc);
                     self.closing_places.push((pdf.path().to_owned(), place));
                 } else {
-                    self.stage_place(tab.id, pdf.path());
+                    self.stage_place(doc, pdf.path());
                 }
-                let Some(flush) = pdf.flush() else {
+                // A native close can arrive without CloseRequested. A field
+                // still being typed has not reached the document thread yet.
+                let state = pdf.save_state();
+                if state == SaveState::Saved {
+                    continue;
+                }
+                if state != SaveState::Owed || pdf.viewer().is_some_and(|v| v.page_change_pending())
+                {
+                    saves.push(self.recover_closed_tab(tab));
+                    continue;
+                }
+                saves.push(pdf.commit_typing().map(move |m| Message::Pdf(doc, m)));
+                let Some(write) = pdf.flush().filter(|task| task.units() > 0) else {
+                    saves.push(self.recover_closed_tab(tab));
                     continue;
                 };
                 self.invalidate_saved_picture(pdf.path());
-                self.pending_saves += 1;
-                saves.push(flush.map(|_| Message::FinalSaveDone));
+                self.pending_saves.insert(doc, tab);
+                saves.push(write.map(move |reply| Message::FinalSaveDone(doc, reply)));
             }
         }
-        self.drain_preferences();
+        self.submit_places();
         Task::batch(saves.into_iter().chain([self.exit_if_done()]))
+    }
+
+    pub(super) fn final_save_done(
+        &mut self,
+        doc: DocId,
+        reply: pdf_window::Message,
+    ) -> Task<Message> {
+        let Some(mut tab) = self.pending_saves.remove(&doc) else {
+            return Task::none();
+        };
+        if matches!(
+            reply,
+            pdf_window::Message::Saved(_, _, Ok(())) | pdf_window::Message::SavedNothing(..)
+        ) {
+            return self.exit_if_done();
+        }
+        let Some(pdf) = tab.pdf_mut() else {
+            return self.recover_closed_tab(tab);
+        };
+        let failed = pdf.update(reply).map(move |m| Message::Pdf(doc, m));
+        Task::batch([self.recover_closed_tab(tab), failed])
+    }
+
+    fn recover_closed_tab(&mut self, mut tab: Tab) -> Task<Message> {
+        self.stop_closing(tab.id);
+        tab.set_fullscreen(false);
+        tab.set_pointer_inside(true);
+        tab.set_pdf_active(true);
+        let doc = tab.id;
+        let opened = self.open_window_with_tab(tab);
+        if self.save_state(doc) == SaveState::Failed {
+            self.ask_unsaved(doc);
+        }
+        opened
     }
 
     pub(super) fn on_title_bar_double_clicked(&mut self, id: window::Id) -> Task<Message> {

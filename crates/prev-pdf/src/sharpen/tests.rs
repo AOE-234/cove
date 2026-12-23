@@ -1,7 +1,7 @@
 #![allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 use super::*;
 use crate::{
-    engine::{Bitmap, Engine, PageDisplay},
+    engine::{Bitmap, Engine, Figure, PageDisplay},
     geometry::{PixelRect, Point},
     mupdf_engine::MupdfEngine,
 };
@@ -124,6 +124,20 @@ fn normal(image: ImageId) -> Enhancement {
     Enhancement {
         image,
         strength: Strength::Normal,
+    }
+}
+
+/// The picture a click at a point takes.
+trait ImageAt {
+    fn image_at(&self, point: Point) -> Option<ImageId>;
+}
+
+impl ImageAt for dyn PageDisplay + '_ {
+    fn image_at(&self, point: Point) -> Option<ImageId> {
+        match self.figure_at(point, None)? {
+            Figure::Image(id) => Some(id),
+            Figure::Diagram(_) => None,
+        }
     }
 }
 

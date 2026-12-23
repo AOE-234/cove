@@ -113,7 +113,9 @@ impl Prev {
             self.close_preview();
             return Task::batch([dropped, self.fill_pane(ticket, doc)]);
         }
-        if let Some(edge) = self.pair_drop(id, doc, to) {
+        if let Some(edge) = self.own_split_edge(id, doc, to)
+            && self.over_own_page(id, doc, to)
+        {
             self.clear_incoming();
             self.close_preview();
             if indicated.is_some_and(|h| h.ready(Some(edge), Some(doc), paired::edge_now())) {
@@ -172,7 +174,7 @@ impl Prev {
             // window may be behind.
             Under::Busy | Under::Other(..) => Task::none(),
             Under::Own
-                if !self.over_own_page(id, doc, to) || !source.card_bounds().contains(to) =>
+                if !self.within_own_page(id, doc, to) || !source.card_bounds().contains(to) =>
             {
                 Task::none()
             }
@@ -223,38 +225,40 @@ impl Prev {
         if self.windows.get(&id).is_some_and(|w| w.fullscreen) {
             return Task::none();
         }
-        let over = at
-            .filter(|_| self.locate(doc).map(|(owner, _)| owner) == Some(id))
-            .filter(|_| self.can_move_tab(doc))
-            .and_then(|at| {
-                let source = &self.windows[&id];
-                let corner = source.position?;
-                let screen = iced::Point::new(corner.x + at.x, corner.y + at.y);
-                match self.window_under(screen, id) {
-                    Under::Takes(target, local) => Some((target, local.x - grab.x)),
-                    _ => None,
-                }
-            });
-        let name = self
-            .tab(doc)
-            .map(|tab| tab.content.title())
-            .unwrap_or_default();
         let screen = at.and_then(|at| {
             let corner = self.windows.get(&id)?.position?;
             Some(iced::Point::new(corner.x + at.x, corner.y + at.y))
         });
+        // One hit test for the row, page cards and split rails on this
+        // pointer move. The next tick and the release check again.
+        let under = screen.map_or(Under::Own, |point| self.window_under(point, id));
+        let over = match under {
+            Under::Takes(target, local)
+                if self.locate(doc).is_some_and(|(owner, _)| owner == id)
+                    && self.can_move_tab(doc) =>
+            {
+                Some((target, local.x - grab.x))
+            }
+            _ => None,
+        };
+        let name = self
+            .tab(doc)
+            .map(|tab| tab.content.title())
+            .unwrap_or_default();
         let preview = self.follow_preview(id, doc, screen, over.is_some());
-        let cards = self.tab_drop_moved(id, doc, screen, over.is_some());
+        let cards = self.tab_drop_moved(id, doc, screen, under);
         // Over its own window's page: the card saying it opens in a new
         // window there, the picture following the pointer faded
         // so the card shows through it, as over another window's cards.
         let own = at.is_some_and(|at| {
-            self.over_own_page(id, doc, at) && !self.own_thumbnail_target(id, doc, at)
+            under == Under::Own
+                && self.within_own_page(id, doc, at)
+                && !self.own_thumbnail_target(id, doc, at)
         });
         let cards = {
             let edge = at
                 .filter(|_| own && !self.window_drop.as_ref().is_some_and(|d| d.cancelled))
-                .and_then(|point| self.pair_drop(id, doc, point));
+                .and_then(|point| self.own_split_edge(id, doc, point));
             let wake = self.windows.get_mut(&id).map_or_else(Task::none, |win| {
                 win.track_edge(id, edge, Some(doc), self.settings.edge_split_delay)
             });
@@ -291,7 +295,15 @@ impl Prev {
     /// own. Only with other tabs left in that window, not in full screen,
     /// not while that window shows a choice, a sheet or a menu, and only
     /// where that window is the front Cove window.
-    pub(super) fn over_own_page(&self, id: window::Id, doc: DocId, at: iced::Point) -> bool {
+    fn over_own_page(&self, id: window::Id, doc: DocId, at: iced::Point) -> bool {
+        self.within_own_page(id, doc, at)
+            && self.windows[&id].position.is_none_or(|corner| {
+                let screen = iced::Point::new(corner.x + at.x, corner.y + at.y);
+                self.window_under(screen, id) == Under::Own
+            })
+    }
+
+    fn within_own_page(&self, id: window::Id, doc: DocId, at: iced::Point) -> bool {
         let Some(window) = self.windows.get(&id) else {
             return false;
         };
@@ -306,15 +318,8 @@ impl Prev {
         let Some(row) = window.strip.bounds.get() else {
             return false;
         };
-        if !iced::Rectangle::new(iced::Point::ORIGIN, window.size).contains(at)
-            || at.y < row.y + row.height
-        {
-            return false;
-        }
-        window.position.is_none_or(|corner| {
-            let screen = iced::Point::new(corner.x + at.x, corner.y + at.y);
-            self.window_under(screen, id) == Under::Own
-        })
+        iced::Rectangle::new(iced::Point::ORIGIN, window.size).contains(at)
+            && at.y >= row.y + row.height
     }
 
     /// The Open in New Window card goes, and the picture following the
@@ -340,20 +345,18 @@ impl Prev {
 
     /// The Cove windows, front to back, in the order they last had the
     /// focus, then any never focused.
-    fn front_to_back(&self) -> Vec<window::Id> {
-        let mut order = Vec::new();
-        for id in self
-            .focus_order
+    pub(super) fn front_to_back(&self) -> impl Iterator<Item = window::Id> + '_ {
+        // Focusing a window moves its single entry to the end.
+        self.focus_order
             .iter()
             .rev()
-            .chain(self.windows.keys())
+            .filter(|id| self.windows.contains_key(id))
+            .chain(
+                self.windows
+                    .keys()
+                    .filter(|id| !self.focus_order.contains(id)),
+            )
             .copied()
-        {
-            if self.windows.contains_key(&id) && !order.contains(&id) {
-                order.push(id);
-            }
-        }
-        order
     }
 
     fn mergeable(&self, id: window::Id) -> bool {
@@ -374,7 +377,6 @@ impl Prev {
     pub(super) fn merge_all_windows(&mut self, into: window::Id) -> Task<Message> {
         let windows: Vec<_> = self
             .front_to_back()
-            .into_iter()
             .filter(|&id| self.mergeable(id))
             .collect();
         let target = if windows.contains(&into) {
@@ -466,21 +468,8 @@ impl Prev {
     /// back in the order they last had the focus; a window in full screen
     /// is on a space of its own, not here.
     pub(super) fn window_under(&self, screen: iced::Point, source: window::Id) -> Under {
-        let order = self
-            .focus_order
-            .iter()
-            .rev()
-            .chain(self.windows.keys())
-            .copied();
-        let mut seen = Vec::new();
-        for id in order {
-            if seen.contains(&id) {
-                continue;
-            }
-            seen.push(id);
-            let Some(window) = self.windows.get(&id) else {
-                continue;
-            };
+        for id in self.front_to_back() {
+            let window = &self.windows[&id];
             let Some(corner) = window.position else {
                 continue;
             };

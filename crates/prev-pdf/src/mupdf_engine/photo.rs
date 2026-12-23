@@ -22,7 +22,7 @@ impl Engine for PhotoEngine {
     fn open_with_stamp(&self, path: &Path) -> Result<(Box<dyn Document>, Option<FileStamp>)> {
         let (mut doc, stamp) = MupdfDocument::read(path)?;
         let page = doc.load_pdf_page(0)?;
-        let contents = page.to_display_list(false).map_err(engine_error)?;
+        let contents = page.to_display_list(false)?;
         doc.photo = Some(Arc::new(Background {
             contents,
             screen: self.0.clone(),
@@ -61,12 +61,10 @@ impl Background {
             return Ok(());
         }
 
-        pixmap.clear_with(0xff).map_err(engine_error)?;
+        pixmap.clear_with(0xff)?;
         {
-            let device = Device::from_pixmap(pixmap).map_err(engine_error)?;
-            self.contents
-                .run(&device, ctm, clip)
-                .map_err(engine_error)?;
+            let device = Device::from_pixmap(pixmap)?;
+            self.contents.run(&device, ctm, clip)?;
         }
         if let Some(convert) = convert
             && let Some(shown) = convert(pixmap.samples(), area.width, area.height)

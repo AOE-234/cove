@@ -67,6 +67,7 @@ pub mod ask;
 #[cfg(test)]
 mod highlight_replay_tests;
 mod note_folders_ui;
+mod note_rows;
 mod page_editor;
 mod pages_ui;
 #[cfg(test)]
@@ -86,6 +87,8 @@ use reading_bar::customize::Customizing;
 pub use reading_bar::customize::{
     Customize, FullLayout as FullScreenBarLayout, Layout as ReadingBarLayout,
 };
+#[cfg(test)]
+mod page_safety_tests;
 #[cfg(test)]
 mod save_tests;
 mod tips;
@@ -432,7 +435,6 @@ pub enum Message {
     CloseNoteColorStrip,
     SetNoteColor(usize, String, prev_pdf::annotation::Rgb),
     NoteColorReady {
-        page: usize,
         id: String,
         color: prev_pdf::annotation::Rgb,
         ticket: u64,
@@ -615,11 +617,17 @@ pub(super) fn search_status(search: &crate::pdf::viewer::SearchState) -> String 
         }
         return crate::fl!("pdf-search-match-more", current = current, total = total);
     }
+    let unread = search.unread.len();
     match (total, search.finished) {
+        (0, true) if unread == 1 => "Couldn’t read 1 page".into(),
+        (0, true) if unread > 1 => format!("Couldn’t read {unread} pages"),
         (0, true) => crate::fl!("reading-no-matches"),
         (0, false) => crate::fl!("pdf-searching"),
-        (_, true) => crate::fl!("pdf-search-match", current = current, total = total),
-        (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
+        // A page that could not be read may hold more of them.
+        (_, true) if unread == 0 => {
+            crate::fl!("pdf-search-match", current = current, total = total)
+        }
+        _ => crate::fl!("pdf-search-match-more", current = current, total = total),
     }
 }
 
@@ -763,9 +771,6 @@ pub struct PdfWindow {
     /// Previous file paths whose version history could not be relocated on
     /// rename, kept so redaction still forgets them once storage recovers.
     unrelocated_version_paths: Vec<PathBuf>,
-    /// Honest warning from a failed version cleanup during redaction, kept so
-    /// the redaction-applied notice does not hide it.
-    redaction_version_warning: Option<String>,
     /// Notice held until the validated redacted PDF is actually written on disk.
     pending_redaction_notice: Option<(u64, String)>,
     /// On-disk identity recorded when the document opened and refreshed after
@@ -813,7 +818,7 @@ pub struct PdfWindow {
     /// coalesce and the final chosen color always wins.
     note_color_ticket: u64,
     /// Latest accepted color ticket per `(page, annotation_id)`.
-    latest_note_color: std::collections::HashMap<(usize, String), (u64, prev_pdf::annotation::Rgb)>,
+    latest_note_color: std::collections::HashMap<(usize, String), u64>,
     /// Flush save requested while unloaded-page note color changes were pending.
     pending_save_after_note_colors: bool,
     /// Print requested while unloaded-page note color changes were pending.
@@ -835,8 +840,6 @@ pub struct PdfWindow {
     redact_confirm: Option<(u64, usize, u64)>,
     redact_confirm_pending: Option<u64>,
     redact_confirm_ticket: u64,
-    /// PDFs dropped on the page, waiting for the answer to whether they
-    /// join this document or open on their own.
     /// Where among the pages the pointer is over the thumbnails, while it
     /// is; or, for an image's markup, `Some` while it is over the image
     /// window's sidebar.
@@ -859,8 +862,8 @@ pub struct PdfWindow {
     /// placing drops.
     canvas_bounds: std::cell::Cell<iced::Rectangle>,
     thumbnails_bounds: std::cell::Cell<iced::Rectangle>,
-    /// Pages being dragged out of the window.
-    outgoing_pages: Option<drag_ui::OutgoingPages>,
+    /// Pages being dragged out of any view of this document, shared by them all.
+    outgoing_pages: std::rc::Rc<std::cell::RefCell<Option<drag_ui::OutgoingPages>>>,
     /// A drag started since the app last asked.
     drag_started: bool,
     /// Where the next inserted pages go, instead of after the selection.

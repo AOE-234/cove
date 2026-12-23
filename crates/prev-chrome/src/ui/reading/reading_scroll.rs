@@ -17,8 +17,7 @@ pub(crate) const ZONE: f32 = 22.;
 /// A press this close to the right edge takes hold of the bar. Farther in it
 /// still reaches the page, so the wider `ZONE` takes no clicks from it.
 pub const GRAB: f32 = 14.;
-const EXPAND: Duration = Duration::from_millis(120);
-const RETRACT: Duration = Duration::from_millis(120);
+const WIDEN: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -157,27 +156,17 @@ impl Motion {
         if wanted != self.wide {
             self.wide = wanted;
             self.leave = None;
-            if reduced {
-                self.value = if self.wide { 1. } else { 0. };
-                self.start = self.value;
-                self.since = None;
-            } else {
-                self.start = self.value;
-                self.since = Some(now);
-            }
+            self.start = self.value;
+            self.since = Some(now);
         }
         if let Some(since) = self.since {
-            if reduced {
-                self.value = if self.wide { 1. } else { 0. };
+            let target = f32::from(self.wide);
+            let t = crate::ui::motion::eased(since, now, WIDEN.as_secs_f32());
+            if reduced || t >= 1. {
+                self.value = target;
                 self.since = None;
             } else {
-                let duration = if self.wide { EXPAND } else { RETRACT };
-                let t = crate::ui::motion::eased(since, now, duration.as_secs_f32());
-                let target = if self.wide { 1. } else { 0. };
-                self.value = self.start + (target - self.start) * t;
-                if t >= 1. {
-                    self.since = None;
-                }
+                self.value = crate::ui::mix(self.start, target, t);
             }
         }
     }
@@ -209,27 +198,19 @@ struct Rail {
 /// widened. The rail is the window's chrome with 12% of its ink, at rest,
 /// widened and while dragged alike, so pointing at the bar never darkens it.
 /// Menus draw no rail at rest and 11% widened.
-pub const RAIL_STRENGTH: f32 = 0.12;
-
-/// How strongly the window's ink tints the rail behind a thumb.
-pub fn rail_strength(kind: Kind, widened: f32, _dragged: bool) -> f32 {
-    match kind {
-        Kind::Page | Kind::Sidebar => RAIL_STRENGTH,
-        Kind::Menu => 0.11 * widened,
-    }
-}
+const RAIL_STRENGTH: f32 = 0.12;
 
 /// The rail's colour. A page or sidebar rail is solid: the window's chrome
-/// tinted by `rail_strength`, so the thumb looks the same whether a white
+/// tinted by `RAIL_STRENGTH`, so the thumb looks the same whether a white
 /// page, a dark picture or the grey gutter lies under the bar. A menu rail
 /// stays a see-through tint over the menu.
-pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
-    let scheme = crate::ui::Scheme::of(theme);
+pub fn rail(theme: &Theme, kind: Kind, widened: f32, _dragged: bool) -> Color {
     let ink = crate::ui::reading::ink(theme);
-    let strength = rail_strength(kind, widened, dragged);
     match kind {
-        Kind::Page | Kind::Sidebar => crate::ui::blend(scheme.chrome, ink, strength),
-        Kind::Menu => ink.scale_alpha(strength),
+        Kind::Page | Kind::Sidebar => {
+            crate::ui::blend(crate::ui::Scheme::of(theme).chrome, ink, RAIL_STRENGTH)
+        }
+        Kind::Menu => ink.scale_alpha(0.11 * widened),
     }
 }
 

@@ -29,13 +29,9 @@ settings-colors = カラー
 settings-windows = ウインドウ
 settings-default-app = デフォルトのアプリ
 settings-default-app-label = prevでファイルを開く
-settings-default-app-note = PDF、画像、SVG図形、Markdownファイルをprevで開くようにします。
-settings-default-app-note-windows = Windowsでは、デフォルトのアプリはWindowsの設定でのみ選べます。ここからその設定のprevのページを開きます。
 settings-default-app-note-macos = macOSは種類ごとに確認を求めます: PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP、AVIF。
 settings-default-app-status = { $total }種類のうち{ $set }種類のファイルがprevで開きます。
 settings-default-app-button = デフォルトにする
-settings-default-app-button-windows = 設定を開く
-settings-default-app-no-entry = prevのデスクトップエントリがインストールされていないため、システムはprevでファイルを開けません。パッケージまたはscripts/install.shでprevをインストールしてください。
 settings-default-app-no-bundle = prevをデフォルトにするには、prev.appから開いてください。
 settings-default-app-failed = prevをデフォルトにできませんでした: { $error }
 settings-storage = 保存場所
@@ -213,15 +209,8 @@ pdf-unlock = ロック解除
 pdf-sidebar = サイドバー
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = / { $count }
-pdf-zoom-out = 縮小
-pdf-zoom-in = 拡大
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = ページに合わせる
 pdf-fit-width = 幅に合わせる
-pdf-actual-size = 実際のサイズ
-pdf-view-continuous = 連続スクロール
-pdf-view-single-page = 単一ページ
 pdf-view-two-pages = 2ページ
 pdf-undo = 取り消す
 pdf-redo = やり直す
@@ -229,9 +218,6 @@ pdf-rotate-left = 左に回転
 pdf-rotate-right = 右に回転
 pdf-inspector = インスペクタ
 pdf-markup = マークアップ
-# Tooltip of the button that opens the export dialog.
-pdf-export = 書き出す
-pdf-settings = 設定
 
 # Search field.
 pdf-search = 検索
@@ -280,8 +266,6 @@ pdf-remove-bookmark = ブックマークを削除
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = ページ
 pages-insert-blank = 空白ページを挿入
 pages-insert-file = ファイルから挿入…
 pages-copy = ページをコピー
@@ -370,8 +354,6 @@ action-settings = 設定
 
 ## Toolbar
 
-app-toolbar-keep-shown = ツールバーを常に表示
-app-toolbar-auto-hide = ポインタが離れたらツールバーを隠す
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = その他
 
@@ -391,34 +373,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = リンク{ $uri }は無効です：{ $error }
 app-link-open-failed = { $uri }を開けませんでした：{ $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = 画像を貼り付けるにはwl-clipboardをインストールしてください
-app-copy-needs-wl-clipboard = 画像をコピーするにはwl-clipboardをインストールしてください
 app-copy-no-pixels = 領域にピクセルがありません
-# wl-copy is a program's name.
-app-copy-no-input = wl-copyに入力がありません
-app-copy-failed = wl-copyが失敗しました
-app-clipboard-open-failed = クリップボードを開けませんでした：{ $error }
-app-copy-image-failed = 画像をコピーできませんでした：{ $error }
+app-copy-failed = クリップボードにコピーできませんでした
 
 ## Printing
 
 print-failed = プリントできませんでした：{ $error }
 print-stopped = プリントが中断されました
 print-unavailable = このシステムではまだプリントを利用できません。
-print-no-window = プリントできませんでした：プリントダイアログを表示するウインドウがありません
-print-dialog-failed = プリントダイアログを表示できませんでした：{ $error }
-# Shown after "Could not print:".
-print-job-not-started = プリンタがジョブを開始しませんでした
-# Shown after "Could not print:".
-print-printer-stopped = プリンタが停止しました
-print-no-dialog = プリントするには、デスクトップのプリントダイアログが必要です。xdg-desktop-portal-gtk などの XDG デスクトップポータルに含まれています。
-print-no-cups = ファイルへのプリントしかできません。プリンタには CUPS が必要ですが、インストールされていません。
-print-cups-stopped = プリントサービスの CUPS が動作していないため、ファイルへのプリントしかできません。
-print-no-printer = プリンタが設定されていないため、ファイルへのプリントしかできません。プリンタの設定か localhost:631 で追加してください。
-print-not-set-up = { $printer } はネットワーク上で見つかりましたが設定されていないため、プリントダイアログから使えない場合があります。プリンタの設定か localhost:631 で追加してください。
 
 ## File dialogs
 
@@ -464,26 +427,15 @@ settings-input-language-note = 空のテキストフィールドで入力を始�
 settings-appearance-system = システム
 settings-appearance-light = ライト
 settings-appearance-dark = ダーク
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = 「{ $theme }」のアクセントからカラーを作成しています。
 settings-system-accent-note = システムのアクセントカラーからカラーを作成しています。
 settings-system-accent-none = システムにアクセントカラーがないため、prevは下で選択したカラーを使用しています。
 settings-accent-chosen-note = 下で選択したカラーからカラーを作成しています。
-settings-auto-hide = ポインタが離れたらツールバーを隠す
-settings-auto-hide-note = ツールバーは書類の上に浮かび、ポインタがウインドウの外にあるあいだはスライドして隠れます。
 settings-animations = アニメーション
 settings-animations-note = バー、パネル、ページのスライドと、メニューやダイアログのやわらかなフェード。
 settings-animations-reduced = システムで動きを減らす設定がオンのあいだはオフになります。
 settings-recent-previews = 最近使ったファイルのプレビューを表示
 settings-recent-previews-note = スタートウインドウに、最近使った PDF や画像の小さな画像を表示します。オフのときは種類のタイルだけを表示し、最近使ったファイルは読み込みません。
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = 角の半径
-settings-corner-radius-note = ダイアログとフローティングツールバーに適用されます。
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = オーバーレイの透明度
-settings-overlay-note = フローティングツールバー越しにページが透けて見える度合いです。
-settings-overlay-value = { $percent }%
 settings-storage-signatures = 署名フォルダ
 settings-storage-versions = バージョン履歴フォルダ
 settings-storage-bookmarks = ブックマークファイル

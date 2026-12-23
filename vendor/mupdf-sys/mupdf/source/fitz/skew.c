@@ -26,10 +26,6 @@
 #include <assert.h>
 #include <limits.h>
 
-#if ARCH_HAS_SSE
-#include <emmintrin.h>
-#include <smmintrin.h>
-#endif
 
 /* Uncomment the following to enable Debugging printfs. */
 /* #define DEBUG_PRINT_WORKING */
@@ -106,38 +102,6 @@ static int sum_c(const uint8_t *data)
 	return sum;
 }
 
-#if ARCH_HAS_SSE
-static inline int sum_sse(const uint8_t *data)
-{
-	__m128i mm0, mm1, mm2, mm3, mm4, mm5;
-	__m128i mm_zero = _mm_set1_epi32(0);
-
-	mm0 = _mm_loadu_si128((const __m128i *)(data   )); // mm0 = ppoonnmmllkkjjiihhggffeeddccbbaa
-	mm1 = _mm_loadu_si128((const __m128i *)(data+16)); // mm1 = ppoonnmmllkkjjiihhggffeeddccbbaa
-	mm2 = _mm_loadu_si128((const __m128i *)(data+32)); // mm2 = ppoonnmmllkkjjiihhggffeeddccbbaa
-	mm3 = _mm_loadu_si128((const __m128i *)(data+48)); // mm3 = ppoonnmmllkkjjiihhggffeeddccbbaa
-	mm4 = _mm_loadu_si128((const __m128i *)(data+64)); // mm4 = ppoonnmmllkkjjiihhggffeeddccbbaa
-	mm5 = _mm_loadu_si128((const __m128i *)(data+80)); // mm5 = ppoonnmmllkkjjiihhggffeeddccbbaa
-
-	mm0 = _mm_sad_epu8(mm0, mm_zero); // Max value in each half is 8*255
-	mm1 = _mm_sad_epu8(mm1, mm_zero);
-	mm2 = _mm_sad_epu8(mm2, mm_zero);
-	mm3 = _mm_sad_epu8(mm3, mm_zero);
-	mm4 = _mm_sad_epu8(mm4, mm_zero);
-	mm5 = _mm_sad_epu8(mm5, mm_zero);
-
-	mm0 = _mm_add_epi64(mm0, mm1); // Max value in each half is 2*8*255
-	mm2 = _mm_add_epi64(mm2, mm3); // Max value in each half is 2*8*255
-	mm4 = _mm_add_epi64(mm4, mm5); // Max value in each half is 2*8*255
-	mm0 = _mm_add_epi64(mm0, mm2); // Max value in each half is 4*8*255
-	mm0 = _mm_add_epi64(mm0, mm4); // Max value in each half is 6*8*255
-
-	mm0 = _mm_shuffle_epi32(mm0, (2<<2)+0); // Max value in each half is 10*8*255
-	mm0 = _mm_hadd_epi32(mm0, mm0); // Max value in bottom bits is 20*8*255 - still fits in an unsigned 16bit word.
-
-	return _mm_extract_epi16(mm0, 0);
-}
-#endif
 
 /* Process data: */
 static void
@@ -146,13 +110,8 @@ fz_skew_process(fz_context *ctx, fz_skew *skew, const uint8_t *input)
 	int i;
 	int off = skew->y++;
 
-#if ARCH_HAS_SSE
-	for (i = 0; i < NUM_SKEW_COLS * 2; i++)
-		skew->tables[i][off] = sum_sse(input + skew->offsets[i]);
-#else
 	for (i = 0; i < NUM_SKEW_COLS * 2; i++)
 		skew->tables[i][off] = sum_c(input + skew->offsets[i]);
-#endif
 
 	/* Some debug code; if enabled this writes the summed value back
 	 * in to give us a visual indication of where we are looking for

@@ -8,21 +8,24 @@
     reason = "Calls macOS AppKit NSImage/NSFont Objective-C FFI to render SF Symbols into Retina alpha masks"
 )]
 
-use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use iced::widget::image::Handle;
 use objc2::AnyThread;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{
     NSAttributedStringAttachmentConveniences, NSAttributedStringNSStringDrawing, NSBitmapImageRep,
-    NSCompositingOperation, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName, NSFontWeight,
-    NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular, NSGraphicsContext, NSImage,
+    NSCompositingOperation, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightLight,
+    NSFontWeightMedium, NSFontWeightRegular, NSGraphicsContext, NSImage,
     NSImageSymbolConfiguration, NSTextAttachment,
 };
 use objc2_foundation::{
     NSAttributedString, NSMutableAttributedString, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 
+use super::glyphs::sd_segment;
 use super::{BarScale, Glyph, MarkGlyph};
 
 /// Standard reading-bar mask height in 2x Retina pixels (26 pt).
@@ -69,10 +72,10 @@ static GLYPH_CACHE: [OnceLock<Option<Vec<u8>>>; READING_SYMBOL_COUNT * 2] =
 /// One cache slot per markup-strip SF Symbol.
 static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 9] = [const { OnceLock::new() }; 9];
 
-/// Look up or rasterize a reading-bar SF Symbol mask for `(glyph, scale)`.
 /// Markdown's Edit: typing at a text cursor, unlike Markup's pencil.
 pub const EDIT_SYMBOL: &str = "character.cursor.ibeam";
 
+/// Look up or rasterize a reading-bar SF Symbol mask for `(glyph, scale)`.
 pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]> {
     let (slot, name, pixels, center_rows) = match glyph {
         Glyph::Back => (0, "chevron.left", 36.25, 69),
@@ -149,18 +152,6 @@ fn stamp_x_badge(mask: &mut [u8]) {
     let arm = 2.25 * unit;
     let half_w = 0.70 * unit; // 1.4 pt stroke with round caps
 
-    let dist_segment = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
-        let (vx, vy) = (bx - ax, by - ay);
-        let (wx, wy) = (px - ax, py - ay);
-        let len2 = vx * vx + vy * vy;
-        let t = if len2 > 0.0 {
-            ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        (wx - t * vx).hypot(wy - t * vy)
-    };
-
     let pixels = &mut mask[2..];
     for py in 0..h {
         for px in 0..w {
@@ -173,8 +164,8 @@ fn stamp_x_badge(mask: &mut [u8]) {
                     if (fx - cx).hypot(fy - cy) >= clear_r {
                         keep_sum += 1.0;
                     }
-                    let d1 = dist_segment(fx, fy, cx - arm, cy - arm, cx + arm, cy + arm);
-                    let d2 = dist_segment(fx, fy, cx - arm, cy + arm, cx + arm, cy - arm);
+                    let d1 = sd_segment(fx, fy, cx - arm, cy - arm, cx + arm, cy + arm);
+                    let d2 = sd_segment(fx, fy, cx - arm, cy + arm, cx + arm, cy - arm);
                     if d1.min(d2) <= half_w {
                         cross_sum += 1.0;
                     }
@@ -236,49 +227,44 @@ pub(super) fn tab_mask(failed: bool) -> Option<&'static [u8]> {
         .as_deref()
 }
 
+/// Tinted symbols kept before starting afresh. A window shows a few dozen; a
+/// fading or changing colour leaves the rest behind.
+const TINTED_LIMIT: usize = 256;
+
 /// Rasterizes and caches an arbitrary macOS SF Symbol as a 2× Retina square
 /// alpha mask (`side_pt * 2` pixels per side), tinted to `color`.
-pub fn tinted_sf_symbol(
-    name: &'static str,
-    point: f64,
-    side_pt: usize,
-    color: iced::Color,
-) -> Option<iced::widget::image::Handle> {
-    tinted_sf_symbol_weighted(name, point, side_pt, false, color)
-}
-
-pub(crate) fn tinted_stroke_eraser_symbol(
-    point: f64,
-    side_pt: usize,
-    color: iced::Color,
-) -> Option<iced::widget::image::Handle> {
-    tinted_sf_symbol_weighted(STROKE_ERASER, point, side_pt, false, color)
-}
-
-pub(crate) fn tinted_sf_symbol_medium(
-    name: &'static str,
-    point: f64,
-    side_pt: usize,
-    color: iced::Color,
-) -> Option<iced::widget::image::Handle> {
-    tinted_sf_symbol_weighted(name, point, side_pt, true, color)
-}
-
-fn tinted_sf_symbol_weighted(
+pub(crate) fn tinted_sf_symbol(
     name: &'static str,
     point: f64,
     side_pt: usize,
     medium: bool,
     color: iced::Color,
-) -> Option<iced::widget::image::Handle> {
+) -> Option<Handle> {
+    // The graphics card takes in a handle made anew as another picture, so
+    // each one is kept for the frames after it.
+    thread_local! {
+        static TINTED: RefCell<HashMap<(SymbolKey, [u8; 4]), Handle>> = RefCell::default();
+    }
+    let ink = color.into_rgba8();
+    let key = (symbol_key(name, point, side_pt, medium), ink);
+    if let Some(made) = TINTED.with_borrow(|made| made.get(&key).cloned()) {
+        return Some(made);
+    }
     let (w, h, pixels) = symbol_alpha(name, point, side_pt, medium)?;
-    let [r, g, b, a] = color.into_rgba8();
+    let [r, g, b, a] = ink;
     let mut rgba = Vec::with_capacity(pixels.len() * 4);
-    for &alpha in &pixels {
+    for &alpha in pixels.iter() {
         let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
         rgba.extend_from_slice(&[r, g, b, out_a]);
     }
-    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+    let handle = Handle::from_rgba(w, h, rgba);
+    TINTED.with_borrow_mut(|made| {
+        if made.len() >= TINTED_LIMIT {
+            made.clear();
+        }
+        made.insert(key, handle.clone());
+    });
+    Some(handle)
 }
 
 /// Where a symbol drawn by [`super::sf_symbol`] has ink across its square,
@@ -297,56 +283,50 @@ pub fn sf_symbol_ink(
 }
 
 /// Not one of Apple's names: its eraser with an x badge.
-const STROKE_ERASER: &str = "eraser, x badge";
+pub(super) const STROKE_ERASER: &str = "eraser, x badge";
+
+/// What tells one symbol's mask from another: its name, its point size in
+/// tenths, its side in points, and whether it is drawn medium.
+type SymbolKey = (&'static str, u32, usize, bool);
+
+fn symbol_key(name: &'static str, point: f64, side_pt: usize, medium: bool) -> SymbolKey {
+    (name, (point * 10.0).round() as u32, side_pt, medium)
+}
+
+/// A mask's width and height in pixels, and its alpha bytes.
+type Mask = (u32, u32, Arc<[u8]>);
 
 /// The symbol's 2x alpha mask, rasterized once per process.
-fn symbol_alpha(
-    name: &'static str,
-    point: f64,
-    side_pt: usize,
-    medium: bool,
-) -> Option<(u32, u32, Vec<u8>)> {
-    use std::collections::HashMap;
-    type SymbolCache = Mutex<HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>>;
-    static EXTRA: OnceLock<SymbolCache> = OnceLock::new();
-    let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = (name, (point * 10.0).round() as u32, side_pt, medium);
-    let side_px = side_pt * 2;
-    let mask = {
-        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(&key) {
-            existing.clone()
+fn symbol_alpha(name: &'static str, point: f64, side_pt: usize, medium: bool) -> Option<Mask> {
+    static EXTRA: OnceLock<Mutex<HashMap<SymbolKey, Option<Mask>>>> = OnceLock::new();
+    let mut masks = EXTRA
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let render = || {
+        let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let weight = if medium {
+            SymbolWeight::Medium
         } else {
-            let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let weight = if medium {
-                SymbolWeight::Medium
-            } else {
-                SymbolWeight::Regular
-            };
-            let badged = name == STROKE_ERASER;
-            let symbol = if badged { "eraser" } else { name };
-            let mut rendered =
-                render_centered_square_mask(symbol, point, weight, side_px, side_pt as f64);
-            if badged && let Some(mask) = rendered.as_mut() {
-                stamp_x_badge(mask);
-            }
-            map.insert(key, rendered.clone());
-            rendered
+            SymbolWeight::Regular
+        };
+        let badged = name == STROKE_ERASER;
+        let symbol = if badged { "eraser" } else { name };
+        let mut mask =
+            render_centered_square_mask(symbol, point, weight, side_pt * 2, side_pt as f64)?;
+        if badged {
+            stamp_x_badge(&mut mask);
         }
-    }?;
-    // `extract_alpha_mask` prepends a 2-byte `[width, height]` header before
-    // the raw alpha bytes; skip those 2 header bytes so no stray pixels appear
-    // in the top-left corner.
-    if mask.len() < 2 {
-        return None;
-    }
-    let w = u32::from(mask[0]);
-    let h = u32::from(mask[1]);
-    let pixels = &mask[2..];
-    if pixels.len() != (w as usize) * (h as usize) {
-        return None;
-    }
-    Some((w, h, pixels.to_vec()))
+        // `extract_alpha_mask` puts the width and height before the alpha
+        // bytes. Left in, they show as stray pixels in the top-left corner.
+        let (&[w, h], pixels) = mask.split_first_chunk()?;
+        (pixels.len() == usize::from(w) * usize::from(h))
+            .then(|| (w.into(), h.into(), pixels.into()))
+    };
+    masks
+        .entry(symbol_key(name, point, side_pt, medium))
+        .or_insert_with(render)
+        .clone()
 }
 
 fn load_symbol(
@@ -359,46 +339,6 @@ fn load_symbol(
     let config =
         NSImageSymbolConfiguration::configurationWithPointSize_weight(point, weight.ns_weight());
     base.imageWithSymbolConfiguration(&config)
-}
-
-fn make_bitmap(
-    pixels_w: usize,
-    pixels_h: usize,
-    scale: f64,
-) -> Option<objc2::rc::Retained<NSBitmapImageRep>> {
-    let bytes_per_row = pixels_w.checked_mul(4)?;
-    // SAFETY: Passing null planes lets AppKit allocate and own the RGBA buffer.
-    let rep = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            NSBitmapImageRep::alloc(),
-            ptr::null_mut(),
-            pixels_w as isize,
-            pixels_h as isize,
-            8,
-            4,
-            true,
-            false,
-            NSDeviceRGBColorSpace,
-            bytes_per_row as isize,
-            32,
-        )
-    }?;
-    // Ensure a clean transparent canvas before drawing.
-    let data = rep.bitmapData();
-    if data.is_null() {
-        return None;
-    }
-    let bpr = usize::try_from(rep.bytesPerRow()).ok()?;
-    let total = bpr.checked_mul(pixels_h)?;
-    // SAFETY: `rep` owns `bpr * pixels_h` writable bytes at `data`.
-    unsafe {
-        std::slice::from_raw_parts_mut(data, total).fill(0);
-    }
-    rep.setSize(NSSize::new(
-        pixels_w as f64 / scale,
-        pixels_h as f64 / scale,
-    ));
-    Some(rep)
 }
 
 /// Render a stamp once with the Mac's fonts, including fallback glyphs
@@ -422,13 +362,13 @@ pub fn stamp_text(value: &str, ink: [u8; 3]) -> Option<prev_pdf::engine::Bitmap>
         let size = text.size();
         let width = size.width.ceil() as u32 + 8;
         let height = size.height.ceil() as u32 + 8;
-        let rep = make_bitmap(width as usize, height as usize, 1.)?;
+        let rep = crate::bitmap_macos::clear(width as usize, height as usize, 1.)?;
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
         NSGraphicsContext::saveGraphicsState_class();
         NSGraphicsContext::setCurrentContext(Some(&ctx));
         text.drawAtPoint(NSPoint::new(4., 4.));
         NSGraphicsContext::restoreGraphicsState_class();
-        // SAFETY: make_bitmap allocates and clears a packed RGBA plane of this size.
+        // SAFETY: `clear` allocates and clears a packed RGBA plane of this size.
         let mut pixels = unsafe {
             std::slice::from_raw_parts(rep.bitmapData(), width as usize * height as usize * 4)
         }
@@ -479,7 +419,7 @@ fn render_baseline_mask(
         let canvas_w = canvas_h * 2;
         let pt_w = canvas_w as f64 / 2.0;
         let pt_h = canvas_h as f64 / 2.0;
-        let rep = make_bitmap(canvas_w, canvas_h, 2.0)?;
+        let rep = crate::bitmap_macos::clear(canvas_w, canvas_h, 2.0)?;
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
 
         NSGraphicsContext::saveGraphicsState_class();
@@ -505,7 +445,7 @@ fn render_windowed_mask(name: &str, pixels: f64, center_rows: usize) -> Option<V
         let image = load_symbol(name, pixels, SymbolWeight::Light)?;
         let size = image.size();
         let width = WINDOWED_HEIGHT * 2;
-        let rep = make_bitmap(width, WINDOWED_HEIGHT, 1.0)?;
+        let rep = crate::bitmap_macos::clear(width, WINDOWED_HEIGHT, 1.0)?;
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
         let inset = 4.0;
         if size.width + 2.0 * inset > width as f64
@@ -558,7 +498,7 @@ fn render_centered_square_mask(
             NSSize::new(draw_w, draw_h),
         );
 
-        let rep = make_bitmap(side_px, side_px, 2.0)?;
+        let rep = crate::bitmap_macos::clear(side_px, side_px, 2.0)?;
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
 
         NSGraphicsContext::saveGraphicsState_class();
@@ -729,4 +669,33 @@ fn split_uses_the_outline_symbol() {
     let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let outline = render_windowed_mask("rectangle.split.2x1", 43., 67).unwrap();
     assert_eq!(actual, outline);
+}
+
+/// The graphics card knows a picture by its handle's id. One already sent has
+/// to keep it, or every frame sends it again.
+#[test]
+fn a_tinted_symbol_is_one_picture_until_its_look_changes() {
+    use iced::Color;
+    let coral = Color::from_rgb8(0xee, 0x6a, 0x4d);
+    let checked =
+        |side, color| tinted_sf_symbol("checkmark.circle.fill", 14., side, false, color).unwrap();
+    let first = checked(16, coral);
+    assert_eq!(first.id(), checked(16, coral).id());
+    for other in [
+        checked(16, Color::from_rgb8(0xff, 0x92, 0x78)),
+        checked(16, coral.scale_alpha(0.5)),
+        checked(18, coral),
+        tinted_sf_symbol("checkmark.circle.fill", 14., 16, true, coral).unwrap(),
+        tinted_sf_symbol("circle", 14., 16, false, coral).unwrap(),
+    ] {
+        assert_ne!(first.id(), other.id());
+    }
+    // A colour that keeps changing does not keep every picture it passes.
+    for step in 0..=TINTED_LIMIT {
+        checked(
+            16,
+            Color::from_rgb8((step % 256) as u8, (step / 256) as u8, 0),
+        );
+    }
+    assert_ne!(first.id(), checked(16, coral).id(), "nothing was let go");
 }

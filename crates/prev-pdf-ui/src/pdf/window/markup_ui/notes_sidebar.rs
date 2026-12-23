@@ -1,3 +1,4 @@
+use super::super::note_rows::{Row, Rows};
 use super::{column, *};
 
 fn fetch_page_annotation(
@@ -35,6 +36,7 @@ impl PdfWindow {
                 .iter()
                 .any(|(index, items)| index == page && items.iter().any(|a| a.id == *id))
         });
+        self.results.note_heights.take();
         self.notes = notes;
         self.notes_current_at = Some(edits);
     }
@@ -69,11 +71,12 @@ impl PdfWindow {
         }
         self.expanded_notes
             .retain(|(p, id)| *p != page || items.iter().any(|a| a.id == *id));
+        self.results.note_heights.take();
         self.notes_current_at = Some(viewer.edits_sent());
         Task::none()
     }
 
-    fn can_edit_page_note(&self, page: usize) -> bool {
+    pub(super) fn can_edit_page_note(&self, page: usize) -> bool {
         !self.rename_in_progress()
             && self
                 .viewer()
@@ -205,10 +208,6 @@ impl PdfWindow {
         if !self.can_edit_page_note(page) {
             return Task::none();
         }
-        self.note_color_ticket = self.note_color_ticket.wrapping_add(1);
-        let ticket = self.note_color_ticket;
-        self.latest_note_color
-            .insert((page, id.clone()), (ticket, color));
         // Optimistically reflect the chosen colour in the sidebar snapshot immediately.
         if let Some((_, notes)) = self.notes.iter_mut().find(|(p, _)| *p == page)
             && let Some(note) = notes.iter_mut().find(|n| n.id == id)
@@ -220,6 +219,7 @@ impl PdfWindow {
             .and_then(|viewer| viewer.annotation(page, &id))
             .is_some()
         {
+            self.latest_note_color.remove(&(page, id.clone()));
             return self.viewer_update(PdfMessage::Editing(EditMessage::SetNoteColor {
                 page,
                 id,
@@ -229,13 +229,12 @@ impl PdfWindow {
         // Off-screen page not cached yet: ask the PDF worker for the exact annotation,
         // and count this accepted edit as pending until NoteColorReady lands so Close,
         // Quit, Export, Print and native Share all wait for it.
-        let Some(viewer) = self.viewer() else {
-            return Task::none();
-        };
+        self.note_color_ticket = self.note_color_ticket.wrapping_add(1);
+        let ticket = self.note_color_ticket;
+        self.latest_note_color.insert((page, id.clone()), ticket);
         let task_id = id.clone();
-        let task = fetch_page_annotation(viewer, page, id, move |annotation| {
+        let task = fetch_page_annotation(self.viewer().unwrap(), page, id, move |annotation| {
             Message::NoteColorReady {
-                page,
                 id: task_id,
                 color,
                 ticket,
@@ -286,6 +285,10 @@ impl PdfWindow {
         &'a self,
         viewer: &'a PdfViewer,
     ) -> Element<'a, Message> {
+        responsive(move |size| self.notes_at(viewer, size)).into()
+    }
+
+    fn notes_at<'a>(&'a self, viewer: &'a PdfViewer, size: iced::Size) -> Element<'a, Message> {
         let all_notes: Vec<_> = self
             .notes
             .iter()
@@ -306,13 +309,23 @@ impl PdfWindow {
         }
         let notes: Vec<_> = all_notes
             .iter()
-            .copied()
-            .filter(|(_, note)| self.note_filter.matches(&note.kind))
+            .enumerate()
+            .filter_map(|(index, (_, note))| self.note_filter.matches(&note.kind).then_some(index))
             .collect();
         let shown_count = notes.len();
-        let card = |page, annotation: &'a Annotation| {
+        let mut heights = Rows::new(self, size);
+        let card = |heights: &mut Rows<'_>, index: usize, inset| {
+            let (page, annotation) = all_notes[index];
+            let expanded = !self.expanded_notes.is_empty()
+                && self.expanded_notes.contains(&(page, annotation.id.clone()));
+            if let Some(height) = heights.gap(Row::Card {
+                index,
+                expanded,
+                inset,
+            }) {
+                return space().height(height).width(Fill).into();
+            }
             let id = annotation.id.clone();
-            let expanded = self.expanded_notes.contains(&(page, id.clone()));
             let mode = if self.is_note_dragged(page, &id) {
                 NoteCardMode::Dimmed
             } else {
@@ -328,20 +341,23 @@ impl PdfWindow {
         let mut rows = column![].spacing(4);
         let mut filed = std::collections::HashSet::new();
         for folder in &self.note_folders {
+            let names: std::collections::HashSet<_> = folder.notes.iter().collect();
             let entries: Vec<_> = notes
                 .iter()
                 .copied()
-                .filter(|(_, note)| {
-                    note.named && folder.notes.contains(&note.id) && filed.insert(note.id.as_str())
+                .filter(|&index| {
+                    let note = all_notes[index].1;
+                    note.named && names.contains(&note.id) && filed.insert(note.id.as_str())
                 })
                 .collect();
             if self.note_filter != super::super::NoteFilter::All && entries.is_empty() {
                 continue;
             }
+            let _ = heights.gap(Row::Folder);
             rows = rows.push(self.note_folder_header(folder, entries.len()));
             if !folder.collapsed {
-                rows = rows.extend(entries.into_iter().map(|(page, note)| {
-                    container(card(page, note))
+                rows = rows.extend(entries.into_iter().map(|item| {
+                    container(card(&mut heights, item, true))
                         .padding(iced::Padding::ZERO.left(14))
                         .width(Fill)
                         .into()
@@ -351,8 +367,11 @@ impl PdfWindow {
         rows = rows.extend(
             notes
                 .into_iter()
-                .filter(|(_, note)| !note.named || !filed.contains(note.id.as_str()))
-                .map(|(page, note)| card(page, note)),
+                .filter(|&index| {
+                    let note = all_notes[index].1;
+                    !note.named || !filed.contains(note.id.as_str())
+                })
+                .map(|item| card(&mut heights, item, false)),
         );
         if shown_count == 0 && self.note_filter != super::super::NoteFilter::All {
             let clear_filter = iced::widget::button(
@@ -483,8 +502,9 @@ impl PdfWindow {
             bottom: 0.0,
             left: 6.0,
         });
-        let list =
-            self.sidebar_scroll(component::scroll(rows.padding(12).width(Fill)).height(Fill));
+        let list = self.sidebar_scroll(
+            component::scroll(heights.measure(rows.padding(12).width(Fill).into())).height(Fill),
+        );
         column![utility, list].into()
     }
 

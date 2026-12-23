@@ -31,14 +31,10 @@ settings-windows = Windows
 # system's setting, not prev's.
 settings-default-app = Default App
 settings-default-app-label = Open files with Cove
-settings-default-app-note = Make Cove the app that opens PDFs, images, SVG drawings and Markdown files.
-settings-default-app-note-windows = Windows lets you choose default apps only in its own Settings. This opens Cove's page there.
 settings-default-app-note-macos = macOS asks you to confirm each type: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP and AVIF.
 # $set of the $total file types the button covers open with Cove.
 settings-default-app-status = { $set } of { $total } file types open with Cove.
 settings-default-app-button = Make Default
-settings-default-app-button-windows = Open Settings
-settings-default-app-no-entry = Cove's desktop entry is not installed, so the system cannot open files with it. Install Cove from a package or with scripts/install.sh.
 settings-default-app-no-bundle = Open Cove from its Mac app bundle to make it the default.
 settings-default-app-failed = Could not make Cove the default: { $error }
 settings-storage = Storage
@@ -242,16 +238,9 @@ pdf-unlock = Unlock
 pdf-sidebar = Sidebar
 # After the page number box: "3 of 12". $count is the number of pages.
 pdf-page-of = of { $count }
-pdf-zoom-out = Zoom out
-pdf-zoom-in = Zoom in
-# The zoom level, such as 150%.
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Fit Page
 reading-fit-page = Fit Page
 pdf-fit-width = Fit Width
-pdf-actual-size = Actual size
-pdf-view-continuous = Continuous scroll
-pdf-view-single-page = Single page
 pdf-view-two-pages = Two Pages
 pdf-undo = Undo
 pdf-redo = Redo
@@ -259,9 +248,6 @@ pdf-rotate-left = Rotate Left
 pdf-rotate-right = Rotate Right
 pdf-inspector = Inspector
 pdf-markup = Markup
-# Tooltip of the button whose menu exports or prints the document.
-pdf-export = Export
-pdf-settings = Settings
 
 # Search field.
 pdf-search = Search
@@ -320,8 +306,6 @@ pdf-remove-bookmark = Remove Bookmark
 
 ## Page editing
 
-# Tooltip of the Pages menu button.
-pages-menu = Pages
 pages-insert-blank = Insert Blank Page
 pages-insert-file = Insert from File…
 pages-copy = { $count ->
@@ -452,8 +436,6 @@ action-settings = Settings
 
 ## Toolbar
 
-app-toolbar-keep-shown = Keep the toolbar shown
-app-toolbar-auto-hide = Hide the toolbar when the pointer leaves
 # The button that shows the toolbar's hidden tools.
 app-toolbar-more = More
 
@@ -473,40 +455,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Invalid link { $uri }: { $error }
 app-link-open-failed = Could not open { $uri }: { $error }
-# Shown after a message such as "Could not paste"; wl-clipboard is a program's name.
-app-paste-needs-wl-clipboard = install wl-clipboard to paste images
-app-copy-needs-wl-clipboard = install wl-clipboard to copy images
 app-copy-no-pixels = the area has no pixels
-# wl-copy is a program's name.
-app-copy-no-input = wl-copy has no input
-app-copy-failed = wl-copy failed
-app-clipboard-open-failed = Could not open the clipboard: { $error }
-app-copy-image-failed = Could not copy the image: { $error }
+app-copy-failed = Could not copy to the clipboard
 
 ## Printing
 
 print-failed = Could not print: { $error }
 print-stopped = Printing stopped
 print-unavailable = Printing is not available on this system yet.
-print-no-window = Could not print: no window to show the print dialog over
-print-dialog-failed = Could not show the print dialog: { $error }
-# Shown after "Could not print:".
-print-job-not-started = the printer did not start the job
-# Shown after "Could not print:".
-print-printer-stopped = the printer stopped
-# On Linux, when no desktop portal has a print dialog; the package name
-# stays as it is.
-print-no-dialog = Printing needs the desktop's print dialog, which comes with an XDG desktop portal such as xdg-desktop-portal-gtk.
-# On Linux, after a print that didn't go through: what keeps printers from
-# being used. CUPS is the name of the printing service, and localhost:631
-# the address of its web page; both stay as they are.
-print-no-cups = Only printing to a file works: printers need CUPS, which isn't installed.
-print-cups-stopped = Only printing to a file works while CUPS, the printing service, isn't running.
-print-no-printer = No printer is set up, so only printing to a file works. Add one in your printer settings, or at localhost:631.
-# { $printer } is the printer's name on the network.
-print-not-set-up = { $printer } was found on the network but isn't set up, so the print dialog may not reach it. Add it in your printer settings, or at localhost:631.
 
 ## File dialogs
 
@@ -556,26 +513,15 @@ settings-colors-cove = Cove
 settings-colors-system = System Accent
 settings-colors-custom = Custom
 settings-colors-cove-note = Cove’s warm palette with coral accents, in light and dark.
-# $theme is the Omarchy theme's name.
-settings-omarchy-note = Colors are built from the accent of “{ $theme }”.
 settings-system-accent-note = Colors are built from the system's accent color.
 settings-system-accent-none = No system accent color is set, so Cove uses Cove Coral. Choose Custom to pick your own.
 settings-accent-chosen-note = Colors are built from the color chosen below.
-settings-auto-hide = Hide the toolbar when the pointer leaves
-settings-auto-hide-note = The toolbar floats over the document and slides away while the pointer is outside the window.
 settings-animations = Animations
 settings-animations-note = Sliding bars and panels, gliding pages, and softly fading menus and dialogs.
 settings-animations-reduced = Off while the system asks for reduced motion.
 settings-recent-previews = Show previews of recent files
 settings-recent-previews-note = Start shows a small preview of each recent PDF, photo, drawing or Markdown file. Turn this off to show file icons without reading files for previews.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Corner radius
-settings-corner-radius-note = For dialogs and the floating toolbar.
-# $radius is a whole number of pixels.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Overlay transparency
-settings-overlay-note = How much of the page shows through the floating toolbar.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Signatures folder
 settings-storage-versions = Version history folder
 settings-storage-bookmarks = Bookmarks file

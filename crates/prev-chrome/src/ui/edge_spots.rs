@@ -13,7 +13,6 @@ use iced::mouse::Cursor;
 use iced::{
     Color, Element, Event, Pixels, Point, Rectangle, Shadow, Size, Theme, alignment, window,
 };
-use std::cell::RefCell;
 use std::time::Duration;
 
 use super::aside;
@@ -132,37 +131,13 @@ impl Moves {
     }
 }
 
-type Picture = (&'static str, bool, [u8; 4], Option<image::Handle>);
-
-struct State {
-    moves: [Moves; 4],
-    /// The pictures drawn so far, so a frame never makes one again.
-    pictures: RefCell<Vec<Picture>>,
-}
-
 /// A spot's picture: its square, and its point size.
 const SMALL: (usize, f64) = (18, 16.0);
 const LARGE: (usize, f64) = (36, 28.0);
 
-impl State {
-    fn picture(&self, symbol: &'static str, large: bool, color: Color) -> Option<image::Handle> {
-        let ink = color.into_rgba8();
-        let mut pictures = self.pictures.borrow_mut();
-        if let Some((.., handle)) = pictures
-            .iter()
-            .find(|(name, size, made, _)| *name == symbol && *size == large && *made == ink)
-        {
-            return handle.clone();
-        }
-        // A theme switched under a drag leaves only its own behind.
-        if pictures.len() >= 16 {
-            pictures.clear();
-        }
-        let (side, point) = if large { LARGE } else { SMALL };
-        let handle = bar::symbols_macos::tinted_sf_symbol_medium(symbol, point, side, color);
-        pictures.push((symbol, large, ink, handle.clone()));
-        handle
-    }
+fn picture(symbol: &'static str, large: bool, color: Color) -> Option<image::Handle> {
+    let (side, point) = if large { LARGE } else { SMALL };
+    bar::symbols_macos::tinted_sf_symbol(symbol, point, side, true, color)
 }
 
 /// What a spot says, set out around its middle: its picture's side and the
@@ -265,19 +240,6 @@ impl Spot {
     }
 }
 
-fn mix(from: f32, to: f32, t: f32) -> f32 {
-    from + (to - from) * t
-}
-
-fn mix_bounds(from: Rectangle, to: Rectangle, t: f32) -> Rectangle {
-    Rectangle {
-        x: mix(from.x, to.x, t),
-        y: mix(from.y, to.y, t),
-        width: mix(from.width, to.width, t),
-        height: mix(from.height, to.height, t),
-    }
-}
-
 impl EdgeSpots {
     fn draw_label(
         renderer: &mut iced::Renderer,
@@ -351,7 +313,6 @@ impl EdgeSpots {
     fn draw_spot(
         renderer: &mut iced::Renderer,
         theme: &Theme,
-        state: &State,
         (spot, name_label, ready_label): &(Spot, Label, Label),
         moves: &Moves,
         viewport: &Rectangle,
@@ -364,8 +325,8 @@ impl EdgeSpots {
         let (grow, heat) = (moves.grow.value(), moves.heat.value());
         let paint = bar::cards::card_paint(theme);
         let accent = bar::accent(theme);
-        let bounds = mix_bounds(spot.rest, spot.half, grow);
-        let larger = mix(1.0, HELD_SCALE, moves.lift.value()) - 1.0;
+        let bounds = crate::ui::mix_bounds(spot.rest, spot.half, grow);
+        let larger = crate::ui::mix(1.0, HELD_SCALE, moves.lift.value()) - 1.0;
         let bounds = Rectangle {
             x: bounds.x - bounds.width * larger / 2.0,
             y: bounds.y - bounds.height * larger / 2.0,
@@ -405,7 +366,7 @@ impl EdgeSpots {
                 at,
                 blend(ink, accent, heat).scale_alpha(name),
                 [(ink, 1.0 - heat), (accent, heat)]
-                    .map(|(ink, share)| (state.picture(spot.symbol, false, ink), name * share)),
+                    .map(|(ink, share)| (picture(spot.symbol, false, ink), name * share)),
             );
         }
         let ready = shown * (2.0 * words - 1.0).max(0.0);
@@ -417,10 +378,7 @@ impl EdgeSpots {
                     ready_label,
                     at,
                     accent.scale_alpha(ready),
-                    [
-                        (state.picture(spot.symbol, large, accent), ready),
-                        (None, 0.0),
-                    ],
+                    [(picture(spot.symbol, large, accent), ready), (None, 0.0)],
                 );
             };
             // While the box is still too small for them, it cuts them off.
@@ -437,14 +395,11 @@ impl<M> Widget<M, Theme, iced::Renderer> for EdgeSpots {
     crate::delegate_widget!(fill);
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+        tree::Tag::of::<[Moves; 4]>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State {
-            moves: [Moves::new(); 4],
-            pictures: RefCell::default(),
-        })
+        tree::State::new([Moves::new(); 4])
     }
 
     /// What each spot says, where it says it once it is there.
@@ -485,9 +440,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for EdgeSpots {
         _: &Rectangle,
     ) {
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            let state = tree.state.downcast_mut::<State>();
+            let spots = tree.state.downcast_mut::<[Moves; 4]>();
             let mut moving = false;
-            for (index, moves) in state.moves.iter_mut().enumerate() {
+            for (index, moves) in spots.iter_mut().enumerate() {
                 moves.aim(index, self.held);
                 moving |= moves.advance(*now);
             }
@@ -508,23 +463,16 @@ impl<M> Widget<M, Theme, iced::Renderer> for EdgeSpots {
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let state = tree.state.downcast_ref::<State>();
+        let moves = tree.state.downcast_ref::<[Moves; 4]>();
         // The one that is or was a half of the window lies over the others.
         let mut order = [0, 1, 2, 3];
         order.sort_by(|a, b| {
-            let size = |spot: &usize| state.moves[*spot].grow.value();
+            let size = |spot: &usize| moves[*spot].grow.value();
             size(a).total_cmp(&size(b))
         });
         for index in order {
             renderer.with_layer(*viewport, |renderer| {
-                Self::draw_spot(
-                    renderer,
-                    theme,
-                    state,
-                    &self.spots[index],
-                    &state.moves[index],
-                    viewport,
-                );
+                Self::draw_spot(renderer, theme, &self.spots[index], &moves[index], viewport);
             });
         }
     }

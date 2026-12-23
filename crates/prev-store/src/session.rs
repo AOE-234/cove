@@ -5,7 +5,8 @@
 use crate::{atomic::FileIdentity, paths, places::Place};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const VERSION: u8 = 1;
@@ -87,6 +88,12 @@ struct Record {
 }
 
 impl Record {
+    fn parse(data: &[u8]) -> io::Result<Self> {
+        let text = std::str::from_utf8(data).map_err(|_| invalid())?;
+        let record: Self = toml::from_str(text).map_err(|_| invalid())?;
+        record.valid().then_some(record).ok_or_else(invalid)
+    }
+
     fn valid(&self) -> bool {
         self.version == VERSION
             && (self.enabled || self.windows.is_empty())
@@ -131,14 +138,7 @@ impl Tab {
                 .all(|file| file.path.is_absolute() && file.path.to_str().is_some())
             && match self.view {
                 View::Pdf { place } => {
-                    self.files.len() == 1
-                        && place.is_none_or(|p| {
-                            p.x.is_finite()
-                                && p.y.is_finite()
-                                && p.zoom.is_finite()
-                                && p.zoom > 0.0
-                                && !p.sidebar_only
-                        })
+                    self.files.len() == 1 && place.is_none_or(|p| p.valid() && !p.sidebar_only)
                 }
                 View::Markdown { y, size, .. } => {
                     self.files.len() == 1 && y.is_finite() && y >= 0.0 && (10..=40).contains(&size)
@@ -205,29 +205,7 @@ impl Store {
         let Some(expected) = &self.expected else {
             return Ok(vec![]);
         };
-        if expected.len > MAX_BYTES {
-            return Err(invalid());
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(0x0004 | 0x0100); // O_NONBLOCK | O_NOFOLLOW
-        }
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || FileIdentity::from_metadata(&metadata) != *expected {
-            return Err(invalid());
-        }
-        let mut text = String::new();
-        file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
-        if text.len() as u64 > MAX_BYTES {
-            return Err(invalid());
-        }
-        let record: Record = toml::from_str(&text).map_err(|_| invalid())?;
-        if !record.valid() {
-            return Err(invalid());
-        }
+        let record = Record::parse(&paths::read_revision(path, expected, MAX_BYTES)?)?;
         if !record.windows.is_empty() {
             self.set_enabled(true)?;
         }
@@ -302,12 +280,11 @@ impl Store {
 
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.write(true).read(true);
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-        options.custom_flags(0x0004 | 0x0100);
-    }
+    options
+        .write(true)
+        .read(true)
+        .mode(0o600)
+        .custom_flags(paths::REGULAR_FILE_FLAGS);
     options
 }
 
@@ -317,14 +294,8 @@ fn identity(path: &Path) -> io::Result<Option<FileIdentity>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if !metadata.is_file() {
+    if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
         return Err(invalid());
-    }
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
-            return Err(invalid());
-        }
     }
     Ok(Some(FileIdentity::from_metadata(&metadata)))
 }
@@ -365,12 +336,7 @@ pub mod restart {
 
     pub fn read(path: &Path) -> io::Result<Vec<Window>> {
         let data = paths::read_regular(path, MAX_BYTES)?;
-        let record: Record = toml::from_str(std::str::from_utf8(&data).map_err(|_| invalid())?)
-            .map_err(|_| invalid())?;
-        if !record.valid() {
-            return Err(invalid());
-        }
-        Ok(record.windows)
+        Ok(Record::parse(&data)?.windows)
     }
 
     pub fn restored(path: &Path) -> io::Result<()> {

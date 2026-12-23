@@ -25,9 +25,7 @@
 #include "context-imp.h"
 
 #include <string.h>
-#ifndef _WIN32
 #include <unistd.h> /* For unlink */
-#endif
 #include <errno.h>
 
 static void fz_reap_dead_pages(fz_context *ctx, fz_document *doc);
@@ -45,39 +43,11 @@ static fz_output *
 fz_new_output_to_tempfile(fz_context *ctx, char **namep)
 {
 	fz_output *out = NULL;
-#ifdef _WIN32
-	char namebuf[L_tmpnam];
-	int attempts = 0;
-#else
 	char namebuf[] = "/tmp/fztmpXXXXXX";
-#endif
 
 
 	fz_var(out);
 
-#ifdef _WIN32
-	/* Windows has no mkstemp command, so we have to use the old-style
-	 * tmpnam based system, and retry in the case of races. */
-	do
-	{
-		if (tmpnam(namebuf) == NULL)
-			fz_throw(ctx, FZ_ERROR_SYSTEM, "tmpnam failed");
-		fz_try(ctx)
-			out = fz_new_output_with_path(ctx, namebuf, 0);
-		fz_catch(ctx)
-		{
-			/* We might hit a race condition and not be able to
-			 * open the file because someone beats us to it. We'd
-			 * be unbearably unlucky to hit this 10 times in a row. */
-			attempts++;
-			if (attempts >= 10)
-				fz_rethrow(ctx);
-			else
-				fz_ignore_error(ctx);
-		}
-	}
-	while (out == NULL);
-#else
 	{
 		FILE *file;
 		int fd = mkstemp(namebuf);
@@ -89,7 +59,6 @@ fz_new_output_to_tempfile(fz_context *ctx, char **namep)
 			fz_throw(ctx, FZ_ERROR_SYSTEM, "Failed to open temporary file");
 		out = fz_new_output_with_file_ptr(ctx, file);
 	}
-#endif
 
 	if (namep)
 	{

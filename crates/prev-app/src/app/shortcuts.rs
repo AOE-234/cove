@@ -333,28 +333,35 @@ impl Prev {
             }
             return Task::none();
         }
+        match self.reader_shortcut(id, action) {
+            Some(task) => task,
+            None if action == Action::Save => Task::none(),
+            None => self.perform(id, action),
+        }
+    }
+
+    fn reader_shortcut(&mut self, id: DocId, action: Action) -> Option<Task<Message>> {
         if let Some(task) = self.pdf_mut(id).and_then(|pdf| pdf.shortcut(action)) {
             let task = task.map(move |message| Message::Pdf(id, message));
-            return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
+            return Some(Task::batch([task, self.with_pdf(id, |_| Task::none())]));
         }
         if let Some(document) = self.markdown_mut(id) {
             let before = document.reading_preferences();
             if let Some(task) = document.shortcut(action) {
                 self.save_markdown_preferences(id, before);
-                return task.map(move |message| Message::Markdown(id, message));
+                return Some(task.map(move |message| Message::Markdown(id, message)));
             }
         }
         if action == Action::Escape
             && self.close_prompts.contains_key(&id)
             && self.images_mut(id).is_some()
         {
-            return self.on_image_message(
+            return Some(self.on_image_message(
                 id,
                 image_window::Message::Close(image_window::CloseChoice::Cancel),
-            );
+            ));
         }
         self.image_input(id, |images| images.shortcut(action))
-            .unwrap_or_else(|| self.perform(id, action))
     }
 
     fn image_input(
@@ -462,21 +469,7 @@ impl Prev {
                 }
                 Task::batch([refresh_default_app_status(), self.assistant_tab_shown()])
             }
-            Action::Save => {
-                if let Some(task) = self.pdf_mut(id).and_then(|pdf| pdf.shortcut(Action::Save)) {
-                    let task = task.map(move |message| Message::Pdf(id, message));
-                    return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
-                }
-                if let Some(document) = self.markdown_mut(id)
-                    && let Some(task) = document.shortcut(Action::Save)
-                {
-                    return task.map(move |message| Message::Markdown(id, message));
-                }
-                self.images_mut(id)
-                    .and_then(|images| images.shortcut(Action::Save))
-                    .map(|task| task.map(move |message| Message::Image(id, message)))
-                    .unwrap_or_else(Task::none)
-            }
+            Action::Save => self.reader_shortcut(id, action).unwrap_or_else(Task::none),
             Action::ToggleFullscreen => self.set_fullscreen(window_id, None),
             Action::Escape => self.set_fullscreen(window_id, Some(false)),
             _ => Task::none(),

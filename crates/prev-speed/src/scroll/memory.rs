@@ -8,7 +8,7 @@ use iced_wgpu::{
 };
 use prev::pdf::viewer::Zoom;
 
-struct Gpu {
+pub(crate) struct Gpu {
     engine: Engine,
     device: wgpu::Device,
     target: wgpu::TextureView,
@@ -18,7 +18,7 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::METAL,
             ..Default::default()
@@ -46,7 +46,7 @@ impl Gpu {
         );
         let viewport = Viewport::with_physical_size(size, DEVICE_SCALE);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen PDF memory measurement"),
+            label: Some("offscreen PDF measurement"),
             size: wgpu::Extent3d {
                 width: size.width,
                 height: size.height,
@@ -69,14 +69,14 @@ impl Gpu {
             format,
         }
     }
-    fn renderer(&self) -> iced::Renderer {
+    pub(crate) fn renderer(&self) -> iced::Renderer {
         iced::Renderer::Primary(iced_wgpu::Renderer::new(
             self.engine.clone(),
             prev::ui::font::TEXT,
             iced::Pixels(16.0),
         ))
     }
-    fn present(&self, w: &mut Window) {
+    pub(crate) fn present(&self, w: &mut Window) {
         let iced::Renderer::Primary(r) = &mut w.renderer else {
             panic!("expected wgpu")
         };

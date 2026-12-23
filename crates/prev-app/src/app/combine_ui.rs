@@ -79,11 +79,7 @@ impl CombineDialog {
 
 impl Prev {
     pub fn open_combine_dialog(&mut self, window_id: window::Id) -> Task<Message> {
-        if self
-            .combine_dialog
-            .as_ref()
-            .is_some_and(CombineDialog::is_busy)
-        {
+        if self.combining() {
             return Task::none();
         }
         let mut initial_paths = Vec::new();
@@ -99,14 +95,8 @@ impl Prev {
         self.combine_dialog = Some(CombineDialog {
             id,
             window: Some(window_id),
-            entries: Vec::new(),
-            saving: false,
             next_probe_seq: 1,
-            pending_probe_slots: Vec::new(),
-            pending_save: None,
-            temp_files: Vec::new(),
-            drag_hover: false,
-            error: None,
+            ..CombineDialog::default()
         });
         if initial_paths.is_empty() {
             Task::perform(dialog::open_files(), move |res| {
@@ -118,16 +108,12 @@ impl Prev {
     }
 
     fn probe_combine_paths(&mut self, id: u64, paths: Vec<PathBuf>) -> Task<Message> {
-        let seq = if let Some(dialog) = self.combine_dialog.as_mut()
-            && dialog.id == id
-        {
-            let seq = dialog.next_probe_seq;
-            dialog.next_probe_seq = dialog.next_probe_seq.wrapping_add(1).max(1);
-            dialog.pending_probe_slots.push((seq, None));
-            seq
-        } else {
+        let Some(dialog) = self.combine_mut(id) else {
             return Task::none();
         };
+        let seq = dialog.next_probe_seq;
+        dialog.next_probe_seq = seq.wrapping_add(1).max(1);
+        dialog.pending_probe_slots.push((seq, None));
         Task::perform(
             prev::bg::spawn(move || {
                 paths
@@ -141,24 +127,22 @@ impl Prev {
         )
     }
 
-    fn is_active_combine(&self, id: u64) -> bool {
-        self.combine_dialog.as_ref().is_some_and(|d| d.id == id)
+    /// The Combine sheet, if it is still the one numbered `id`.
+    fn combine_mut(&mut self, id: u64) -> Option<&mut CombineDialog> {
+        self.combine_dialog
+            .as_mut()
+            .filter(|dialog| dialog.id == id)
     }
 
     fn begin_combine_save(&mut self, id: u64, mut target: PathBuf) -> Task<Message> {
-        if !self.is_active_combine(id) {
-            return Task::none();
-        }
         if target.extension().is_none() {
             target.set_extension("pdf");
         }
         let (all_listed, combinable) = {
-            let Some(dialog) = self.combine_dialog.as_mut() else {
+            let dialog = self.combine_dialog.as_mut();
+            let Some(dialog) = dialog.filter(|d| d.id == id && !d.saving) else {
                 return Task::none();
             };
-            if dialog.saving {
-                return Task::none();
-            }
             let all_listed = dialog.all_paths();
             if combine::overwrites_input(&target, &all_listed) {
                 dialog.error = Some(
@@ -237,29 +221,27 @@ impl Prev {
         let mut pending_sources: Vec<PendingSource> = Vec::with_capacity(combinable.len());
         for entry in combinable {
             let entry_canon = prev_store::paths::canonical(&entry.path);
-            let mut open_snapshot = None;
-            for win in self.windows.values_mut() {
-                for tab in &mut win.tabs {
-                    if let Content::Document(Document {
-                        path,
-                        pdf: Some(pdf),
-                        ..
-                    }) = &mut tab.content
-                    {
-                        let matches = prev_store::paths::canonical(path) == entry_canon
-                            || prev::saving::same_file(path, &entry.path);
-                        if matches && let Some((commit, fut)) = pdf.snapshot_for_combine() {
-                            let doc_id = tab.id;
-                            commit_tasks.push(commit.map(move |m| Message::Pdf(doc_id, m)));
-                            open_snapshot = Some(fut);
-                            break;
-                        }
-                    }
+            // The tab in front first: of a file's tabs, only that one can
+            // hold text still being typed.
+            let mut docs = self.front_doc().into_iter().chain(self.all_docs());
+            let open_snapshot = docs.find_map(|doc| {
+                let Document {
+                    path,
+                    pdf: Some(pdf),
+                    ..
+                } = self.document_mut(doc)?
+                else {
+                    return None;
+                };
+                if prev_store::paths::canonical(path) != entry_canon
+                    && !prev::saving::same_file(path, &entry.path)
+                {
+                    return None;
                 }
-                if open_snapshot.is_some() {
-                    break;
-                }
-            }
+                let (commit, snapshot) = pdf.snapshot_for_combine()?;
+                commit_tasks.push(commit.map(move |m| Message::Pdf(doc, m)));
+                Some(snapshot)
+            });
             match open_snapshot {
                 Some(snapshot) => pending_sources.push(PendingSource::OpenPdf {
                     name: entry.name,
@@ -312,153 +294,99 @@ impl Prev {
     pub(super) fn update_combine(&mut self, message: CombineMessage) -> Task<Message> {
         match message {
             CombineMessage::Close => {
-                if self.combine_dialog.as_ref().is_some_and(|d| d.is_busy()) {
-                    return Task::none();
+                if !self.combining() {
+                    self.combine_dialog = None;
                 }
-                self.combine_dialog = None;
-                Task::none()
             }
             CombineMessage::AddFiles => {
-                let Some(dialog) = self.combine_dialog.as_ref() else {
-                    return Task::none();
-                };
-                if dialog.is_busy() {
-                    return Task::none();
+                if let Some(dialog) = self.combine_dialog.as_ref().filter(|d| !d.is_busy()) {
+                    let id = dialog.id;
+                    return Task::perform(dialog::open_files(), move |res| {
+                        Message::Combine(CombineMessage::FilesPicked(id, res))
+                    });
                 }
-                let id = dialog.id;
-                Task::perform(dialog::open_files(), move |res| {
-                    Message::Combine(CombineMessage::FilesPicked(id, res))
-                })
             }
             CombineMessage::FilesPicked(id, Ok(paths)) => {
-                if !self.is_active_combine(id) || paths.is_empty() {
-                    return Task::none();
-                }
-                if let Some(dialog) = self.combine_dialog.as_mut() {
-                    if dialog.is_busy() {
-                        return Task::none();
-                    }
+                if let Some(dialog) = self.combine_mut(id).filter(|d| !d.is_busy())
+                    && !paths.is_empty()
+                {
                     dialog.error = None;
+                    return self.probe_combine_paths(id, paths);
                 }
-                self.probe_combine_paths(id, paths)
             }
-            CombineMessage::FilesPicked(id, Err(error)) => {
-                if !self.is_active_combine(id) {
-                    return Task::none();
-                }
-                if let Some(dialog) = self.combine_dialog.as_mut() {
+            CombineMessage::FilesPicked(id, Err(error))
+            | CombineMessage::SaveTarget(id, Err(error)) => {
+                if let Some(dialog) = self.combine_mut(id) {
                     dialog.error = Some(error);
                 }
-                Task::none()
             }
             CombineMessage::AddPdfBytes(id, bytes) => {
-                if !self.is_active_combine(id) {
+                let Some(dialog) = self.combine_mut(id).filter(|d| !d.is_busy()) else {
                     return Task::none();
-                }
-                let path = {
-                    let Some(dialog) = self.combine_dialog.as_mut() else {
-                        return Task::none();
-                    };
-                    if dialog.is_busy() {
-                        return Task::none();
-                    }
-                    let seq = dialog.temp_files.len() + 1;
-                    let suffix = if seq == 1 {
-                        "-Dropped PDF.pdf".to_owned()
-                    } else {
-                        format!("-Dropped PDF {seq}.pdf")
-                    };
-                    use std::io::Write;
-                    let temp = tempfile::Builder::new()
-                        .prefix("cove-combine-")
-                        .suffix(&suffix)
-                        .tempfile()
-                        .and_then(|mut file| {
-                            file.write_all(&bytes)?;
-                            Ok(file.into_temp_path())
-                        });
-                    let temp = match temp {
-                        Ok(temp) => temp,
-                        Err(err) => {
-                            dialog.error = Some(format!("Could not read dropped PDF: {err}"));
-                            return Task::none();
-                        }
-                    };
-                    let path = temp.to_path_buf();
-                    dialog.temp_files.push(temp);
-                    dialog.error = None;
-                    path
                 };
-                self.probe_combine_paths(id, vec![path])
+                let seq = dialog.temp_files.len() + 1;
+                let suffix = if seq == 1 {
+                    "-Dropped PDF.pdf".to_owned()
+                } else {
+                    format!("-Dropped PDF {seq}.pdf")
+                };
+                use std::io::Write;
+                let temp = tempfile::Builder::new()
+                    .prefix("cove-combine-")
+                    .suffix(&suffix)
+                    .tempfile()
+                    .and_then(|mut file| {
+                        file.write_all(&bytes)?;
+                        Ok(file.into_temp_path())
+                    });
+                match temp {
+                    Ok(temp) => {
+                        let path = temp.to_path_buf();
+                        dialog.temp_files.push(temp);
+                        dialog.error = None;
+                        return self.probe_combine_paths(id, vec![path]);
+                    }
+                    Err(err) => dialog.error = Some(format!("Could not read dropped PDF: {err}")),
+                }
             }
             CombineMessage::DropError(id, error) => {
-                if !self.is_active_combine(id) {
-                    return Task::none();
-                }
-                if let Some(dialog) = self.combine_dialog.as_mut()
-                    && !dialog.is_busy()
-                {
+                if let Some(dialog) = self.combine_mut(id).filter(|d| !d.is_busy()) {
                     dialog.error = Some(error);
                 }
-                Task::none()
             }
             CombineMessage::Probed(id, seq, entries) => {
-                if !self.is_active_combine(id) {
+                let Some(dialog) = self.combine_mut(id) else {
                     return Task::none();
-                }
-                let deferred_save = if let Some(dialog) = self.combine_dialog.as_mut() {
-                    if let Some(slot) = dialog
-                        .pending_probe_slots
-                        .iter_mut()
-                        .find(|(slot_seq, _)| *slot_seq == seq)
-                    {
-                        slot.1 = Some(entries);
-                    }
-                    // Drain completed batches strictly in the order they were accepted.
-                    while dialog
-                        .pending_probe_slots
-                        .first()
-                        .is_some_and(|(_, ready)| ready.is_some())
-                    {
-                        let (_, ready) = dialog.pending_probe_slots.remove(0);
-                        if !dialog.saving
-                            && let Some(batch) = ready
-                        {
-                            dialog.entries.extend(batch);
-                        }
-                    }
-                    if dialog.pending_probe_slots.is_empty() && !dialog.saving {
-                        dialog.pending_save.take()
-                    } else {
-                        None
-                    }
-                } else {
-                    None
                 };
-                if let Some(target) = deferred_save {
+                if let Some(slot) = dialog
+                    .pending_probe_slots
+                    .iter_mut()
+                    .find(|(slot_seq, _)| *slot_seq == seq)
+                {
+                    slot.1 = Some(entries);
+                }
+                // Drain completed batches strictly in the order they were accepted.
+                while dialog
+                    .pending_probe_slots
+                    .first()
+                    .is_some_and(|(_, ready)| ready.is_some())
+                {
+                    let (_, ready) = dialog.pending_probe_slots.remove(0);
+                    if !dialog.saving
+                        && let Some(batch) = ready
+                    {
+                        dialog.entries.extend(batch);
+                    }
+                }
+                if dialog.pending_probe_slots.is_empty()
+                    && !dialog.saving
+                    && let Some(target) = dialog.pending_save.take()
+                {
                     return self.begin_combine_save(id, target);
                 }
-                Task::none()
             }
-            CombineMessage::MoveUp(idx) => {
-                if let Some(dialog) = self.combine_dialog.as_mut()
-                    && !dialog.is_busy()
-                    && idx > 0
-                    && idx < dialog.entries.len()
-                {
-                    dialog.entries.swap(idx - 1, idx);
-                }
-                Task::none()
-            }
-            CombineMessage::MoveDown(idx) => {
-                if let Some(dialog) = self.combine_dialog.as_mut()
-                    && !dialog.is_busy()
-                    && idx + 1 < dialog.entries.len()
-                {
-                    dialog.entries.swap(idx, idx + 1);
-                }
-                Task::none()
-            }
+            CombineMessage::MoveUp(idx) => self.swap_combined(idx.wrapping_sub(1), idx),
+            CombineMessage::MoveDown(idx) => self.swap_combined(idx, idx + 1),
             CombineMessage::Remove(idx) => {
                 if let Some(dialog) = self.combine_dialog.as_mut()
                     && !dialog.is_busy()
@@ -467,74 +395,74 @@ impl Prev {
                     dialog.entries.remove(idx);
                     dialog.error = None;
                 }
-                Task::none()
             }
             CombineMessage::SaveChoose => {
-                let Some(dialog) = self.combine_dialog.as_mut() else {
-                    return Task::none();
-                };
-                if dialog.is_busy()
-                    || (dialog.valid_count() == 0 && dialog.pending_probe_slots.is_empty())
+                if let Some(dialog) = self.combine_dialog.as_mut()
+                    && !dialog.is_busy()
+                    && (dialog.valid_count() > 0 || !dialog.pending_probe_slots.is_empty())
                 {
-                    return Task::none();
+                    let id = dialog.id;
+                    dialog.error = None;
+                    let ask = dialog::save_file(
+                        "Save Combined PDF".to_owned(),
+                        "Combined.pdf".to_owned(),
+                    );
+                    return Task::perform(ask, move |res| {
+                        Message::Combine(CombineMessage::SaveTarget(id, res))
+                    });
                 }
-                let id = dialog.id;
-                dialog.error = None;
-                Task::perform(
-                    dialog::save_file("Save Combined PDF".to_owned(), "Combined.pdf".to_owned()),
-                    move |res| Message::Combine(CombineMessage::SaveTarget(id, res)),
-                )
             }
             CombineMessage::SaveTarget(id, Ok(Some(target))) => {
-                if self.combine_dialog.as_ref().is_some_and(|d| d.is_busy()) {
-                    return Task::none();
+                if !self.combining() {
+                    return self.begin_combine_save(id, target);
                 }
-                self.begin_combine_save(id, target)
             }
-            CombineMessage::SaveTarget(id, Ok(None)) => {
-                let _ = id;
-                Task::none()
-            }
-            CombineMessage::SaveTarget(id, Err(error)) => {
-                if !self.is_active_combine(id) {
+            CombineMessage::SaveTarget(_, Ok(None)) => {}
+            CombineMessage::Saved(id, path, Ok(mut combined)) => {
+                let Some(dialog) = self.combine_dialog.take_if(|dialog| dialog.id == id) else {
                     return Task::none();
-                }
-                if let Some(dialog) = self.combine_dialog.as_mut() {
-                    dialog.error = Some(error);
-                }
-                Task::none()
-            }
-            CombineMessage::Saved(id, path, Ok(combined)) => {
-                if !self.is_active_combine(id) {
-                    return Task::none();
-                }
-                let target_window = self.combine_dialog.as_ref().and_then(|d| d.window);
-                self.combine_dialog = None;
-                let from = target_window.map_or(OpenFrom::External, OpenFrom::NewTab);
-                let open = self.open_from(vec![path], from);
-                if !combined.skipped_locked.is_empty()
-                    && let Some(win_id) = target_window
-                    && let Some(win) = self.windows.get_mut(&win_id)
-                {
-                    win.active_tab_mut().notice = Some(format!(
+                };
+                // The sheet filters known locked files before the worker sees them.
+                combined.skipped_locked.extend(
+                    dialog
+                        .entries
+                        .into_iter()
+                        .filter(|e| e.pages == combine::EntryKind::LockedPdf)
+                        .map(|e| e.name),
+                );
+                let from = dialog.window.map_or(OpenFrom::External, OpenFrom::NewTab);
+                let notice = (!combined.skipped_locked.is_empty()).then(|| {
+                    format!(
                         "Combined {} pages (skipped password-protected: {})",
                         combined.total_pages,
                         combined.skipped_locked.join(", ")
-                    ));
-                }
-                open
+                    )
+                });
+                return self.open_batch(
+                    vec![path],
+                    from,
+                    prev::filetype::detect_path,
+                    None,
+                    notice,
+                );
             }
             CombineMessage::Saved(id, _, Err(error)) => {
-                if !self.is_active_combine(id) {
-                    return Task::none();
-                }
-                if let Some(dialog) = self.combine_dialog.as_mut() {
+                if let Some(dialog) = self.combine_mut(id) {
                     dialog.saving = false;
                     dialog.pending_save = None;
                     dialog.error = Some(error);
                 }
-                Task::none()
             }
+        }
+        Task::none()
+    }
+
+    fn swap_combined(&mut self, a: usize, b: usize) {
+        if let Some(dialog) = self.combine_dialog.as_mut()
+            && !dialog.is_busy()
+            && a.max(b) < dialog.entries.len()
+        {
+            dialog.entries.swap(a, b);
         }
     }
 

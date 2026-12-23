@@ -7,8 +7,8 @@
 # annotation = คำอธิบายประกอบ, redact/redaction = ปกปิดข้อมูล/การปกปิดข้อมูล,
 # inspector = ตัวตรวจสอบ, zoom in/out = ซูมเข้า/ซูมออก, bookmark = บุ๊กมาร์ก,
 # page = หน้า, export = ส่งออก, revert = ย้อนกลับ, undo/redo = เลิกทำ/ทำซ้ำ.
-# Buttons and menu items use the plain verb (บันทึก, ยกเลิก, ปิด), as Windows
-# and macOS do in Thai.
+# Buttons and menu items use the plain verb (บันทึก, ยกเลิก, ปิด), as macOS
+# does in Thai.
 
 ## Language
 
@@ -28,13 +28,9 @@ settings-colors = สี
 settings-windows = หน้าต่าง
 settings-default-app = แอปเริ่มต้น
 settings-default-app-label = เปิดไฟล์ด้วย prev
-settings-default-app-note = ให้ prev เป็นแอปที่เปิดไฟล์ PDF รูปภาพ ภาพวาด SVG และไฟล์ Markdown
-settings-default-app-note-windows = Windows ให้เลือกแอปเริ่มต้นได้เฉพาะในการตั้งค่าของ Windows เอง ปุ่มนี้จะเปิดหน้าของ prev ในนั้น
 settings-default-app-note-macos = macOS จะขอให้คุณยืนยันทีละประเภท: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP และ AVIF
 settings-default-app-status = { $set } จาก { $total } ประเภทไฟล์เปิดด้วย prev
 settings-default-app-button = ตั้งเป็นค่าเริ่มต้น
-settings-default-app-button-windows = เปิดการตั้งค่า
-settings-default-app-no-entry = ไม่ได้ติดตั้งรายการเดสก์ท็อปของ prev ระบบจึงเปิดไฟล์ด้วย prev ไม่ได้ ติดตั้ง prev จากแพ็กเกจหรือด้วย scripts/install.sh
 settings-default-app-no-bundle = เปิด prev จาก prev.app เพื่อตั้งเป็นค่าเริ่มต้น
 settings-default-app-failed = ไม่สามารถตั้ง prev เป็นค่าเริ่มต้นได้: { $error }
 settings-storage = ที่จัดเก็บ
@@ -171,14 +167,8 @@ pdf-unlock = ปลดล็อก
 
 pdf-sidebar = แถบด้านข้าง
 pdf-page-of = จาก { $count }
-pdf-zoom-out = ซูมออก
-pdf-zoom-in = ซูมเข้า
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = พอดีหน้า
 pdf-fit-width = พอดีความกว้าง
-pdf-actual-size = ขนาดจริง
-pdf-view-continuous = เลื่อนต่อเนื่อง
-pdf-view-single-page = หน้าเดียว
 pdf-view-two-pages = สองหน้า
 pdf-undo = เลิกทำ
 pdf-redo = ทำซ้ำ
@@ -186,8 +176,6 @@ pdf-rotate-left = หมุนซ้าย
 pdf-rotate-right = หมุนขวา
 pdf-inspector = ตัวตรวจสอบ
 pdf-markup = มาร์กอัป
-pdf-export = ส่งออก
-pdf-settings = การตั้งค่า
 
 pdf-search = ค้นหา
 pdf-searching = กำลังค้นหา…
@@ -229,7 +217,6 @@ pdf-remove-bookmark = เอาบุ๊กมาร์กออก
 
 ## Page editing
 
-pages-menu = หน้า
 pages-insert-blank = แทรกหน้าว่าง
 pages-insert-file = แทรกจากไฟล์…
 pages-copy = { $count ->
@@ -318,8 +305,6 @@ action-settings = การตั้งค่า
 
 ## Toolbar
 
-app-toolbar-keep-shown = แสดงแถบเครื่องมือไว้เสมอ
-app-toolbar-auto-hide = ซ่อนแถบเครื่องมือเมื่อตัวชี้ออกไป
 app-toolbar-more = เพิ่มเติม
 
 ## File facts
@@ -336,30 +321,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = ลิงก์ไม่ถูกต้อง { $uri }: { $error }
 app-link-open-failed = ไม่สามารถเปิด { $uri } ได้: { $error }
-app-paste-needs-wl-clipboard = ติดตั้ง wl-clipboard เพื่อวางรูปภาพ
-app-copy-needs-wl-clipboard = ติดตั้ง wl-clipboard เพื่อคัดลอกรูปภาพ
 app-copy-no-pixels = พื้นที่นี้ไม่มีพิกเซล
-app-copy-no-input = wl-copy ไม่ได้รับข้อมูล
-app-copy-failed = wl-copy ล้มเหลว
-app-clipboard-open-failed = ไม่สามารถเปิดคลิปบอร์ดได้: { $error }
-app-copy-image-failed = ไม่สามารถคัดลอกรูปภาพได้: { $error }
+app-copy-failed = คัดลอกไปยังคลิปบอร์ดไม่ได้
 
 ## Printing
 
 print-failed = ไม่สามารถพิมพ์ได้: { $error }
 print-stopped = การพิมพ์หยุดลง
 print-unavailable = ยังพิมพ์บนระบบนี้ไม่ได้
-print-no-window = ไม่สามารถพิมพ์ได้: ไม่มีหน้าต่างสำหรับแสดงกล่องโต้ตอบการพิมพ์
-print-dialog-failed = ไม่สามารถแสดงกล่องโต้ตอบการพิมพ์ได้: { $error }
-print-job-not-started = เครื่องพิมพ์ไม่ได้เริ่มงานพิมพ์
-print-printer-stopped = เครื่องพิมพ์หยุดทำงาน
-print-no-dialog = การพิมพ์ต้องใช้หน้าต่างพิมพ์ของเดสก์ท็อป ซึ่งมาพร้อมกับพอร์ทัลเดสก์ท็อป XDG เช่น xdg-desktop-portal-gtk
-print-no-cups = พิมพ์ได้เฉพาะลงไฟล์ เพราะเครื่องพิมพ์ต้องใช้ CUPS ซึ่งยังไม่ได้ติดตั้ง
-print-cups-stopped = พิมพ์ได้เฉพาะลงไฟล์ ตราบใดที่ CUPS ซึ่งเป็นบริการการพิมพ์ยังไม่ทำงาน
-print-no-printer = ยังไม่ได้ตั้งค่าเครื่องพิมพ์ใด จึงพิมพ์ได้เฉพาะลงไฟล์ เพิ่มเครื่องพิมพ์ได้ในการตั้งค่าเครื่องพิมพ์หรือที่ localhost:631
-print-not-set-up = พบ { $printer } บนเครือข่าย แต่ยังไม่ได้ตั้งค่า หน้าต่างพิมพ์จึงอาจเข้าถึงไม่ได้ เพิ่มได้ในการตั้งค่าเครื่องพิมพ์หรือที่ localhost:631
 
 ## File dialogs
 
@@ -399,24 +369,15 @@ settings-input-language-note = กำหนดว่าช่องข้อค�
 settings-appearance-system = ระบบ
 settings-appearance-light = สว่าง
 settings-appearance-dark = มืด
-settings-omarchy-note = สีสร้างจากสีเน้นของ “{ $theme }”
 settings-system-accent-note = สีสร้างจากสีเน้นของระบบ
 settings-system-accent-none = ระบบไม่มีสีเน้น prev จึงใช้สีที่เลือกไว้ด้านล่าง
 settings-accent-chosen-note = สีสร้างจากสีที่เลือกไว้ด้านล่าง
-settings-auto-hide = ซ่อนแถบเครื่องมือเมื่อตัวชี้ออกไป
-settings-auto-hide-note = แถบเครื่องมือจะลอยอยู่เหนือเอกสารและเลื่อนหายไปเมื่อตัวชี้อยู่นอกหน้าต่าง
 settings-animations = ภาพเคลื่อนไหว
 settings-animations-note = แถบ แผง และหน้าที่เลื่อนอย่างนุ่มนวล พร้อมเมนูและกล่องโต้ตอบที่ค่อยๆ ปรากฏและจางหาย
 settings-animations-reduced = ปิดอยู่ขณะที่ระบบขอให้ลดการเคลื่อนไหว
 settings-recent-previews = แสดงภาพตัวอย่างของไฟล์ล่าสุด
 settings-recent-previews-note = ภาพเล็กของ PDF หรือรูปภาพล่าสุดแต่ละรายการในหน้าต่างเริ่มต้น เมื่อปิด แถวจะแสดงไทล์ตามชนิดไฟล์และจะไม่อ่านไฟล์ล่าสุดใดเลย
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = รัศมีมุม
-settings-corner-radius-note = สำหรับกล่องโต้ตอบและแถบเครื่องมือแบบลอย
-settings-corner-radius-value = { $radius } px
-settings-overlay = ความโปร่งใสของโอเวอร์เลย์
-settings-overlay-note = หน้าเอกสารจะมองเห็นผ่านแถบเครื่องมือแบบลอยได้มากเพียงใด
-settings-overlay-value = { $percent }%
 settings-storage-signatures = โฟลเดอร์ลายเซ็น
 settings-storage-versions = โฟลเดอร์ประวัติเวอร์ชัน
 settings-storage-bookmarks = ไฟล์บุ๊กมาร์ก

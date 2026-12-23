@@ -51,7 +51,6 @@ use crate::core::renderer;
 use crate::core::text::paragraph::{self, Paragraph as _};
 use crate::core::text::{self, Text};
 use crate::core::time::{Duration, Instant};
-use crate::core::touch;
 use crate::core::widget;
 use crate::core::widget::operation::{self, Operation};
 use crate::core::widget::tree::{self, Tree};
@@ -180,18 +179,6 @@ where
         self
     }
 
-    /// Sets the message that should be produced when some text is typed into
-    /// the [`TextInput`], if `Some`.
-    ///
-    /// If `None`, the [`TextInput`] will be disabled.
-    pub fn on_input_maybe(
-        mut self,
-        on_input: Option<impl Fn(String) -> Message + 'a>,
-    ) -> Self {
-        self.on_input = on_input.map(|f| Box::new(f) as _);
-        self
-    }
-
     /// Sets the message that should be produced when the [`TextInput`] is
     /// focused and the enter key is pressed.
     pub fn on_submit(mut self, message: Message) -> Self {
@@ -213,16 +200,6 @@ where
         on_paste: impl Fn(String) -> Message + 'a,
     ) -> Self {
         self.on_paste = Some(Box::new(on_paste));
-        self
-    }
-
-    /// Sets the message that should be produced when some text is pasted into
-    /// the [`TextInput`], if `Some`.
-    pub fn on_paste_maybe(
-        mut self,
-        on_paste: Option<impl Fn(String) -> Message + 'a>,
-    ) -> Self {
-        self.on_paste = on_paste.map(|f| Box::new(f) as _);
         self
     }
 
@@ -744,8 +721,7 @@ where
         };
 
         match &event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let state = state::<Renderer>(tree);
                 let cursor_before = state.cursor;
 
@@ -856,13 +832,10 @@ where
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-            | Event::Touch(touch::Event::FingerLifted { .. })
-            | Event::Touch(touch::Event::FingerLost { .. }) => {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state::<Renderer>(tree).is_dragging = None;
             }
-            Event::Mouse(mouse::Event::CursorMoved { position })
-            | Event::Touch(touch::Event::FingerMoved { position, .. }) => {
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 let state = state::<Renderer>(tree);
 
                 if let Some(is_dragging) = &state.is_dragging {
@@ -1068,13 +1041,11 @@ where
                         }
                     }
 
-                    #[cfg(target_os = "macos")]
                     let macos_shortcut =
                         crate::text_editor::convert_macos_shortcut(
                             key, modifiers,
                         );
 
-                    #[cfg(target_os = "macos")]
                     let modified_key =
                         macos_shortcut.as_ref().unwrap_or(modified_key);
 

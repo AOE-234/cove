@@ -238,34 +238,25 @@ impl Prev {
                         dialog.drag_hover = false;
                     }
                     self.cancel_page_move(action == prev::drag::Action::Move);
-                    if !busy {
-                        if mime == prev::dnd::URI_LIST_MIME {
-                            let files: Vec<PathBuf> =
-                                prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
-                                    .iter()
-                                    .filter_map(|uri| dialog::file_uri_to_path(uri))
-                                    .collect();
-                            if !files.is_empty() {
-                                return self.update_combine(
-                                    combine_ui::CombineMessage::FilesPicked(dialog_id, Ok(files)),
-                                );
-                            }
-                            return self.update_combine(combine_ui::CombineMessage::DropError(
-                                dialog_id,
-                                "Only PDF files and images can be combined.".to_owned(),
-                            ));
-                        } else if mime == "application/pdf" && !data.is_empty() {
-                            return self.update_combine(combine_ui::CombineMessage::AddPdfBytes(
-                                dialog_id, data,
-                            ));
-                        } else {
-                            return self.update_combine(combine_ui::CombineMessage::DropError(
-                                dialog_id,
-                                "Only PDF files and images can be combined.".to_owned(),
-                            ));
-                        }
+                    if busy {
+                        return Task::none();
                     }
-                    return Task::none();
+                    use combine_ui::CombineMessage;
+                    let files = if mime == prev::dnd::URI_LIST_MIME {
+                        dropped_files(&data)
+                    } else {
+                        Vec::new()
+                    };
+                    return self.update_combine(if !files.is_empty() {
+                        CombineMessage::FilesPicked(dialog_id, Ok(files))
+                    } else if mime == "application/pdf" && !data.is_empty() {
+                        CombineMessage::AddPdfBytes(dialog_id, data)
+                    } else {
+                        CombineMessage::DropError(
+                            dialog_id,
+                            "Only PDF files and images can be combined.".to_owned(),
+                        )
+                    });
                 }
                 DragEvent::SourceEnded { .. } => return Task::none(),
             }
@@ -489,13 +480,8 @@ impl Prev {
                             && mime == prev::dnd::URI_LIST_MIME
                             && !renaming
                         {
-                            let uris = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data));
-                            if let Some(paths) = uris
-                                .iter()
-                                .map(|uri| dialog::file_uri_to_path(uri))
-                                .collect::<Option<Vec<_>>>()
-                                && !paths.is_empty()
-                            {
+                            let paths = dropped_files(&data);
+                            if !paths.is_empty() {
                                 let item = match (carried, paths.as_slice()) {
                                     (Some(doc), [path]) if self.carries_path(doc, path) => {
                                         paired::Choice::Tab(doc)
@@ -511,11 +497,7 @@ impl Prev {
                         && mime == prev::dnd::URI_LIST_MIME
                         && !renaming
                     {
-                        let paths: Vec<PathBuf> =
-                            prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
-                                .iter()
-                                .filter_map(|uri| dialog::file_uri_to_path(uri))
-                                .collect();
+                        let paths = dropped_files(&data);
                         if let (Some(doc), [path]) = (carried, paths.as_slice())
                             && self.carries_path(doc, path)
                         {
@@ -526,11 +508,7 @@ impl Prev {
                     return Task::none();
                 }
                 if drop_target == DropTarget::OpenInNewTab && mime == prev::dnd::URI_LIST_MIME {
-                    let files = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
-                        .iter()
-                        .filter_map(|uri| dialog::file_uri_to_path(uri))
-                        .collect();
-                    return self.open_from(files, OpenFrom::Strip(id));
+                    return self.open_from(dropped_files(&data), OpenFrom::Strip(id));
                 }
                 // Reserve the indicated gap while this page order still
                 // applies. File I/O remains on the insertion worker. A URL
@@ -538,10 +516,7 @@ impl Prev {
                 if matches!(drop_target, pdf_window::DropTarget::PagesGap(_))
                     && mime == prev::dnd::URI_LIST_MIME
                 {
-                    let files: Vec<_> = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
-                        .iter()
-                        .filter_map(|uri| dialog::file_uri_to_path(uri))
-                        .collect();
+                    let files = dropped_files(&data);
                     if !files.is_empty() {
                         return self.drop_in_targeted(
                             doc,
@@ -729,8 +704,6 @@ impl Prev {
         }
     }
 
-    /// Answers a call on the control channel. The tools come in later;
-    /// `ping` says which prev answers.
     pub(super) fn open_paths_if_any(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         if paths.is_empty() {
             Task::none()
@@ -738,4 +711,12 @@ impl Prev {
             self.open_paths(paths)
         }
     }
+}
+
+/// The files named in a dropped list of addresses.
+fn dropped_files(data: &[u8]) -> Vec<PathBuf> {
+    prev::dnd::parse_uri_list(&String::from_utf8_lossy(data))
+        .iter()
+        .filter_map(|uri| dialog::file_uri_to_path(uri))
+        .collect()
 }

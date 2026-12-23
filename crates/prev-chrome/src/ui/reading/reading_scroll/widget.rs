@@ -116,7 +116,6 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             || matches!(
                 event,
                 Event::Mouse(mouse::Event::WheelScrolled { .. } | mouse::Event::ButtonPressed(_))
-                    | Event::Touch(_)
                     | Event::Window(window::Event::RedrawRequested(_))
             )
         {
@@ -170,7 +169,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
                 Kind::Menu => accent.scale_alpha(alpha).into(),
             };
             let mut thumb_quad = quad(thumb_rect);
-            if let Some(color) = thumb_outline(theme, self.kind, t, state.grabbed.is_some()) {
+            if let Some(color) = thumb_outline(theme, self.kind, t, dragged) {
                 // iced draws a quad's border inside its bounds, so the
                 // outline stays within the thumb's rounded shape.
                 thumb_quad.border = iced::Border {

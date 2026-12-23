@@ -68,8 +68,6 @@ pub struct MenuState {
     pub delete_pages: bool,
     pub paste_pages: bool,
     pub redact: bool,
-    pub compare_tabs: bool,
-    pub paired: bool,
     pub customize_toolbar: bool,
     pub history: bool,
     pub pages: bool,
@@ -140,7 +138,6 @@ impl MenuState {
             "split-side" => self.split_active == Some(SplitOrientation::Vertical),
             "split-stack" => self.split_active == Some(SplitOrientation::Horizontal),
             "link-scrolling" => self.linked,
-            "compare-tabs" => self.paired,
             "width-focused" => self.markdown_width == Some(false),
             "width-full" => self.markdown_width == Some(true),
             "pointer-cursor" => self.zoom && !self.hand && self.active_tool.is_none(),
@@ -210,7 +207,6 @@ impl MenuState {
             "one-page" | "two-pages" => self.two_pages.is_some(),
             "margins-edge" | "margins-small" | "margins-medium" | "margins-wide"
             | "margins-extra-wide" => self.margins.is_some(),
-            "compare-tabs" => self.compare_tabs,
             "link-scrolling" => self.reading_split(),
             "split-side" | "split-stack" => self.split_view,
             "swap-sides" => self.reading_split(),
@@ -288,6 +284,15 @@ pub fn set_close_tab_label(multiple: bool) {
     set_close_whole_window_visible(multiple);
 }
 
+fn show(item: &muda::CheckMenuItem, enabled: bool, checked: bool) {
+    if item.is_enabled() != enabled {
+        item.set_enabled(enabled);
+    }
+    if item.is_checked() != checked {
+        item.set_checked(checked);
+    }
+}
+
 pub fn sync_menu_state(state: MenuState) {
     if LAST_MENU_STATE.replace(Some(state)) == Some(state) {
         return;
@@ -298,12 +303,7 @@ pub fn sync_menu_state(state: MenuState) {
         for (tool, item) in items {
             let enabled = state.tool_enabled(*tool);
             let checked = enabled && state.active_tool == Some(*tool);
-            if item.is_checked() != checked {
-                item.set_checked(checked);
-            }
-            if item.is_enabled() != enabled {
-                item.set_enabled(enabled);
-            }
+            show(item, enabled, checked);
         }
     });
     LAYOUT.with_borrow(|items| {
@@ -315,12 +315,7 @@ pub fn sync_menu_state(state: MenuState) {
             };
             // As with Paper: the chosen entry stays checked, not toggled off.
             let enabled = !chosen && state.enabled_for(item.id().as_ref());
-            if item.is_enabled() != enabled {
-                item.set_enabled(enabled);
-            }
-            if item.is_checked() != chosen {
-                item.set_checked(chosen);
-            }
+            show(item, enabled, chosen);
         }
     });
     GROUPS.with_borrow_mut(|slot| {
@@ -338,12 +333,7 @@ pub fn sync_menu_state(state: MenuState) {
         for (id, item) in items {
             let enabled = state.enabled_for(id);
             let checked = state.checked(id);
-            if item.is_enabled() != enabled {
-                item.set_enabled(enabled);
-            }
-            if item.is_checked() != checked {
-                item.set_checked(checked);
-            }
+            show(item, enabled, checked);
         }
     });
     READING.with_borrow(|items| {
@@ -356,12 +346,7 @@ pub fn sync_menu_state(state: MenuState) {
                         Control::Speed(_) | Control::Link(_) | Control::PaneSpeed(..)
                     ))
                 && (!matches!(control, Control::PaneSpeed(..)) || state.linked);
-            if item.is_enabled() != enabled {
-                item.set_enabled(enabled);
-            }
-            if item.is_checked() != checked {
-                item.set_checked(checked);
-            }
+            show(item, enabled, checked);
         }
     });
     PAPER.with_borrow(|items| {
@@ -370,12 +355,7 @@ pub fn sync_menu_state(state: MenuState) {
             // CheckMenuItem toggles itself on click. Keep the chosen entry
             // checked even if the window state would otherwise be unchanged.
             let enabled = !chosen && state.enabled_for(item.id().as_ref());
-            if item.is_enabled() != enabled {
-                item.set_enabled(enabled);
-            }
-            if item.is_checked() != chosen {
-                item.set_checked(chosen);
-            }
+            show(item, enabled, chosen);
         }
     });
     ITEMS.with_borrow(|items| {

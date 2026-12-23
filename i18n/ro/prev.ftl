@@ -28,13 +28,9 @@ settings-colors = Culori
 settings-windows = Ferestre
 settings-default-app = Aplicație implicită
 settings-default-app-label = Deschide fișierele cu prev
-settings-default-app-note = Fă din prev aplicația care deschide PDF-uri, imagini, desene SVG și fișiere Markdown.
-settings-default-app-note-windows = Windows îți permite să alegi aplicațiile implicite doar în propriile Setări. Butonul deschide acolo pagina prev.
 settings-default-app-note-macos = macOS îți cere să confirmi fiecare tip: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP și AVIF.
 settings-default-app-status = Tipuri de fișiere deschise cu prev: { $set } din { $total }.
 settings-default-app-button = Setează ca implicită
-settings-default-app-button-windows = Deschide Setări
-settings-default-app-no-entry = Intrarea de desktop a prev nu este instalată, așa că sistemul nu poate deschide fișiere cu el. Instalează prev dintr-un pachet sau cu scripts/install.sh.
 settings-default-app-no-bundle = Deschide prev din prev.app pentru a-l face implicit.
 settings-default-app-failed = prev nu a putut fi setat ca implicit: { $error }
 settings-storage = Stocare
@@ -172,14 +168,8 @@ pdf-unlock = Deblochează
 
 pdf-sidebar = Bară laterală
 pdf-page-of = din { $count }
-pdf-zoom-out = Micșorează
-pdf-zoom-in = Mărește
-pdf-zoom-percent = { $percent }%
 pdf-fit-page = Potrivește pagina
 pdf-fit-width = Potrivește lățimea
-pdf-actual-size = Dimensiune reală
-pdf-view-continuous = Derulare continuă
-pdf-view-single-page = O singură pagină
 pdf-view-two-pages = Două pagini
 pdf-undo = Anulează
 pdf-redo = Refă
@@ -187,8 +177,6 @@ pdf-rotate-left = Rotește la stânga
 pdf-rotate-right = Rotește la dreapta
 pdf-inspector = Inspector
 pdf-markup = Marcaje
-pdf-export = Exportă
-pdf-settings = Configurări
 
 pdf-search = Caută
 pdf-searching = Se caută…
@@ -232,7 +220,6 @@ pdf-remove-bookmark = Elimină semnul de carte
 
 ## Page editing
 
-pages-menu = Pagini
 pages-insert-blank = Inserează o pagină goală
 pages-insert-file = Inserează din fișier…
 pages-copy = { $count ->
@@ -337,8 +324,6 @@ action-settings = Configurări
 
 ## Toolbar
 
-app-toolbar-keep-shown = Păstrează bara de instrumente vizibilă
-app-toolbar-auto-hide = Ascunde bara de instrumente când indicatorul iese din fereastră
 app-toolbar-more = Mai multe
 
 ## File facts
@@ -359,30 +344,15 @@ app-size-tb = { $size } TB
 
 ## Links and clipboard
 
-app-link-invalid = Link nevalid { $uri }: { $error }
 app-link-open-failed = { $uri } nu a putut fi deschis: { $error }
-app-paste-needs-wl-clipboard = instalează wl-clipboard pentru a lipi imagini
-app-copy-needs-wl-clipboard = instalează wl-clipboard pentru a copia imagini
 app-copy-no-pixels = zona nu are pixeli
-app-copy-no-input = wl-copy nu a primit date de intrare
-app-copy-failed = wl-copy a eșuat
-app-clipboard-open-failed = Clipboardul nu a putut fi deschis: { $error }
-app-copy-image-failed = Imaginea nu a putut fi copiată: { $error }
+app-copy-failed = Nu s-a putut copia în clipboard
 
 ## Printing
 
 print-failed = Nu s-a putut tipări: { $error }
 print-stopped = Tipărirea s-a oprit
 print-unavailable = Tipărirea nu este încă disponibilă pe acest sistem.
-print-no-window = Nu s-a putut tipări: nu există nicio fereastră peste care să apară dialogul de tipărire
-print-dialog-failed = Dialogul de tipărire nu a putut fi afișat: { $error }
-print-job-not-started = imprimanta nu a pornit lucrarea
-print-printer-stopped = imprimanta s-a oprit
-print-no-dialog = Tipărirea are nevoie de dialogul de tipărire al desktopului, care vine cu un portal de desktop XDG precum xdg-desktop-portal-gtk.
-print-no-cups = Funcționează doar tipărirea într-un fișier: imprimantele au nevoie de CUPS, care nu este instalat.
-print-cups-stopped = Funcționează doar tipărirea într-un fișier cât timp CUPS, serviciul de tipărire, nu rulează.
-print-no-printer = Nu este configurată nicio imprimantă, așa că funcționează doar tipărirea într-un fișier. Adaugă una în setările imprimantelor sau la localhost:631.
-print-not-set-up = { $printer } a fost găsită în rețea, dar nu este configurată, așa că dialogul de tipărire s-ar putea să n-o găsească. Adaug-o în setările imprimantelor sau la localhost:631.
 
 ## File dialogs
 
@@ -422,24 +392,15 @@ settings-input-language-note = Stabilește partea din care pornește un câmp de
 settings-appearance-system = Sistem
 settings-appearance-light = Luminos
 settings-appearance-dark = Întunecat
-settings-omarchy-note = Culorile sunt create din culoarea de accent a temei „{ $theme }”.
 settings-system-accent-note = Culorile sunt create din culoarea de accent a sistemului.
 settings-system-accent-none = Sistemul nu are o culoare de accent, așa că prev o folosește pe cea aleasă mai jos.
 settings-accent-chosen-note = Culorile sunt create din culoarea aleasă mai jos.
-settings-auto-hide = Ascunde bara de instrumente când indicatorul iese din fereastră
-settings-auto-hide-note = Bara de instrumente plutește deasupra documentului și se retrage cât timp indicatorul este în afara ferestrei.
 settings-animations = Animații
 settings-animations-note = Bare, panouri și pagini care glisează, meniuri și dialoguri care apar și dispar treptat.
 settings-animations-reduced = Dezactivate cât timp sistemul cere mișcare redusă.
 settings-recent-previews = Arată previzualizări ale fișierelor recente
 settings-recent-previews-note = O imagine mică a fiecărui PDF sau imagini recente în fereastra de start. Dezactivat, rândurile arată dala tipului lor și niciun fișier recent nu este citit.
 settings-tone-light-only = Used in light mode.
-settings-corner-radius = Raza colțurilor
-settings-corner-radius-note = Pentru dialoguri și bara de instrumente plutitoare.
-settings-corner-radius-value = { $radius } px
-settings-overlay = Transparența suprapunerii
-settings-overlay-note = Cât din pagină se vede prin bara de instrumente plutitoare.
-settings-overlay-value = { $percent }%
 settings-storage-signatures = Dosarul de semnături
 settings-storage-versions = Dosarul istoricului de versiuni
 settings-storage-bookmarks = Fișierul de semne de carte

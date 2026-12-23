@@ -13,7 +13,8 @@ pub fn is_tiff(file: &[u8]) -> bool {
 }
 
 /// Tags that describe how a TIFF's pixels are laid out, which come from
-/// the newly written image rather than the original.
+/// the newly written image rather than the original, and Photoshop's own
+/// copies of the picture as it was, which it would show instead.
 fn is_layout(tag: Tag) -> bool {
     tag.context() == Context::Tiff
         && matches!(
@@ -40,6 +41,8 @@ fn is_layout(tag: Tag) -> bool {
                 | 347 // JPEGTables
                 | 513 | 514 // JPEG thumbnail
                 | 529..=532 // YCbCr layout and reference levels
+                | 34377 // Photoshop's resources, with a small preview
+                | 37724 // Photoshop's layers
         )
 }
 
@@ -73,7 +76,33 @@ fn strips<'a>(tiff: &'a [u8], exif: &exif::Exif) -> Option<Vec<&'a [u8]>> {
 pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
     let reader = Reader::new();
     let source = reader.read_raw(original.to_vec()).ok()?;
-    write(encoded, source.fields(), source.little_endian())
+    rewrite(&source, Some(encoded))
+}
+
+/// Rebuild only the primary fields. Copying an EXIF block verbatim also
+/// copies any secondary directories, preview strips and unreferenced bytes.
+pub fn edited_exif(original: &[u8]) -> Option<Vec<u8>> {
+    let source = Reader::new().read_raw(original.to_vec()).ok()?;
+    rewrite(&source, None)
+}
+
+fn rewrite(source: &exif::Exif, encoded: Option<&[u8]>) -> Option<Vec<u8>> {
+    let packet = packet(source).map(|packet| Field {
+        tag: Tag(Context::Tiff, XMP),
+        ifd_num: In::PRIMARY,
+        value: Value::Byte(crate::xmp::for_edited(packet)),
+    });
+    let others = source.fields().filter(|field| match field.tag {
+        // Maker notes can contain a second, camera-specific preview.
+        Tag::MakerNote | Tag(Context::Tiff, XMP) => false,
+        Tag(Context::Tiff, 34675) => match &field.value {
+            Value::Byte(p) | Value::Undefined(p, _) => p.get(16..20) == Some(b"RGB "),
+            _ => false,
+        },
+        _ => !matches!(field.value, Value::Unknown(..)),
+    });
+
+    write(encoded, others.chain(&packet), source.little_endian())
 }
 
 /// Read both BYTE and UNDEFINED profiles without copying the whole TIFF.
@@ -98,21 +127,26 @@ pub fn with_profile(encoded: &[u8], profile: Vec<u8>) -> Option<Vec<u8>> {
         ifd_num: In::PRIMARY,
         value: Value::Undefined(profile, 0),
     };
-    write(encoded, std::iter::once(&field), true)
+    write(Some(encoded), std::iter::once(&field), true)
 }
 
 fn write<'a>(
-    encoded: &[u8],
+    encoded: Option<&[u8]>,
     fields: impl Iterator<Item = &'a Field>,
     little_endian: bool,
 ) -> Option<Vec<u8>> {
-    let target = Reader::new().read_raw(encoded.to_vec()).ok()?;
-    let strips = strips(encoded, &target)?;
     let mut writer = Writer::new();
-    for field in target.fields().filter(|field| field.ifd_num == In::PRIMARY) {
-        if is_layout(field.tag) && field.tag != Tag::Orientation {
-            writer.push_field(field);
+    let target;
+    let data;
+    if let Some(encoded) = encoded {
+        target = Reader::new().read_raw(encoded.to_vec()).ok()?;
+        data = strips(encoded, &target)?;
+        for field in target.fields().filter(|field| field.ifd_num == In::PRIMARY) {
+            if is_layout(field.tag) && field.tag != Tag::Orientation {
+                writer.push_field(field);
+            }
         }
+        writer.set_strips(&data, In::PRIMARY);
     }
     let upright = Field {
         tag: Tag::Orientation,
@@ -125,7 +159,6 @@ fn write<'a>(
             writer.push_field(field);
         }
     }
-    writer.set_strips(&strips, In::PRIMARY);
     let mut out = std::io::Cursor::new(Vec::new());
     writer.write(&mut out, little_endian).ok()?;
     Some(out.into_inner())
@@ -136,7 +169,10 @@ pub fn xmp(file: &[u8]) -> Option<Vec<u8>> {
     if !is_tiff(file) {
         return None;
     }
-    let exif = Reader::new().read_raw(file.to_vec()).ok()?;
+    packet(&Reader::new().read_raw(file.to_vec()).ok()?)
+}
+
+fn packet(exif: &exif::Exif) -> Option<Vec<u8>> {
     let field = exif.get_field(Tag(Context::Tiff, XMP), In::PRIMARY)?;
     match &field.value {
         Value::Byte(bytes) | Value::Undefined(bytes, _) => Some(bytes.clone()),
@@ -151,7 +187,7 @@ mod tests {
 
     /// A small TIFF with a make, an EXIF exposure time, GPS, an ICC profile
     /// stand-in, XMP and a sideways orientation.
-    fn original() -> Vec<u8> {
+    fn original(xmp: &str) -> Vec<u8> {
         let pixels = vec![200u8; 4 * 3 * 3];
         let fields = [
             Field {
@@ -212,12 +248,22 @@ mod tests {
             Field {
                 tag: Tag(Context::Tiff, 34675),
                 ifd_num: In::PRIMARY,
-                value: Value::Undefined(b"icc-profile".to_vec(), 0),
+                value: Value::Undefined(b"0123456789abcdefRGB ".to_vec(), 0),
             },
             Field {
                 tag: Tag(Context::Tiff, XMP),
                 ifd_num: In::PRIMARY,
-                value: Value::Byte(b"<x:xmpmeta/>".to_vec()),
+                value: Value::Byte(xmp.into()),
+            },
+            Field {
+                tag: Tag(Context::Tiff, 34377),
+                ifd_num: In::PRIMARY,
+                value: Value::Byte(b"old preview".to_vec()),
+            },
+            Field {
+                tag: Tag(Context::Tiff, 37724),
+                ifd_num: In::PRIMARY,
+                value: Value::Undefined(b"layers".to_vec(), 0),
             },
         ];
         let strips: [&[u8]; 1] = [&pixels];
@@ -243,7 +289,7 @@ mod tests {
 
     #[test]
     fn edited_tiffs_keep_the_metadata() {
-        let carried = carry(&original(), &edited()).unwrap();
+        let carried = carry(&original("<x:xmpmeta/>"), &edited()).unwrap();
         let exif = Reader::new().read_raw(carried.clone()).unwrap();
         let text = |tag| {
             exif.get_field(tag, In::PRIMARY)
@@ -257,6 +303,9 @@ mod tests {
                 .is_some()
         );
         assert_eq!(xmp(&carried).as_deref(), Some(&b"<x:xmpmeta/>"[..]));
+        for old in [b"old preview".as_slice(), b"layers"] {
+            assert!(!carried.windows(old.len()).any(|bytes| bytes == old));
+        }
         // The new pixels and layout, upright.
         assert_eq!(
             uint(exif.get_field(Tag::ImageWidth, In::PRIMARY).unwrap()),
@@ -273,8 +322,46 @@ mod tests {
 
     #[test]
     fn xmp_is_read_from_tiffs_only() {
-        assert_eq!(xmp(&original()).as_deref(), Some(&b"<x:xmpmeta/>"[..]));
+        let file = original("<x:xmpmeta/>");
+        assert_eq!(xmp(&file).as_deref(), Some(&b"<x:xmpmeta/>"[..]));
         assert!(xmp(&edited()).is_none());
         assert!(xmp(b"\xff\xd8 not a tiff").is_none());
+    }
+
+    /// A TIFF may say where it was taken twice: in its EXIF and in its XMP.
+    #[test]
+    fn a_removed_location_is_gone_from_the_whole_file() {
+        let file = original(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" \
+             exif:GPSLatitude=\"52,30.0N\" exif:ExposureTime=\"1/200\"/>",
+        );
+        let cleaned = crate::metadata::remove_location(file).unwrap();
+        let left = String::from_utf8(xmp(&cleaned).unwrap()).unwrap();
+        assert!(
+            !left.contains("GPS") && left.contains("ExposureTime"),
+            "{left}"
+        );
+        assert!(!cleaned.windows(7).any(|part| part == b"52,30.0"));
+        let exif = Reader::new().read_raw(cleaned.clone()).unwrap();
+        assert!(exif.get_field(Tag::GPSLatitudeRef, In::PRIMARY).is_none());
+        assert!(exif.get_field(Tag::Make, In::PRIMARY).is_some());
+        assert!(image::load_from_memory(&cleaned).is_ok());
+    }
+    #[test]
+    fn location_in_xmp_inside_a_jpeg_exif_block_is_also_removed() {
+        use img_parts::ImageEXIF;
+        let inner = original(
+            r#"<metadata xmlns:e="http://ns.adobe.com/exif/1.0/" e:GPSLatitude="52,30.0N" e:ExposureTime="1/200"/>"#,
+        );
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 3)
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut jpeg = crate::xmp::open(bytes.into_inner()).unwrap();
+        jpeg.set_exif(Some(inner.into()));
+        let saved = crate::metadata::remove_location(crate::xmp::into_bytes(jpeg)).unwrap();
+        assert!(!saved.windows(7).any(|s| s == b"52,30.0"));
+        assert!(saved.windows(12).any(|s| s == b"ExposureTime"));
+        assert!(image::load_from_memory(&saved).is_ok());
     }
 }

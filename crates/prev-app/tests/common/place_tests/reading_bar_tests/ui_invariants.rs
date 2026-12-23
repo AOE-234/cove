@@ -10,6 +10,7 @@ use image_window::Message as I;
 use prev_store::places::SavedFit;
 use prev_test_kit::rgba::{RgbaAssert, max_contrast_in_rect, pixel_diff, wcag_contrast};
 
+mod after_scrolling;
 mod arrivals;
 /// A click that wobbles on a mark opens it, never nudges it.
 mod click_wobble;
@@ -183,11 +184,7 @@ fn start_app(width: f32, with_recents: bool) -> App {
         let sample = folder.join("Latin Vocabulary Weeks 01-08.md");
         std::fs::write(&sample, SAMPLE_MD).unwrap();
         {
-            prev.recent_files = vec![start::RecentFile {
-                path: sample,
-                preview: None,
-                modified: None,
-            }];
+            prev.recent_files = vec![start::RecentFile::at(sample)];
         }
     }
     let size = Size::new(width, 700.);
@@ -296,11 +293,7 @@ fn start_listing(names: &[&str]) -> App {
         .map(|name| {
             let path = folder.join(name);
             std::fs::write(&path, SAMPLE_MD).unwrap();
-            start::RecentFile {
-                path,
-                preview: None,
-                modified: None,
-            }
+            start::RecentFile::at(path)
         })
         .collect();
     app.settle(vec![]);
@@ -1274,7 +1267,8 @@ fn ui_invariant_markdown_pan_history_word_context_and_edit_close_safety() {
     let doc_id = md.doc();
     let original_path = md.prev.markdown_mut(doc_id).unwrap().path().to_path_buf();
 
-    md.send(Message::Markdown(doc_id, M::TogglePan));
+    md.send(Message::Markdown(doc_id, M::SetPanMode(true)));
+    assert!(md.prev.markdown_mut(doc_id).unwrap().pan_mode());
     for (msg, expected) in [
         (M::LinkClicked("linked.md".into()), &sibling),
         (M::Back, &original_path),
@@ -2679,11 +2673,7 @@ fn audit_menus_and_drops(out: &Path) {
     let recent_pdf = folder.join("Feedback.pdf");
     numbered_packet(&recent_pdf, &[(612, 792); 2]);
     {
-        tabbed.prev.recent_files = vec![start::RecentFile {
-            path: recent_pdf,
-            preview: None,
-            modified: None,
-        }];
+        tabbed.prev.recent_files = vec![start::RecentFile::at(recent_pdf)];
     }
     let (t_win, t_doc) = (tabbed.id, tabbed.doc());
     tabbed.send(Message::Strip(
@@ -2755,7 +2745,6 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
 
     // 1. Pen dropdown opens compact (no spectrum), closes spectrum on reopen.
     let mut pdf = fixture(1100.);
-    let doc = pdf.doc();
     pdf.frame(TITLE_BAR, Size::new(1100., 800.), false);
     finish(&mut pdf);
     let pen_menu = P::MarkupOption(
@@ -2781,7 +2770,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
     assert!(label_bounds(&mut pdf, &prev::fl!("color-picker-replace")).is_none());
 
     // 2. Customize Markup Toolbar floating sheet shows all tool & setting sections.
-    pdf.send_pdf(P::ArrangeMarkup(pdf_window::MarkupArrange::Open));
+    pdf.send_pdf(P::Customize(pdf_window::Customize::Open));
     for lbl in [
         prev::fl!("toolbar-customize-title"),
         prev::fl!("markup-section-tools"),
@@ -2793,7 +2782,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
         assert!(label_bounds(&mut pdf, &lbl).is_some(), "missing {lbl}");
     }
     pdf.send_pdf_batch(vec![
-        P::ArrangeMarkup(pdf_window::MarkupArrange::Done),
+        P::Customize(pdf_window::Customize::Done),
         P::ToggleMarkupBar,
     ]);
     assert!(!pdf.pdf().markup_bar_shown());
@@ -2872,7 +2861,6 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
     ] {
         assert!(label_bounds(&mut md, &lbl).is_some());
     }
-    let _ = doc;
 }
 
 #[test]
@@ -3074,17 +3062,11 @@ fn ui_invariant_universal_pill_button_and_popover_text_enclosure() {
         ),
         (
             "PDF Customize Markup sheet",
-            vec![
-                P::Menu(None),
-                P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
-            ],
+            vec![P::Menu(None), P::Customize(pdf_window::Customize::Open)],
         ),
         (
             "PDF Cove Tips",
-            vec![
-                P::ArrangeMarkup(pdf_window::MarkupArrange::Done),
-                P::Tips(true),
-            ],
+            vec![P::Customize(pdf_window::Customize::Done), P::Tips(true)],
         ),
     ] {
         pdf.send_pdf_batch(msgs);
@@ -3184,7 +3166,7 @@ fn ui_invariant_universal_wheel_scroll_reachability_over_overlays() {
 
     // 2. Customize Markup sheet over tool & setting cards.
     let mut sheet = fixture(640.);
-    sheet.send_pdf(P::ArrangeMarkup(pdf_window::MarkupArrange::Open));
+    sheet.send_pdf(P::Customize(pdf_window::Customize::Open));
     let sheet_scroller = |app: &mut App| {
         app.scrollers()
             .into_iter()
@@ -3606,22 +3588,11 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     press_char(&mut pdf, "p", Modifiers::empty());
     assert_eq!(pdf.viewer().edit.tool, Tool::Redact);
     pdf.prev.windows.get_mut(&pdf.id).unwrap().settings_open = false;
-    for (open, close) in [
-        (
-            P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
-            P::ArrangeMarkup(pdf_window::MarkupArrange::Done),
-        ),
-        (
-            P::Customize(pdf_window::Customize::Open),
-            P::Customize(pdf_window::Customize::Done),
-        ),
-    ] {
-        pdf.send_pdf(open);
-        press_char(&mut pdf, "p", Modifiers::empty());
-        press_char(&mut pdf, "l", Modifiers::empty());
-        assert!(pdf.viewer().edit.tool == Tool::Redact && !pdf.pdf().laser_active());
-        pdf.send_pdf(close);
-    }
+    pdf.send_pdf(P::Customize(pdf_window::Customize::Open));
+    press_char(&mut pdf, "p", Modifiers::empty());
+    press_char(&mut pdf, "l", Modifiers::empty());
+    assert!(pdf.viewer().edit.tool == Tool::Redact && !pdf.pdf().laser_active());
+    pdf.send_pdf(P::Customize(pdf_window::Customize::Done));
     pdf.send_pdf(P::MarkupOption(
         MarkupItem::Eraser,
         pdf_window::Menu::EraserOptions,

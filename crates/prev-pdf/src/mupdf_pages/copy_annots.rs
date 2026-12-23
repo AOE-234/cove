@@ -1,12 +1,13 @@
 use super::*;
+use crate::mupdf_annotations::annotation_id;
 
 /// Whether a link goes to a place in its own document, which a copy of
 /// the page elsewhere cannot keep.
 fn is_internal_link(annot: &PdfObject) -> Result<bool> {
-    if annot.get_dict("Dest").map_err(engine_error)?.is_some() {
+    if annot.get_dict("Dest")?.is_some() {
         return Ok(true);
     }
-    let action = annot.get_dict("A").map_err(engine_error)?;
+    let action = annot.get_dict("A")?;
     Ok(action
         .and_then(|action| name(&action, "S"))
         .is_none_or(|kind| kind != b"URI"))
@@ -16,21 +17,21 @@ fn is_internal_link(annot: &PdfObject) -> Result<bool> {
 /// `skip`.
 fn copy_dict(
     document: &PdfDocument,
-    map: &mut mupdf::pdf::PdfGraftMap,
+    map: &mut PdfGraftMap,
     source: &PdfObject,
     skip: &[&[u8]],
 ) -> Result<PdfObject> {
-    let mut dict = document.new_dict().map_err(engine_error)?;
+    let mut dict = document.new_dict()?;
     for (key, value) in dict_entries(source)? {
         // A `null` value is as good as no entry.
         let Some(value) = value else {
             continue;
         };
-        if skip.contains(&key.as_name().map_err(engine_error)?.as_slice()) {
+        if skip.contains(&key.as_slice()) {
             continue;
         }
-        let value = map.graft_object(&value).map_err(engine_error)?;
-        dict.dict_put(key, value).map_err(engine_error)?;
+        let value = map.graft_object(&value)?;
+        dict.dict_put(key, value)?;
     }
     Ok(dict)
 }
@@ -39,20 +40,19 @@ fn copy_dict(
 /// copies as parent and kid. Returns the copy's reference.
 fn copy_field(
     document: &mut PdfDocument,
-    map: &mut mupdf::pdf::PdfGraftMap,
+    map: &mut PdfGraftMap,
     field: &PdfObject,
     copies: &mut HashMap<i32, PdfObject>,
     roots: &mut Vec<PdfObject>,
 ) -> Result<PdfObject> {
-    let number = field.as_indirect().map_err(engine_error)?;
+    let number = field.as_indirect()?;
     if let Some(copy) = copies.get(&number) {
-        return copy.try_clone().map_err(engine_error);
+        return copy.try_clone().map_err(Error::from);
     }
     let mut dict = copy_dict(document, map, field, &[b"Parent", b"Kids", b"P"])?;
-    dict.dict_put("Kids", document.new_array().map_err(engine_error)?)
-        .map_err(engine_error)?;
-    let reference = document.add_object(&dict).map_err(engine_error)?;
-    copies.insert(number, reference.try_clone().map_err(engine_error)?);
+    dict.dict_put("Kids", document.new_array()?)?;
+    let reference = document.add_object(&dict)?;
+    copies.insert(number, reference.try_clone()?);
     attach_field(document, map, field, &reference, copies, roots)?;
     Ok(reference)
 }
@@ -61,50 +61,36 @@ fn copy_field(
 /// field when it has no parent.
 fn attach_field(
     document: &mut PdfDocument,
-    map: &mut mupdf::pdf::PdfGraftMap,
+    map: &mut PdfGraftMap,
     field: &PdfObject,
     copy: &PdfObject,
     copies: &mut HashMap<i32, PdfObject>,
     roots: &mut Vec<PdfObject>,
 ) -> Result<()> {
     let parent = field
-        .get_dict("Parent")
-        .map_err(engine_error)?
+        .get_dict("Parent")?
         .filter(|parent| parent.is_indirect().unwrap_or(false));
     let Some(parent) = parent.filter(|_| copies.len() < 10_000) else {
-        roots.push(copy.try_clone().map_err(engine_error)?);
+        roots.push(copy.try_clone()?);
         return Ok(());
     };
     let parent_copy = copy_field(document, map, &parent, copies, roots)?;
-    let mut copy = copy.try_clone().map_err(engine_error)?;
-    copy.dict_put("Parent", parent_copy.try_clone().map_err(engine_error)?)
-        .map_err(engine_error)?;
+    let mut copy = copy.try_clone()?;
+    copy.dict_put("Parent", parent_copy.try_clone()?)?;
     let mut kids = parent_copy
-        .get_dict("Kids")
-        .map_err(engine_error)?
+        .get_dict("Kids")?
         .ok_or_else(|| Error::Engine("a copied field has no kids".into()))?;
-    kids.array_push(copy).map_err(engine_error)?;
+    kids.array_push(copy)?;
     Ok(())
 }
 
-/// Copies the annotations of source pages onto the pages grafted from
-/// them, which MuPDF leaves bare. Form fields come along with the fields
-/// above them; links into the source document and popups are left behind.
+/// Copies the annotations of source pages onto the copies made of them
+/// through `map`, so what both use leads to one copy. Form fields come along
+/// with the fields above them; links into the source document and popups are
+/// left behind.
 pub(super) fn copy_annotations(
     document: &mut PdfDocument,
-    source: &PdfDocument,
-    pairs: &[(usize, usize)],
-    keep: &dyn Fn(&PdfObject) -> bool,
-) -> Result<()> {
-    let mut map = document.new_graft_map().map_err(engine_error)?;
-    copy_annotations_mapped(document, &mut map, source, pairs, keep)
-}
-
-/// The same, through `map`, so what the annotations share with what was
-/// copied through it before (a layer, say) leads to that one copy.
-pub(super) fn copy_annotations_mapped(
-    document: &mut PdfDocument,
-    map: &mut mupdf::pdf::PdfGraftMap,
+    map: &mut PdfGraftMap,
     source: &PdfDocument,
     pairs: &[(usize, usize)],
     keep: &dyn Fn(&PdfObject) -> bool,
@@ -113,20 +99,20 @@ pub(super) fn copy_annotations_mapped(
     let mut fields = Vec::new();
     let mut fields_copied = HashMap::new();
     for &(from, to) in pairs {
-        let source_page = source.find_page(from as i32).map_err(engine_error)?;
-        let Some(annots) = source_page.get_dict("Annots").map_err(engine_error)? else {
+        let source_page = source.find_page(from as i32)?;
+        let Some(annots) = source_page.get_dict("Annots")? else {
             continue;
         };
-        if !annots.is_array().map_err(engine_error)? {
+        if !annots.is_array()? {
             continue;
         }
-        let mut target_page = document.find_page(to as i32).map_err(engine_error)?;
-        let mut copied = document.new_array().map_err(engine_error)?;
-        for index in 0..annots.len().map_err(engine_error)? {
-            let Some(annot) = annots.get_array(index as i32).map_err(engine_error)? else {
+        let mut target_page = document.find_page(to as i32)?;
+        let mut copied = document.new_array()?;
+        for index in 0..annots.len()? {
+            let Some(annot) = annots.get_array(index as i32)? else {
                 continue;
             };
-            if !annot.is_dict().map_err(engine_error)? {
+            if !annot.is_dict()? {
                 continue;
             }
             let subtype = name(&annot, "Subtype").unwrap_or_default();
@@ -137,9 +123,8 @@ pub(super) fn copy_annotations_mapped(
                 continue;
             }
             let mut dict = copy_dict(document, map, &annot, &[b"P", b"Parent", b"Popup", b"IRT"])?;
-            dict.dict_put("P", target_page.try_clone().map_err(engine_error)?)
-                .map_err(engine_error)?;
-            let reference = document.add_object(&dict).map_err(engine_error)?;
+            dict.dict_put("P", target_page.try_clone()?)?;
+            let reference = document.add_object(&dict)?;
             if subtype == b"Widget" {
                 attach_field(
                     document,
@@ -150,61 +135,57 @@ pub(super) fn copy_annotations_mapped(
                     &mut fields,
                 )?;
             }
-            copied.array_push(reference).map_err(engine_error)?;
+            copied.array_push(reference)?;
         }
-        if copied.len().map_err(engine_error)? > 0 {
-            target_page
-                .dict_put("Annots", copied)
-                .map_err(engine_error)?;
+        if copied.len()? > 0 {
+            target_page.dict_put("Annots", copied)?;
         }
     }
     if fields.is_empty() {
         return Ok(());
     }
-    let mut catalog = document.catalog().map_err(engine_error)?;
-    let mut form = match catalog.get_dict("AcroForm").map_err(engine_error)? {
-        Some(form) => form,
-        None => {
-            let mut form = document.new_dict().map_err(engine_error)?;
-            if let Some(source_form) = source
-                .catalog()
-                .and_then(|catalog| catalog.get_dict("AcroForm"))
-                .map_err(engine_error)?
+    let mut catalog = document.catalog()?;
+    let source_form = source
+        .catalog()
+        .and_then(|catalog| catalog.get_dict("AcroForm"))?;
+    let mut form = match catalog.get_dict("AcroForm")? {
+        Some(mut form) => {
+            // Values the source had not drawn are blank in other readers
+            // until this asks for them.
+            if let Some(asks) = source_form
+                .map(|form| form.get_dict("NeedAppearances"))
+                .transpose()?
+                .flatten()
+                && asks.as_bool().unwrap_or(false)
             {
+                form.dict_put("NeedAppearances", document.new_bool(true))?;
+            }
+            form
+        }
+        None => {
+            let mut form = document.new_dict()?;
+            if let Some(source_form) = source_form {
                 for key in ["DA", "DR", "NeedAppearances"] {
-                    if let Some(value) = source_form.get_dict(key).map_err(engine_error)? {
-                        let value = map.graft_object(&value).map_err(engine_error)?;
-                        form.dict_put(key, value).map_err(engine_error)?;
+                    if let Some(value) = source_form.get_dict(key)? {
+                        let value = map.graft_object(&value)?;
+                        form.dict_put(key, value)?;
                     }
                 }
             }
-            let form = document.add_object(&form).map_err(engine_error)?;
-            catalog
-                .dict_put("AcroForm", form.try_clone().map_err(engine_error)?)
-                .map_err(engine_error)?;
+            let form = document.add_object(&form)?;
+            catalog.dict_put("AcroForm", form.try_clone()?)?;
             form
         }
     };
-    let mut list = match form.get_dict("Fields").map_err(engine_error)? {
-        Some(list) if list.is_array().map_err(engine_error)? => list,
-        _ => {
-            form.dict_put("Fields", document.new_array().map_err(engine_error)?)
-                .map_err(engine_error)?;
-            form.get_dict("Fields")
-                .map_err(engine_error)?
-                .ok_or_else(|| Error::Engine("could not add form fields".into()))?
-        }
-    };
+    let mut list = array_in(document, &mut form, "Fields")?;
     let renames = unique_field_names(&list, &fields)?;
     for mut field in fields {
         if let Some(name) = field_name(&field)
             && let Some(new) = renames.get(&name)
         {
-            field
-                .dict_put("T", document.new_string(new).map_err(engine_error)?)
-                .map_err(engine_error)?;
+            field.dict_put("T", document.new_string(new)?)?;
         }
-        list.array_push(field).map_err(engine_error)?;
+        list.array_push(field)?;
     }
     Ok(())
 }
@@ -228,10 +209,9 @@ fn unique_field_names(
     fields: &[PdfObject],
 ) -> Result<HashMap<String, String>> {
     let mut taken = HashSet::new();
-    for index in 0..existing.len().map_err(engine_error)? {
+    for index in 0..existing.len()? {
         if let Some(name) = existing
-            .get_array(index as i32)
-            .map_err(engine_error)?
+            .get_array(index as i32)?
             .as_ref()
             .and_then(field_name)
         {
@@ -258,23 +238,6 @@ fn unique_field_names(
     Ok(renames)
 }
 
-/// The id prev gives an annotation object: `/NM`, or its object number.
-fn annotation_id(annot: &PdfObject) -> Option<String> {
-    if let Some(name) = annot
-        .get_dict("NM")
-        .ok()
-        .flatten()
-        .and_then(|name| name.as_string().ok())
-        .filter(|name| !name.is_empty())
-    {
-        return Some(name);
-    }
-    annot
-        .as_indirect()
-        .ok()
-        .map(|number| format!("object-{number}"))
-}
-
 /// A one-page copy of `page` with the annotations `keep` accepts, and
 /// with the page's own contents or without them.
 pub(crate) fn page_copy(
@@ -283,20 +246,11 @@ pub(crate) fn page_copy(
     keep: &dyn Fn(&PdfObject) -> bool,
     empty: bool,
 ) -> Result<PdfDocument> {
-    let mut copy = PdfDocument::new();
-    copy.insert_pdf(
-        document,
-        InsertPdfOptions {
-            source_pages: PageSelection::Pages(vec![page]),
-            ..InsertPdfOptions::default()
-        },
-    )
-    .map_err(engine_error)?;
-    if empty {
-        let mut page_object = copy.find_page(0).map_err(engine_error)?;
-        page_object.dict_delete("Contents").map_err(engine_error)?;
-    }
-    copy_annotations(&mut copy, document, &[(page, 0)], keep)?;
+    let mut copy = PdfDocument::new()?;
+    let mut map = copy.new_graft_map()?;
+    // An appearance without resources of its own is drawn with the page's.
+    let keys = &PAGE_KEYS[usize::from(empty)..];
+    copy_pages(&mut copy, &mut map, document, &[(page, 0)], keys, keep)?;
     Ok(copy)
 }
 
@@ -309,12 +263,7 @@ pub(crate) fn lift(
     id: &str,
 ) -> Result<(PdfDocument, PdfDocument)> {
     check_page(document, page)?;
-    let without = page_copy(
-        document,
-        page,
-        &|annot| annotation_id(annot).as_deref() != Some(id),
-        false,
-    )?;
+    let without = page_copy(document, page, &|annot| annotation_id(annot) != id, false)?;
     Ok((without, alone(document, page, id)?))
 }
 
@@ -322,12 +271,7 @@ pub(crate) fn lift(
 /// document is not changed.
 pub(crate) fn alone(document: &PdfDocument, page: usize, id: &str) -> Result<PdfDocument> {
     check_page(document, page)?;
-    page_copy(
-        document,
-        page,
-        &|annot| annotation_id(annot).as_deref() == Some(id),
-        true,
-    )
+    page_copy(document, page, &|annot| annotation_id(annot) == id, true)
 }
 
 /// A copy of `page` with its annotations and none of its own contents,

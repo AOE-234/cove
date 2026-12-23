@@ -121,6 +121,17 @@ pub fn collect_keys(
     }
 }
 
+pub(super) fn render_all(
+    keys: std::collections::HashSet<RichKey>,
+) -> std::collections::HashMap<RichKey, RichOutput> {
+    keys.into_iter()
+        .map(|key| {
+            let image = render_rich(&key);
+            (key, image)
+        })
+        .collect()
+}
+
 /// Renders one Mermaid diagram or display LaTeX equation into a Retina `Picture`.
 pub fn render_rich(key: &RichKey) -> RichOutput {
     match key.kind {

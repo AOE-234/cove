@@ -142,7 +142,7 @@ impl PdfWindow {
         }
         let search_dropdown_shown = self.search_dropdown_shown();
         let can_customize = self.can_customize_toolbar();
-        let pill_visible = self.selection_pill_visible();
+        let pill_visible = self.selection_pill_geometry().is_some();
         let thumbnail_focus = self.thumbnail_focus();
         let State::Ready(viewer) = &mut self.state else {
             return None;
@@ -274,10 +274,6 @@ impl PdfWindow {
             return Some(Task::none());
         }
         if std::mem::take(&mut self.unsaved_prompt) {
-            return Some(Task::none());
-        }
-        if self.redact_confirm.is_some() {
-            self.clear_redact_confirm();
             return Some(Task::none());
         }
         if self.name_popover.is_some() {
@@ -476,7 +472,7 @@ impl PdfWindow {
                 self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
                 Task::none()
             }
-            // Without wl-clipboard, text still comes through iced.
+            // Text still comes through iced.
             Err(_) => iced::clipboard::read().map(Message::PastedText),
         }
     }

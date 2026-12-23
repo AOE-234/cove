@@ -113,16 +113,6 @@ impl Text {
     }
 }
 
-/// The regular variant of the [Fira Sans] font.
-///
-/// It is loaded as part of the default fonts when the `fira-sans`
-/// feature is enabled.
-///
-/// [Fira Sans]: https://mozilla.github.io/Fira/
-#[cfg(feature = "fira-sans")]
-pub const FIRA_SANS_REGULAR: &[u8] =
-    include_bytes!("../fonts/FiraSans-Regular.ttf").as_slice();
-
 /// Returns the global [`FontSystem`].
 pub fn font_system() -> &'static RwLock<FontSystem> {
     static FONT_SYSTEM: OnceLock<RwLock<FontSystem>> = OnceLock::new();
@@ -132,10 +122,6 @@ pub fn font_system() -> &'static RwLock<FontSystem> {
             raw: cosmic_text::FontSystem::new_with_fonts([
                 cosmic_text::fontdb::Source::Binary(Arc::new(
                     include_bytes!("../fonts/Iced-Icons.ttf").as_slice(),
-                )),
-                #[cfg(feature = "fira-sans")]
-                cosmic_text::fontdb::Source::Binary(Arc::new(
-                    include_bytes!("../fonts/FiraSans-Regular.ttf").as_slice(),
                 )),
             ]),
             loaded_fonts: HashSet::new(),

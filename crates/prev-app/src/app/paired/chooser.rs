@@ -343,13 +343,7 @@ impl Prev {
                 Some("Cove couldn’t open that document.".into());
             return Task::none();
         };
-        let mut d = Document {
-            path: path.clone(),
-            kind: file.kind,
-            pdf: None,
-            images: None,
-            markdown: None,
-        };
+        let mut d = Document::new(path.clone(), file.kind);
         let (doc, start, load) = match &d.kind {
             Ok(Some(FileKind::Pdf)) => {
                 let (pdf, load) = self.prepare_pdf(&path);

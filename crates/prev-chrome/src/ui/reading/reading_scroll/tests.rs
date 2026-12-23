@@ -117,7 +117,7 @@ fn motion_hover_drag_focus_and_brush_geometry() {
             off == 0. && partial > 0.5 && partial < 1.,
             "partial={partial}"
         );
-        let (off, full, _, _, _) = h.send(redraw(now + EXPAND), edge);
+        let (off, full, _, _, _) = h.send(redraw(now + WIDEN), edge);
         assert_eq!((off, full), (0., 1.));
         assert_eq!(Rail::from_layout(h.layout(), 0., kind).unwrap().thumb, 32.);
         assert_eq!(h.send(press.clone(), edge).0, 0.);
@@ -140,13 +140,13 @@ fn motion_hover_drag_focus_and_brush_geometry() {
             1.
         );
         h.send(redraw(deadline), outside);
-        assert_eq!(h.send(redraw(deadline + RETRACT), outside).1, 0.);
+        assert_eq!(h.send(redraw(deadline + WIDEN), outside).1, 0.);
 
         // Unfocused while parked on right rail retracts all the way to 0, then expands on motion.
-        let t_hover = deadline + RETRACT + Duration::from_millis(50);
+        let t_hover = deadline + WIDEN + Duration::from_millis(50);
         h.send(redraw(t_hover), edge);
-        assert_eq!(h.send(redraw(t_hover + EXPAND), edge).1, 1.);
-        let t_unfocus = t_hover + EXPAND + Duration::from_millis(20);
+        assert_eq!(h.send(redraw(t_hover + WIDEN), edge).1, 1.);
+        let t_unfocus = t_hover + WIDEN + Duration::from_millis(20);
         h.send(Event::Window(window::Event::Unfocused), edge);
         assert!(
             h.send(redraw(t_unfocus + Duration::from_millis(16)), edge)
@@ -154,11 +154,8 @@ fn motion_hover_drag_focus_and_brush_geometry() {
                 < 1.0
         );
         assert_eq!(
-            h.send(
-                redraw(t_unfocus + RETRACT + Duration::from_millis(20)),
-                edge
-            )
-            .1,
+            h.send(redraw(t_unfocus + WIDEN + Duration::from_millis(20)), edge)
+                .1,
             0.
         );
         // Moving back over the rail wakes it even while another app is key.
@@ -168,9 +165,9 @@ fn motion_hover_drag_focus_and_brush_geometry() {
             }),
             edge,
         );
-        let t_refocus = t_unfocus + RETRACT + Duration::from_millis(40);
+        let t_refocus = t_unfocus + WIDEN + Duration::from_millis(40);
         h.send(redraw(t_refocus), edge);
-        assert_eq!(h.send(redraw(t_refocus + EXPAND), edge).1, 1.);
+        assert_eq!(h.send(redraw(t_refocus + WIDEN), edge).1, 1.);
     }
 
     // 3. 40 ms brush, 80 ms partial leave, CursorLeft bypass HOLD, pure geometry & drag extents.
@@ -189,16 +186,16 @@ fn motion_hover_drag_focus_and_brush_geometry() {
         );
         let leave_at = base + Duration::from_millis(dwell + wait_after);
         assert!(h.send(redraw(leave_at), outside).2.is_none());
-        assert_eq!(h.send(redraw(leave_at + RETRACT), outside).1, 0.);
+        assert_eq!(h.send(redraw(leave_at + WIDEN), outside).1, 0.);
     }
-    let t2 = t0 + Duration::from_millis(280) + RETRACT + Duration::from_millis(50);
+    let t2 = t0 + Duration::from_millis(280) + WIDEN + Duration::from_millis(50);
     h.send(redraw(t2), edge);
-    assert_eq!(h.send(redraw(t2 + EXPAND), edge).1, 1.);
+    assert_eq!(h.send(redraw(t2 + WIDEN), edge).1, 1.);
     h.send(Event::Mouse(MouseEvent::CursorLeft), edge);
     assert!(h.tree.state.downcast_ref::<State>().motion.leave.is_none());
     assert_eq!(
         h.send(
-            redraw(Instant::now() + RETRACT + Duration::from_millis(50)),
+            redraw(Instant::now() + WIDEN + Duration::from_millis(50)),
             edge
         )
         .1,
@@ -263,11 +260,11 @@ fn hover_zone_widens_bar_while_only_grab_zone_takes_presses() {
 
         let t0 = Instant::now();
         h.send(redraw(t0), at(far));
-        assert_eq!(h.send(redraw(t0 + EXPAND), at(far)).1, 0.);
-        let t1 = t0 + EXPAND + Duration::from_millis(20);
+        assert_eq!(h.send(redraw(t0 + WIDEN), at(far)).1, 0.);
+        let t1 = t0 + WIDEN + Duration::from_millis(20);
         h.send(redraw(t1), at(near));
         assert!(h.send(redraw(t1 + Duration::from_millis(8)), at(near)).1 > 0.);
-        assert_eq!(h.send(redraw(t1 + EXPAND), at(near)).1, 1.);
+        assert_eq!(h.send(redraw(t1 + WIDEN), at(near)).1, 1.);
 
         if kind == Kind::Menu {
             continue;

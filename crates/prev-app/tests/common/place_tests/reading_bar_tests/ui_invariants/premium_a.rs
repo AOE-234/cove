@@ -203,11 +203,7 @@ fn ui_invariant_search_focus_ring_start_sizes_and_rename_metrics() {
             let mut app = start_app(960., true);
             let path = app._dir.path().join(name);
             std::fs::write(&path, SAMPLE_MD).unwrap();
-            app.prev.recent_files = vec![start::RecentFile {
-                path,
-                preview: None,
-                modified: None,
-            }];
+            app.prev.recent_files = vec![start::RecentFile::at(path)];
             app.settle(vec![]);
             app.send(Message::StartView(app.id, view));
             let rect = label_bounds(&mut app, name).unwrap();

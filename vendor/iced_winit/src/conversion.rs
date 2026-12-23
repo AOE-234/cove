@@ -6,9 +6,9 @@ use crate::core::input_method;
 use crate::core::keyboard;
 use crate::core::mouse;
 use crate::core::theme;
-use crate::core::touch;
 use crate::core::window;
 use crate::core::{Event, Point, Size};
+use winit::platform::macos::WindowAttributesExtMacOS;
 
 /// Converts some [`window::Settings`] into some `WindowAttributes` from `winit`.
 pub fn window_attributes(
@@ -16,7 +16,6 @@ pub fn window_attributes(
     title: &str,
     scale_factor: f32,
     primary_monitor: Option<winit::monitor::MonitorHandle>,
-    _id: Option<String>,
 ) -> winit::window::WindowAttributes {
     let mut attributes = winit::window::WindowAttributes::default();
 
@@ -75,94 +74,10 @@ pub fn window_attributes(
         });
     }
 
-    #[cfg(any(
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    ))]
-    {
-        use ::winit::platform::wayland::WindowAttributesExtWayland;
-
-        if let Some(id) = _id {
-            attributes = attributes.with_name(id.clone(), id);
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use window::settings::platform;
-        use winit::platform::windows::{
-            CornerPreference, WindowAttributesExtWindows,
-        };
-
-        attributes = attributes
-            .with_drag_and_drop(settings.platform_specific.drag_and_drop);
-
-        attributes = attributes
-            .with_skip_taskbar(settings.platform_specific.skip_taskbar);
-
-        attributes = attributes.with_undecorated_shadow(
-            settings.platform_specific.undecorated_shadow,
-        );
-
-        attributes = attributes.with_corner_preference(
-            match settings.platform_specific.corner_preference {
-                platform::CornerPreference::Default => {
-                    CornerPreference::Default
-                }
-                platform::CornerPreference::DoNotRound => {
-                    CornerPreference::DoNotRound
-                }
-                platform::CornerPreference::Round => CornerPreference::Round,
-                platform::CornerPreference::RoundSmall => {
-                    CornerPreference::RoundSmall
-                }
-            },
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        use winit::platform::macos::WindowAttributesExtMacOS;
-
-        attributes = attributes
-            .with_title_hidden(settings.platform_specific.title_hidden)
-            .with_titlebar_transparent(
-                settings.platform_specific.titlebar_transparent,
-            )
-            .with_fullsize_content_view(
-                settings.platform_specific.fullsize_content_view,
-            );
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        #[cfg(feature = "x11")]
-        {
-            use winit::platform::x11::WindowAttributesExtX11;
-
-            attributes = attributes
-                .with_override_redirect(
-                    settings.platform_specific.override_redirect,
-                )
-                .with_name(
-                    &settings.platform_specific.application_id,
-                    &settings.platform_specific.application_id,
-                );
-        }
-        #[cfg(feature = "wayland")]
-        {
-            use winit::platform::wayland::WindowAttributesExtWayland;
-
-            attributes = attributes.with_name(
-                &settings.platform_specific.application_id,
-                &settings.platform_specific.application_id,
-            );
-        }
-    }
-
     attributes
+        .with_title_hidden(settings.platform_specific.title_hidden)
+        .with_titlebar_transparent(settings.platform_specific.titlebar_transparent)
+        .with_fullsize_content_view(settings.platform_specific.fullsize_content_view)
 }
 
 /// Converts a winit window event into an iced event.
@@ -232,35 +147,13 @@ pub fn window_event(
         // Ignore keyboard presses/releases during window focus/unfocus
         WindowEvent::KeyboardInput { is_synthetic, .. } if is_synthetic => None,
         WindowEvent::KeyboardInput { event, .. } => Some(Event::Keyboard({
-            let key = {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-                    event.key_without_modifiers()
-                }
+            use crate::core::SmolStr;
+            use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
-                #[cfg(target_arch = "wasm32")]
-                {
-                    // TODO: Fix inconsistent API on Wasm
-                    event.logical_key.clone()
-                }
-            };
-
-            let text = {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    use crate::core::SmolStr;
-                    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-
-                    event.text_with_all_modifiers().map(SmolStr::new)
-                }
-
-                #[cfg(target_arch = "wasm32")]
-                {
-                    // TODO: Fix inconsistent API on Wasm
-                    event.text
-                }
-            }.filter(|text| !text.as_str().chars().any(is_private_use));
+            let key = event.key_without_modifiers();
+            let text = event.text_with_all_modifiers()
+                .map(SmolStr::new)
+                .filter(|text| !text.as_str().chars().any(is_private_use));
 
             let winit::event::KeyEvent {
                 state,
@@ -339,9 +232,6 @@ pub fn window_event(
         }
         WindowEvent::HoveredFileCancelled => {
             Some(Event::Window(window::Event::FilesHoveredLeft))
-        }
-        WindowEvent::Touch(touch) => {
-            Some(Event::Touch(touch_event(touch, scale_factor)))
         }
         WindowEvent::Moved(position) => {
             let winit::dpi::LogicalPosition { x, y } =
@@ -588,38 +478,6 @@ pub fn cursor_position(
     Point::new(logical_position.x, logical_position.y)
 }
 
-/// Converts a `Touch` from [`winit`] to an [`iced`] touch event.
-///
-/// [`winit`]: https://github.com/rust-windowing/winit
-/// [`iced`]: https://github.com/iced-rs/iced/tree/0.12
-pub fn touch_event(
-    touch: winit::event::Touch,
-    scale_factor: f32,
-) -> touch::Event {
-    let id = touch::Finger(touch.id);
-    let position = {
-        let location =
-            touch.location.to_logical::<f64>(f64::from(scale_factor));
-
-        Point::new(location.x as f32, location.y as f32)
-    };
-
-    match touch.phase {
-        winit::event::TouchPhase::Started => {
-            touch::Event::FingerPressed { id, position }
-        }
-        winit::event::TouchPhase::Moved => {
-            touch::Event::FingerMoved { id, position }
-        }
-        winit::event::TouchPhase::Ended => {
-            touch::Event::FingerLifted { id, position }
-        }
-        winit::event::TouchPhase::Cancelled => {
-            touch::Event::FingerLost { id, position }
-        }
-    }
-}
-
 /// Converts a `Key` from [`winit`] to an [`iced`] key.
 ///
 /// [`winit`]: https://github.com/rust-windowing/winit
@@ -633,18 +491,9 @@ pub fn key(key: winit::keyboard::Key) -> keyboard::Key {
         winit::keyboard::Key::Named(named_key) => {
             keyboard::Key::Named(match named_key {
                 NamedKey::Alt => Named::Alt,
-                NamedKey::AltGraph => Named::AltGraph,
-                NamedKey::CapsLock => Named::CapsLock,
                 NamedKey::Control => Named::Control,
-                NamedKey::Fn => Named::Fn,
-                NamedKey::FnLock => Named::FnLock,
                 NamedKey::NumLock => Named::NumLock,
-                NamedKey::ScrollLock => Named::ScrollLock,
                 NamedKey::Shift => Named::Shift,
-                NamedKey::Symbol => Named::Symbol,
-                NamedKey::SymbolLock => Named::SymbolLock,
-                NamedKey::Meta => Named::Meta,
-                NamedKey::Hyper => Named::Hyper,
                 NamedKey::Super => Named::Super,
                 NamedKey::Enter => Named::Enter,
                 NamedKey::Tab => Named::Tab,
@@ -658,255 +507,11 @@ pub fn key(key: winit::keyboard::Key) -> keyboard::Key {
                 NamedKey::PageDown => Named::PageDown,
                 NamedKey::PageUp => Named::PageUp,
                 NamedKey::Backspace => Named::Backspace,
-                NamedKey::Clear => Named::Clear,
-                NamedKey::Copy => Named::Copy,
-                NamedKey::CrSel => Named::CrSel,
-                NamedKey::Cut => Named::Cut,
                 NamedKey::Delete => Named::Delete,
-                NamedKey::EraseEof => Named::EraseEof,
-                NamedKey::ExSel => Named::ExSel,
                 NamedKey::Insert => Named::Insert,
-                NamedKey::Paste => Named::Paste,
-                NamedKey::Redo => Named::Redo,
-                NamedKey::Undo => Named::Undo,
-                NamedKey::Accept => Named::Accept,
-                NamedKey::Again => Named::Again,
-                NamedKey::Attn => Named::Attn,
-                NamedKey::Cancel => Named::Cancel,
-                NamedKey::ContextMenu => Named::ContextMenu,
                 NamedKey::Escape => Named::Escape,
-                NamedKey::Execute => Named::Execute,
-                NamedKey::Find => Named::Find,
-                NamedKey::Help => Named::Help,
-                NamedKey::Pause => Named::Pause,
-                NamedKey::Play => Named::Play,
-                NamedKey::Props => Named::Props,
-                NamedKey::Select => Named::Select,
-                NamedKey::ZoomIn => Named::ZoomIn,
-                NamedKey::ZoomOut => Named::ZoomOut,
-                NamedKey::BrightnessDown => Named::BrightnessDown,
-                NamedKey::BrightnessUp => Named::BrightnessUp,
-                NamedKey::Eject => Named::Eject,
-                NamedKey::LogOff => Named::LogOff,
-                NamedKey::Power => Named::Power,
-                NamedKey::PowerOff => Named::PowerOff,
-                NamedKey::PrintScreen => Named::PrintScreen,
-                NamedKey::Hibernate => Named::Hibernate,
-                NamedKey::Standby => Named::Standby,
-                NamedKey::WakeUp => Named::WakeUp,
-                NamedKey::AllCandidates => Named::AllCandidates,
-                NamedKey::Alphanumeric => Named::Alphanumeric,
-                NamedKey::CodeInput => Named::CodeInput,
-                NamedKey::Compose => Named::Compose,
-                NamedKey::Convert => Named::Convert,
-                NamedKey::FinalMode => Named::FinalMode,
-                NamedKey::GroupFirst => Named::GroupFirst,
-                NamedKey::GroupLast => Named::GroupLast,
-                NamedKey::GroupNext => Named::GroupNext,
-                NamedKey::GroupPrevious => Named::GroupPrevious,
-                NamedKey::ModeChange => Named::ModeChange,
-                NamedKey::NextCandidate => Named::NextCandidate,
-                NamedKey::NonConvert => Named::NonConvert,
-                NamedKey::PreviousCandidate => Named::PreviousCandidate,
-                NamedKey::Process => Named::Process,
-                NamedKey::SingleCandidate => Named::SingleCandidate,
-                NamedKey::HangulMode => Named::HangulMode,
-                NamedKey::HanjaMode => Named::HanjaMode,
-                NamedKey::JunjaMode => Named::JunjaMode,
-                NamedKey::Eisu => Named::Eisu,
-                NamedKey::Hankaku => Named::Hankaku,
-                NamedKey::Hiragana => Named::Hiragana,
-                NamedKey::HiraganaKatakana => Named::HiraganaKatakana,
-                NamedKey::KanaMode => Named::KanaMode,
-                NamedKey::KanjiMode => Named::KanjiMode,
-                NamedKey::Katakana => Named::Katakana,
-                NamedKey::Romaji => Named::Romaji,
-                NamedKey::Zenkaku => Named::Zenkaku,
-                NamedKey::ZenkakuHankaku => Named::ZenkakuHankaku,
-                NamedKey::Soft1 => Named::Soft1,
-                NamedKey::Soft2 => Named::Soft2,
-                NamedKey::Soft3 => Named::Soft3,
-                NamedKey::Soft4 => Named::Soft4,
-                NamedKey::ChannelDown => Named::ChannelDown,
-                NamedKey::ChannelUp => Named::ChannelUp,
-                NamedKey::Close => Named::Close,
-                NamedKey::MailForward => Named::MailForward,
-                NamedKey::MailReply => Named::MailReply,
-                NamedKey::MailSend => Named::MailSend,
-                NamedKey::MediaClose => Named::MediaClose,
-                NamedKey::MediaFastForward => Named::MediaFastForward,
-                NamedKey::MediaPause => Named::MediaPause,
-                NamedKey::MediaPlay => Named::MediaPlay,
-                NamedKey::MediaPlayPause => Named::MediaPlayPause,
-                NamedKey::MediaRecord => Named::MediaRecord,
-                NamedKey::MediaRewind => Named::MediaRewind,
-                NamedKey::MediaStop => Named::MediaStop,
-                NamedKey::MediaTrackNext => Named::MediaTrackNext,
-                NamedKey::MediaTrackPrevious => Named::MediaTrackPrevious,
-                NamedKey::New => Named::New,
-                NamedKey::Open => Named::Open,
-                NamedKey::Print => Named::Print,
-                NamedKey::Save => Named::Save,
-                NamedKey::SpellCheck => Named::SpellCheck,
-                NamedKey::Key11 => Named::Key11,
-                NamedKey::Key12 => Named::Key12,
-                NamedKey::AudioBalanceLeft => Named::AudioBalanceLeft,
-                NamedKey::AudioBalanceRight => Named::AudioBalanceRight,
-                NamedKey::AudioBassBoostDown => Named::AudioBassBoostDown,
-                NamedKey::AudioBassBoostToggle => Named::AudioBassBoostToggle,
-                NamedKey::AudioBassBoostUp => Named::AudioBassBoostUp,
-                NamedKey::AudioFaderFront => Named::AudioFaderFront,
-                NamedKey::AudioFaderRear => Named::AudioFaderRear,
-                NamedKey::AudioSurroundModeNext => Named::AudioSurroundModeNext,
-                NamedKey::AudioTrebleDown => Named::AudioTrebleDown,
-                NamedKey::AudioTrebleUp => Named::AudioTrebleUp,
                 NamedKey::AudioVolumeDown => Named::AudioVolumeDown,
                 NamedKey::AudioVolumeUp => Named::AudioVolumeUp,
-                NamedKey::AudioVolumeMute => Named::AudioVolumeMute,
-                NamedKey::MicrophoneToggle => Named::MicrophoneToggle,
-                NamedKey::MicrophoneVolumeDown => Named::MicrophoneVolumeDown,
-                NamedKey::MicrophoneVolumeUp => Named::MicrophoneVolumeUp,
-                NamedKey::MicrophoneVolumeMute => Named::MicrophoneVolumeMute,
-                NamedKey::SpeechCorrectionList => Named::SpeechCorrectionList,
-                NamedKey::SpeechInputToggle => Named::SpeechInputToggle,
-                NamedKey::LaunchApplication1 => Named::LaunchApplication1,
-                NamedKey::LaunchApplication2 => Named::LaunchApplication2,
-                NamedKey::LaunchCalendar => Named::LaunchCalendar,
-                NamedKey::LaunchContacts => Named::LaunchContacts,
-                NamedKey::LaunchMail => Named::LaunchMail,
-                NamedKey::LaunchMediaPlayer => Named::LaunchMediaPlayer,
-                NamedKey::LaunchMusicPlayer => Named::LaunchMusicPlayer,
-                NamedKey::LaunchPhone => Named::LaunchPhone,
-                NamedKey::LaunchScreenSaver => Named::LaunchScreenSaver,
-                NamedKey::LaunchSpreadsheet => Named::LaunchSpreadsheet,
-                NamedKey::LaunchWebBrowser => Named::LaunchWebBrowser,
-                NamedKey::LaunchWebCam => Named::LaunchWebCam,
-                NamedKey::LaunchWordProcessor => Named::LaunchWordProcessor,
-                NamedKey::BrowserBack => Named::BrowserBack,
-                NamedKey::BrowserFavorites => Named::BrowserFavorites,
-                NamedKey::BrowserForward => Named::BrowserForward,
-                NamedKey::BrowserHome => Named::BrowserHome,
-                NamedKey::BrowserRefresh => Named::BrowserRefresh,
-                NamedKey::BrowserSearch => Named::BrowserSearch,
-                NamedKey::BrowserStop => Named::BrowserStop,
-                NamedKey::AppSwitch => Named::AppSwitch,
-                NamedKey::Call => Named::Call,
-                NamedKey::Camera => Named::Camera,
-                NamedKey::CameraFocus => Named::CameraFocus,
-                NamedKey::EndCall => Named::EndCall,
-                NamedKey::GoBack => Named::GoBack,
-                NamedKey::GoHome => Named::GoHome,
-                NamedKey::HeadsetHook => Named::HeadsetHook,
-                NamedKey::LastNumberRedial => Named::LastNumberRedial,
-                NamedKey::Notification => Named::Notification,
-                NamedKey::MannerMode => Named::MannerMode,
-                NamedKey::VoiceDial => Named::VoiceDial,
-                NamedKey::TV => Named::TV,
-                NamedKey::TV3DMode => Named::TV3DMode,
-                NamedKey::TVAntennaCable => Named::TVAntennaCable,
-                NamedKey::TVAudioDescription => Named::TVAudioDescription,
-                NamedKey::TVAudioDescriptionMixDown => {
-                    Named::TVAudioDescriptionMixDown
-                }
-                NamedKey::TVAudioDescriptionMixUp => {
-                    Named::TVAudioDescriptionMixUp
-                }
-                NamedKey::TVContentsMenu => Named::TVContentsMenu,
-                NamedKey::TVDataService => Named::TVDataService,
-                NamedKey::TVInput => Named::TVInput,
-                NamedKey::TVInputComponent1 => Named::TVInputComponent1,
-                NamedKey::TVInputComponent2 => Named::TVInputComponent2,
-                NamedKey::TVInputComposite1 => Named::TVInputComposite1,
-                NamedKey::TVInputComposite2 => Named::TVInputComposite2,
-                NamedKey::TVInputHDMI1 => Named::TVInputHDMI1,
-                NamedKey::TVInputHDMI2 => Named::TVInputHDMI2,
-                NamedKey::TVInputHDMI3 => Named::TVInputHDMI3,
-                NamedKey::TVInputHDMI4 => Named::TVInputHDMI4,
-                NamedKey::TVInputVGA1 => Named::TVInputVGA1,
-                NamedKey::TVMediaContext => Named::TVMediaContext,
-                NamedKey::TVNetwork => Named::TVNetwork,
-                NamedKey::TVNumberEntry => Named::TVNumberEntry,
-                NamedKey::TVPower => Named::TVPower,
-                NamedKey::TVRadioService => Named::TVRadioService,
-                NamedKey::TVSatellite => Named::TVSatellite,
-                NamedKey::TVSatelliteBS => Named::TVSatelliteBS,
-                NamedKey::TVSatelliteCS => Named::TVSatelliteCS,
-                NamedKey::TVSatelliteToggle => Named::TVSatelliteToggle,
-                NamedKey::TVTerrestrialAnalog => Named::TVTerrestrialAnalog,
-                NamedKey::TVTerrestrialDigital => Named::TVTerrestrialDigital,
-                NamedKey::TVTimer => Named::TVTimer,
-                NamedKey::AVRInput => Named::AVRInput,
-                NamedKey::AVRPower => Named::AVRPower,
-                NamedKey::ColorF0Red => Named::ColorF0Red,
-                NamedKey::ColorF1Green => Named::ColorF1Green,
-                NamedKey::ColorF2Yellow => Named::ColorF2Yellow,
-                NamedKey::ColorF3Blue => Named::ColorF3Blue,
-                NamedKey::ColorF4Grey => Named::ColorF4Grey,
-                NamedKey::ColorF5Brown => Named::ColorF5Brown,
-                NamedKey::ClosedCaptionToggle => Named::ClosedCaptionToggle,
-                NamedKey::Dimmer => Named::Dimmer,
-                NamedKey::DisplaySwap => Named::DisplaySwap,
-                NamedKey::DVR => Named::DVR,
-                NamedKey::Exit => Named::Exit,
-                NamedKey::FavoriteClear0 => Named::FavoriteClear0,
-                NamedKey::FavoriteClear1 => Named::FavoriteClear1,
-                NamedKey::FavoriteClear2 => Named::FavoriteClear2,
-                NamedKey::FavoriteClear3 => Named::FavoriteClear3,
-                NamedKey::FavoriteRecall0 => Named::FavoriteRecall0,
-                NamedKey::FavoriteRecall1 => Named::FavoriteRecall1,
-                NamedKey::FavoriteRecall2 => Named::FavoriteRecall2,
-                NamedKey::FavoriteRecall3 => Named::FavoriteRecall3,
-                NamedKey::FavoriteStore0 => Named::FavoriteStore0,
-                NamedKey::FavoriteStore1 => Named::FavoriteStore1,
-                NamedKey::FavoriteStore2 => Named::FavoriteStore2,
-                NamedKey::FavoriteStore3 => Named::FavoriteStore3,
-                NamedKey::Guide => Named::Guide,
-                NamedKey::GuideNextDay => Named::GuideNextDay,
-                NamedKey::GuidePreviousDay => Named::GuidePreviousDay,
-                NamedKey::Info => Named::Info,
-                NamedKey::InstantReplay => Named::InstantReplay,
-                NamedKey::Link => Named::Link,
-                NamedKey::ListProgram => Named::ListProgram,
-                NamedKey::LiveContent => Named::LiveContent,
-                NamedKey::Lock => Named::Lock,
-                NamedKey::MediaApps => Named::MediaApps,
-                NamedKey::MediaAudioTrack => Named::MediaAudioTrack,
-                NamedKey::MediaLast => Named::MediaLast,
-                NamedKey::MediaSkipBackward => Named::MediaSkipBackward,
-                NamedKey::MediaSkipForward => Named::MediaSkipForward,
-                NamedKey::MediaStepBackward => Named::MediaStepBackward,
-                NamedKey::MediaStepForward => Named::MediaStepForward,
-                NamedKey::MediaTopMenu => Named::MediaTopMenu,
-                NamedKey::NavigateIn => Named::NavigateIn,
-                NamedKey::NavigateNext => Named::NavigateNext,
-                NamedKey::NavigateOut => Named::NavigateOut,
-                NamedKey::NavigatePrevious => Named::NavigatePrevious,
-                NamedKey::NextFavoriteChannel => Named::NextFavoriteChannel,
-                NamedKey::NextUserProfile => Named::NextUserProfile,
-                NamedKey::OnDemand => Named::OnDemand,
-                NamedKey::Pairing => Named::Pairing,
-                NamedKey::PinPDown => Named::PinPDown,
-                NamedKey::PinPMove => Named::PinPMove,
-                NamedKey::PinPToggle => Named::PinPToggle,
-                NamedKey::PinPUp => Named::PinPUp,
-                NamedKey::PlaySpeedDown => Named::PlaySpeedDown,
-                NamedKey::PlaySpeedReset => Named::PlaySpeedReset,
-                NamedKey::PlaySpeedUp => Named::PlaySpeedUp,
-                NamedKey::RandomToggle => Named::RandomToggle,
-                NamedKey::RcLowBattery => Named::RcLowBattery,
-                NamedKey::RecordSpeedNext => Named::RecordSpeedNext,
-                NamedKey::RfBypass => Named::RfBypass,
-                NamedKey::ScanChannelsToggle => Named::ScanChannelsToggle,
-                NamedKey::ScreenModeNext => Named::ScreenModeNext,
-                NamedKey::Settings => Named::Settings,
-                NamedKey::SplitScreenToggle => Named::SplitScreenToggle,
-                NamedKey::STBInput => Named::STBInput,
-                NamedKey::STBPower => Named::STBPower,
-                NamedKey::Subtitle => Named::Subtitle,
-                NamedKey::Teletext => Named::Teletext,
-                NamedKey::VideoModeNext => Named::VideoModeNext,
-                NamedKey::Wink => Named::Wink,
-                NamedKey::ZoomToggle => Named::ZoomToggle,
                 NamedKey::F1 => Named::F1,
                 NamedKey::F2 => Named::F2,
                 NamedKey::F3 => Named::F3,
@@ -927,21 +532,6 @@ pub fn key(key: winit::keyboard::Key) -> keyboard::Key {
                 NamedKey::F18 => Named::F18,
                 NamedKey::F19 => Named::F19,
                 NamedKey::F20 => Named::F20,
-                NamedKey::F21 => Named::F21,
-                NamedKey::F22 => Named::F22,
-                NamedKey::F23 => Named::F23,
-                NamedKey::F24 => Named::F24,
-                NamedKey::F25 => Named::F25,
-                NamedKey::F26 => Named::F26,
-                NamedKey::F27 => Named::F27,
-                NamedKey::F28 => Named::F28,
-                NamedKey::F29 => Named::F29,
-                NamedKey::F30 => Named::F30,
-                NamedKey::F31 => Named::F31,
-                NamedKey::F32 => Named::F32,
-                NamedKey::F33 => Named::F33,
-                NamedKey::F34 => Named::F34,
-                NamedKey::F35 => Named::F35,
                 _ => return keyboard::Key::Unidentified,
             })
         }
@@ -994,8 +584,6 @@ pub fn key_code(
         KeyCode::Digit8 => keyboard::key::Code::Digit8,
         KeyCode::Digit9 => keyboard::key::Code::Digit9,
         KeyCode::Equal => keyboard::key::Code::Equal,
-        KeyCode::IntlBackslash => keyboard::key::Code::IntlBackslash,
-        KeyCode::IntlRo => keyboard::key::Code::IntlRo,
         KeyCode::IntlYen => keyboard::key::Code::IntlYen,
         KeyCode::KeyA => keyboard::key::Code::KeyA,
         KeyCode::KeyB => keyboard::key::Code::KeyB,
@@ -1032,7 +620,6 @@ pub fn key_code(
         KeyCode::AltRight => keyboard::key::Code::AltRight,
         KeyCode::Backspace => keyboard::key::Code::Backspace,
         KeyCode::CapsLock => keyboard::key::Code::CapsLock,
-        KeyCode::ContextMenu => keyboard::key::Code::ContextMenu,
         KeyCode::ControlLeft => keyboard::key::Code::ControlLeft,
         KeyCode::ControlRight => keyboard::key::Code::ControlRight,
         KeyCode::Enter => keyboard::key::Code::Enter,
@@ -1042,17 +629,8 @@ pub fn key_code(
         KeyCode::ShiftRight => keyboard::key::Code::ShiftRight,
         KeyCode::Space => keyboard::key::Code::Space,
         KeyCode::Tab => keyboard::key::Code::Tab,
-        KeyCode::Convert => keyboard::key::Code::Convert,
-        KeyCode::KanaMode => keyboard::key::Code::KanaMode,
-        KeyCode::Lang1 => keyboard::key::Code::Lang1,
-        KeyCode::Lang2 => keyboard::key::Code::Lang2,
-        KeyCode::Lang3 => keyboard::key::Code::Lang3,
-        KeyCode::Lang4 => keyboard::key::Code::Lang4,
-        KeyCode::Lang5 => keyboard::key::Code::Lang5,
-        KeyCode::NonConvert => keyboard::key::Code::NonConvert,
         KeyCode::Delete => keyboard::key::Code::Delete,
         KeyCode::End => keyboard::key::Code::End,
-        KeyCode::Help => keyboard::key::Code::Help,
         KeyCode::Home => keyboard::key::Code::Home,
         KeyCode::Insert => keyboard::key::Code::Insert,
         KeyCode::PageDown => keyboard::key::Code::PageDown,
@@ -1073,72 +651,16 @@ pub fn key_code(
         KeyCode::Numpad8 => keyboard::key::Code::Numpad8,
         KeyCode::Numpad9 => keyboard::key::Code::Numpad9,
         KeyCode::NumpadAdd => keyboard::key::Code::NumpadAdd,
-        KeyCode::NumpadBackspace => keyboard::key::Code::NumpadBackspace,
-        KeyCode::NumpadClear => keyboard::key::Code::NumpadClear,
-        KeyCode::NumpadClearEntry => keyboard::key::Code::NumpadClearEntry,
-        KeyCode::NumpadComma => keyboard::key::Code::NumpadComma,
         KeyCode::NumpadDecimal => keyboard::key::Code::NumpadDecimal,
         KeyCode::NumpadDivide => keyboard::key::Code::NumpadDivide,
         KeyCode::NumpadEnter => keyboard::key::Code::NumpadEnter,
         KeyCode::NumpadEqual => keyboard::key::Code::NumpadEqual,
-        KeyCode::NumpadHash => keyboard::key::Code::NumpadHash,
-        KeyCode::NumpadMemoryAdd => keyboard::key::Code::NumpadMemoryAdd,
-        KeyCode::NumpadMemoryClear => keyboard::key::Code::NumpadMemoryClear,
-        KeyCode::NumpadMemoryRecall => keyboard::key::Code::NumpadMemoryRecall,
-        KeyCode::NumpadMemoryStore => keyboard::key::Code::NumpadMemoryStore,
-        KeyCode::NumpadMemorySubtract => {
-            keyboard::key::Code::NumpadMemorySubtract
-        }
         KeyCode::NumpadMultiply => keyboard::key::Code::NumpadMultiply,
-        KeyCode::NumpadParenLeft => keyboard::key::Code::NumpadParenLeft,
-        KeyCode::NumpadParenRight => keyboard::key::Code::NumpadParenRight,
-        KeyCode::NumpadStar => keyboard::key::Code::NumpadStar,
         KeyCode::NumpadSubtract => keyboard::key::Code::NumpadSubtract,
         KeyCode::Escape => keyboard::key::Code::Escape,
         KeyCode::Fn => keyboard::key::Code::Fn,
-        KeyCode::FnLock => keyboard::key::Code::FnLock,
-        KeyCode::PrintScreen => keyboard::key::Code::PrintScreen,
-        KeyCode::ScrollLock => keyboard::key::Code::ScrollLock,
-        KeyCode::Pause => keyboard::key::Code::Pause,
-        KeyCode::BrowserBack => keyboard::key::Code::BrowserBack,
-        KeyCode::BrowserFavorites => keyboard::key::Code::BrowserFavorites,
-        KeyCode::BrowserForward => keyboard::key::Code::BrowserForward,
-        KeyCode::BrowserHome => keyboard::key::Code::BrowserHome,
-        KeyCode::BrowserRefresh => keyboard::key::Code::BrowserRefresh,
-        KeyCode::BrowserSearch => keyboard::key::Code::BrowserSearch,
-        KeyCode::BrowserStop => keyboard::key::Code::BrowserStop,
-        KeyCode::Eject => keyboard::key::Code::Eject,
-        KeyCode::LaunchApp1 => keyboard::key::Code::LaunchApp1,
-        KeyCode::LaunchApp2 => keyboard::key::Code::LaunchApp2,
-        KeyCode::LaunchMail => keyboard::key::Code::LaunchMail,
-        KeyCode::MediaPlayPause => keyboard::key::Code::MediaPlayPause,
-        KeyCode::MediaSelect => keyboard::key::Code::MediaSelect,
-        KeyCode::MediaStop => keyboard::key::Code::MediaStop,
-        KeyCode::MediaTrackNext => keyboard::key::Code::MediaTrackNext,
-        KeyCode::MediaTrackPrevious => keyboard::key::Code::MediaTrackPrevious,
-        KeyCode::Power => keyboard::key::Code::Power,
-        KeyCode::Sleep => keyboard::key::Code::Sleep,
         KeyCode::AudioVolumeDown => keyboard::key::Code::AudioVolumeDown,
-        KeyCode::AudioVolumeMute => keyboard::key::Code::AudioVolumeMute,
         KeyCode::AudioVolumeUp => keyboard::key::Code::AudioVolumeUp,
-        KeyCode::WakeUp => keyboard::key::Code::WakeUp,
-        KeyCode::Meta => keyboard::key::Code::Meta,
-        KeyCode::Hyper => keyboard::key::Code::Hyper,
-        KeyCode::Turbo => keyboard::key::Code::Turbo,
-        KeyCode::Abort => keyboard::key::Code::Abort,
-        KeyCode::Resume => keyboard::key::Code::Resume,
-        KeyCode::Suspend => keyboard::key::Code::Suspend,
-        KeyCode::Again => keyboard::key::Code::Again,
-        KeyCode::Copy => keyboard::key::Code::Copy,
-        KeyCode::Cut => keyboard::key::Code::Cut,
-        KeyCode::Find => keyboard::key::Code::Find,
-        KeyCode::Open => keyboard::key::Code::Open,
-        KeyCode::Paste => keyboard::key::Code::Paste,
-        KeyCode::Props => keyboard::key::Code::Props,
-        KeyCode::Select => keyboard::key::Code::Select,
-        KeyCode::Undo => keyboard::key::Code::Undo,
-        KeyCode::Hiragana => keyboard::key::Code::Hiragana,
-        KeyCode::Katakana => keyboard::key::Code::Katakana,
         KeyCode::F1 => keyboard::key::Code::F1,
         KeyCode::F2 => keyboard::key::Code::F2,
         KeyCode::F3 => keyboard::key::Code::F3,
@@ -1163,17 +685,6 @@ pub fn key_code(
         KeyCode::F22 => keyboard::key::Code::F22,
         KeyCode::F23 => keyboard::key::Code::F23,
         KeyCode::F24 => keyboard::key::Code::F24,
-        KeyCode::F25 => keyboard::key::Code::F25,
-        KeyCode::F26 => keyboard::key::Code::F26,
-        KeyCode::F27 => keyboard::key::Code::F27,
-        KeyCode::F28 => keyboard::key::Code::F28,
-        KeyCode::F29 => keyboard::key::Code::F29,
-        KeyCode::F30 => keyboard::key::Code::F30,
-        KeyCode::F31 => keyboard::key::Code::F31,
-        KeyCode::F32 => keyboard::key::Code::F32,
-        KeyCode::F33 => keyboard::key::Code::F33,
-        KeyCode::F34 => keyboard::key::Code::F34,
-        KeyCode::F35 => keyboard::key::Code::F35,
         _ => None?,
     })
 }
@@ -1189,14 +700,7 @@ pub fn native_key_code(
 
     match native_key_code {
         NativeKeyCode::Unidentified => keyboard::key::NativeCode::Unidentified,
-        NativeKeyCode::Android(code) => {
-            keyboard::key::NativeCode::Android(code)
-        }
         NativeKeyCode::MacOS(code) => keyboard::key::NativeCode::MacOS(code),
-        NativeKeyCode::Windows(code) => {
-            keyboard::key::NativeCode::Windows(code)
-        }
-        NativeKeyCode::Xkb(code) => keyboard::key::NativeCode::Xkb(code),
     }
 }
 

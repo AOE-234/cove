@@ -12,7 +12,6 @@ mod app {
     use prev::ui::Type;
     use prev_store::settings::{self, Appearance, Settings};
     use prev_test_kit::save as save_tests;
-    use std::collections::BTreeMap;
     include!("common/inline.rs");
     mod place_tests {
         pub(super) use prev_test_kit::bookmark_file_lock;

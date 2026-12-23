@@ -6,25 +6,15 @@ use rfd::AsyncFileDialog;
 
 use crate::filetype;
 
-/// A drop-down menu in a file dialog: id, label, initial option id, and
-/// (option id, option label) pairs.
-pub struct Menu {
-    pub id: &'static str,
-    pub label: String,
-    pub initial: String,
-    pub options: Vec<(&'static str, String)>,
-}
-
-/// A chosen path and the selected option of each menu, as (menu id, option id).
-pub type SavedWithMenus = (PathBuf, Vec<(String, String)>);
-
 const PDF: &[&str] = &["pdf"];
-const IMAGES: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "heif", "bmp", "ico", "tif", "tiff",
-    "jp2", "dng", "cr2", "cr3", "crw", "raf", "nef", "nrw", "orf", "rw2", "pef", "arw", "sr2",
-    "srf", "srw", "x3f",
-];
 const SVG: &[&str] = &["svg", "svgz"];
+
+/// Every photo type Cove opens, so the dialog never greys one out.
+fn photos() -> Vec<&'static str> {
+    let others = [PDF, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
+    let types = filetype::EXTENSIONS.iter().copied();
+    types.filter(|ext| !others.contains(ext)).collect()
+}
 
 /// The folder the last dialog ended in, where the next one starts;
 /// Documents until then, rather than wherever prev was started from.
@@ -80,12 +70,13 @@ pub async fn open_split_file() -> Result<Vec<PathBuf>, String> {
 }
 
 async fn pick_documents(multiple: bool) -> Result<Vec<PathBuf>, String> {
-    let all: Vec<&str> = [PDF, IMAGES, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
+    let photos = photos();
+    let all: Vec<&str> = [PDF, &photos, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
     let picker = starting(AsyncFileDialog::new())
         .set_title(crate::fl!("dialog-open"))
         .add_filter(crate::fl!("dialog-filter-all"), &all)
         .add_filter(crate::fl!("dialog-filter-pdf"), PDF)
-        .add_filter(crate::fl!("dialog-filter-images"), IMAGES)
+        .add_filter(crate::fl!("dialog-filter-images"), &photos)
         .add_filter(crate::fl!("dialog-filter-svg"), SVG)
         .add_filter(
             crate::fl!("dialog-filter-markdown"),
@@ -124,9 +115,23 @@ pub async fn choose_folder(
 
 /// Asks where to save a file, suggesting `name`. Cancelling yields `None`.
 pub async fn save_file(title: String, name: String) -> Result<Option<PathBuf>, String> {
-    let path = starting(AsyncFileDialog::new())
+    save_file_in(title, name, None).await
+}
+
+/// Asks where to save a file, suggesting `name` in `folder`. Cancelling
+/// yields `None`.
+pub async fn save_file_in(
+    title: String,
+    name: String,
+    folder: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let mut dialog = starting(AsyncFileDialog::new())
         .set_title(title)
-        .set_file_name(name)
+        .set_file_name(name);
+    if let Some(folder) = folder {
+        dialog = dialog.set_directory(folder);
+    }
+    let path = dialog
         .save_file()
         .await
         .map(|file| file.path().to_path_buf());
@@ -136,32 +141,19 @@ pub async fn save_file(title: String, name: String) -> Result<Option<PathBuf>, S
     Ok(path)
 }
 
-/// Asks where to save. The system dialog has no room for extra menus,
-/// so each keeps its initial option.
+/// What `save_file_with_menus` gives.
+pub type SavedWithMenus = (PathBuf, Vec<()>);
+
+/// `save_file_in` as the photo window still calls it, from when the dialog
+/// could hold menus.
 pub async fn save_file_with_menus(
     title: String,
     name: String,
     folder: Option<PathBuf>,
-    menus: Vec<Menu>,
+    _menus: Vec<()>,
 ) -> Result<Option<SavedWithMenus>, String> {
-    let mut dialog = starting(AsyncFileDialog::new())
-        .set_title(title)
-        .set_file_name(name);
-    if let Some(folder) = folder {
-        dialog = dialog.set_directory(folder);
-    }
-    let choices = menus
-        .into_iter()
-        .map(|menu| (menu.id.to_owned(), menu.initial))
-        .collect();
-    let path = dialog
-        .save_file()
-        .await
-        .map(|file| file.path().to_path_buf());
-    if let Some(path) = &path {
-        remember(path);
-    }
-    Ok(path.map(|path| (path, choices)))
+    let path = save_file_in(title, name, folder).await?;
+    Ok(path.map(|path| (path, Vec::new())))
 }
 
 /// Converts a local `file://` URI to a path, decoding percent escapes.
@@ -186,10 +178,6 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
             bytes.push(byte);
         }
     }
-    path_from_bytes(bytes)
-}
-
-fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
@@ -199,10 +187,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_offers_every_photo_cove_opens_and_nothing_else_as_a_photo() {
+        let photos = photos();
+        for missed in [
+            "jpe", "jfif", "3fr", "dcr", "erf", "iiq", "kdc", "mef", "mos", "mrw", "rwl",
+        ] {
+            assert!(photos.contains(&missed), "{missed} is greyed out");
+        }
+        for ext in filetype::EXTENSIONS {
+            let photo = !["pdf", "svg", "svgz", "md", "markdown"].contains(ext);
+            assert_eq!(photos.contains(ext), photo, "{ext}");
+        }
+    }
+
+    #[test]
     fn decodes_file_uris() {
         assert_eq!(
-            file_uri_to_path("file:///home/me/a%20b.pdf"),
-            Some(PathBuf::from("/home/me/a b.pdf"))
+            file_uri_to_path("file:///Users/me/a%20b.pdf"),
+            Some(PathBuf::from("/Users/me/a b.pdf"))
         );
         assert_eq!(
             file_uri_to_path("file://localhost/tmp/x.png"),

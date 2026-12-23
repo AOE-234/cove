@@ -5,13 +5,16 @@ impl PdfWindow {
         &mut self,
         message: ExportMessage,
     ) -> Task<Message> {
-        let Some(export) = self.export_dialog.as_mut() else {
-            if let ExportMessage::Done(result) = message {
-                self.notice = Some(match result {
-                    Ok(done) => done,
-                    Err(error) => crate::fl!("pages-export-failed", error = error),
-                });
+        let message = match message {
+            ExportMessage::Done(result) => {
+                self.notice = Some(
+                    result.unwrap_or_else(|error| crate::fl!("pages-export-failed", error = error)),
+                );
+                return Task::none();
             }
+            message => message,
+        };
+        let Some(export) = self.export_dialog.as_mut() else {
             return Task::none();
         };
         match message {
@@ -61,12 +64,7 @@ impl PdfWindow {
             ExportMessage::Target(Err(error)) => {
                 export.error = Some(crate::fl!("pdf-file-dialog-failed", error = error));
             }
-            ExportMessage::Done(result) => {
-                self.notice = Some(match result {
-                    Ok(done) => done,
-                    Err(error) => crate::fl!("pages-export-failed", error = error),
-                });
-            }
+            ExportMessage::Done(_) => {}
         }
         Task::none()
     }

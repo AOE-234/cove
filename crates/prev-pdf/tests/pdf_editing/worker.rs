@@ -18,7 +18,8 @@ use prev_pdf::geometry::{PixelRect, Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::text::TextLayout;
 use prev_pdf::worker::{
-    DocumentHandle, Edit, Edited, Opened, RenameMove, RenderPool, SearchEvent, Ticket, flatten,
+    DocumentHandle, Edit, Edited, Opened, PageEdit, RenameMove, RenderPool, SearchEvent, Ticket,
+    flatten,
 };
 
 fn write_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -150,7 +151,8 @@ fn opens_renders_cancels_authenticates_and_reports_errors() {
     );
 }
 
-type Gate = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+/// Whether a page is being drawn, and whether it may go on.
+type Gate = Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>;
 
 struct GatedPage {
     name: &'static str,
@@ -164,12 +166,11 @@ impl PageDisplay for GatedPage {
     }
 
     fn render(&self, _: f32, _: PixelRect) -> Result<Bitmap> {
-        let (open, changed) = &*self.gate;
-        let mut open = open.lock().unwrap();
-        while !*open {
-            open = changed.wait(open).unwrap();
-        }
-        drop(open);
+        let (state, changed) = &*self.gate;
+        let mut state = state.lock().unwrap();
+        state.0 = true;
+        changed.notify_all();
+        drop(changed.wait_while(state, |(_, open)| !*open).unwrap());
         self.rendered.lock().unwrap().push(self.name);
         Ok(Bitmap {
             width: 1,
@@ -178,8 +179,8 @@ impl PageDisplay for GatedPage {
         })
     }
 
-    fn text(&self) -> Result<TextLayout> {
-        Ok(TextLayout::default())
+    fn shared_text(&self) -> Result<Arc<TextLayout>> {
+        Ok(Arc::default())
     }
 }
 
@@ -193,7 +194,7 @@ fn render_pool_priority_and_job_raising() {
     };
     let run_gated = |raise: bool| -> Vec<&'static str> {
         let pool = RenderPool::new(1);
-        let gate: Gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let gate = Gate::default();
         let rendered = Arc::new(std::sync::Mutex::new(Vec::new()));
         let page = |name| {
             Arc::new(GatedPage {
@@ -203,9 +204,8 @@ fn render_pool_priority_and_job_raising() {
             })
         };
         let blocker = pool.render(page("blocker"), 1.0, area, 0, Ticket::new());
-        while !pool.is_idle_queue() {
-            std::thread::yield_now();
-        }
+        let state = gate.0.lock().unwrap();
+        drop(gate.1.wait_while(state, |(drawing, _)| !*drawing).unwrap());
         let mut jobs = vec![blocker];
         let mut ahead = None;
         if raise {
@@ -223,7 +223,7 @@ fn render_pool_priority_and_job_raising() {
             jobs.push(pool.render(page("low"), 1.0, area, 9, Ticket::new()));
             jobs.push(pool.render(page("high"), 1.0, area, 1, Ticket::new()));
         }
-        *gate.0.lock().unwrap() = true;
+        gate.0.lock().unwrap().1 = true;
         gate.1.notify_all();
         for rx in jobs {
             block_on(rx).unwrap().unwrap();
@@ -238,6 +238,75 @@ fn render_pool_priority_and_job_raising() {
         run_gated(true),
         ["blocker", "ahead", "in view", "other ahead"]
     );
+}
+
+struct Undrawable;
+
+impl PageDisplay for Undrawable {
+    fn size(&self) -> Size {
+        Size::new(1.0, 1.0)
+    }
+
+    fn render(&self, _: f32, _: PixelRect) -> Result<Bitmap> {
+        panic!("a damaged picture")
+    }
+
+    fn shared_text(&self) -> Result<Arc<TextLayout>> {
+        Ok(Arc::default())
+    }
+}
+
+#[test]
+fn a_page_that_cannot_be_drawn_leaves_its_thread_to_the_others() {
+    let area = PixelRect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let pool = RenderPool::new(1);
+    let picture = pool.render(Arc::new(Undrawable), 1.0, area, 0, Ticket::new());
+    assert!(block_on(picture).is_err());
+    let mut text = pool.text(Arc::new(Undrawable), 0, Ticket::new());
+    let waiting = std::time::Instant::now();
+    while text.try_recv().unwrap().is_none() {
+        assert!(waiting.elapsed().as_secs() < 10, "nothing works any more");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn find_follows_edits_to_pages_it_has_already_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, _) = open_handle(&dir, "nav.pdf", &common::navigation_fixture());
+    let pages_with = |word: &str| -> Vec<usize> {
+        block_on(
+            handle
+                .search(word.into(), Ticket::new())
+                .collect::<Vec<_>>(),
+        )
+        .iter()
+        .filter_map(|event| match event {
+            SearchEvent::Matches { page, .. } => Some(*page),
+            _ => None,
+        })
+        .collect()
+    };
+    for _ in 0..2 {
+        assert_eq!(pages_with("zebra"), [0; 0]);
+        assert_eq!(pages_with("TWO"), [1]);
+    }
+    let mark = Annotation::new(new_id(), Kind::FreeText, Rect::new(72., 400., 300., 440.));
+    let mark = Annotation {
+        contents: "a zebra crossing".into(),
+        ..mark
+    };
+    edit_doc(&handle, 0, Edit::Add(mark, None));
+    assert_eq!(pages_with("zebra"), [0]);
+    let removed = handle.pages(PageEdit::Remove(vec![0]));
+    flatten(block_on(removed)).unwrap();
+    assert_eq!(pages_with("zebra"), [0; 0]);
+    assert_eq!(pages_with("two"), [0]);
 }
 
 #[test]
@@ -297,7 +366,10 @@ fn search_streaming_ocr_eviction_and_replacement() {
     ));
     let (long, _, _) = open_handle(&dir, "long.pdf", &assemble_pdf(&objects));
     let current = display_of(&long, 10);
-    let events: Vec<_> = block_on(long.search_from(10, "page".into(), Ticket::new()).collect());
+    let events: Vec<_> = block_on(
+        long.search_in_view(None, 10, "page".into(), Ticket::new())
+            .collect(),
+    );
     let mut events = events.iter();
     for (index, expected) in (10..64).chain((0..10).rev()).enumerate() {
         let Some(SearchEvent::Matches { page, hits }) = events.next() else {
@@ -485,7 +557,7 @@ impl Engine for StubSaveEngine {
             Some(bytes) => bytes.clone(),
             None => std::fs::read(path).map_err(|e| Error::Open(e.to_string()))?,
         };
-        Ok(Box::new(StubSave(MupdfEngine.open(path)?, saved)))
+        Ok(Box::new(StubSave(MupdfEngine.open(path)?, saved, false)))
     }
 
     fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>> {
@@ -493,7 +565,8 @@ impl Engine for StubSaveEngine {
     }
 }
 
-struct StubSave(Box<dyn Document>, Vec<u8>);
+/// The document, its save bytes, and whether page edits fail midway.
+struct StubSave(Box<dyn Document>, Vec<u8>, bool);
 
 macro_rules! forward_to_mupdf {
     ($(fn $name:ident($receiver:ident: $receiver_type:ty $(, $arg:ident: $ty:ty)*) -> $result:ty;)*) => {
@@ -505,7 +578,25 @@ macro_rules! forward_to_mupdf {
 
 impl Document for StubSave {
     fn save(&mut self) -> Result<Vec<u8>> {
+        if self.2 {
+            return self.0.save();
+        }
         Ok(self.1.clone())
+    }
+
+    fn page_sizes(&self) -> Result<Vec<Size>> {
+        if self.2 && self.0.has_changes() {
+            return Err(Error::Engine("cannot read the new layout".into()));
+        }
+        self.0.page_sizes()
+    }
+
+    fn insert_document(&mut self, at: usize, bytes: &[u8]) -> Result<usize> {
+        if self.2 {
+            self.0.insert_blank_page(at, Size::new(90., 90.))?;
+            return Err(Error::Engine("stopped halfway".into()));
+        }
+        self.0.insert_document(at, bytes)
     }
 
     forward_to_mupdf! {
@@ -533,7 +624,6 @@ impl Document for StubSave {
         fn restore_page(self: &mut Self, at: usize, removed: &RemovedPage) -> Result<()>;
         fn move_page(self: &mut Self, from: usize, to: usize) -> Result<()>;
         fn insert_blank_page(self: &mut Self, at: usize, size: Size) -> Result<()>;
-        fn insert_document(self: &mut Self, at: usize, bytes: &[u8]) -> Result<usize>;
         fn extract_pages(self: &Self, pages: &[usize]) -> Result<Vec<u8>>;
         fn crop_page(self: &mut Self, page: usize, rect: Rect) -> Result<CropBox>;
         fn set_crop_box(self: &mut Self, page: usize, crop: &CropBox) -> Result<CropBox>;
@@ -678,4 +768,108 @@ fn unreadable_short_or_lossy_saves_never_replace_the_original_file() {
         (0, nav)
     );
     assert_eq!(MupdfEngine.open(&path).unwrap().page_count().unwrap(), 3);
+}
+
+struct NamesItsThread(std::sync::Mutex<String>);
+
+impl Engine for NamesItsThread {
+    fn open(&self, path: &Path) -> Result<Box<dyn Document>> {
+        let thread = std::thread::current();
+        *self.0.lock().unwrap() = thread.name().unwrap_or_default().to_owned();
+        MupdfEngine.open(path)
+    }
+
+    fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>> {
+        MupdfEngine.open_bytes(bytes)
+    }
+}
+
+/// macOS writes the names of a program's threads into its crash notes.
+#[test]
+fn a_crash_note_does_not_say_which_file_was_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(&dir, "Ada Lovelace essay.pdf", &common::form_fixture());
+    let engine = Arc::new(NamesItsThread(Default::default()));
+    let (_handle, opened) = DocumentHandle::open(engine.clone(), path);
+    flatten(block_on(opened)).unwrap();
+    let name = engine.0.lock().unwrap();
+    assert!(!name.is_empty() && !name.contains("Ada"), "{name}");
+}
+
+/// Fails partway through insertion, or while reading the pages after a move.
+struct FailedPages;
+
+impl Engine for FailedPages {
+    fn open(&self, path: &Path) -> Result<Box<dyn Document>> {
+        let bytes = std::fs::read(path).map_err(|error| Error::Open(error.to_string()))?;
+        Ok(Box::new(StubSave(MupdfEngine.open(path)?, bytes, true)))
+    }
+
+    fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>> {
+        MupdfEngine.open_bytes(bytes)
+    }
+}
+
+/// The window keeps the pages it had when a page change fails. With other
+/// pages in the document, the next grade would go to the wrong one.
+#[test]
+fn after_a_page_change_that_stopped_halfway_nothing_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let nav = common::navigation_fixture();
+    for change in [
+        PageEdit::Insert {
+            at: 0,
+            bytes: Arc::new(nav.clone()),
+        },
+        PageEdit::Reorder(vec![2, 0, 1]),
+    ] {
+        let path = write_file(&dir, "half.pdf", &nav);
+        let (handle, opened) = DocumentHandle::open(Arc::new(FailedPages), path.clone());
+        assert!(matches!(
+            flatten(block_on(opened)).unwrap(),
+            Opened::Ready(_)
+        ));
+        edit_doc(&handle, 0, Edit::Add(note("Accepted", 30.0), None));
+        let failed = flatten(block_on(handle.pages(change)));
+        let mark = flatten(block_on(
+            handle.edit(1, Edit::Add(note("Grade: A-", 10.0), None)),
+        ));
+        assert!(matches!(mark, Err(Error::WritesStopped(WriteStop::Failed))));
+        assert!(flatten(block_on(handle.extract(vec![1]))).is_err());
+        let writes = Arc::new(AtomicUsize::new(0));
+        let selected = ExportOptions {
+            pages: Some(vec![1]),
+            ..Default::default()
+        };
+        assert!(
+            flatten(block_on(
+                handle.export(selected, counting_writer(&writes, path.clone()))
+            ))
+            .is_err()
+        );
+        let save = flatten(block_on(
+            handle.save(counting_writer(&writes, path.clone())),
+        ));
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), nav);
+        assert!(matches!(
+            failed,
+            Err(Error::WritesStopped(WriteStop::Failed))
+        ));
+        assert!(matches!(save, Err(Error::WritesStopped(WriteStop::Failed))));
+
+        // Page 1 moved to position 2 in both cases. A whole recovery
+        // copy keeps the earlier mark there and excludes the refused one.
+        let copy = dir.path().join("recover.pdf");
+        flatten(block_on(handle.export(
+            ExportOptions::default(),
+            counting_writer(&writes, copy.clone()),
+        )))
+        .unwrap();
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        let recovered = MupdfEngine.open(&copy).unwrap();
+        let marks = recovered.annotations(1).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].contents, "Accepted");
+    }
 }

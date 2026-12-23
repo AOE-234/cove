@@ -20,19 +20,13 @@ fn offered(pasteboard: &NSPasteboard) -> Vec<String> {
     mimes
 }
 
-/// The accepted type to take from `offered`, if any; a type ending in `*`
-/// takes any type starting with the rest.
+/// The accepted type to take from `offered`, if any.
 fn choose_mime(offered: &[String]) -> Option<String> {
     let accepted = ACCEPTED.read().unwrap_or_else(|poison| poison.into_inner());
     accepted
         .iter()
-        .find_map(|wanted| match wanted.strip_suffix('*') {
-            Some(prefix) => offered
-                .iter()
-                .find(|mime| mime.starts_with(prefix))
-                .cloned(),
-            None => offered.contains(wanted).then(|| wanted.clone()),
-        })
+        .find(|wanted| offered.contains(wanted))
+        .cloned()
 }
 
 /// Reads local file URIs from `pasteboard` across modern `public.file-url`
@@ -282,7 +276,6 @@ fn operation(info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
 }
 
 pub(super) fn over_window(
-    _mtm: MainThreadMarker,
     phase: Phase,
     window: &NSWindow,
     info: Option<&ProtocolObject<dyn NSDraggingInfo>>,
@@ -316,7 +309,6 @@ pub(super) fn over_window(
                 accepted,
             });
             shown_operation(
-                phase,
                 accepted,
                 surface_badge_at(surface, iced::Point::new(x as f32, y as f32)),
                 operation(info),
@@ -351,7 +343,6 @@ pub(super) fn over_window(
             let (x, y) = local(window, info);
             emit(DragEvent::Moved { surface, x, y });
             shown_operation(
-                phase,
                 has_chosen,
                 surface_badge_at(surface, iced::Point::new(x as f32, y as f32)),
                 operation(info),

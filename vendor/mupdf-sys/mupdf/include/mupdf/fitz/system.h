@@ -48,21 +48,7 @@
 
 #include "export.h"
 
-#if defined(_MSC_VER) && (_MSC_VER < 1700) /* MSVC older than VS2012 */
-typedef signed char int8_t;
-typedef short int int16_t;
-typedef int int32_t;
-typedef __int64 int64_t;
-typedef unsigned char uint8_t;
-typedef unsigned short int uint16_t;
-typedef unsigned int uint32_t;
-typedef unsigned __int64 uint64_t;
-#ifndef INT64_MAX
-#define INT64_MAX 9223372036854775807i64
-#endif
-#else
 #include <stdint.h> /* needed for int64_t */
-#endif
 
 #include "mupdf/memento.h"
 #include "mupdf/fitz/track-usage.h"
@@ -84,51 +70,18 @@ typedef unsigned __int64 uint64_t;
 */
 
 /* ARCH_ARM is only used for 32bit ARM stuff. */
-#if defined(__arm__) || defined(__thumb__)
-#ifndef ARCH_ARM
-#define ARCH_ARM
-#endif
-#endif
 
 /* Detect NEON */
-#ifndef ARCH_HAS_NEON
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
-#define ARCH_HAS_NEON 1
-#endif
-#endif
-
-#ifndef ARCH_HAS_NEON
-#define ARCH_HAS_NEON 0
-#endif
-
 
 /* We assume that pretty much any X86 or X64 machine has SSE these days. */
-#ifndef ARCH_HAS_SSE
-#if defined(_M_IX86) || defined(_M_AMD64) || defined(_M_X64)
-#define ARCH_HAS_SSE 1
-#endif
-#endif
-
-#ifndef ARCH_HAS_SSE
-#define ARCH_HAS_SSE 0
-#endif
-
 
 /**
 	Some differences in libc can be smoothed over
 */
 
 #ifndef __STRICT_ANSI__
-#if defined(__APPLE__)
 #ifndef HAVE_SIGSETJMP
 #define HAVE_SIGSETJMP 1
-#endif
-#elif defined(__unix)
-#ifndef __EMSCRIPTEN__
-#ifndef HAVE_SIGSETJMP
-#define HAVE_SIGSETJMP 1
-#endif
-#endif
 #endif
 #endif
 #ifndef HAVE_SIGSETJMP
@@ -167,50 +120,6 @@ typedef jmp_buf fz_jmp_buf;
 #define SEEK_END 2
 #endif
 
-#ifdef _MSC_VER /* Microsoft Visual C */
-
-/* MSVC up to VS2012 */
-#if _MSC_VER < 1800
-static __inline int signbit(double x)
-{
-	union
-	{
-		double d;
-		__int64 i;
-	} u;
-	u.d = x;
-	return (int)(u.i>>63);
-}
-#endif
-
-#pragma warning( disable: 4244 ) /* conversion from X to Y, possible loss of data */
-#pragma warning( disable: 4701 ) /* Potentially uninitialized local variable 'name' used */
-#pragma warning( disable: 4996 ) /* 'function': was declared deprecated */
-
-#if _MSC_VER <= 1700 /* MSVC 2012 */
-#define isnan(x) _isnan(x)
-#define isinf(x) (!_finite(x))
-#endif
-
-#if _MSC_VER <= 1920 /* MSVC 2019 */
-#define hypotf _hypotf
-#endif
-#define atoll _atoi64
-
-#endif
-
-#ifdef _WIN32
-
-/* really a FILE* but we don't want to include stdio.h here */
-void *fz_fopen_utf8(const char *name, const char *mode);
-int fz_remove_utf8(const char *name);
-
-char **fz_argv_from_wargv(int argc, wchar_t **wargv);
-void fz_free_argv(int argc, char **argv);
-
-#endif
-
-/* Cope with systems (such as Windows) with no S_ISDIR */
 #ifndef S_ISDIR
 #define S_ISDIR(mode) ((mode) & S_IFDIR)
 #endif
@@ -227,9 +136,6 @@ int fz_mkdir(char *path);
 
 #ifndef __cplusplus
 #if defined (__STDC_VERSION_) && (__STDC_VERSION__ >= 199901L) /* C99 */
-#elif defined(_MSC_VER) && (_MSC_VER >= 1500) /* MSVC 9 or newer */
-#define inline __inline
-#define fz_forceinline __forceinline
 #elif defined(__GNUC__) && (__GNUC__ >= 3) /* GCC 3 or newer */
 #define inline __inline
 #else /* Unknown or ancient */
@@ -244,8 +150,6 @@ int fz_mkdir(char *path);
 /* restrict is standard in C99, but not in all C++ compilers. */
 #if defined (__STDC_VERSION_) && (__STDC_VERSION__ >= 199901L) /* C99 */
 #define FZ_RESTRICT restrict
-#elif defined(_MSC_VER) && (_MSC_VER >= 1600) /* MSVC 10 or newer */
-#define FZ_RESTRICT __restrict
 #elif defined(__GNUC__) && (__GNUC__ >= 3) /* GCC 3 or newer */
 #define FZ_RESTRICT __restrict
 #else /* Unknown or ancient */
@@ -256,11 +160,7 @@ int fz_mkdir(char *path);
 #ifdef __GNUC__
 #define FZ_NORETURN __attribute__((noreturn))
 #else
-#ifdef _MSC_VER
-#define FZ_NORETURN __declspec(noreturn)
-#else
 #define FZ_NORETURN
-#endif
 #endif
 
 /* Flag unused parameters, for use with 'static inline' functions in
@@ -321,11 +221,7 @@ int fz_mkdir(char *path);
  * unless overwritten by a predefinition, or by a specific architecture
  * being detected. */
 #ifndef FZ_MEMORY_BLOCK_ALIGN_MOD
-#if defined(sparc) || defined(__sparc) || defined(__sparc__)
-#define FZ_MEMORY_BLOCK_ALIGN_MOD 8
-#else
 #define FZ_MEMORY_BLOCK_ALIGN_MOD sizeof(void *)
-#endif
 #endif
 
 /* MuPDF will ensure that its use of pointers in packed structures

@@ -78,8 +78,8 @@ impl Capture {
             return None;
         }
         let (page, selected) = if let Some(range) = viewer.selection() {
-            let (a, b) = (range.anchor.0, range.focus.0);
-            let layouts: Arc<[_]> = (a.min(b)..=a.max(b))
+            let layouts: Arc<[_]> = range
+                .pages()
                 .map(|p| viewer.texts.get(&p).cloned())
                 .collect();
             if layouts.iter().all(Option::is_some)
@@ -158,28 +158,27 @@ impl Capture {
             layouts,
         } = self.selected.clone()
         {
-            let (a, b) = (selected.anchor.0, selected.focus.0);
             let handle = viewer.handle.clone();
             return Task::perform(
                 async move {
                     let mut pieces = Vec::new();
-                    for (page, cached) in (a.min(b)..=a.max(b)).zip(layouts.iter().cloned()) {
+                    for (page, cached) in selected.pages().zip(layouts.iter().cloned()) {
                         let text = if let Some(text) = cached {
                             text
                         } else {
                             let display =
                                 flatten(handle.display(page).await).map_err(|e| e.describe())?;
                             spawn(move || {
-                                let native = display.text().map_err(|e| e.describe())?;
+                                let native = display.shared_text().map_err(|e| e.describe())?;
                                 let text = if native.looks_scanned() || native.has_unreadable() {
                                     crate::pdf::ocr::recognize_page(&*display)
                                         .ok()
                                         .filter(|s| !s.is_empty())
-                                        .unwrap_or(native)
+                                        .map_or(native, Arc::new)
                                 } else {
                                     native
                                 };
-                                Ok::<_, String>(Arc::new(text))
+                                Ok::<_, String>(text)
                             })
                             .await
                             .map_err(|_| "Couldn’t read the selection.".to_string())??

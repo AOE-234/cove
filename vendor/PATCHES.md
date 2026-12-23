@@ -2,7 +2,7 @@
 
 ## mupdf-sys 0.8.0 (MuPDF 1.27.2)
 
-The complete crates.io archive is in `vendor/mupdf-sys`. Its original
+The Mac build uses a subset of the crates.io archive. Its original
 SHA-256 is `1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e`.
 MuPDF's license is in `mupdf/COPYING`.
 
@@ -37,19 +37,17 @@ as PDF fonts but has its own key representation.
 The writer may consolidate its cross-reference table before a later,
 conditional cache purge. The existing purge stays next to the garbage
 collection and renumbering it serves. Document isolation applies whether
-or not that purge is needed. Cargo watches the whole `mupdf` folder
-(source, headers, third-party code, build rules and resources) and the
-wrapper directory for native rebuilds; the build copies `mupdf` into
-`OUT_DIR` and never writes into it, so the watch cannot rebuild forever.
+or not that purge is needed. Cargo watches the MuPDF and wrapper folders
+for native rebuilds. The Mac build script compiles the selected sources
+directly with `cc` and generates Rust bindings with `bindgen`. It no longer
+uses make, pkg-config, regex or zerocopy.
 
 When upgrading, check the upstream destructor and run the existing PDF
 regression tests. `crates/prev-pdf/tests/mupdf_cache_ownership.rs` checks
 the `pdf_cmp_key` change directly: an equal key from another document must
 miss the first document's cached font. It fails at once if an upgrade
 drops that change. Once upstream supplies equivalent lifetime protection,
-remove the path override and vendored crate, regenerate the lockfile and
-Flatpak sources, and check whether Windows ARM64 still needs its packaging
-adjustment. That script currently targets the vendored crate.
+remove the path override and vendored crate, then regenerate the lockfile.
 
 The local image filter in `pdf-op-filter.c` preserves the sampling flag on
 a replacement's soft mask as well as its color image. `wrapper/image.c`
@@ -133,9 +131,9 @@ of the unmodified decoder's pixels.
 In `src/pdf/widget.rs`, `request_appearance` exposes MuPDF's request for a
 permanent form appearance. Local appearances disappear when the file closes.
 
-Copied from crates.io (source, examples, manifest, licence and readme; its
-10 MB of test files are left out) and wired in with `[patch.crates-io]` in
-the root `Cargo.toml`. Original archive SHA-256:
+Cove keeps the Rust wrapper code it uses on Mac and selects it with
+`[patch.crates-io]` in the root `Cargo.toml`. The wrapper no longer needs
+once_cell, percent-encoding or zerocopy. Original archive SHA-256:
 `185fb74927a40c569b7152c01c73f4c0206059b8b3d37c7eb007cc3f63453b64`.
 License: AGPL-3.0 (see `mupdf/LICENSE`).
 
@@ -174,8 +172,8 @@ catches MuPDF allocation exceptions before returning to Rust. On upgrades,
 check that `fz_open_buffer` still retains the buffer and rerun the signed
 PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
 
-In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list
-beside the Windows one. Without it MuPDF finds no font for Chinese, Japanese
+In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list.
+Without it MuPDF finds no font for Chinese, Japanese
 or Korean text whose font the PDF only names, and draws nothing. MuPDF asks
 once for every such font in a PDF, so all share one copy of each file. There
 is no such list in `load_fallback_font` on purpose: what that finds is copied whole
@@ -194,29 +192,18 @@ the same scramble-ui commit prev depends on, so they move together.
 Copied from crates.io and wired in with `[patch.crates-io]` in the root
 `Cargo.toml`. License: Apache-2.0 (see `LICENSE`).
 
-**Why:** winit owns system callbacks that prev needs through iced:
+This copy builds only the AppKit backend. The Linux and BSD window systems
+(X11 and Wayland) and the Windows, Android, iOS, web and Redox backends
+are gone, along with their platform aliases, native key codes, touchscreen
+events and dependencies. The upstream demos and changelogs are available with
+the original release. The Mac reads the current keyboard input source in
+`scramble-ui/src/input.rs`. Its trackpad and Force Click use AppKit scroll
+phases and pressure events. The key tables and their Iced conversions keep
+the physical and named keys that this AppKit backend uses. Unknown scan
+codes still pass through as native Mac values.
 
-- the keyboard layout in use on Linux, which sets the side an empty text
-  field starts on (X11 and Wayland tell every client which of the
-  keymap's layouts is active);
-- the files macOS asks the app to open. Finder, the Dock and `open`
-  hand a Mac app its files through the application delegate's
-  `application:openURLs:`, not as arguments, and winit owns the
-  delegate;
-- drags over a window on macOS, of which winit takes only file names;
-- requests from macOS to quit, for which prev must finish saving edits;
-- and on macOS it gets in the way of a menu bar (see the last two
-  changes).
+**Mac changes**
 
-**Changes:**
-
-- `src/platform_impl/linux/common/xkb/state.rs`: the XKB state keeps the
-  keymap it was made from, and whenever the active layout changes (and
-  when the state is made) it looks up what that layout types on the
-  three letter rows.
-- `src/platform/keyboard_layout.rs` (new): `letters()` returns those
-  letters. prev tells the layout's direction from their script
-  (`crates/prev/src/input.rs`), so it needs no list of layout names.
 - `src/platform_impl/macos/app_state.rs`: the application delegate
   implements `application:openURLs:` and hands the file paths to
   `src/platform/open_files.rs` (new), which keeps them until prev sets a
@@ -238,7 +225,7 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   `NSWindow` and the `NSDraggingInfo` to a hook in
   `src/platform/drag_drop.rs` (new) when prev has set one, and return
   its drag operation; without a hook they behave as before. prev reads
-  the drag's pasteboard with its own bindings (`crates/prev/src/dnd_macos.rs`).
+  the drag's pasteboard with its own bindings (`crates/prev-chrome/src/dnd_macos.rs`).
 - `src/platform/mod.rs`: the new modules.
 - `src/platform_impl/macos/app_state.rs`: winit's default menu goes up
   only when the application has none, since iced starts prev, which puts
@@ -374,15 +361,24 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   content is down, live in scramble-ui's vendored scroller (see its
   `vendor/PATCHES.md`).
 
-The historical diff in `winit.patch` predates the wheel handling and the
-scroll source. When updating winit, also carry over the current
-`WheelAcceleration` and its per-view dispatch and resets from
-`src/platform_impl/macos/view.rs`, and `scroll_touch.rs` with its calls.
+**Updating winit**
 
-**Updating:** when iced moves to a newer winit, re-apply the patch to that
-version, or drop the copy if winit comes to expose both.
+`winit.patch` carries the Mac behavior changes against the normalized
+crates.io source for 0.30.13, including wheel acceleration, display pacing
+and scroll phases. Apply it in a fresh upstream copy with
+`git apply ../winit.patch` before trimming the other platforms. The patch
+intentionally excludes the deletions. Keep the Mac-only manifest and
+module list here as the guide for that step. Run the library tests and
+Cove’s input and rendering checks again when updating.
 
 ## iced_winit and iced_wgpu 0.14
+
+Cove uses the AppKit runner, native modifier and theme events, and the
+threaded image loader. The other window systems, browser canvas, WebGL
+limits and alternate graphics backends have been removed. `iced_wgpu`
+selects Metal and WGSL explicitly. `web-colors` keeps the existing color
+conversion on the Mac. The AppKit high-resolution surface setting stays in
+winit. Tiny Skia still draws in software without X11 or Wayland.
 
 While AppKit is waiting for a termination reply, the Iced runner
 continues to process save messages and redraws even if a normal exit
@@ -432,7 +428,8 @@ Compare these files with the crates.io release when updating iced.
 The image cache retires unused entries on every frame, including frames
 with no new images. Layout reads the dimensions of raw pixels directly.
 After drawing, the renderer can copy occupied atlas layers into a smaller
-texture and remap both raster and vector entries. Keep the GL layer rules.
+texture and remap both raster and vector entries. Metal starts with one
+layer and needs no padding when the layer count is a multiple of six.
 Single-image worker textures use the image's width and height when the
 device permits, with the previous fragmented path for oversized images.
 The worker releases large staging buffers after submission. The binding
@@ -441,10 +438,6 @@ shared display budget. See src/lib.rs and src/image in iced_wgpu.
 
 ### Binary size in mupdf-sys (W1-A)
 
-In `vendor/mupdf-sys/build.rs`, `Build::run` sets `FZ_ENABLE_HYPHEN=0` (dropping
-embedded EPUB hyphenation data `hyph-all.zip`, which Cove never loads) and
-`build_wrapper` passes `-fvisibility=hidden` when compiling the C wrapper on
-non-Windows, non-Emscripten targets. In `vendor/mupdf-sys/make.rs`, `Make::run`
-also passes `-fvisibility=hidden` for MuPDF C/C++ objects on non-Windows,
-non-Emscripten targets so internal MuPDF symbols are not exported from the
-linked binary.
+In `vendor/mupdf-sys/build.rs`, `FZ_ENABLE_HYPHEN=0` leaves out the EPUB
+hyphenation data Cove never loads. The same build script sets
+`-fvisibility=hidden` for the Mac wrapper and native libraries.

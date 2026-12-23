@@ -1,33 +1,27 @@
 use std::{
-    cell::RefCell,
     ffi::{c_char, c_int, CStr},
     mem::ManuallyDrop,
-    num::NonZero,
-    ptr,
-    rc::Rc,
     slice,
 };
 
 use mupdf_sys::*;
 
 use crate::{
-    context, BlendMode, ColorParams, Colorspace, Device, Error, Function, Image, Matrix, Path,
+    context, ColorParams, Colorspace, Device, DisplayList, Error, Function, Image, Matrix, Path,
     Rect, Shade, StrokeState, Text,
 };
 
-use super::{DefaultColorspaces, DeviceFlag, Metatext, Structure};
+use super::{BlendMode, DefaultColorspaces, DeviceFlags, Metatext, Structure};
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub trait NativeDevice: 'static {
-    fn close_device(&mut self) {}
-
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+pub trait NativeDevice {
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn fill_path(
         &mut self,
         path: &Path,
         even_odd: bool,
-        cmt: Matrix,
+        ctm: Matrix,
         color_space: &Colorspace,
         color: &[f32],
         alpha: f32,
@@ -35,13 +29,13 @@ pub trait NativeDevice: 'static {
     ) {
     }
 
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn stroke_path(
         &mut self,
         path: &Path,
         stroke_state: &StrokeState,
-        cmt: Matrix,
+        ctm: Matrix,
         color_space: &Colorspace,
         color: &[f32],
         alpha: f32,
@@ -49,23 +43,23 @@ pub trait NativeDevice: 'static {
     ) {
     }
 
-    fn clip_path(&mut self, path: &Path, even_odd: bool, cmt: Matrix, scissor: Rect) {}
+    fn clip_path(&mut self, path: &Path, even_odd: bool, ctm: Matrix, scissor: Rect) {}
 
     fn clip_stroke_path(
         &mut self,
         path: &Path,
         stroke_state: &StrokeState,
-        cmt: Matrix,
+        ctm: Matrix,
         scissor: Rect,
     ) {
     }
 
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn fill_text(
         &mut self,
         text: &Text,
-        cmt: Matrix,
+        ctm: Matrix,
         color_space: &Colorspace,
         color: &[f32],
         alpha: f32,
@@ -73,13 +67,13 @@ pub trait NativeDevice: 'static {
     ) {
     }
 
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn stroke_text(
         &mut self,
         text: &Text,
         stroke_state: &StrokeState,
-        cmt: Matrix,
+        ctm: Matrix,
         color_space: &Colorspace,
         color: &[f32],
         alpha: f32,
@@ -87,29 +81,29 @@ pub trait NativeDevice: 'static {
     ) {
     }
 
-    fn clip_text(&mut self, text: &Text, cmt: Matrix, scissor: Rect) {}
+    fn clip_text(&mut self, text: &Text, ctm: Matrix, scissor: Rect) {}
 
     fn clip_stroke_text(
         &mut self,
         text: &Text,
         stroke_state: &StrokeState,
-        cmt: Matrix,
+        ctm: Matrix,
         scissor: Rect,
     ) {
     }
 
-    fn ignore_text(&mut self, text: &Text, cmt: Matrix) {}
+    fn ignore_text(&mut self, text: &Text, ctm: Matrix) {}
 
-    fn fill_shade(&mut self, shade: &Shade, cmt: Matrix, alpha: f32, cp: ColorParams) {}
+    fn fill_shade(&mut self, shade: &Shade, ctm: Matrix, alpha: f32, cp: ColorParams) {}
 
-    fn fill_image(&mut self, img: &Image, cmt: Matrix, alpha: f32, cp: ColorParams) {}
+    fn fill_image(&mut self, img: &Image, ctm: Matrix, alpha: f32, cp: ColorParams) {}
 
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn fill_image_mask(
         &mut self,
         img: &Image,
-        cmt: Matrix,
+        ctm: Matrix,
         color_space: &Colorspace,
         color: &[f32],
         alpha: f32,
@@ -117,12 +111,12 @@ pub trait NativeDevice: 'static {
     ) {
     }
 
-    fn clip_image_mask(&mut self, img: &Image, cmt: Matrix, scissor: Rect) {}
+    fn clip_image_mask(&mut self, img: &Image, ctm: Matrix, scissor: Rect) {}
 
     fn pop_clip(&mut self) {}
 
-    /// The colors in `color` must match the colorspace `cs`, as described in
-    /// [`Colorspace::convert_color`]
+    /// As many numbers in `color` as the colorspace `cs` has, see
+    /// [`Colorspace::n`]
     fn begin_mask(
         &mut self,
         area: Rect,
@@ -148,22 +142,11 @@ pub trait NativeDevice: 'static {
 
     fn end_group(&mut self) {}
 
-    fn begin_tile(
-        &mut self,
-        area: Rect,
-        view: Rect,
-        x_step: f32,
-        y_step: f32,
-        ctm: Matrix,
-        id: Option<NonZero<i32>>,
-        doc_id: Option<NonZero<i32>>,
-    ) -> Option<NonZero<i32>> {
-        None
-    }
+    fn begin_tile(&mut self, area: Rect, view: Rect, x_step: f32, y_step: f32, ctm: Matrix) {}
 
     fn end_tile(&mut self) {}
 
-    fn render_flags(&mut self, set: DeviceFlag, clear: DeviceFlag) {}
+    fn render_flags(&mut self, set: DeviceFlags, clear: DeviceFlags) {}
 
     fn set_default_colorspaces(&mut self, default_cs: &DefaultColorspaces) {}
 
@@ -180,501 +163,90 @@ pub trait NativeDevice: 'static {
     fn end_metatext(&mut self) {}
 }
 
-impl<T: NativeDevice + ?Sized> NativeDevice for Box<T> {
-    fn close_device(&mut self) {
-        (**self).close_device();
-    }
-
-    fn fill_path(
-        &mut self,
-        path: &Path,
-        even_odd: bool,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        (**self).fill_path(path, even_odd, cmt, color_space, color, alpha, cp);
-    }
-
-    fn stroke_path(
-        &mut self,
-        path: &Path,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        (**self).stroke_path(path, stroke_state, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_path(&mut self, path: &Path, even_odd: bool, cmt: Matrix, scissor: Rect) {
-        (**self).clip_path(path, even_odd, cmt, scissor);
-    }
-
-    fn clip_stroke_path(
-        &mut self,
-        path: &Path,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        scissor: Rect,
-    ) {
-        (**self).clip_stroke_path(path, stroke_state, cmt, scissor)
-    }
-
-    fn fill_text(
-        &mut self,
-        text: &Text,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        (**self).fill_text(text, cmt, color_space, color, alpha, cp);
-    }
-
-    fn stroke_text(
-        &mut self,
-        text: &Text,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        (**self).stroke_text(text, stroke_state, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_text(&mut self, text: &Text, cmt: Matrix, scissor: Rect) {
-        (**self).clip_text(text, cmt, scissor);
-    }
-
-    fn clip_stroke_text(
-        &mut self,
-        text: &Text,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        scissor: Rect,
-    ) {
-        (**self).clip_stroke_text(text, stroke_state, cmt, scissor);
-    }
-
-    fn ignore_text(&mut self, text: &Text, cmt: Matrix) {
-        (**self).ignore_text(text, cmt);
-    }
-
-    fn fill_shade(&mut self, shade: &Shade, cmt: Matrix, alpha: f32, cp: ColorParams) {
-        (**self).fill_shade(shade, cmt, alpha, cp);
-    }
-
-    fn fill_image(&mut self, img: &Image, cmt: Matrix, alpha: f32, cp: ColorParams) {
-        (**self).fill_image(img, cmt, alpha, cp);
-    }
-
-    fn fill_image_mask(
-        &mut self,
-        img: &Image,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        (**self).fill_image_mask(img, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_image_mask(&mut self, img: &Image, cmt: Matrix, scissor: Rect) {
-        (**self).clip_image_mask(img, cmt, scissor);
-    }
-
-    fn pop_clip(&mut self) {
-        (**self).pop_clip();
-    }
-
-    fn begin_mask(
-        &mut self,
-        area: Rect,
-        luminosity: bool,
-        color_space: &Colorspace,
-        color: &[f32],
-        cp: ColorParams,
-    ) {
-        (**self).begin_mask(area, luminosity, color_space, color, cp);
-    }
-
-    fn end_mask(&mut self, f: &Function) {
-        (**self).end_mask(f);
-    }
-
-    fn begin_group(
-        &mut self,
-        area: Rect,
-        cs: &Colorspace,
-        isolated: bool,
-        knockout: bool,
-        blendmode: BlendMode,
-        alpha: f32,
-    ) {
-        (**self).begin_group(area, cs, isolated, knockout, blendmode, alpha);
-    }
-
-    fn end_group(&mut self) {
-        (**self).end_group();
-    }
-
-    fn begin_tile(
-        &mut self,
-        area: Rect,
-        view: Rect,
-        x_step: f32,
-        y_step: f32,
-        ctm: Matrix,
-        id: Option<NonZero<i32>>,
-        doc_id: Option<NonZero<i32>>,
-    ) -> Option<NonZero<i32>> {
-        (**self).begin_tile(area, view, x_step, y_step, ctm, id, doc_id)
-    }
-
-    fn end_tile(&mut self) {
-        (**self).end_tile();
-    }
-
-    fn render_flags(&mut self, set: DeviceFlag, clear: DeviceFlag) {
-        (**self).render_flags(set, clear);
-    }
-
-    fn set_default_colorspaces(&mut self, default_cs: &DefaultColorspaces) {
-        (**self).set_default_colorspaces(default_cs);
-    }
-
-    fn begin_layer(&mut self, name: &str) {
-        (**self).begin_layer(name);
-    }
-
-    fn end_layer(&mut self) {
-        (**self).end_layer();
-    }
-
-    fn begin_structure(&mut self, standard: Structure, raw: &str, idx: i32) {
-        (**self).begin_structure(standard, raw, idx);
-    }
-
-    fn end_structure(&mut self) {
-        (**self).end_structure();
-    }
-
-    fn begin_metatext(&mut self, meta: Metatext, text: &str) {
-        (**self).begin_metatext(meta, text);
-    }
-
-    fn end_metatext(&mut self) {
-        (**self).end_metatext();
+impl DisplayList {
+    /// Sends every drawing command of the list to `device`, then hands it back.
+    pub fn replay<D: NativeDevice>(&self, mut device: D, ctm: &Matrix) -> Result<D, Error> {
+        let target = create(&raw mut device)?;
+        self.run(&target, ctm, Rect::INF)?;
+        // SAFETY: `create` made it a `CDevice<D>`.
+        let missed = unsafe { (*target.dev.cast::<CDevice<D>>()).missed };
+        // It points at `device`.
+        drop(target);
+        if missed {
+            return Err(Error::InvalidArgument(
+                "a drawing command was missed".into(),
+            ));
+        }
+        Ok(device)
     }
 }
 
-impl<T: NativeDevice + ?Sized> NativeDevice for Rc<RefCell<T>> {
-    fn close_device(&mut self) {
-        self.borrow_mut().close_device();
-    }
+/// `device` must outlive the answer, and only the answer may use it until then.
+fn create<D: NativeDevice>(device: *mut D) -> Result<Device, Error> {
+    let size = size_of::<CDevice<D>>() as c_int;
+    let c_device: *mut CDevice<D> =
+        unsafe { ffi_try!(mupdf_new_device_of_size(context(), size)) }?.cast();
+    // SAFETY: MuPDF just allocated this much zeroed memory for us.
+    let c_device = unsafe { &mut *c_device };
+    c_device.device = device;
 
-    fn fill_path(
-        &mut self,
-        path: &Path,
-        even_odd: bool,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .fill_path(path, even_odd, cmt, color_space, color, alpha, cp);
-    }
+    let base = &mut c_device.base;
+    base.fill_path = Some(fill_path::<D>);
+    base.stroke_path = Some(stroke_path::<D>);
+    base.clip_path = Some(clip_path::<D>);
+    base.clip_stroke_path = Some(clip_stroke_path::<D>);
+    base.fill_text = Some(fill_text::<D>);
+    base.stroke_text = Some(stroke_text::<D>);
+    base.clip_text = Some(clip_text::<D>);
+    base.clip_stroke_text = Some(clip_stroke_text::<D>);
+    base.ignore_text = Some(ignore_text::<D>);
+    base.fill_shade = Some(fill_shade::<D>);
+    base.fill_image = Some(fill_image::<D>);
+    base.fill_image_mask = Some(fill_image_mask::<D>);
+    base.clip_image_mask = Some(clip_image_mask::<D>);
+    base.pop_clip = Some(pop_clip::<D>);
+    base.begin_mask = Some(begin_mask::<D>);
+    base.end_mask = Some(end_mask::<D>);
+    base.begin_group = Some(begin_group::<D>);
+    base.end_group = Some(end_group::<D>);
+    base.begin_tile = Some(begin_tile::<D>);
+    base.end_tile = Some(end_tile::<D>);
+    base.render_flags = Some(render_flags::<D>);
+    base.set_default_colorspaces = Some(set_default_colorspaces::<D>);
+    base.begin_layer = Some(begin_layer::<D>);
+    base.end_layer = Some(end_layer::<D>);
+    base.begin_structure = Some(begin_structure::<D>);
+    base.end_structure = Some(end_structure::<D>);
+    base.begin_metatext = Some(begin_metatext::<D>);
+    base.end_metatext = Some(end_metatext::<D>);
 
-    fn stroke_path(
-        &mut self,
-        path: &Path,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .stroke_path(path, stroke_state, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_path(&mut self, path: &Path, even_odd: bool, cmt: Matrix, scissor: Rect) {
-        self.borrow_mut().clip_path(path, even_odd, cmt, scissor);
-    }
-
-    fn clip_stroke_path(
-        &mut self,
-        path: &Path,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        scissor: Rect,
-    ) {
-        self.borrow_mut()
-            .clip_stroke_path(path, stroke_state, cmt, scissor);
-    }
-
-    fn fill_text(
-        &mut self,
-        text: &Text,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .fill_text(text, cmt, color_space, color, alpha, cp);
-    }
-
-    fn stroke_text(
-        &mut self,
-        text: &Text,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .stroke_text(text, stroke_state, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_text(&mut self, text: &Text, cmt: Matrix, scissor: Rect) {
-        self.borrow_mut().clip_text(text, cmt, scissor);
-    }
-
-    fn clip_stroke_text(
-        &mut self,
-        text: &Text,
-        stroke_state: &StrokeState,
-        cmt: Matrix,
-        scissor: Rect,
-    ) {
-        self.borrow_mut()
-            .clip_stroke_text(text, stroke_state, cmt, scissor);
-    }
-
-    fn ignore_text(&mut self, text: &Text, cmt: Matrix) {
-        self.borrow_mut().ignore_text(text, cmt);
-    }
-
-    fn fill_shade(&mut self, shade: &Shade, cmt: Matrix, alpha: f32, cp: ColorParams) {
-        self.borrow_mut().fill_shade(shade, cmt, alpha, cp);
-    }
-
-    fn fill_image(&mut self, img: &Image, cmt: Matrix, alpha: f32, cp: ColorParams) {
-        self.borrow_mut().fill_image(img, cmt, alpha, cp);
-    }
-
-    fn fill_image_mask(
-        &mut self,
-        img: &Image,
-        cmt: Matrix,
-        color_space: &Colorspace,
-        color: &[f32],
-        alpha: f32,
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .fill_image_mask(img, cmt, color_space, color, alpha, cp);
-    }
-
-    fn clip_image_mask(&mut self, img: &Image, cmt: Matrix, scissor: Rect) {
-        self.borrow_mut().clip_image_mask(img, cmt, scissor);
-    }
-
-    fn pop_clip(&mut self) {
-        self.borrow_mut().pop_clip();
-    }
-
-    fn begin_mask(
-        &mut self,
-        area: Rect,
-        luminosity: bool,
-        color_space: &Colorspace,
-        color: &[f32],
-        cp: ColorParams,
-    ) {
-        self.borrow_mut()
-            .begin_mask(area, luminosity, color_space, color, cp);
-    }
-
-    fn end_mask(&mut self, f: &Function) {
-        self.borrow_mut().end_mask(f);
-    }
-
-    fn begin_group(
-        &mut self,
-        area: Rect,
-        cs: &Colorspace,
-        isolated: bool,
-        knockout: bool,
-        blendmode: BlendMode,
-        alpha: f32,
-    ) {
-        self.borrow_mut()
-            .begin_group(area, cs, isolated, knockout, blendmode, alpha);
-    }
-
-    fn end_group(&mut self) {
-        self.borrow_mut().end_group();
-    }
-
-    fn begin_tile(
-        &mut self,
-        area: Rect,
-        view: Rect,
-        x_step: f32,
-        y_step: f32,
-        ctm: Matrix,
-        id: Option<NonZero<i32>>,
-        doc_id: Option<NonZero<i32>>,
-    ) -> Option<NonZero<i32>> {
-        self.borrow_mut()
-            .begin_tile(area, view, x_step, y_step, ctm, id, doc_id)
-    }
-
-    fn end_tile(&mut self) {
-        self.borrow_mut().end_tile();
-    }
-
-    fn render_flags(&mut self, set: DeviceFlag, clear: DeviceFlag) {
-        self.borrow_mut().render_flags(set, clear);
-    }
-
-    fn set_default_colorspaces(&mut self, default_cs: &DefaultColorspaces) {
-        self.borrow_mut().set_default_colorspaces(default_cs);
-    }
-
-    fn begin_layer(&mut self, name: &str) {
-        self.borrow_mut().begin_layer(name);
-    }
-
-    fn end_layer(&mut self) {
-        self.borrow_mut().end_layer();
-    }
-
-    fn begin_structure(&mut self, standard: Structure, raw: &str, idx: i32) {
-        self.borrow_mut().begin_structure(standard, raw, idx);
-    }
-
-    fn end_structure(&mut self) {
-        self.borrow_mut().end_structure();
-    }
-
-    fn begin_metatext(&mut self, meta: Metatext, text: &str) {
-        self.borrow_mut().begin_metatext(meta, text);
-    }
-
-    fn end_metatext(&mut self) {
-        self.borrow_mut().end_metatext();
-    }
-}
-
-/// ```compile_fail
-/// use mupdf::{Device, NativeDevice};
-///
-/// #[repr(align(32))]
-/// struct U256(#[allow(dead_code)] [u128; 2]);
-///
-/// impl NativeDevice for U256 {}
-///
-/// Device::from_native(U256([0, 0])).unwrap();
-/// ```
-pub(crate) fn create<D: NativeDevice>(device: D) -> Result<Device, Error> {
-    const {
-        assert!(align_of::<D>() <= align_of::<max_align_t>());
-    }
-
-    let ret = unsafe {
-        let c_device: *mut CDevice<D> =
-            ffi_try!(mupdf_new_derived_device(context(), c"RustDevice"))?;
-        ptr::write(&raw mut (*c_device).rust_device, device);
-
-        (*c_device).base.close_device = Some(close_device::<D>);
-        (*c_device).base.drop_device = Some(drop_device::<D>);
-
-        (*c_device).base.fill_path = Some(fill_path::<D>);
-        (*c_device).base.stroke_path = Some(stroke_path::<D>);
-        (*c_device).base.clip_path = Some(clip_path::<D>);
-        (*c_device).base.clip_stroke_path = Some(clip_stroke_path::<D>);
-
-        (*c_device).base.fill_text = Some(fill_text::<D>);
-        (*c_device).base.stroke_text = Some(stroke_text::<D>);
-        (*c_device).base.clip_text = Some(clip_text::<D>);
-        (*c_device).base.clip_stroke_text = Some(clip_stroke_text::<D>);
-        (*c_device).base.ignore_text = Some(ignore_text::<D>);
-
-        (*c_device).base.fill_shade = Some(fill_shade::<D>);
-        (*c_device).base.fill_image = Some(fill_image::<D>);
-        (*c_device).base.fill_image_mask = Some(fill_image_mask::<D>);
-        (*c_device).base.clip_image_mask = Some(clip_image_mask::<D>);
-
-        (*c_device).base.pop_clip = Some(pop_clip::<D>);
-
-        (*c_device).base.begin_mask = Some(begin_mask::<D>);
-        (*c_device).base.end_mask = Some(end_mask::<D>);
-        (*c_device).base.begin_group = Some(begin_group::<D>);
-        (*c_device).base.end_group = Some(end_group::<D>);
-
-        (*c_device).base.begin_tile = Some(begin_tile::<D>);
-        (*c_device).base.end_tile = Some(end_tile::<D>);
-
-        (*c_device).base.render_flags = Some(render_flags::<D>);
-        (*c_device).base.set_default_colorspaces = Some(set_default_colorspaces::<D>);
-
-        (*c_device).base.begin_layer = Some(begin_layer::<D>);
-        (*c_device).base.end_layer = Some(end_layer::<D>);
-
-        (*c_device).base.begin_structure = Some(begin_structure::<D>);
-        (*c_device).base.end_structure = Some(end_structure::<D>);
-
-        (*c_device).base.begin_metatext = Some(begin_metatext::<D>);
-        (*c_device).base.end_metatext = Some(end_metatext::<D>);
-
-        Device::from_raw(c_device.cast(), ptr::null_mut())
-    };
-    Ok(ret)
+    Ok(Device {
+        dev: (&raw mut *c_device).cast(),
+        list: None,
+    })
 }
 
 #[repr(C)]
 struct CDevice<D> {
     base: fz_device,
-    rust_device: D,
+    device: *mut D,
+    /// A command panicked, so `device` has not seen everything.
+    missed: bool,
 }
 
 // MuPDF invokes these callbacks with pointers borrowed for the duration of each callback. The
 // temporary Rust wrappers created here must not take ownership of those pointers, so callbacks use
 // `ManuallyDrop` to prevent Drop impls from releasing borrowed MuPDF objects. Color slices are
 // formed from `color` with the component count reported by the corresponding MuPDF colorspace.
-unsafe fn with_rust_device<D: NativeDevice, T: Default>(
-    dev: *mut fz_device,
-    f: impl FnOnce(&mut D) -> T,
-) -> T {
-    // SAFETY: `dev` is the `base` field of a `CDevice<D>` allocated by `create`. MuPDF calls these
-    // callbacks only while that device is alive, and `drop_device` drops the embedded Rust value
-    // exactly once.
-    unsafe {
-        let c_device: *mut CDevice<D> = dev.cast();
-        let rust_device = &mut (*c_device).rust_device;
-        // A panic cannot unwind into MuPDF's C code: it would abort the
-        // whole program. Stop it here; the call then does nothing.
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(rust_device)))
-            .unwrap_or_default()
-    }
+unsafe fn with_rust_device<D: NativeDevice>(dev: *mut fz_device, f: impl FnOnce(&mut D)) {
+    // SAFETY: `dev` is the `base` field of a `CDevice<D>` made by `create`, and MuPDF calls these
+    // callbacks one at a time, only while that device is alive.
+    let c_device = unsafe { &mut *dev.cast::<CDevice<D>>() };
+    let device = unsafe { &mut *c_device.device };
+    // A panic cannot unwind into MuPDF's C code: it would abort the
+    // whole program. Stop it here; `replay` then fails.
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(device)));
+    c_device.missed |= done.is_err();
 }
 
 /// A C string from MuPDF as text, with any bytes that are not UTF-8
@@ -690,35 +262,20 @@ unsafe fn lossy(text: *const c_char) -> String {
         .into_owned()
 }
 
-unsafe extern "C" fn close_device<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
-    unsafe {
-        with_rust_device::<D, _>(dev, |dev| dev.close_device());
-    }
-}
-
-unsafe extern "C" fn drop_device<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
-    unsafe {
-        let c_device: *mut CDevice<D> = dev.cast();
-        let rust_device = &raw mut (*c_device).rust_device;
-
-        ptr::drop_in_place(rust_device);
-    }
-}
-
 unsafe extern "C" fn fill_path<D: NativeDevice>(
     _ctx: *mut fz_context,
     dev: *mut fz_device,
     path: *const fz_path,
     even_odd: c_int,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     color_space: *mut fz_colorspace,
     color: *const f32,
     alpha: f32,
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
             let path = ManuallyDrop::new(Path::from_raw(path.cast_mut()));
@@ -726,7 +283,7 @@ unsafe extern "C" fn fill_path<D: NativeDevice>(
             dev.fill_path(
                 &path,
                 even_odd != 0,
-                cmt.into(),
+                ctm.into(),
                 &cs,
                 slice::from_raw_parts(color, cs_n),
                 alpha,
@@ -741,26 +298,26 @@ unsafe extern "C" fn stroke_path<D: NativeDevice>(
     dev: *mut fz_device,
     path: *const fz_path,
     stroke_state: *const fz_stroke_state,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     color_space: *mut fz_colorspace,
     color: *const f32,
     alpha: f32,
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
             let path = ManuallyDrop::new(Path::from_raw(path.cast_mut()));
-            let stroke_state = ManuallyDrop::new(StrokeState {
+            let stroke_state = StrokeState {
                 inner: stroke_state.cast_mut(),
-            });
+            };
 
             dev.stroke_path(
                 &path,
                 &stroke_state,
-                cmt.into(),
+                ctm.into(),
                 &cs,
                 slice::from_raw_parts(color, cs_n),
                 alpha,
@@ -775,14 +332,14 @@ unsafe extern "C" fn clip_path<D: NativeDevice>(
     dev: *mut fz_device,
     path: *const fz_path,
     even_odd: c_int,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     scissor: fz_rect,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             let path = ManuallyDrop::new(Path::from_raw(path.cast_mut()));
 
-            dev.clip_path(&path, even_odd != 0, cmt.into(), scissor.into());
+            dev.clip_path(&path, even_odd != 0, ctm.into(), scissor.into());
         });
     }
 }
@@ -792,17 +349,17 @@ unsafe extern "C" fn clip_stroke_path<D: NativeDevice>(
     dev: *mut fz_device,
     path: *const fz_path,
     stroke_state: *const fz_stroke_state,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     scissor: fz_rect,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             let path = ManuallyDrop::new(Path::from_raw(path.cast_mut()));
-            let stroke_state = ManuallyDrop::new(StrokeState {
+            let stroke_state = StrokeState {
                 inner: stroke_state.cast_mut(),
-            });
+            };
 
-            dev.clip_stroke_path(&path, &stroke_state, cmt.into(), scissor.into());
+            dev.clip_stroke_path(&path, &stroke_state, ctm.into(), scissor.into());
         });
     }
 }
@@ -811,24 +368,24 @@ unsafe extern "C" fn fill_text<D: NativeDevice>(
     _ctx: *mut fz_context,
     dev: *mut fz_device,
     text: *const fz_text,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     color_space: *mut fz_colorspace,
     color: *const f32,
     alpha: f32,
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
-            let text = ManuallyDrop::new(Text {
+            let text = Text {
                 inner: text.cast_mut(),
-            });
+            };
 
             dev.fill_text(
                 &text,
-                cmt.into(),
+                ctm.into(),
                 &cs,
                 slice::from_raw_parts(color, cs_n),
                 alpha,
@@ -843,28 +400,28 @@ unsafe extern "C" fn stroke_text<D: NativeDevice>(
     dev: *mut fz_device,
     text: *const fz_text,
     stroke_state: *const fz_stroke_state,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     color_space: *mut fz_colorspace,
     color: *const f32,
     alpha: f32,
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
-            let text = ManuallyDrop::new(Text {
+            let text = Text {
                 inner: text.cast_mut(),
-            });
-            let stroke_state = ManuallyDrop::new(StrokeState {
+            };
+            let stroke_state = StrokeState {
                 inner: stroke_state.cast_mut(),
-            });
+            };
 
             dev.stroke_text(
                 &text,
                 &stroke_state,
-                cmt.into(),
+                ctm.into(),
                 &cs,
                 slice::from_raw_parts(color, cs_n),
                 alpha,
@@ -878,16 +435,16 @@ unsafe extern "C" fn clip_text<D: NativeDevice>(
     _ctx: *mut fz_context,
     dev: *mut fz_device,
     text: *const fz_text,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     scissor: fz_rect,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let text = ManuallyDrop::new(Text {
+        with_rust_device::<D>(dev, |dev| {
+            let text = Text {
                 inner: text.cast_mut(),
-            });
+            };
 
-            dev.clip_text(&text, cmt.into(), scissor.into());
+            dev.clip_text(&text, ctm.into(), scissor.into());
         });
     }
 }
@@ -897,19 +454,19 @@ unsafe extern "C" fn clip_stroke_text<D: NativeDevice>(
     dev: *mut fz_device,
     text: *const fz_text,
     stroke_state: *const fz_stroke_state,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     scissor: fz_rect,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let text = ManuallyDrop::new(Text {
+        with_rust_device::<D>(dev, |dev| {
+            let text = Text {
                 inner: text.cast_mut(),
-            });
-            let stroke_state = ManuallyDrop::new(StrokeState {
+            };
+            let stroke_state = StrokeState {
                 inner: stroke_state.cast_mut(),
-            });
+            };
 
-            dev.clip_stroke_text(&text, &stroke_state, cmt.into(), scissor.into());
+            dev.clip_stroke_text(&text, &stroke_state, ctm.into(), scissor.into());
         });
     }
 }
@@ -918,15 +475,15 @@ unsafe extern "C" fn ignore_text<D: NativeDevice>(
     _ctx: *mut fz_context,
     dev: *mut fz_device,
     text: *const fz_text,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let text = ManuallyDrop::new(Text {
+        with_rust_device::<D>(dev, |dev| {
+            let text = Text {
                 inner: text.cast_mut(),
-            });
+            };
 
-            dev.ignore_text(&text, cmt.into());
+            dev.ignore_text(&text, ctm.into());
         });
     }
 }
@@ -940,10 +497,13 @@ unsafe extern "C" fn fill_shade<D: NativeDevice>(
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let shade = ManuallyDrop::new(Shade { inner: shd });
-
-            dev.fill_shade(&shade, ctm.into(), alpha, color_params.into());
+        with_rust_device::<D>(dev, |dev| {
+            dev.fill_shade(
+                &Shade { inner: shd },
+                ctm.into(),
+                alpha,
+                color_params.into(),
+            );
         });
     }
 }
@@ -957,7 +517,7 @@ unsafe extern "C" fn fill_image<D: NativeDevice>(
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             let img = ManuallyDrop::new(Image::from_raw(img));
 
             dev.fill_image(&img, ctm.into(), alpha, color_params.into());
@@ -976,8 +536,8 @@ unsafe extern "C" fn fill_image_mask<D: NativeDevice>(
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
             let img = ManuallyDrop::new(Image::from_raw(img));
@@ -998,21 +558,21 @@ unsafe extern "C" fn clip_image_mask<D: NativeDevice>(
     _ctx: *mut fz_context,
     dev: *mut fz_device,
     img: *mut fz_image,
-    cmt: fz_matrix,
+    ctm: fz_matrix,
     scissor: fz_rect,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             let img = ManuallyDrop::new(Image::from_raw(img));
 
-            dev.clip_image_mask(&img, cmt.into(), scissor.into());
+            dev.clip_image_mask(&img, ctm.into(), scissor.into());
         });
     }
 }
 
 unsafe extern "C" fn pop_clip<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.pop_clip();
         });
     }
@@ -1028,8 +588,8 @@ unsafe extern "C" fn begin_mask<D: NativeDevice>(
     color_params: fz_color_params,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
             let cs_n = cs.n() as usize;
 
             dev.begin_mask(
@@ -1049,10 +609,8 @@ unsafe extern "C" fn end_mask<D: NativeDevice>(
     f: *mut fz_function,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let f = ManuallyDrop::new(Function { inner: f });
-
-            dev.end_mask(&f);
+        with_rust_device::<D>(dev, |dev| {
+            dev.end_mask(&Function { inner: f });
         });
     }
 }
@@ -1068,16 +626,15 @@ unsafe extern "C" fn begin_group<D: NativeDevice>(
     alpha: f32,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let cs = ManuallyDrop::new(Colorspace::from_raw(color_space));
+        with_rust_device::<D>(dev, |dev| {
+            let cs = Colorspace::from_raw(color_space);
 
             dev.begin_group(
                 area.into(),
                 &cs,
                 isolated != 0,
                 knockout != 0,
-                // MuPDF only passes its own blend modes.
-                blendmode.try_into().unwrap_or(BlendMode::Normal),
+                BlendMode(blendmode),
                 alpha,
             );
         });
@@ -1086,7 +643,7 @@ unsafe extern "C" fn begin_group<D: NativeDevice>(
 
 unsafe extern "C" fn end_group<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.end_group();
         });
     }
@@ -1100,28 +657,21 @@ unsafe extern "C" fn begin_tile<D: NativeDevice>(
     xstep: f32,
     ystep: f32,
     ctm: fz_matrix,
-    id: c_int,
-    doc_id: c_int,
+    _id: c_int,
+    _doc_id: c_int,
 ) -> c_int {
     unsafe {
-        let i = with_rust_device::<D, _>(dev, |dev| {
-            dev.begin_tile(
-                area.into(),
-                view.into(),
-                xstep,
-                ystep,
-                ctm.into(),
-                NonZero::new(id as i32),
-                NonZero::new(doc_id as i32),
-            )
+        with_rust_device::<D>(dev, |dev| {
+            dev.begin_tile(area.into(), view.into(), xstep, ystep, ctm.into());
         });
-        i.map_or(0, NonZero::get) as c_int
     }
+    // No copy of the tile is kept: MuPDF sends its contents every time.
+    0
 }
 
 unsafe extern "C" fn end_tile<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.end_tile();
         });
     }
@@ -1134,11 +684,8 @@ unsafe extern "C" fn render_flags<D: NativeDevice>(
     clear: c_int,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            dev.render_flags(
-                DeviceFlag::from_bits_truncate(set as u32),
-                DeviceFlag::from_bits_truncate(clear as u32),
-            );
+        with_rust_device::<D>(dev, |dev| {
+            dev.render_flags(DeviceFlags(set), DeviceFlags(clear));
         });
     }
 }
@@ -1149,10 +696,8 @@ unsafe extern "C" fn set_default_colorspaces<D: NativeDevice>(
     dcs: *mut fz_default_colorspaces,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let dcs = ManuallyDrop::new(DefaultColorspaces { inner: dcs });
-
-            dev.set_default_colorspaces(&dcs);
+        with_rust_device::<D>(dev, |dev| {
+            dev.set_default_colorspaces(&DefaultColorspaces { inner: dcs });
         });
     }
 }
@@ -1163,17 +708,15 @@ unsafe extern "C" fn begin_layer<D: NativeDevice>(
     layer_name: *const c_char,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let name = lossy(layer_name);
-
-            dev.begin_layer(&name);
+        with_rust_device::<D>(dev, |dev| {
+            dev.begin_layer(&lossy(layer_name));
         });
     }
 }
 
 unsafe extern "C" fn end_layer<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.end_layer();
         });
     }
@@ -1187,18 +730,15 @@ unsafe extern "C" fn begin_structure<D: NativeDevice>(
     idx: c_int,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let standard = Structure::try_from(standard as i32).unwrap_or(Structure::Invalid);
-            let raw = lossy(raw);
-
-            dev.begin_structure(standard, &raw, idx as i32);
+        with_rust_device::<D>(dev, |dev| {
+            dev.begin_structure(Structure(standard), &lossy(raw), idx);
         });
     }
 }
 
 unsafe extern "C" fn end_structure<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.end_structure();
         });
     }
@@ -1211,108 +751,16 @@ unsafe extern "C" fn begin_metatext<D: NativeDevice>(
     text: *const c_char,
 ) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
-            let meta = Metatext::try_from(meta).unwrap_or(Metatext::ActualText);
-            let text = lossy(text);
-
-            dev.begin_metatext(meta, &text);
+        with_rust_device::<D>(dev, |dev| {
+            dev.begin_metatext(Metatext(meta), &lossy(text));
         });
     }
 }
 
 unsafe extern "C" fn end_metatext<D: NativeDevice>(_ctx: *mut fz_context, dev: *mut fz_device) {
     unsafe {
-        with_rust_device::<D, _>(dev, |dev| {
+        with_rust_device::<D>(dev, |dev| {
             dev.end_metatext();
         });
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use std::{cell::RefCell, rc::Rc};
-
-    use crate::{
-        device::{Metatext, Structure},
-        Device, NativeDevice,
-    };
-
-    #[test]
-    fn native_device() {
-        #[derive(Default)]
-        struct Test {
-            begin_layer: u8,
-            end_layer: u8,
-            begin_structure: u8,
-            end_structure: u8,
-            begin_metatext: u8,
-            end_metatext: u8,
-        }
-
-        impl NativeDevice for Test {
-            fn begin_layer(&mut self, name: &str) {
-                assert_eq!(name, "begin layer name");
-                self.begin_layer += 1;
-            }
-
-            fn end_layer(&mut self) {
-                self.end_layer += 1;
-            }
-
-            fn begin_structure(&mut self, standard: Structure, raw: &str, idx: i32) {
-                assert_eq!(standard, Structure::Div);
-                assert_eq!(raw, "div");
-                assert_eq!(idx, 5);
-                self.begin_structure += 1;
-            }
-
-            fn end_structure(&mut self) {
-                self.end_structure += 1;
-            }
-
-            fn begin_metatext(&mut self, meta: Metatext, text: &str) {
-                assert_eq!(meta, Metatext::Title);
-                assert_eq!(text, "some text");
-                self.begin_metatext += 1;
-            }
-
-            fn end_metatext(&mut self) {
-                self.end_metatext += 1;
-            }
-        }
-
-        let ndev = Rc::new(RefCell::new(Test::default()));
-        let dev = Device::from_native(ndev.clone()).unwrap();
-
-        dev.begin_layer("begin layer name").unwrap();
-        assert_eq!(ndev.borrow().begin_layer, 1);
-        dev.end_layer().unwrap();
-        assert_eq!(ndev.borrow().end_layer, 1);
-
-        dev.begin_structure(Structure::Div, "div", 5).unwrap();
-        assert_eq!(ndev.borrow().begin_structure, 1);
-        dev.end_structure().unwrap();
-        assert_eq!(ndev.borrow().end_structure, 1);
-
-        dev.begin_metatext(Metatext::Title, "some text").unwrap();
-        assert_eq!(ndev.borrow().begin_metatext, 1);
-        dev.end_metatext().unwrap();
-        assert_eq!(ndev.borrow().end_metatext, 1);
-    }
-
-    #[test]
-    fn native_device_drop() {
-        struct DropDevice(#[allow(dead_code)] Rc<()>);
-
-        impl NativeDevice for DropDevice {}
-
-        let proof = Rc::new(());
-        let detector = proof.clone();
-        assert_eq!(Rc::strong_count(&proof), 2, "setup failed");
-
-        let dev = Device::from_native(DropDevice(detector)).unwrap();
-        assert_eq!(Rc::strong_count(&proof), 2, "dropped too early");
-        drop(dev);
-        assert_eq!(Rc::strong_count(&proof), 1, "not dropped");
     }
 }

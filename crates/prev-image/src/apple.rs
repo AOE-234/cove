@@ -186,6 +186,7 @@ unsafe extern "C" {
     fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
     fn CGImageRetain(image: CFTypeRef) -> CFTypeRef;
+    fn CGImageGetAlphaInfo(image: CFTypeRef) -> u32;
     fn CGImageGetWidth(image: CFTypeRef) -> usize;
     fn CGImageGetHeight(image: CFTypeRef) -> usize;
     fn CGImageGetColorSpace(image: CFTypeRef) -> CFTypeRef;
@@ -376,10 +377,7 @@ fn properties(source: &Source) -> Option<(u32, u32, u8)> {
 }
 
 fn check_size(width: u32, height: u32) -> crate::decode::Result<()> {
-    let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
-    image::Limits::default()
-        .reserve(rgba)
-        .map_err(|_| DecodeError::TooLarge(None))
+    crate::decode::check_image_size(width, height, 0)
 }
 
 fn is_raw(source: &Source) -> bool {
@@ -409,6 +407,9 @@ pub(crate) fn decode(bytes: &Arc<Vec<u8>>, format: ImageFormat) -> crate::decode
     };
     // ImageIO also recognizes unrelated formats. A renamed file in the
     // folder browser must not bypass the supported photo formats.
+    if format != ImageFormat::Raw && bytes.get(4..12) == Some(b"ftypcrx ") {
+        return Err(DecodeError::Unsupported(ImageFormat::Raw));
+    }
     if format != ImageFormat::Raw && bytes.get(4..8) != Some(b"ftyp") {
         return Err(invalid());
     }
@@ -441,7 +442,7 @@ pub fn tiff_pages(
             .ok_or_else(|| invalid().to_string())?;
         let frame = decoded
             .display_profile
-            .and_then(|p| p.convert(&frame))
+            .and_then(|p| p.to_srgb(&frame))
             .unwrap_or(frame);
         add(frame)?;
     }
@@ -671,6 +672,7 @@ fn heic_bytes(frame: &Frame, original: Option<Vec<u8>>) -> Option<Vec<u8>> {
             )) {
                 let copy = Owned::new(CGImageMetadataCreateMutableCopy(metadata.0))?;
                 for path in [
+                    c"xmp:Thumbnails",
                     c"tiff:Orientation",
                     c"tiff:ImageWidth",
                     c"tiff:ImageLength",
@@ -920,19 +922,12 @@ fn draw_into(image: &Owned, colours: Colours, pixels: &mut [u8]) -> Option<()> {
         );
     }
     drop(context);
-    unpremultiply(pixels);
-    Some(())
-}
-
-fn unpremultiply(pixels: &mut [u8]) {
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(pixel[3]);
-        if alpha != 0 && alpha != 255 {
-            for channel in &mut pixel[..3] {
-                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-            }
-        }
+    // SAFETY: the retained image still owns its pixel format. None,
+    // NoneSkipLast and NoneSkipFirst all draw completely opaque.
+    if !matches!(unsafe { CGImageGetAlphaInfo(image.0) }, 0 | 5 | 6) {
+        crate::unpremultiply(pixels);
     }
+    Some(())
 }
 
 /// The average colour of each cell of a `cells` × `cells` grid over an
@@ -1261,7 +1256,7 @@ mod tests {
     #[test]
     fn unpremultiplies_with_rounding() {
         let mut pixels = vec![64, 32, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0];
-        unpremultiply(&mut pixels);
+        crate::unpremultiply(&mut pixels);
         assert_eq!(pixels, vec![128, 64, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0]);
     }
 
@@ -1548,5 +1543,13 @@ mod tests {
         let bytes = Arc::new(b"not a photo at all".to_vec());
         assert!(copy(&bytes, |_| 100).is_none());
         assert_eq!(Arc::strong_count(&bytes), 1, "let go");
+    }
+    #[test]
+    fn canon_raw_cannot_be_opened_for_heic_overwrite() {
+        let bytes = b"\0\0\0\x18ftypcrx \0\0\0\x01";
+        assert_eq!(
+            crate::decode::decode(bytes, ImageFormat::Heif),
+            Err(DecodeError::Unsupported(ImageFormat::Raw))
+        );
     }
 }

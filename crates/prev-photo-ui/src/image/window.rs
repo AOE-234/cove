@@ -45,7 +45,7 @@ pub use chrome::tips_sheet;
 mod dnd;
 mod early;
 mod folder;
-mod half;
+pub(super) mod half;
 mod marked;
 mod markup;
 mod siblings;
@@ -110,6 +110,9 @@ pub struct LoadedImage {
     full: Option<Bytes>,
     profile: Option<DisplayProfile>,
     svg: Option<Svg>,
+    /// First page drawn while preparing the selected drawing. Consumed
+    /// when scheduling its first GPU upload.
+    opening_svg: Option<(f32, Handle)>,
     /// Exact UTF-8 source captured at load time for `Copy SVG Source`, so
     /// copying never reads a later on-disk replacement.
     svg_source: Option<Arc<String>>,
@@ -214,8 +217,10 @@ struct Shown {
     /// upload before replacing the frame shown during the step.
     stepping: bool,
     /// Generation of the edits a full-size render was started for and
-    /// has not come back from.
+    /// has not come back from. There is only ever one under way.
     full_rendering: Option<u64>,
+    /// Newer edits wait for that render to end, to be drawn in one go.
+    full_wanted: bool,
 }
 
 impl Shown {
@@ -258,6 +263,7 @@ impl Shown {
             kept_generation: 0,
             exported_generation: 0,
             full_rendering: None,
+            full_wanted: false,
             frame_allocations: HashMap::new(),
             frames_pending: HashSet::new(),
             reduced: None,
@@ -269,18 +275,14 @@ impl Shown {
         self.image.svg.is_none() && self.image.frames.len() == 1 && self.image.full.is_some()
     }
 
-    /// The image as currently edited, or the original.
-    fn current_frame(&self) -> Option<Arc<Frame>> {
+    /// The image as currently edited, or the original, sharing its bytes:
+    /// copying a whole photo here would hold the window up.
+    fn current_pixels(&self) -> Option<Pixels> {
         if let Some(edited) = &self.edited {
-            return Some(Arc::clone(edited));
+            return Some(Pixels::Raster(Arc::clone(edited)));
         }
-        let full = self.image.full.as_ref()?;
-        Some(Arc::new(Frame {
-            width: self.image.width,
-            height: self.image.height,
-            pixels: full.to_vec(),
-            delay: Duration::ZERO,
-        }))
+        let size = (self.image.width, self.image.height);
+        Some(Pixels::Opened(size, self.image.full.clone()?))
     }
 
     /// The image with every edit made so far, for export and print: the
@@ -294,7 +296,7 @@ impl Shown {
         {
             return Some(LatestFrame::Draw(Box::new(editor.render_full())));
         }
-        self.current_frame().map(LatestFrame::Drawn)
+        self.current_pixels().map(LatestFrame::Drawn)
     }
 }
 
@@ -305,7 +307,7 @@ enum LatestFrame {
         size: (u32, u32),
         background: Option<[u8; 3]>,
     },
-    Drawn(Arc<Frame>),
+    Drawn(Pixels),
     Draw(Box<dyn FnOnce() -> Frame + Send>),
 }
 
@@ -337,7 +339,8 @@ impl LatestFrame {
                 .render_exact(w, h, background)
                 .map(Arc::new)
                 .map_err(|e| e.describe()),
-            LatestFrame::Drawn(frame) => Ok(frame),
+            LatestFrame::Drawn(Pixels::Raster(frame)) => Ok(frame),
+            LatestFrame::Drawn(pixels) => pixels.draw(None).map(Arc::new),
             LatestFrame::Draw(job) => Ok(Arc::new(job())),
         }
     }
@@ -476,8 +479,6 @@ impl SplitImagePane {
     }
 }
 
-/// An export waiting for the user to confirm a name whose extension does
-/// not match the chosen format.
 /// What prev's export dialog asks: the format, the JPEG quality and, for
 /// SVG drawings, the size.
 #[derive(Debug, Clone)]
@@ -493,6 +494,8 @@ struct ExportChoice {
     open: bool,
 }
 
+/// An export waiting for the user to confirm a name whose extension does
+/// not match the chosen format.
 struct PendingExport {
     path: prev_store::atomic::ExportTarget,
     format: SaveFormat,

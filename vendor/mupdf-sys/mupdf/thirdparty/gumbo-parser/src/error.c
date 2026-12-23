@@ -38,26 +38,10 @@ static int print_message(
   int bytes_written = vsnprintf(
       output->data + output->length, remaining_capacity, format, args);
   va_end(args);
-#ifdef _MSC_VER
-  if (bytes_written == -1) {
-    // vsnprintf returns -1 on MSVC++ if there's not enough capacity, instead of
-    // returning the number of bytes that would've been written had there been
-    // enough.  In this case, we'll double the buffer size and hope it fits when
-    // we retry (letting it fail and returning 0 if it doesn't), since there's
-    // no way to smartly resize the buffer.
-    gumbo_string_buffer_reserve(parser, output->capacity * 2, output);
-    va_start(args, format);
-    int result = vsnprintf(
-        output->data + output->length, remaining_capacity, format, args);
-    va_end(args);
-    return result == -1 ? 0 : result;
-  }
-#else
   // -1 in standard C99 indicates an encoding error.  Return 0 and do nothing.
   if (bytes_written == -1) {
     return 0;
   }
-#endif
 
   if (bytes_written > remaining_capacity) {
     gumbo_string_buffer_reserve(

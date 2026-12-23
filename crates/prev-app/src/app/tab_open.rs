@@ -42,6 +42,8 @@ pub struct Batch {
     /// Files no longer where Start last saw them, by name: skipped.
     missing: Vec<String>,
     first_doc: Option<DocId>,
+    /// A message for the result of Combine, once it has its own tab.
+    notice: Option<String>,
 }
 
 impl Batch {
@@ -234,7 +236,7 @@ impl Prev {
         from: OpenFrom,
         detect: Probe,
     ) -> Task<Message> {
-        self.open_batch(paths, from, detect, None)
+        self.open_batch(paths, from, detect, None, None)
     }
 
     /// Opens the recent files picked on Start `id` together.
@@ -251,15 +253,16 @@ impl Prev {
             settings::OpenSeveral::SplitView if paths.len() != 2 => settings::OpenSeveral::Tabs,
             how => how,
         };
-        self.open_batch(paths, OpenFrom::Start(id), detect, Some(how))
+        self.open_batch(paths, OpenFrom::Start(id), detect, Some(how), None)
     }
 
-    fn open_batch(
+    pub(super) fn open_batch(
         &mut self,
         paths: Vec<PathBuf>,
         from: OpenFrom,
         detect: Probe,
         several: Option<settings::OpenSeveral>,
+        notice: Option<String>,
     ) -> Task<Message> {
         let source = match from {
             OpenFrom::Window(id)
@@ -343,6 +346,7 @@ impl Prev {
                 split: Default::default(),
                 missing: Vec::new(),
                 first_doc: None,
+                notice,
             },
         );
         Task::run(probe_paths(paths, detect), move |(ready, done)| {
@@ -587,11 +591,8 @@ impl Prev {
                     self.configure_pdf(&mut pdf);
                     let (doc, inserted) = self.insert_document(
                         Content::Document(Document {
-                            path,
-                            kind: Ok(Some(FileKind::Pdf)),
                             pdf: Some(Box::new(pdf)),
-                            images: None,
-                            markdown: None,
+                            ..Document::new(path, Ok(Some(FileKind::Pdf)))
                         }),
                         target,
                     );
@@ -608,11 +609,8 @@ impl Prev {
                     md.share_edits_with(original);
                     let (doc, inserted) = self.insert_document(
                         Content::Document(Document {
-                            path,
-                            kind: Ok(Some(FileKind::Markdown)),
-                            pdf: None,
-                            images: None,
                             markdown: Some(Box::new(md)),
+                            ..Document::new(path, Ok(Some(FileKind::Markdown)))
                         }),
                         target,
                     );
@@ -637,11 +635,8 @@ impl Prev {
                     }
                     let (doc, inserted) = self.insert_document(
                         Content::Document(Document {
-                            path,
-                            kind: Ok(None),
-                            pdf: None,
                             images: Some(Box::new(images)),
-                            markdown: None,
+                            ..Document::new(path, Ok(None))
                         }),
                         target,
                     );
@@ -730,6 +725,11 @@ impl Prev {
         batch.split = (split_host, split_docs);
         if let Some((doc, existing)) = first.filter(|_| !batch.focused) {
             batch.focused = true;
+            if let Some(notice) = batch.notice.take()
+                && let Some(tab) = self.tab_mut(doc)
+            {
+                tab.notice.get_or_insert(notice);
+            }
             let focus = if existing {
                 self.focus_doc(doc)
             } else {

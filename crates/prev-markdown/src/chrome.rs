@@ -516,26 +516,13 @@ impl MarkdownWindow {
     }
 
     pub(super) fn item_key(&self, index: usize) -> Option<String> {
-        let preferences = super::settings(&Theme::Light, 16.);
-        let item = self.items.get(index)?;
-        let key: String = match item {
-            iced::widget::markdown::Item::Heading(_, text)
-            | iced::widget::markdown::Item::Paragraph(text) => text
-                .spans(preferences.style)
-                .iter()
-                .flat_map(|span| span.text.chars())
-                .take(40)
-                .collect(),
-            iced::widget::markdown::Item::CodeBlock { code, .. } => code.chars().take(40).collect(),
-            iced::widget::markdown::Item::Image { url, .. } => url.chars().take(40).collect(),
-            _ => format!("{item:?}").chars().take(40).collect(),
-        };
-        Some(key)
+        let mut words = String::new();
+        position::opening_words(self.items.get(index..=index)?, &mut words);
+        Some(words.chars().take(40).collect())
     }
 
     pub(super) fn headings(&self) -> impl Iterator<Item = (usize, u8, String)> + '_ {
         use iced::widget::markdown::{HeadingLevel, Item};
-        let preferences = super::settings(&Theme::Light, 16.);
         self.items.iter().enumerate().filter_map(move |(i, item)| {
             let Item::Heading(level, text) = item else {
                 return None;
@@ -546,12 +533,7 @@ impl MarkdownWindow {
                 HeadingLevel::H3 => 3,
                 _ => return None,
             };
-            let title = text
-                .spans(preferences.style)
-                .iter()
-                .map(|fragment| fragment.text.as_ref())
-                .collect();
-            Some((i, level, title))
+            Some((i, level, text.plain_text()))
         })
     }
 
@@ -645,12 +627,26 @@ impl MarkdownWindow {
                 self.geometry.viewport = viewport.bounds().height;
                 self.geometry.extent =
                     (viewport.content_bounds().height - viewport.bounds().height).max(0.);
-                Task::batch([
-                    self.follow_split(0, viewport),
-                    self.measure_geometry().map(Message::Measured),
-                ])
+                // Scrolling moves no block: measure again only when the page
+                // was laid out anew.
+                let layout = position::Layout {
+                    page: viewport.content_bounds().size(),
+                    window: viewport.bounds().size(),
+                    font_size: self.font_size,
+                    revision: self.content_revision,
+                };
+                let measure = if self.measured.replace(layout) == Some(layout) {
+                    Task::none()
+                } else {
+                    self.measure_geometry().map(Message::Measured)
+                };
+                Task::batch([self.follow_split(0, viewport), measure])
             }
             Message::Measured(geometry) => {
+                // The page was out of sight: measure at the next scroll.
+                if geometry.blocks.iter().all(Option::is_none) {
+                    self.measured = None;
+                }
                 self.geometry = geometry;
                 Task::none()
             }
@@ -694,7 +690,7 @@ impl MarkdownWindow {
             Message::CopySource => {
                 self.chrome.context = None;
                 let text = if self.edit.is_dirty() || self.edit.active {
-                    self.edit.current_text()
+                    self.edit.current_text().to_owned()
                 } else {
                     self.source.as_ref().clone()
                 };
@@ -819,7 +815,6 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::TogglePan => self.update_chrome(Message::SetPanMode(!self.chrome.pan_mode)),
             Message::SetPanMode(pan) => {
                 self.laser.deactivate();
                 self.chrome.pan_mode = pan;

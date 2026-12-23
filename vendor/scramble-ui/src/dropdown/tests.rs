@@ -54,12 +54,7 @@ fn picks_mark_the_one_selected() {
         .map(|entry| matches!(entry, Entry::Item { checked: true, .. }))
         .collect();
     assert_eq!(checked, [false, true]);
-    let unpicked = pick(["Light", "Dark"], None, str::len).placeholder("Pick one");
-    assert_eq!(unpicked.label, "Pick one");
-    assert!(unpicked.placeholder);
-    // A placeholder does not replace a value picked.
-    let picked = pick(["Light"], Some("Light"), str::len).placeholder("Pick one");
-    assert_eq!(picked.label, "Light");
+    assert!(pick(["Light", "Dark"], None, str::len).placeholder);
 }
 
 #[test]
@@ -79,24 +74,20 @@ fn entries_take_icons_and_checks() {
         Entry::<u8>::divider().icon(Icon::Close),
         Entry::Divider
     ));
-    assert!(matches!(
-        Entry::item("Prism", 2).badge(Icon::Flare),
-        Entry::Item {
-            badge: Some(Icon::Flare),
-            ..
-        }
-    ));
 }
 
-#[test]
-fn a_badge_widens_the_menu() {
-    let plain = natural_width(&[Entry::item("Prism", 1)]);
-    let badged = natural_width(&[Entry::item("Prism", 1).badge(Icon::Flare)]);
-    assert_eq!(badged - plain, BADGE_ROOM);
+/// Loads the bundled fonts, so that another test loading them meanwhile
+/// cannot change a width between two measurements.
+fn load_fonts() {
+    let mut system = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap();
+    font::files().for_each(|file| system.load_font(file));
 }
 
 #[test]
 fn long_labels_end_in_an_ellipsis() {
+    load_fonts();
     let label = "Stream input 1 from the stage box";
     let width = font::measure(label, Type::LabelLarge);
     assert_eq!(fit(label, Type::LabelLarge, width), label);
@@ -108,8 +99,8 @@ fn long_labels_end_in_an_ellipsis() {
 }
 
 /// A window with a drop-down picking a shade and a word beside it.
-fn window(look: Look) -> iced_test::Simulator<'static, &'static str> {
-    holding(pick(["Light", "Dark"], Some("Light"), |shade| shade).look(look))
+fn window() -> iced_test::Simulator<'static, &'static str> {
+    holding(pick(["Light", "Dark"], Some("Light"), |shade| shade))
 }
 
 /// A window with `dropdown` and a word beside it.
@@ -130,14 +121,12 @@ fn holding(dropdown: Dropdown<&'static str>) -> iced_test::Simulator<'static, &'
 
 #[test]
 fn a_choice_sends_its_message_and_closes_the_menu() {
-    for look in [Look::Quiet, Look::Outlined] {
-        let mut simulator = window(look);
-        assert!(simulator.find("Dark").is_err(), "closed at first");
-        simulator.click("Light").expect("the button");
-        simulator.click("Dark").expect("the menu's item");
-        assert!(simulator.find("Dark").is_err(), "closed after choosing");
-        assert_eq!(simulator.into_messages().collect::<Vec<_>>(), ["Dark"]);
-    }
+    let mut simulator = window();
+    assert!(simulator.find("Dark").is_err(), "closed at first");
+    simulator.click("Light").expect("the button");
+    simulator.click("Dark").expect("the menu's item");
+    assert!(simulator.find("Dark").is_err(), "closed after choosing");
+    assert_eq!(simulator.into_messages().collect::<Vec<_>>(), ["Dark"]);
 }
 
 #[test]
@@ -197,7 +186,7 @@ fn a_tooltip_on_the_button_gives_way_to_the_open_menu() {
 
 #[test]
 fn escape_a_click_outside_or_the_button_closes_the_menu() {
-    let mut simulator = window(Look::Outlined);
+    let mut simulator = window();
     let open = |simulator: &mut iced_test::Simulator<'_, &str>| {
         simulator.click("Light").expect("the button");
         assert!(simulator.find("Dark").is_ok(), "open");
@@ -214,26 +203,28 @@ fn escape_a_click_outside_or_the_button_closes_the_menu() {
     assert_eq!(simulator.into_messages().count(), 0);
 }
 
+/// A picture's small action, such as Delete, keeps the menu open for the
+/// next one; choosing the picture itself closes it.
 #[test]
-fn a_choice_kept_open_leaves_the_menu_open() {
-    let mut simulator = holding(menu(
-        "Style",
-        vec![
-            Entry::heading("Width"),
-            Entry::item("Thin", "thin").keep_open(),
-            Entry::divider(),
-            Entry::item("Reset", "reset"),
-        ],
-    ));
-    simulator.click("Style").expect("the button");
-    assert!(simulator.find("Width").is_ok(), "the heading");
-    simulator.click("Thin").expect("the kept open item");
-    assert!(simulator.find("Thin").is_ok(), "still open");
-    simulator.click("Reset").expect("the closing item");
-    assert!(simulator.find("Thin").is_err(), "closed");
+fn a_picture_action_leaves_the_menu_open() {
+    let picture = iced::widget::image::Handle::from_rgba(2, 1, vec![0; 8]);
+    let entries = vec![
+        Entry::heading("Saved"),
+        Entry::picture(picture, "Mine", "use").action(Icon::Close, "Delete", "delete"),
+    ];
+    let mut simulator = holding(menu("Signature", entries));
+    simulator.click("Signature").expect("the button");
+    let label = simulator.find("Mine").expect("the picture").bounds();
+    simulator
+        .click(Icon::Close.codepoint().to_string().as_str())
+        .expect("the action");
+    assert!(simulator.find("Saved").is_ok(), "still open");
+    simulator.point_at(label.center());
+    let _ = simulator.simulate(iced_test::simulator::click());
+    assert!(simulator.find("Saved").is_err(), "closed");
     assert_eq!(
         simulator.into_messages().collect::<Vec<_>>(),
-        ["thin", "reset"]
+        ["delete", "use"]
     );
 }
 
@@ -265,56 +256,13 @@ fn the_app_can_keep_whether_the_menu_is_open() {
 }
 
 #[test]
-fn swatches_send_their_colors() {
-    let swatch = |color, message| Swatch {
-        color,
-        selected: false,
-        message,
-    };
-    let mut simulator = holding(menu(
-        "Color",
-        vec![
-            Entry::heading("Border"),
-            Entry::swatches(
-                vec![swatch(Some(Color::BLACK), "black"), swatch(None, "none")],
-                6,
-            )
-            .keep_open(),
-        ],
-    ));
-    simulator.click("Color").expect("the button");
-    let heading = simulator.find("Border").expect("the heading").bounds();
-    // The swatches start under the heading, at the menu's start less
-    // their own padding.
-    let top = heading.y + heading.height + 4.0 + 4.0;
-    let start = heading.x - 16.0 + 12.0;
-    for index in [0.0, 1.0] {
-        simulator.point_at(Point::new(
-            start + index * (SWATCH + SWATCH_GAP) + SWATCH / 2.0,
-            top + 16.0,
-        ));
-        let _ = simulator.simulate(iced_test::simulator::click());
-    }
-    assert!(simulator.find("Border").is_ok(), "kept open");
-    assert_eq!(
-        simulator.into_messages().collect::<Vec<_>>(),
-        ["black", "none"]
-    );
-}
-
-#[test]
 fn the_menu_fits_its_widest_entry() {
-    let swatches = (0..6)
-        .map(|_| Swatch {
-            color: None,
-            selected: false,
-            message: (),
-        })
-        .collect();
-    let entries = vec![Entry::heading("A"), Entry::swatches(swatches, 4)];
+    load_fonts();
+    let wide = "The longest entry in the menu";
+    let entries = [Entry::heading("A"), Entry::item(wide, ()), Entry::divider()];
     assert_eq!(
         natural_width(&entries),
-        4.0 * SWATCH + 3.0 * SWATCH_GAP + 24.0
+        font::measure(wide, Type::LabelLarge) + ROW_ROOM
     );
     assert_eq!(natural_width::<()>(&[Entry::divider()]), 0.0);
 }

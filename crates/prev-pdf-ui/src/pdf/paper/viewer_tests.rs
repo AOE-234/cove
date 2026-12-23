@@ -441,7 +441,11 @@ fn sharpen_worker_tiles_restore_exactly_at_the_same_zoom() {
         pixels.to_vec()
     };
     let orig = tile(&v);
-    let id = v.displays[&0].image_at(Point::new(50., 30.)).unwrap();
+    let Some(prev_pdf::engine::Figure::Image(id)) =
+        v.displays[&0].figure_at(Point::new(50., 30.), None)
+    else {
+        panic!("no picture there")
+    };
     let sharpened = outputs(v.set_enhancements(Enhancements::from([(
         0,
         vec![Enhancement {

@@ -15,12 +15,12 @@ impl Prev {
     pub(super) fn on_recent_files_read(
         &mut self,
         read: u64,
-        found: Option<Vec<(PathBuf, std::fs::Metadata)>>,
+        found: Option<Vec<start::RecentFile>>,
     ) -> Task<Message> {
         self.recent_slow = false;
         let again = std::mem::take(&mut self.recent_again);
         let listed = match found {
-            Some(files) if read == self.recent_reads => self.set_recent_files(files),
+            Some(files) if read == self.recent_reads => self.list_recent_files(files),
             _ => Task::none(),
         };
         let more = if again {
@@ -67,27 +67,14 @@ impl Prev {
         if self.share_customizer_entries.is_empty() {
             self.refresh_share_customizer_entries();
         }
-        if let Some(pos) = self
-            .share_customizer_entries
-            .iter()
-            .position(|e| e.id == entry_id)
-        {
-            let target = (pos as isize + delta as isize).clamp(
-                0,
-                self.share_customizer_entries.len().saturating_sub(1) as isize,
-            ) as usize;
-            if target != pos {
-                let item = self.share_customizer_entries.remove(pos);
-                self.share_customizer_entries.insert(target, item);
-                self.settings.share_order = self
-                    .share_customizer_entries
-                    .iter()
-                    .map(|e| e.id.clone())
-                    .collect();
-                self.save_settings();
-            }
-        }
-        Task::none()
+        let entries = &self.share_customizer_entries;
+        let Some(pos) = entries.iter().position(|e| e.id == entry_id) else {
+            return Task::none();
+        };
+        let target = pos
+            .saturating_add_signed(delta.into())
+            .min(entries.len() - 1);
+        self.on_reorder_share(pos, target)
     }
 
     pub(super) fn on_reorder_share(&mut self, from: usize, to: usize) -> Task<Message> {

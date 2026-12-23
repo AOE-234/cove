@@ -260,22 +260,12 @@ pub(crate) struct Frames {
     peak_zoom: f32,
 }
 
-fn percentile(values: &[f64], share: f64) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    sorted[((sorted.len() - 1) as f64 * share).round() as usize]
-}
+pub(crate) use crate::ms;
+use crate::stats::percentile;
 
-pub(crate) fn ms(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
-}
-
-/// Runs `steps` of scrolling, a frame each 8.3 ms in real time.
 mod pacing;
 
+/// Runs `steps` of scrolling, a frame each 8.3 ms in real time.
 fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
     drive(window, steps, cursor, |_, dy| mouse::ScrollDelta::Pixels {
         x: 0.0,

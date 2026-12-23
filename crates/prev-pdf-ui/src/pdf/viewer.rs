@@ -168,9 +168,10 @@ pub struct TextSelection {
 }
 
 impl TextSelection {
-    fn includes_page(self, page: usize) -> bool {
+    /// The pages it covers, first to last, whichever way it was dragged.
+    pub(in crate::pdf) fn pages(self) -> std::ops::RangeInclusive<usize> {
         let (a, b) = (self.anchor.0, self.focus.0);
-        (a.min(b)..=a.max(b)).contains(&page)
+        a.min(b)..=a.max(b)
     }
 }
 
@@ -237,7 +238,6 @@ pub enum PdfMessage {
     SearchOcrPage {
         generation: u64,
         page: usize,
-        read_from: SharedDisplay,
         text: Arc<TextLayout>,
         matches: Vec<Hit>,
         scanned: usize,
@@ -254,10 +254,12 @@ pub enum PdfMessage {
         scanned: usize,
         total: usize,
     },
-    /// This candidate needed no recognition or could not be read.
+    /// This candidate gave no words: it needed no recognition, or with
+    /// `failed` it could not be read.
     SearchOcrSkipped {
         generation: u64,
         page: usize,
+        failed: bool,
     },
     /// Scan-aware Find finished walking candidate pages.
     SearchOcrFinished(u64),
@@ -438,6 +440,8 @@ pub struct SearchState {
     /// Candidates resolved for this query, including skipped or failed pages.
     /// These do not all have a cached result usable by a future query.
     ocr_done: HashSet<usize>,
+    /// Pages whose picture could not be read, so their words were not searched.
+    pub(in crate::pdf) unread: Vec<usize>,
 }
 
 /// The current match as it lies after a page edit, in the new page
@@ -455,6 +459,18 @@ pub(super) struct Resume {
 }
 
 impl SearchState {
+    /// What to tell the reader about pages that were not searched because
+    /// their picture could not be read.
+    pub(in crate::pdf) fn unread_warning(&self) -> Option<String> {
+        Some(match self.unread.len() {
+            0 => return None,
+            1 => "Cove couldn’t read 1 page, so it was not searched. Search again to retry.".into(),
+            pages => format!(
+                "Cove couldn’t read {pages} pages, so they were not searched. Search again to retry."
+            ),
+        })
+    }
+
     /// A deliberate page choice supersedes a jump waiting for text.
     /// Keep collecting results and leave an already focused word intact.
     pub(super) fn cancel_pending_jump(&mut self) {

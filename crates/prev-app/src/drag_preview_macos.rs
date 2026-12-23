@@ -218,13 +218,14 @@ pub fn fly(rgba: &[u8], pixels: (u32, u32), from: ScreenRect, alpha: f64) -> Opt
     }
     window.setAlphaValue(alpha);
     window.orderFrontRegardless();
-    let id = NEXT_FLIGHT.with(|next| {
-        let id = next.get();
-        next.set(id + 1);
-        id
-    });
+    Some(take_off(window))
+}
+
+/// Keeps `window` as a flying picture and gives its number.
+fn take_off(window: Retained<NSWindow>) -> usize {
+    let id = NEXT_FLIGHT.with(|next| next.replace(next.get() + 1));
     FLIGHTS.with(|flights| flights.borrow_mut().push((id, window)));
-    Some(id)
+    id
 }
 
 /// Picture `id` is at `rect`, `alpha` strong, this frame.
@@ -268,13 +269,7 @@ pub fn preview_to_flight() -> Option<(usize, ScreenRect, f64)> {
         frame.size.height,
     );
     let alpha = shown.window.alphaValue();
-    let id = NEXT_FLIGHT.with(|next| {
-        let id = next.get();
-        next.set(id + 1);
-        id
-    });
-    FLIGHTS.with(|flights| flights.borrow_mut().push((id, shown.window)));
-    Some((id, rect, alpha))
+    Some((take_off(shown.window), rect, alpha))
 }
 
 /// How strongly a picture or window shows while drop cards show through:

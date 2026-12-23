@@ -111,8 +111,6 @@ impl Prev {
                         delete_pages: ready && pdf.can_delete_pages(),
                         paste_pages: ready && pdf.can_paste_pages(),
                         redact: ready && pdf.can_apply_redactions(),
-                        compare_tabs: ready && window.can_compare(),
-                        paired: window.pair().is_some(),
                         customize_toolbar: pdf.can_customize_toolbar(),
                         history: ready,
                         pages: ready,
@@ -247,20 +245,18 @@ impl Prev {
     }
 
     pub fn recent_menu_entries(&self) -> Vec<(String, PathBuf)> {
-        {
-            self.recent_files
-                .iter()
-                .take(7)
-                .map(|file| {
-                    let name = file
-                        .path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| file.path.display().to_string());
-                    (name, file.path.clone())
-                })
-                .collect()
-        }
+        self.recent_files
+            .iter()
+            .take(7)
+            .map(|file| {
+                let name = file
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.path.display().to_string());
+                (name, file.path.clone())
+            })
+            .collect()
     }
 
     pub(super) fn broadcast_recent_files(&mut self) {
