@@ -47,6 +47,12 @@ do_scavenging_malloc(fz_context *ctx, size_t size)
 	void *p;
 	int phase = 0;
 
+	/* Cove: the system allocator does its own locking, so only a failure
+	 * needs the store. See vendor/PATCHES.md. */
+	p = ctx->alloc.malloc(ctx->alloc.user, size);
+	if (p != NULL)
+		return p;
+
 	fz_lock(ctx, FZ_LOCK_ALLOC);
 	do {
 		p = ctx->alloc.malloc(ctx->alloc.user, size);
@@ -66,6 +72,10 @@ do_scavenging_realloc(fz_context *ctx, void *p, size_t size)
 {
 	void *q;
 	int phase = 0;
+
+	q = ctx->alloc.realloc(ctx->alloc.user, p, size);
+	if (q != NULL)
+		return q;
 
 	fz_lock(ctx, FZ_LOCK_ALLOC);
 	do {
@@ -168,11 +178,7 @@ void
 fz_free(fz_context *ctx, void *p)
 {
 	if (p)
-	{
-		fz_lock(ctx, FZ_LOCK_ALLOC);
 		ctx->alloc.free(ctx->alloc.user, p);
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
-	}
 }
 
 /* align is assumed to be a power of 2. */

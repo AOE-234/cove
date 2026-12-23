@@ -90,7 +90,8 @@ impl AppDriver {
                 return true;
             }
             if !self.step_once() {
-                std::thread::sleep(Duration::from_micros(300));
+                // A sleep here would be counted once for every tile.
+                std::thread::yield_now();
             }
         }
         done(self)

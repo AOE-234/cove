@@ -126,50 +126,13 @@ pub(super) fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem
     items
 }
 
-fn rgba_rep(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
-    // SAFETY: a null plane pointer asks AppKit to allocate the packed pixels.
-    unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            NSBitmapImageRep::alloc(),
-            std::ptr::null_mut(),
-            width as NSInteger,
-            height as NSInteger,
-            8, 4, true, false, NSDeviceRGBColorSpace,
-            (width * 4) as NSInteger, 32,
-        )
-    }
-}
-
 /// `icon` as an image `scale` screen pixels to the point.
 fn image(icon: &crate::dnd::Icon, scale: f64) -> Option<Retained<NSImage>> {
-    let rep = rgba_rep(icon.width, icon.height)?;
-    let pixels = rep.bitmapData();
-    if pixels.is_null() {
-        return None;
-    }
-    let length = (icon.width * icon.height * 4) as usize;
-    // SAFETY: AppKit allocated `length` bytes for the plane above.
-    let target = unsafe { std::slice::from_raw_parts_mut(pixels, length) };
-    // AppKit's bitmaps hold premultiplied alpha.
-    for (out, pixel) in target
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(icon.rgba.as_chunks::<4>().0)
-    {
-        let alpha = u16::from(pixel[3]);
-        for channel in 0..3 {
-            out[channel] = ((u16::from(pixel[channel]) * alpha) / 255) as u8;
-        }
-        out[3] = pixel[3];
-    }
     let size = NSSize::new(
         f64::from(icon.width) / scale,
         f64::from(icon.height) / scale,
     );
-    let image = NSImage::initWithSize(NSImage::alloc(), size);
-    image.addRepresentation(&rep);
-    Some(image)
+    crate::bitmap_macos::image(&icon.rgba, (icon.width, icon.height), size)
 }
 
 fn color(value: iced::Color) -> Retained<NSColor> {
@@ -252,7 +215,7 @@ pub(super) fn page_picture(icon: &crate::dnd::Icon, opacity: u8) -> Option<DragP
     let total_width = (x + width + 40. + (10. * backs as f64).max(4. + pill_width / 2.)).ceil();
     let total_height = (y + height + if count.is_some() { 25. } else { 2. }).ceil();
     let front = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
-    let rep = rgba_rep(total_width as u32, total_height as u32)?;
+    let rep = crate::bitmap_macos::empty(total_width as u32, total_height as u32)?;
     let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
     let pixels = rep.bitmapData();
     if pixels.is_null() {

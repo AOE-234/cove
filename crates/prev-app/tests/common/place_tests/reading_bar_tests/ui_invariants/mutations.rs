@@ -82,7 +82,10 @@ fn pdf(path: &Path, target: &Path) -> bool {
             // The 1,506-byte truncation of locked.pdf leaves a dangling
             // annotation. Editing already reports a refresh error. No
             // successful refresh may regress to an error on disk.
-            assert!(edited.snapshot.is_err(), "saved markup unreadable: {error}");
+            assert!(
+                matches!(edited.snapshot, Some(Err(_))),
+                "saved markup unreadable: {error}"
+            );
             eprintln!(
                 "markup readable before edit={}, refresh and reopen failed, raw note retained: {error}",
                 before.is_ok()

@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::{column, row};
 use iced::keyboard::Modifiers;
-use iced::widget::{container, space};
-use iced::{Center, Element, Fill, Point, Task};
+use iced::widget::container;
+use iced::{Element, Fill, Point, Task};
 use prev_pdf::engine::{ExportOptions, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
@@ -25,7 +25,7 @@ use crate::dialog;
 use crate::i18n::Describe;
 use crate::pdf::export::{self, Format};
 use crate::pdf::viewer::{PdfMessage, PdfViewer, Pick};
-use crate::ui::button::{self, Kind as ButtonKind};
+use crate::ui::button::Kind as ButtonKind;
 use crate::ui::component::{self, Backdrop};
 use crate::ui::dropdown::{self, Entry};
 use crate::ui::reading::actions::PageAction;

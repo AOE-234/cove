@@ -814,9 +814,8 @@ impl PdfViewer {
         moved_set(&mut self.ocr_pages, keep);
         moved_set(&mut self.ocr_attempted, keep);
         moved_set(&mut self.ocr_forced_native, keep);
-        // How slow a page is to draw and its tile generations go with the page.
+        // Its tile generations go with the page.
         let follow = |old: &usize| new_of.get(old).copied();
-        moved(&mut self.tile_costs, follow);
         moved(&mut self.edits_shown, follow);
         moved(&mut self.generations, follow);
         moved(&mut self.geometry_generations, follow);
@@ -846,7 +845,6 @@ impl PdfViewer {
             ticket.cancel();
         }
         self.tiles_in_flight.clear();
-        self.serial_in_flight.clear();
         self.ahead_in_flight.clear();
         self.displays_requested.clear();
         self.previews_requested.clear();

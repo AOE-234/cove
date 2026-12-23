@@ -3,6 +3,8 @@ mod common;
 
 #[path = "pdf_find_and_render/find_visible_text.rs"]
 mod find_visible_text;
+#[path = "pdf_find_and_render/many_threads.rs"]
+mod many_threads;
 #[path = "pdf_find_and_render/mupdf_engine.rs"]
 mod mupdf_engine;
 #[path = "pdf_find_and_render/render_regression.rs"]

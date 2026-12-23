@@ -132,7 +132,7 @@ do_reap(fz_context *ctx)
 			continue;
 
 		/* We have to drop it */
-		store->size -= item->size;
+		(void)__atomic_sub_fetch(&store->size, item->size, __ATOMIC_RELAXED);
 
 		/* Unlink from the linked list */
 		if (item->next)
@@ -154,9 +154,9 @@ do_reap(fz_context *ctx)
 		}
 
 		/* Store whether to drop this value or not in 'prev' */
-		if (item->val->refs > 0)
+		if (fz_count_refs(&item->val->refs) > 0)
 			(void)Memento_dropRef(item->val);
-		item->prev = (item->val->refs > 0 && --item->val->refs == 0) ? item : NULL;
+		item->prev = (fz_count_refs(&item->val->refs) > 0 && fz_sub_ref(&item->val->refs) == 0) ? item : NULL;
 
 		/* Store it in our removal chain - just singly linked */
 		item->next = remove;
@@ -187,17 +187,19 @@ void fz_drop_key_storable(fz_context *ctx, const fz_key_storable *sc)
 	fz_key_storable *s = (fz_key_storable *)sc;
 	int drop;
 	int unlock = 1;
+	int refs;
 
 	if (s == NULL)
 		return;
 
 	fz_lock(ctx, FZ_LOCK_ALLOC);
-	assert(s->storable.refs != 0);
-	if (s->storable.refs > 0)
+	assert(fz_count_refs(&s->storable.refs) != 0);
+	if (fz_count_refs(&s->storable.refs) > 0)
 	{
 		(void)Memento_dropRef(s);
-		drop = --s->storable.refs == 0;
-		if (!drop && s->storable.refs == s->store_key_refs)
+		refs = fz_sub_ref(&s->storable.refs);
+		drop = refs == 0;
+		if (!drop && refs == s->store_key_refs)
 		{
 			if (ctx->store->defer_reap_count > 0)
 			{
@@ -235,10 +237,10 @@ void *fz_keep_key_storable_key(fz_context *ctx, const fz_key_storable *sc)
 		return NULL;
 
 	fz_lock(ctx, FZ_LOCK_ALLOC);
-	if (s->storable.refs > 0)
+	if (fz_count_refs(&s->storable.refs) > 0)
 	{
 		(void)Memento_takeRef(s);
-		++s->storable.refs;
+		(void)fz_add_ref(&s->storable.refs);
 		++s->store_key_refs;
 	}
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
@@ -256,9 +258,9 @@ void fz_drop_key_storable_key(fz_context *ctx, const fz_key_storable *sc)
 		return;
 
 	fz_lock(ctx, FZ_LOCK_ALLOC);
-	assert(s->store_key_refs > 0 && s->storable.refs >= s->store_key_refs);
+	assert(s->store_key_refs > 0 && fz_count_refs(&s->storable.refs) >= s->store_key_refs);
 	(void)Memento_dropRef(s);
-	drop = --s->storable.refs == 0;
+	drop = fz_sub_ref(&s->storable.refs) == 0;
 	--s->store_key_refs;
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
 	/*
@@ -278,7 +280,7 @@ evict(fz_context *ctx, fz_item *item)
 	fz_store *store = ctx->store;
 	int drop;
 
-	store->size -= item->size;
+	(void)__atomic_sub_fetch(&store->size, item->size, __ATOMIC_RELAXED);
 	/* Unlink from the linked list */
 	if (item->next)
 		item->next->prev = item->prev;
@@ -290,9 +292,9 @@ evict(fz_context *ctx, fz_item *item)
 		store->head = item->next;
 
 	/* Drop a reference to the value (freeing if required) */
-	if (item->val->refs > 0)
+	if (fz_count_refs(&item->val->refs) > 0)
 		(void)Memento_dropRef(item->val);
-	drop = (item->val->refs > 0 && --item->val->refs == 0);
+	drop = (fz_count_refs(&item->val->refs) > 0 && fz_sub_ref(&item->val->refs) == 0);
 
 	/* Remove from the hash table */
 	if (item->type->make_hash_key)
@@ -327,7 +329,7 @@ ensure_space(fz_context *ctx, size_t tofree)
 	count = 0;
 	for (item = store->tail; item; item = item->prev)
 	{
-		if (item->val->refs == 1)
+		if (fz_count_refs(&item->val->refs) == 1)
 		{
 			count += item->size;
 			if (count >= tofree)
@@ -346,10 +348,10 @@ ensure_space(fz_context *ctx, size_t tofree)
 	for (item = store->tail; item; item = prev)
 	{
 		prev = item->prev;
-		if (item->val->refs != 1)
+		if (fz_count_refs(&item->val->refs) != 1)
 			continue;
 
-		store->size -= item->size;
+		(void)__atomic_sub_fetch(&store->size, item->size, __ATOMIC_RELAXED);
 
 		/* Unlink from the linked list */
 		if (item->next)
@@ -391,9 +393,9 @@ ensure_space(fz_context *ctx, size_t tofree)
 		to_be_freed = to_be_freed->next;
 
 		/* Drop a reference to the value (freeing if required) */
-		if (item->val->refs > 0)
+		if (fz_count_refs(&item->val->refs) > 0)
 			(void)Memento_dropRef(item->val);
-		drop = (item->val->refs > 0 && --item->val->refs == 0);
+		drop = (fz_count_refs(&item->val->refs) > 0 && fz_sub_ref(&item->val->refs) == 0);
 
 		fz_unlock(ctx, FZ_LOCK_ALLOC);
 		if (drop)
@@ -503,10 +505,10 @@ fz_store_item(fz_context *ctx, void *key, void *val_, size_t itemsize, const fz_
 			 * to the existing one, and drop our current one. */
 			fz_warn(ctx, "found duplicate %s in the store", type->name);
 			touch(store, existing);
-			if (value->refs > 0)
+			if (fz_count_refs(&value->refs) > 0)
 			{
 				(void)Memento_takeRef(value);
-				value->refs++;
+				(void)fz_add_ref(&value->refs);
 			}
 			fz_unlock(ctx, FZ_LOCK_ALLOC);
 			fz_free(ctx, item);
@@ -516,10 +518,10 @@ fz_store_item(fz_context *ctx, void *key, void *val_, size_t itemsize, const fz_
 	}
 
 	/* Now bump the ref */
-	if (val->refs > 0)
+	if (fz_count_refs(&val->refs) > 0)
 	{
 		(void)Memento_takeRef(val);
-		val->refs++;
+		(void)fz_add_ref(&val->refs);
 	}
 
 	/* If we haven't got an infinite store, check for space within it */
@@ -566,7 +568,7 @@ fz_store_item(fz_context *ctx, void *key, void *val_, size_t itemsize, const fz_
 			FZ_LOG_DUMP_STORE(ctx, "After eviction:\n");
 		}
 	}
-	store->size += itemsize;
+	(void)__atomic_add_fetch(&store->size, itemsize, __ATOMIC_RELAXED);
 
 	/* Regardless of whether it's indexed, it goes into the linked list */
 	touch(store, item);
@@ -620,10 +622,10 @@ fz_find_item(fz_context *ctx, fz_store_drop_fn *drop, void *key, const fz_store_
 		 * store being full. */
 		touch(store, item);
 		/* And bump the refcount before returning */
-		if (value->refs > 0)
+		if (fz_count_refs(&value->refs) > 0)
 		{
 			(void)Memento_takeRef(value);
-			value->refs++;
+			(void)fz_add_ref(&value->refs);
 		}
 		fz_unlock(ctx, FZ_LOCK_ALLOC);
 		return value;
@@ -679,9 +681,9 @@ fz_remove_item(fz_context *ctx, fz_store_drop_fn *drop, void *key, const fz_stor
 			else
 				store->head = item->next;
 		}
-		if (item->val->refs > 0)
+		if (fz_count_refs(&item->val->refs) > 0)
 			(void)Memento_dropRef(item->val);
-		dodrop = (item->val->refs > 0 && --item->val->refs == 0);
+		dodrop = (fz_count_refs(&item->val->refs) > 0 && fz_sub_ref(&item->val->refs) == 0);
 		fz_unlock(ctx, FZ_LOCK_ALLOC);
 		if (dodrop)
 			item->val->drop(ctx, item->val);
@@ -762,7 +764,7 @@ fz_debug_store_locked(fz_context *ctx, fz_output *out)
 		if (next)
 		{
 			(void)Memento_takeRef(next->val);
-			next->val->refs++;
+			(void)fz_add_ref(&next->val->refs);
 		}
 		fz_unlock(ctx, FZ_LOCK_ALLOC);
 		item->type->format_key(ctx, buf, sizeof buf, item->key);
@@ -773,7 +775,7 @@ fz_debug_store_locked(fz_context *ctx, fz_output *out)
 		if (next)
 		{
 			(void)Memento_dropRef(next->val);
-			next->val->refs--;
+			(void)fz_sub_ref(&next->val->refs);
 		}
 	}
 
@@ -836,7 +838,7 @@ scavenge(fz_context *ctx, size_t tofree)
 
 		for (item = store->tail; item; item = item->prev)
 		{
-			if (item->val->refs == 1 && (item->val->droppable == NULL || item->val->droppable(ctx, item->val)))
+			if (fz_count_refs(&item->val->refs) == 1 && (item->val->droppable == NULL || item->val->droppable(ctx, item->val)))
 			{
 				/* This one is evictable */
 				suffix_size += item->size;
@@ -879,26 +881,29 @@ fz_drop_storable(fz_context *ctx, const fz_storable *sc)
 	if (s == NULL)
 		return;
 
-	fz_lock(ctx, FZ_LOCK_ALLOC);
 	/* Drop the ref, and leave num as being the number of
 	 * refs left (-1 meaning, "statically allocated"). */
-	if (s->refs > 0)
+	num = -1;
+	if (fz_count_refs(&s->refs) > 0)
 	{
 		(void)Memento_dropIntRef(s);
-		num = --s->refs;
+		num = fz_sub_ref(&s->refs);
 	}
-	else
-		num = -1;
 
 	/* If we have just 1 ref left, it's possible that
 	 * this ref is held by the store. If the store is
 	 * oversized, we ought to throw any such references
 	 * away to try to bring the store down to a "legal"
-	 * size. Run a scavenge to check for this case. */
-	if (ctx->store->max != FZ_STORE_UNLIMITED)
-		if (num == 1 && ctx->store->size > ctx->store->max)
+	 * size. Run a scavenge to check for this case.
+	 * Cove: look before taking the lock, then again under it. */
+	if (num == 1 && ctx->store->max != FZ_STORE_UNLIMITED
+		&& __atomic_load_n(&ctx->store->size, __ATOMIC_RELAXED) > ctx->store->max)
+	{
+		fz_lock(ctx, FZ_LOCK_ALLOC);
+		if (ctx->store->size > ctx->store->max)
 			scavenge(ctx, ctx->store->size - ctx->store->max);
-	fz_unlock(ctx, FZ_LOCK_ALLOC);
+		fz_unlock(ctx, FZ_LOCK_ALLOC);
+	}
 
 	/* If we have no references to an object left, then
 	 * it cannot possibly be in the store (as the store always
@@ -1035,7 +1040,7 @@ void fz_filter_store(fz_context *ctx, fz_store_filter_fn *fn, void *arg, const f
 			continue;
 
 		/* We have to drop it */
-		store->size -= item->size;
+		(void)__atomic_sub_fetch(&store->size, item->size, __ATOMIC_RELAXED);
 
 		/* Unlink from the linked list */
 		if (item->next)
@@ -1057,9 +1062,9 @@ void fz_filter_store(fz_context *ctx, fz_store_filter_fn *fn, void *arg, const f
 		}
 
 		/* Store whether to drop this value or not in 'prev' */
-		if (item->val->refs > 0)
+		if (fz_count_refs(&item->val->refs) > 0)
 			(void)Memento_dropRef(item->val);
-		item->prev = (item->val->refs > 0 && --item->val->refs == 0) ? item : NULL;
+		item->prev = (fz_count_refs(&item->val->refs) > 0 && fz_sub_ref(&item->val->refs) == 0) ? item : NULL;
 
 		/* Store it in our removal chain - just singly linked */
 		item->next = remove;

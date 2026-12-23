@@ -12,12 +12,9 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use objc2::rc::Retained;
-use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSPrintInfo, NSPrintOperation,
-    NSPrintPanelOptions, NSPrinter, NSView,
+    NSCompositingOperation, NSPrintInfo, NSPrintOperation, NSPrintPanelOptions, NSPrinter, NSView,
 };
 use objc2_foundation::{NSInteger, NSPoint, NSRange, NSRect, NSSize, NSString};
 use prev_pdf::engine::{Document, Engine};
@@ -122,7 +119,8 @@ impl PrintView {
                 },
             )
             .ok()?;
-        let image = image_rep(bitmap.width, bitmap.height, &bitmap.pixels)?;
+        let image =
+            crate::bitmap_macos::filled((bitmap.width, bitmap.height), &bitmap.pixels, true)?;
         // SAFETY: no hints are passed; the rectangles are plain values.
         unsafe {
             image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
@@ -136,49 +134,6 @@ impl PrintView {
         }
         Some(())
     }
-}
-
-/// An RGBA bitmap as an image AppKit can draw, its transparent parts
-/// white, as paper is.
-fn image_rep(width: u32, height: u32, rgba: &[u8]) -> Option<Retained<NSBitmapImageRep>> {
-    let rep = NSBitmapImageRep::alloc();
-    // SAFETY: a null plane pointer asks AppKit to allocate the pixels,
-    // which are then filled row by row within their size.
-    let rep = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            rep,
-            std::ptr::null_mut(),
-            width as NSInteger,
-            height as NSInteger,
-            8,
-            4,
-            true,
-            false,
-            NSDeviceRGBColorSpace,
-            (width * 4) as NSInteger,
-            32,
-        )
-    }?;
-    let pixels = rep.bitmapData();
-    if pixels.is_null() {
-        return None;
-    }
-    let length = (width * height * 4) as usize;
-    // SAFETY: AppKit allocated `length` bytes for the planes above.
-    let target = unsafe { std::slice::from_raw_parts_mut(pixels, length) };
-    for (out, pixel) in target
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(rgba.as_chunks::<4>().0)
-    {
-        let alpha = u16::from(pixel[3]);
-        for channel in 0..3 {
-            out[channel] = ((u16::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-        }
-        out[3] = 255;
-    }
-    Some(rep)
 }
 
 /// The printable part of the current operation's paper, in points.

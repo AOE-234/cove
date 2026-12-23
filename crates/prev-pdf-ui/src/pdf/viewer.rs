@@ -89,12 +89,6 @@ const LATENCY_SAMPLES: usize = 4096;
 const STAND_IN_ZOOMS: usize = 3;
 /// Delay only speculative work while the zoom moves.
 const ZOOM_STILL: Duration = Duration::from_millis(18);
-/// Scans benefit from drawing tiles side by side (some 20 ms each on an
-/// M5 Pro, against half a millisecond for a typed page).
-const SLOW_TILE: Duration = Duration::from_millis(4);
-/// The same for the page's first tile, which may also load its fonts: a
-/// typed page's takes some 0.6 ms (2.8 at most), a scanned page's 9 to 12.
-const SLOW_FIRST_TILE: Duration = Duration::from_millis(5);
 
 /// Tiles are drawn ahead of a scroll by at least this many screens, more
 /// the faster it goes, up to [`AHEAD_MOST`]; and kept this far behind.
@@ -111,107 +105,10 @@ const AHEAD_PRIORITY: u32 = 4096;
 /// How long after its last move the view counts as at rest.
 const SCROLL_RESTED: Duration = Duration::from_millis(250);
 
-/// The one thread that draws the tiles of pages with cheap tiles, such as
-/// typed pages, one after another, shared by every window. Drawn side by
-/// side, those tiles mostly wait for each other inside MuPDF: a typed
-/// screen takes 19 ms on one thread and 106 ms on fourteen.
-fn one_at_a_time() -> Arc<RenderPool> {
-    static POOL: std::sync::OnceLock<Arc<RenderPool>> = std::sync::OnceLock::new();
-    Arc::clone(POOL.get_or_init(|| RenderPool::new(1)))
-}
-
 /// Keep text extraction and overview crawls out of the visible tile queue.
 fn background_pool() -> Arc<RenderPool> {
     static POOL: std::sync::OnceLock<Arc<RenderPool>> = std::sync::OnceLock::new();
     Arc::clone(POOL.get_or_init(|| RenderPool::new(1)))
-}
-
-/// How long a page's tiles take to draw, as measured on the one-at-a-time
-/// thread, where they do not wait for each other.
-#[derive(Default)]
-struct TileCost {
-    drawn: std::sync::atomic::AtomicU32,
-    late: std::sync::atomic::AtomicBool,
-    slow: std::sync::atomic::AtomicBool,
-}
-
-impl TileCost {
-    fn record(&self, took: Duration) {
-        use std::sync::atomic::Ordering;
-        let prior = self.drawn.fetch_add(1, Ordering::Relaxed);
-        let late = took
-            > if prior == 0 {
-                SLOW_FIRST_TILE
-            } else {
-                SLOW_TILE
-            };
-        // Keep the two opening probes decisive for scans. Once a page has
-        // proved cheap, require two slow draws in a row. A single scheduling
-        // pause otherwise sends this page and its neighbors to workers that
-        // spend their time waiting for one another in MuPDF's glyph cache.
-        let confirmed = prior < 2 || self.late.swap(late, Ordering::Relaxed);
-        if late && confirmed {
-            self.slow.store(true, Ordering::Relaxed);
-        }
-    }
-
-    /// Whether the page's tiles are slow, cheap, or not yet known.
-    fn slow(&self) -> Option<bool> {
-        use std::sync::atomic::Ordering;
-        if self.slow.load(Ordering::Relaxed) {
-            Some(true)
-        } else if self.drawn.load(Ordering::Relaxed) >= 2 {
-            Some(false)
-        } else {
-            None
-        }
-    }
-}
-
-/// On macOS a short scheduling pause can cost more than an entire scan
-/// tile. Only actual work by the drawing thread benefits from parallelism.
-#[expect(unsafe_code, reason = "Read thread CPU time from the system clock")]
-pub(super) fn thread_cpu_time() -> Option<Duration> {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: The current thread owns the clock, and time is writable for
-    // the duration of the call. Only read the result on success.
-    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
-    (status == 0).then(|| Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
-}
-
-/// A page whose renders are timed into its [`TileCost`].
-struct Timed {
-    display: Arc<dyn PageDisplay>,
-    cost: Arc<TileCost>,
-}
-
-impl PageDisplay for Timed {
-    fn size(&self) -> Size {
-        self.display.size()
-    }
-
-    fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
-        let started = Instant::now();
-        let cpu = thread_cpu_time();
-        let bitmap = self.display.render_for_display(scale, area);
-        let took = started.elapsed();
-        let took = cpu
-            .and_then(|start| thread_cpu_time()?.checked_sub(start))
-            .unwrap_or(took);
-        self.cost.record(took);
-        bitmap
-    }
-
-    fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
-        self.display.text()
-    }
-
-    fn search(&self, needle: &str) -> prev_pdf::engine::Result<Vec<Hit>> {
-        self.display.search(needle)
-    }
 }
 
 #[derive(Clone)]
@@ -658,9 +555,8 @@ pub(super) enum HandDrag {
 }
 
 /// A queued thumbnail may become the only readable image as a scan
-/// scrolls into view. Keep its original worker and ticket until delivery.
+/// scrolls into view. Keep its original ticket until delivery.
 struct PendingPreview {
-    pool: Arc<RenderPool>,
     ticket: Ticket,
     priority: u32,
     generation: u32,
@@ -720,8 +616,6 @@ pub struct PdfViewer {
     #[cfg(test)]
     test_share: Option<usize>,
     tiles_in_flight: HashMap<TileKey, (Ticket, Instant)>,
-    /// Those of them sent to the one-at-a-time thread.
-    serial_in_flight: HashSet<TileKey>,
     /// Those of them drawn ahead of a scroll, not yet in view.
     ahead_in_flight: HashSet<TileKey>,
     /// The scroll's speed, in points a second, down positive, and when
@@ -729,8 +623,6 @@ pub struct PdfViewer {
     scroll_speed: f32,
     horizontal_speed: f32,
     scrolled_at: Option<Instant>,
-    /// How long each page's tiles take, by page.
-    tile_costs: HashMap<usize, Arc<TileCost>>,
     /// Edits sent so far, numbering each; and for each page the number of
     /// the latest edit shown, so an older edit's late reply cannot put an
     /// earlier look of the page back.
@@ -748,10 +640,6 @@ pub struct PdfViewer {
     /// Cancelled when the viewer goes, so its previews and text still
     /// queued are skipped.
     pub(super) alive: Ticket,
-    /// Whether the last page measured had slow tiles: pages not yet
-    /// measured start the same way, so a scanned packet pays for finding
-    /// out only once.
-    slow_pages: bool,
     /// While a zoom by steps moves: when it last moved, and the render
     /// scale it rested at before, whose tiles stand in meanwhile.
     zooming: Option<(Instant, u32)>,

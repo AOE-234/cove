@@ -68,6 +68,7 @@ void fz_init_aa_context(fz_context *ctx);
 void fz_new_glyph_cache_context(fz_context *ctx);
 fz_glyph_cache *fz_keep_glyph_cache(fz_context *ctx);
 void fz_drop_glyph_cache_context(fz_context *ctx);
+void fz_drop_recent_glyphs(fz_context *ctx);
 
 void fz_new_document_handler_context(fz_context *ctx);
 void fz_drop_document_handler_context(fz_context *ctx);

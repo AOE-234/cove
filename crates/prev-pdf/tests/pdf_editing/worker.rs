@@ -17,7 +17,9 @@ use prev_pdf::engine::{
 use prev_pdf::geometry::{PixelRect, Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::text::TextLayout;
-use prev_pdf::worker::{DocumentHandle, Edit, Opened, RenderPool, SearchEvent, Ticket, flatten};
+use prev_pdf::worker::{
+    DocumentHandle, Edit, Edited, Opened, RenameMove, RenderPool, SearchEvent, Ticket, flatten,
+};
 
 fn write_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let path = dir.path().join(name);
@@ -276,7 +278,8 @@ fn search_streaming_ocr_eviction_and_replacement() {
     let first_events: Vec<_> = block_on(first.collect());
     assert!(!first_events.contains(&SearchEvent::Finished));
 
-    // A 64-page search keeps the visible page cached without eviction.
+    // A 64-page search reports the reader's page and the later ones first, then
+    // steps back, and keeps the visible page cached without eviction.
     let kids: String = (3..67).map(|id| format!("{id} 0 R ")).collect();
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -284,17 +287,101 @@ fn search_streaming_ocr_eviction_and_replacement() {
     ];
     objects.resize(
         66,
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 67 0 R /Resources \
+          << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+            .to_vec(),
     );
+    objects.push(common::stream_object(
+        "",
+        b"BT /F 12 Tf 72 700 Td (page) Tj ET",
+    ));
     let (long, _, _) = open_handle(&dir, "long.pdf", &assemble_pdf(&objects));
     let current = display_of(&long, 10);
     let events: Vec<_> = block_on(long.search_from(10, "page".into(), Ticket::new()).collect());
-    assert_eq!(events.last(), Some(&SearchEvent::Finished));
-    assert!(events.contains(&SearchEvent::Progress {
-        searched: 64,
-        total: 64,
-    }));
+    let mut events = events.iter();
+    for (index, expected) in (10..64).chain((0..10).rev()).enumerate() {
+        let Some(SearchEvent::Matches { page, hits }) = events.next() else {
+            panic!("no match reported for page {expected}");
+        };
+        assert_eq!((*page, hits.len()), (expected, 1));
+        let progress = SearchEvent::Progress {
+            searched: index + 1,
+            total: 64,
+        };
+        assert_eq!(events.next(), Some(&progress));
+    }
+    assert_eq!(events.as_slice(), [SearchEvent::Finished]);
     assert!(Arc::ptr_eq(&current, &display_of(&long, 10)));
+}
+
+/// An eraser sends an edit for each stroke it cuts. The ones waiting together
+/// are read back once, and a save between them still writes exactly the edits
+/// asked for before it.
+#[test]
+fn queued_edits_share_one_reading_and_keep_their_place_around_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(&dir, "burst.pdf", &common::navigation_fixture());
+    // Hold the document until everything below is waiting.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let held = handle.rename(Box::new(move |_, _| {
+        gate.recv().unwrap();
+        RenameMove::Refused("held".into())
+    }));
+    let mark = |id: &str, contents: &str| Annotation {
+        id: id.into(),
+        ..note(contents, 20.0)
+    };
+    let first = handle.edit(0, Edit::Add(mark("one", "keep"), None));
+    let second = handle.edit(0, Edit::Add(mark("two", "first"), None));
+    let third = handle.edit(0, Edit::Update(mark("two", "second"), None));
+    let fails = handle.edit(0, Edit::Remove("not there".into()));
+    let target = path.clone();
+    let save = handle.save(Box::new(move |bytes| {
+        std::fs::write(&target, bytes).map_err(|error| error.to_string())
+    }));
+    let after = handle.edit(0, Edit::Remove("one".into()));
+    let elsewhere = handle.edit(1, Edit::Add(mark("three", "keep"), None));
+    release.send(()).unwrap();
+    block_on(held).unwrap().unwrap();
+
+    let marks = |edited: &Edited| {
+        let page = edited.snapshot.as_ref()?.as_ref().unwrap();
+        let marks = &page.markup.annotations;
+        Some(
+            marks
+                .iter()
+                .map(|a| (a.id.clone(), a.contents.clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let pair = |id: &str, contents: &str| (id.to_string(), contents.to_string());
+    assert_eq!(marks(&flatten(block_on(first)).unwrap()), None);
+    assert_eq!(marks(&flatten(block_on(second)).unwrap()), None);
+    // The last edit that worked brings the page.
+    assert_eq!(
+        marks(&flatten(block_on(third)).unwrap()),
+        Some(vec![pair("one", "keep"), pair("two", "second")])
+    );
+    assert!(flatten(block_on(fails)).is_err());
+    flatten(block_on(save)).unwrap();
+    assert_eq!(
+        marks(&flatten(block_on(after)).unwrap()),
+        Some(vec![pair("two", "second")])
+    );
+    assert_eq!(
+        marks(&flatten(block_on(elsewhere)).unwrap()),
+        Some(vec![pair("three", "keep")])
+    );
+    let saved = MupdfEngine.open(&path).unwrap();
+    let on_page = |page| {
+        let marks = saved.annotations(page).unwrap();
+        marks
+            .into_iter()
+            .map(|a| (a.id, a.contents))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on_page(0), [pair("one", "keep"), pair("two", "second")]);
+    assert!(on_page(1).is_empty());
 }
 
 #[test]
@@ -340,6 +427,7 @@ fn repeated_saves_undo_after_save_and_cross_page_radio_refresh() {
     assert!(
         restored
             .snapshot
+            .unwrap()
             .unwrap()
             .markup
             .annotations

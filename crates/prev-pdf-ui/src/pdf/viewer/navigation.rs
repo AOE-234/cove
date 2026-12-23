@@ -271,7 +271,6 @@ impl PdfViewer {
                 if let Some((ticket, _)) = self.tiles_in_flight.remove(&key) {
                     ticket.cancel();
                 }
-                self.serial_in_flight.remove(&key);
             }
             self.zooming = Some((Instant::now(), rested));
             self.zoom_timer(ZOOM_STILL)

@@ -207,6 +207,7 @@ fz_drop_context(fz_context *ctx)
 	/* Other finalisation calls go here (in reverse order) */
 	fz_drop_document_handler_context(ctx);
 	fz_drop_archive_handler_context(ctx);
+	fz_drop_recent_glyphs(ctx);
 	fz_drop_glyph_cache_context(ctx);
 	fz_drop_store_context(ctx);
 	fz_drop_style_context(ctx);
@@ -328,6 +329,7 @@ fz_clone_context(fz_context *ctx)
 
 	/* First copy old context, including pointers to shared contexts */
 	memcpy(new_ctx, ctx, sizeof (fz_context));
+	new_ctx->recent_glyphs = NULL;
 
 	/* Reset error context to initial state. */
 	fz_init_error_context(new_ctx);

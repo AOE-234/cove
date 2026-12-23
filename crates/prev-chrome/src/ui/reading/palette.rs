@@ -67,6 +67,30 @@ pub fn cta_fill(theme: &Theme, status: button::Status) -> Color {
 pub fn cta_ink(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).on_filled
 }
+/// A sheet's main button.
+pub fn cta_style(theme: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(cta_fill(theme, status).into()),
+        text_color: cta_ink(theme),
+        border: iced::border::rounded(8),
+        ..Default::default()
+    }
+}
+/// The outlined button beside it.
+pub fn outlined_style(theme: &Theme, status: button::Status) -> button::Style {
+    let s = crate::ui::Scheme::of(theme);
+    let fill = match status {
+        button::Status::Hovered => s.hover,
+        button::Status::Pressed => s.pressed,
+        _ => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: Some(fill.into()),
+        text_color: s.on_surface,
+        border: iced::border::rounded(8).width(1).color(s.outline),
+        ..Default::default()
+    }
+}
 pub fn selection_fill(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).selection
 }

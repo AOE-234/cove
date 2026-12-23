@@ -3134,7 +3134,7 @@ pdf_drop_singleton_obj(fz_context *ctx, pdf_obj *obj)
 	 * it's a singleton object. If not, just exit leaving
 	 * everything unchanged. */
 	fz_lock(ctx, FZ_LOCK_ALLOC);
-	drop = (obj->refs == 1);
+	drop = (fz_count_refs(&obj->refs) == 1);
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
 	if (!drop)
 		return obj;

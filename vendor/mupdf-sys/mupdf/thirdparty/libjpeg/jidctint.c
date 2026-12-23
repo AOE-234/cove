@@ -173,6 +173,263 @@
 
 
 /*
+ * Cove: the 8x8 and 16x16 transforms below, eight columns or rows at a time.
+ * The sums are the ones in the C routines and give the same pixels. They wrap
+ * at 32 bits, which only matters to a damaged picture's coefficients, so
+ * those go back to the C routine. See vendor/PATCHES.md.
+ */
+
+#if defined(__ARM_NEON) && BITS_IN_JSAMPLE == 8
+#define COVE_LANES
+#include <arm_neon.h>
+
+typedef unsigned int lanes __attribute__((vector_size(32)));
+typedef int signed_lanes __attribute__((vector_size(32)));
+typedef short coef_lanes __attribute__((vector_size(16)));
+
+#define TIMES(v,k)  ((v) * (unsigned int) (k))
+#define LANES_INLINE  static inline __attribute__((always_inline))
+
+/* Dequantize a block. Returns 0 when 32 bits may not hold its sums. */
+LANES_INLINE int
+load_lanes (lanes in[8], int *flat, JCOEFPTR coef, jpeg_component_info * compptr)
+{
+  ISLOW_MULT_TYPE * quant = (ISLOW_MULT_TYPE *) compptr->dct_table;
+  int16x8_t ac = vsetq_lane_s16(0, vld1q_s16(coef), 0);
+  lanes wide = { 0 };
+  int i, dc;
+
+  for (i = 0; i < 8; i++) {
+    coef_lanes c = (coef_lanes) vld1q_s16(coef + 8*i);
+    signed_lanes q;
+    if (i > 0)
+      ac = vorrq_s16(ac, (int16x8_t) c);
+    MEMCOPY(&q, quant + 8*i, SIZEOF(q));
+    in[i] = (lanes) (__builtin_convertvector(c, signed_lanes) * q);
+    wide |= in[i] + 16384;
+  }
+  dc = (int) in[0][0];
+  CLAMP_DC(dc);
+  in[0][0] = (unsigned int) dc;
+  *flat = vmaxvq_u16(vreinterpretq_u16_s16(ac)) == 0;
+  wide >>= 15;
+  return vmaxvq_u32(vorrq_u32(
+    (uint32x4_t) __builtin_shufflevector(wide, wide, 0, 1, 2, 3),
+    (uint32x4_t) __builtin_shufflevector(wide, wide, 4, 5, 6, 7))) == 0;
+}
+
+/* The constant term, with the rounding each pass needs. */
+#define COLUMNS_DC(v)  (((v) << CONST_BITS) + (1u << (CONST_BITS-PASS1_BITS-1)))
+#define ROWS_DC(v)  (((v) + (RANGE_CENTER << (PASS1_BITS+3)) + \
+		      (1u << (PASS1_BITS+2))) << CONST_BITS)
+
+LANES_INLINE void
+lanes_idct_8 (lanes dc, const lanes in[8], lanes out[8])
+{
+  lanes tmp0, tmp1, tmp2, tmp3, tmp10, tmp11, tmp12, tmp13, z1, z2, z3;
+
+  z3 = in[4] << CONST_BITS;
+  tmp0 = dc + z3;
+  tmp1 = dc - z3;
+  z1 = TIMES(in[2] + in[6], FIX_0_541196100);
+  tmp2 = z1 + TIMES(in[2], FIX_0_765366865);
+  tmp3 = z1 - TIMES(in[6], FIX_1_847759065);
+  tmp10 = tmp0 + tmp2;
+  tmp13 = tmp0 - tmp2;
+  tmp11 = tmp1 + tmp3;
+  tmp12 = tmp1 - tmp3;
+
+  z2 = in[7] + in[3];
+  z3 = in[5] + in[1];
+  z1 = TIMES(z2 + z3, FIX_1_175875602);
+  z2 = z1 - TIMES(z2, FIX_1_961570560);
+  z3 = z1 - TIMES(z3, FIX_0_390180644);
+  z1 = TIMES(in[7] + in[1], FIX_0_899976223);
+  tmp0 = TIMES(in[7], FIX_0_298631336) - z1 + z2;
+  tmp3 = TIMES(in[1], FIX_1_501321110) - z1 + z3;
+  z1 = TIMES(in[5] + in[3], FIX_2_562915447);
+  tmp1 = TIMES(in[5], FIX_2_053119869) - z1 + z3;
+  tmp2 = TIMES(in[3], FIX_3_072711026) - z1 + z2;
+
+  out[0] = tmp10 + tmp3;  out[7] = tmp10 - tmp3;
+  out[1] = tmp11 + tmp2;  out[6] = tmp11 - tmp2;
+  out[2] = tmp12 + tmp1;  out[5] = tmp12 - tmp1;
+  out[3] = tmp13 + tmp0;  out[4] = tmp13 - tmp0;
+}
+
+LANES_INLINE void
+lanes_idct_16 (lanes dc, const lanes in[8], lanes out[16])
+{
+  lanes tmp0, tmp1, tmp2, tmp3, tmp10, tmp11, tmp12, tmp13;
+  lanes tmp20, tmp21, tmp22, tmp23, tmp24, tmp25, tmp26, tmp27;
+  lanes z1, z2, z3, z4;
+
+  tmp1 = TIMES(in[4], FIX(1.306562965));
+  tmp2 = TIMES(in[4], FIX_0_541196100);
+  tmp10 = dc + tmp1;
+  tmp11 = dc - tmp1;
+  tmp12 = dc + tmp2;
+  tmp13 = dc - tmp2;
+
+  z4 = TIMES(in[2] - in[6], FIX(0.275899379));
+  z3 = TIMES(in[2] - in[6], FIX(1.387039845));
+  tmp0 = z3 + TIMES(in[6], FIX_2_562915447);
+  tmp1 = z4 + TIMES(in[2], FIX_0_899976223);
+  tmp2 = z3 - TIMES(in[2], FIX(0.601344887));
+  tmp3 = z4 - TIMES(in[6], FIX(0.509795579));
+  tmp20 = tmp10 + tmp0;
+  tmp27 = tmp10 - tmp0;
+  tmp21 = tmp12 + tmp1;
+  tmp26 = tmp12 - tmp1;
+  tmp22 = tmp13 + tmp2;
+  tmp25 = tmp13 - tmp2;
+  tmp23 = tmp11 + tmp3;
+  tmp24 = tmp11 - tmp3;
+
+  z1 = in[1];
+  z2 = in[3];
+  z3 = in[5];
+  z4 = in[7];
+  tmp1 = TIMES(z1 + z2, FIX(1.353318001));
+  tmp2 = TIMES(z1 + z3, FIX(1.247225013));
+  tmp3 = TIMES(z1 + z4, FIX(1.093201867));
+  tmp10 = TIMES(z1 - z4, FIX(0.897167586));
+  tmp11 = TIMES(z1 + z3, FIX(0.666655658));
+  tmp12 = TIMES(z1 - z2, FIX(0.410524528));
+  tmp0 = tmp1 + tmp2 + tmp3 - TIMES(z1, FIX(2.286341144));
+  tmp13 = tmp10 + tmp11 + tmp12 - TIMES(z1, FIX(1.835730603));
+  z1 = TIMES(z2 + z3, FIX(0.138617169));
+  tmp1 += z1 + TIMES(z2, FIX(0.071888074));
+  tmp2 += z1 - TIMES(z3, FIX(1.125726048));
+  z1 = TIMES(z3 - z2, FIX(1.407403738));
+  tmp11 += z1 - TIMES(z3, FIX(0.766367282));
+  tmp12 += z1 + TIMES(z2, FIX(1.971951411));
+  z2 += z4;
+  z1 = TIMES(z2, FIX(0.666655658));
+  tmp1 -= z1;
+  tmp3 += TIMES(z4, FIX(1.065388962)) - z1;
+  z2 = TIMES(z2, FIX(1.247225013));
+  tmp10 += TIMES(z4, FIX(3.141271809)) - z2;
+  tmp12 -= z2;
+  z2 = TIMES(z3 + z4, FIX(1.353318001));
+  tmp2 -= z2;
+  tmp3 -= z2;
+  z2 = TIMES(z4 - z3, FIX(0.410524528));
+  tmp10 += z2;
+  tmp11 += z2;
+
+  out[0] = tmp20 + tmp0;   out[15] = tmp20 - tmp0;
+  out[1] = tmp21 + tmp1;   out[14] = tmp21 - tmp1;
+  out[2] = tmp22 + tmp2;   out[13] = tmp22 - tmp2;
+  out[3] = tmp23 + tmp3;   out[12] = tmp23 - tmp3;
+  out[4] = tmp24 + tmp10;  out[11] = tmp24 - tmp10;
+  out[5] = tmp25 + tmp11;  out[10] = tmp25 - tmp11;
+  out[6] = tmp26 + tmp12;  out[9] = tmp26 - tmp12;
+  out[7] = tmp27 + tmp13;  out[8] = tmp27 - tmp13;
+}
+
+/* Turn eight finished columns into the input of the row pass. */
+LANES_INLINE void
+turn_lanes (const lanes in[8], lanes out[8])
+{
+  lanes a[8], b[8];
+  int i;
+
+  for (i = 0; i < 4; i++) {
+    a[i] = __builtin_shufflevector(in[i], in[i+4], 0, 8, 1, 9, 2, 10, 3, 11);
+    a[i+4] = __builtin_shufflevector(in[i], in[i+4], 4, 12, 5, 13, 6, 14, 7, 15);
+  }
+  for (i = 0; i < 8; i += 4) {
+    b[i] = __builtin_shufflevector(a[i], a[i+2], 0, 8, 1, 9, 2, 10, 3, 11);
+    b[i+1] = __builtin_shufflevector(a[i], a[i+2], 4, 12, 5, 13, 6, 14, 7, 15);
+    b[i+2] = __builtin_shufflevector(a[i+1], a[i+3], 0, 8, 1, 9, 2, 10, 3, 11);
+    b[i+3] = __builtin_shufflevector(a[i+1], a[i+3], 4, 12, 5, 13, 6, 14, 7, 15);
+  }
+  for (i = 0; i < 8; i += 4) {
+    out[i] = __builtin_shufflevector(b[i], b[i+2], 0, 8, 1, 9, 2, 10, 3, 11);
+    out[i+1] = __builtin_shufflevector(b[i], b[i+2], 4, 12, 5, 13, 6, 14, 7, 15);
+    out[i+2] = __builtin_shufflevector(b[i+1], b[i+3], 0, 8, 1, 9, 2, 10, 3, 11);
+    out[i+3] = __builtin_shufflevector(b[i+1], b[i+3], 4, 12, 5, 13, 6, 14, 7, 15);
+  }
+  for (i = 0; i < 8; i++)
+    out[i] = (lanes) ((signed_lanes) out[i] >> (CONST_BITS-PASS1_BITS));
+}
+
+/* Range-limit eight columns of eight rows, as range_limit[] does, and store. */
+LANES_INLINE void
+store_lanes (const lanes in[8], JSAMPARRAY rows, JDIMENSION col)
+{
+  uint8x8_t v[8];
+  uint8x8x2_t a, b, c, d;
+  uint16x4x2_t e, f, g, h;
+  uint32x2x2_t p;
+  int i;
+
+  for (i = 0; i < 8; i++) {
+    signed_lanes x = (signed_lanes)
+      ((in[i] >> (CONST_BITS+PASS1_BITS+3)) & RANGE_MASK) - RANGE_SUBSET;
+    v[i] = vqmovun_s16((int16x8_t) __builtin_convertvector(x, coef_lanes));
+  }
+  a = vtrn_u8(v[0], v[1]);
+  b = vtrn_u8(v[2], v[3]);
+  c = vtrn_u8(v[4], v[5]);
+  d = vtrn_u8(v[6], v[7]);
+  e = vtrn_u16(vreinterpret_u16_u8(a.val[0]), vreinterpret_u16_u8(b.val[0]));
+  f = vtrn_u16(vreinterpret_u16_u8(a.val[1]), vreinterpret_u16_u8(b.val[1]));
+  g = vtrn_u16(vreinterpret_u16_u8(c.val[0]), vreinterpret_u16_u8(d.val[0]));
+  h = vtrn_u16(vreinterpret_u16_u8(c.val[1]), vreinterpret_u16_u8(d.val[1]));
+#define STORE_ROWS(first, top, bottom, i) \
+  p = vtrn_u32(vreinterpret_u32_u16(top.val[i]), \
+	       vreinterpret_u32_u16(bottom.val[i])); \
+  vst1_u8(rows[first] + col, vreinterpret_u8_u32(p.val[0])); \
+  vst1_u8(rows[(first)+4] + col, vreinterpret_u8_u32(p.val[1]))
+  STORE_ROWS(0, e, g, 0);
+  STORE_ROWS(1, f, h, 0);
+  STORE_ROWS(2, e, g, 1);
+  STORE_ROWS(3, f, h, 1);
+#undef STORE_ROWS
+}
+
+/* Returns 0, with nothing written, for a block the C routine has to do. */
+LANES_INLINE int
+lanes_idct (jpeg_component_info * compptr, JCOEFPTR coef_block,
+	    JSAMPARRAY output_buf, JDIMENSION output_col, int size)
+{
+  lanes in[8], turned[8], out[16];
+  int row, i, flat;
+
+  if (!load_lanes(in, &flat, coef_block, compptr))
+    return 0;
+  if (flat) {
+    /* Plain paper: one shade. */
+    int shade = ((((int) in[0][0] << PASS1_BITS) + (1 << (PASS1_BITS+2)))
+		 >> (PASS1_BITS+3)) + CENTERJSAMPLE;
+    shade = shade < 0 ? 0 : shade > MAXJSAMPLE ? MAXJSAMPLE : shade;
+    for (i = 0; i < size; i++)
+      memset(output_buf[i] + output_col, shade, size);
+    return 1;
+  }
+  if (size == 8)
+    lanes_idct_8(COLUMNS_DC(in[0]), in, out);
+  else
+    lanes_idct_16(COLUMNS_DC(in[0]), in, out);
+  for (row = 0; row < size; row += 8) {
+    lanes done[16];
+    turn_lanes(out + row, turned);
+    if (size == 8)
+      lanes_idct_8(ROWS_DC(turned[0]), turned, done);
+    else
+      lanes_idct_16(ROWS_DC(turned[0]), turned, done);
+    for (i = 0; i < size; i += 8)
+      store_lanes(done + i, output_buf + row, output_col + i);
+  }
+  return 1;
+}
+
+#endif /* COVE_LANES */
+
+
+/*
  * Perform dequantization and inverse DCT on one block of coefficients.
  *
  * Optimized algorithm with 12 multiplications in the 1-D kernel.
@@ -195,6 +452,11 @@ jpeg_idct_islow (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   int ctr;
   int workspace[DCTSIZE2];	/* buffers data between passes */
   SHIFT_TEMPS
+
+#ifdef COVE_LANES
+  if (lanes_idct(compptr, coef_block, output_buf, output_col, 8))
+    return;
+#endif
 
   /* Pass 1: process columns from input, store into work array.
    * Note results are scaled up by sqrt(8) compared to a true IDCT;
@@ -2651,6 +2913,11 @@ jpeg_idct_16x16 (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   int ctr;
   int workspace[8*16];	/* buffers data between passes */
   SHIFT_TEMPS
+
+#ifdef COVE_LANES
+  if (lanes_idct(compptr, coef_block, output_buf, output_col, 16))
+    return;
+#endif
 
   /* Pass 1: process columns from input, store into work array. */
 

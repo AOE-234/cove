@@ -34,7 +34,7 @@
 static int
 fz_key_storable_needs_reaping(fz_context *ctx, const fz_key_storable *ks)
 {
-	return ks == NULL ? 0 : (ks->store_key_refs == ks->storable.refs);
+	return ks == NULL ? 0 : (ks->store_key_refs == fz_count_refs(&ks->storable.refs));
 }
 
 #define SANE_DPI 72.0f
@@ -954,17 +954,80 @@ fz_find_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matri
 	return NULL;
 }
 
+/* Decode the part of the image in key->rect, and keep it in the store. */
+static fz_pixmap *
+decode_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matrix *ctm, int w, int h, int l2factor)
+{
+	fz_pixmap *tile;
+	int l2factor_remaining;
+	fz_image_key *keyp = NULL;
+
+	fz_var(keyp);
+
+	/* We'll have to decode the image; request the correct amount of downscaling. */
+	l2factor_remaining = l2factor;
+	tile = image->get_pixmap(ctx, image, &key->rect, w, h, &l2factor_remaining);
+
+	/* Update the ctm to allow for subareas. */
+	update_ctm_for_subarea(ctm, &key->rect, image->w, image->h);
+
+	/* l2factor_remaining is updated to the amount of subscaling left to do */
+	assert(l2factor_remaining >= 0 && l2factor_remaining <= 6);
+	if (l2factor_remaining)
+	{
+		fz_try(ctx)
+			fz_subsample_pixmap(ctx, tile, l2factor_remaining);
+		fz_catch(ctx)
+		{
+			fz_drop_pixmap(ctx, tile);
+			fz_rethrow(ctx);
+		}
+	}
+
+	fz_try(ctx)
+	{
+		fz_pixmap *existing_tile;
+
+		/* Now we try to cache the pixmap. Any failure here will just result
+		 * in us not caching. */
+		keyp = fz_malloc_struct(ctx, fz_image_key);
+		keyp->refs = 1;
+		keyp->image = fz_keep_image_store_key(ctx, image);
+		keyp->l2factor = l2factor;
+		keyp->rect = key->rect;
+
+		existing_tile = fz_store_item(ctx, keyp, tile, fz_pixmap_size(ctx, tile), &fz_image_store_type);
+		if (existing_tile)
+		{
+			/* We already have a tile. This must have been produced by a
+			 * racing thread. We'll throw away ours and use that one. */
+			fz_drop_pixmap(ctx, tile);
+			tile = existing_tile;
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_image_key(ctx, keyp);
+	}
+	fz_catch(ctx)
+	{
+		/* Do nothing */
+		fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+		fz_report_error(ctx);
+	}
+
+	return tile;
+}
+
 fz_pixmap *
 fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subarea, fz_matrix *ctm, int *dw, int *dh)
 {
 	fz_pixmap *tile;
 	int l2factor, l2factor_remaining;
 	fz_image_key key;
-	fz_image_key *keyp = NULL;
 	int w;
 	int h;
-
-	fz_var(keyp);
+	int shared = 0;
 
 	if (!image)
 		return NULL;
@@ -1020,14 +1083,20 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 			l2factor++;
 	}
 
-	/* Adjacent screen tiles otherwise restart the same JPEG decoder and
-	 * skip rows from the beginning for each crop. Share a bounded RGB or
-	 * gray scan in the existing store. Keep huge images region-based. */
-	if (ctx->cove_display && subarea && image->n <= 3 && (int64_t)image->w * image->h <= 10000000)
+	/* Adjacent screen tiles otherwise restart the same decoder and skip
+	 * rows from the beginning for each crop. Share a bounded RGB or gray
+	 * picture in the existing store. Keep huge images region-based, unless
+	 * their decoder returns the whole picture anyway. */
+	if (ctx->cove_display && subarea)
 	{
 		fz_compressed_buffer *buf = fz_compressed_image_buffer(ctx, image);
-		if (buf && buf->params.type == FZ_IMAGE_JPEG)
+		if (buf && (buf->params.type == FZ_IMAGE_JPX ||
+			(image->n <= 3 && (int64_t)image->w * image->h <= 10000000)))
+		{
 			subarea = NULL;
+			/* A picture with a matte decodes its mask as well. */
+			shared = !(image->use_colorkey && image->mask);
+		}
 	}
 
 	/* First, look through the store for existing tiles */
@@ -1049,59 +1118,27 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 	if (subarea)
 		fz_compute_image_key(ctx, image, ctm, &key, subarea, l2factor, &w, &h, dw, dh);
 
-	/* We'll have to decode the image; request the correct amount of downscaling. */
-	l2factor_remaining = l2factor;
-	tile = image->get_pixmap(ctx, image, &key.rect, w, h, &l2factor_remaining);
-
-	/* Update the ctm to allow for subareas. */
-	update_ctm_for_subarea(ctm, &key.rect, image->w, image->h);
-
-	/* l2factor_remaining is updated to the amount of subscaling left to do */
-	assert(l2factor_remaining >= 0 && l2factor_remaining <= 6);
-	if (l2factor_remaining)
+	if (shared)
 	{
+		/* Tiles of one page ask for its picture at once. One thread
+		 * decodes it, and the others wait rather than repeat it. */
+		int lock = FZ_LOCK_DECODE + (int)(((uintptr_t)image >> 8) % (FZ_LOCK_MAX - FZ_LOCK_DECODE));
+		fz_lock(ctx, lock);
 		fz_try(ctx)
-			fz_subsample_pixmap(ctx, tile, l2factor_remaining);
+		{
+			key.l2factor = l2factor;
+			tile = fz_find_image_tile(ctx, image, &key, ctm);
+			if (!tile)
+				tile = decode_image_tile(ctx, image, &key, ctm, w, h, l2factor);
+		}
+		fz_always(ctx)
+			fz_unlock(ctx, lock);
 		fz_catch(ctx)
-		{
-			fz_drop_pixmap(ctx, tile);
 			fz_rethrow(ctx);
-		}
+		return tile;
 	}
 
-	fz_try(ctx)
-	{
-		fz_pixmap *existing_tile;
-
-		/* Now we try to cache the pixmap. Any failure here will just result
-		 * in us not caching. */
-		keyp = fz_malloc_struct(ctx, fz_image_key);
-		keyp->refs = 1;
-		keyp->image = fz_keep_image_store_key(ctx, image);
-		keyp->l2factor = l2factor;
-		keyp->rect = key.rect;
-
-		existing_tile = fz_store_item(ctx, keyp, tile, fz_pixmap_size(ctx, tile), &fz_image_store_type);
-		if (existing_tile)
-		{
-			/* We already have a tile. This must have been produced by a
-			 * racing thread. We'll throw away ours and use that one. */
-			fz_drop_pixmap(ctx, tile);
-			tile = existing_tile;
-		}
-	}
-	fz_always(ctx)
-	{
-		fz_drop_image_key(ctx, keyp);
-	}
-	fz_catch(ctx)
-	{
-		/* Do nothing */
-		fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
-		fz_report_error(ctx);
-	}
-
-	return tile;
+	return decode_image_tile(ctx, image, &key, ctm, w, h, l2factor);
 }
 
 fz_pixmap *

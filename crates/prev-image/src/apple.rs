@@ -461,21 +461,16 @@ fn decode_index(
     {
         return Err(invalid());
     }
-    let mut frame = draw(&image, Colours::Own).ok_or_else(invalid)?;
+    let frame = draw(&image, Colours::Own).ok_or_else(invalid)?;
     // SAFETY: check the requested image after drawing triggers lazy decoding.
     if unsafe { CGImageSourceGetStatusAtIndex(source.source.0, source.index) }
         != CG_IMAGE_STATUS_COMPLETE
     {
         return Err(invalid());
     }
-    if orientation != 1 {
-        let pixels = image::RgbaImage::from_raw(width, height, frame.pixels).ok_or_else(invalid)?;
-        let mut photo = image::DynamicImage::ImageRgba8(pixels);
-        photo.apply_orientation(Orientation::from_exif(orientation).ok_or_else(invalid)?);
-        frame = crate::decode::to_frame(photo);
-    }
+    let orientation = Orientation::from_exif(orientation).ok_or_else(invalid)?;
     Ok(Decoded {
-        frames: vec![frame],
+        frames: vec![crate::decode::upright(frame, orientation)],
         display_profile: DisplayProfile::from_image(&image),
     })
 }
@@ -564,23 +559,50 @@ impl DisplayProfile {
         self.drawn(frame, Colours::Srgb)
     }
 
+    /// Matching colours is the slow part of showing an iPhone photo, and
+    /// each pixel stands alone, so bands of rows go to several cores.
     fn drawn(&self, frame: &Frame, colours: Colours) -> Option<Frame> {
-        let data = held(&self.0)?;
-        // SAFETY: the ICC data lives through colour space creation.
-        let space = Owned::new(unsafe { CGColorSpaceCreateWithICCData(data.0) })?;
-        with_image(frame, space.0, |image| draw(image, colours))
+        let row = frame.width as usize * 4;
+        if row == 0 || row * frame.height as usize != frame.pixels.len() {
+            return None;
+        }
+        let mut pixels = vec![0; frame.pixels.len()];
+        let rows = (frame.height as usize).div_ceil(crate::threads_for(pixels.len() / 4));
+        let bands = frame.pixels.chunks(rows * row);
+        let matched = std::thread::scope(|scope| {
+            let jobs: Vec<_> = bands
+                .zip(pixels.chunks_mut(rows * row))
+                .map(|(from, to)| {
+                    scope.spawn(move || {
+                        let data = held(&self.0)?;
+                        // SAFETY: the ICC data lives through colour space creation.
+                        let space = Owned::new(unsafe { CGColorSpaceCreateWithICCData(data.0) })?;
+                        let size = (frame.width as usize, from.len() / row);
+                        with_image(from, size, space.0, |image| draw_into(image, colours, to))
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .all(|job| job.join().is_ok_and(|done| done.is_some()))
+        });
+        matched.then_some(Frame {
+            width: frame.width,
+            height: frame.height,
+            pixels,
+            delay: Duration::ZERO,
+        })
     }
 }
 
 /// Keep the provider's borrowed RGBA bytes alive through the synchronous operation.
 fn with_image<T>(
-    frame: &Frame,
+    pixels: &[u8],
+    (w, h): (usize, usize),
     space: CFTypeRef,
     use_image: impl FnOnce(&Owned) -> Option<T>,
 ) -> Option<T> {
-    let (w, h) = (frame.width as usize, frame.height as usize);
     let row = w.checked_mul(4)?;
-    if row.checked_mul(h)? != frame.pixels.len() || w == 0 || h == 0 {
+    if row.checked_mul(h)? != pixels.len() || w == 0 || h == 0 {
         return None;
     }
     // SAFETY: the provider borrows exactly h rows of immutable straight
@@ -589,8 +611,8 @@ fn with_image<T>(
     unsafe {
         let provider = Owned::new(CGDataProviderCreateWithData(
             std::ptr::null_mut(),
-            frame.pixels.as_ptr().cast(),
-            frame.pixels.len(),
+            pixels.as_ptr().cast(),
+            pixels.len(),
             None,
         ))?;
         let image = Owned::new(CGImageCreate(
@@ -667,7 +689,8 @@ fn heic_bytes(frame: &Frame, original: Option<Vec<u8>>) -> Option<Vec<u8>> {
         if space.is_null() || CGColorSpaceGetModel(space) != CG_COLOR_SPACE_MODEL_RGB {
             return None;
         }
-        with_image(frame, space, |image| {
+        let size = (frame.width as usize, frame.height as usize);
+        with_image(&frame.pixels, size, space, |image| {
             let data = Owned::new(CFDataCreateMutable(null(), 0))?;
             let destination = Owned::new(CGImageDestinationCreateWithData(
                 data.0,
@@ -772,7 +795,16 @@ fn scaled_copy(
     let image = Owned::new(unsafe {
         CGImageSourceCreateThumbnailAtIndex(source.source.0, source.index, options.0)
     })?;
-    let frame = draw(&image, colours)?;
+    let wide = match colours {
+        Colours::Display => DisplayProfile::from_image(&image),
+        _ => None,
+    };
+    let frame = match wide {
+        // Drawing in the photo's own colours is a copy. Matching them to
+        // the display is what takes long, and `convert` shares it out.
+        Some(profile) => profile.convert(&draw(&image, Colours::Own)?)?,
+        None => draw(&image, colours)?,
+    };
     Some(Copy { frame, size })
 }
 
@@ -810,6 +842,22 @@ pub unsafe fn copy_thumbnail(image: *const c_void, bounds: (u32, u32)) -> Option
 }
 
 fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
+    // SAFETY: `image` is a valid CGImage.
+    let (width, height) = unsafe { (CGImageGetWidth(image.0), CGImageGetHeight(image.0)) };
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    check_size(width, height).ok()?;
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    draw_into(image, colours, &mut pixels)?;
+    Some(Frame {
+        width,
+        height,
+        pixels,
+        delay: Duration::ZERO,
+    })
+}
+
+/// Draws `image` at its own size over `pixels`, rows of straight RGBA.
+fn draw_into(image: &Owned, colours: Colours, pixels: &mut [u8]) -> Option<()> {
     // SAFETY: `image` is a valid CGImage; the colour space is borrowed.
     let (width, height, space) = unsafe {
         (
@@ -826,7 +874,10 @@ fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
     {
         return None;
     }
-    check_size(u32::try_from(width).ok()?, u32::try_from(height).ok()?).ok()?;
+    let row = width.checked_mul(4)?;
+    if row.checked_mul(height)? != pixels.len() {
+        return None;
+    }
     // SAFETY: the source space is live. Keep the destination space until
     // after the bitmap context is released.
     let destination = unsafe {
@@ -839,8 +890,6 @@ fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
         }
     };
     let space = destination.as_ref().map_or(space, |d| d.0);
-    let row = width.checked_mul(4)?;
-    let mut pixels = vec![0u8; row.checked_mul(height)?];
     // SAFETY: `pixels` holds `height` rows of `row` bytes and outlives the
     // context, which draws into it.
     let context = Owned::new(unsafe {
@@ -871,13 +920,8 @@ fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
         );
     }
     drop(context);
-    unpremultiply(&mut pixels);
-    Some(Frame {
-        width: u32::try_from(width).ok()?,
-        height: u32::try_from(height).ok()?,
-        pixels,
-        delay: Duration::ZERO,
-    })
+    unpremultiply(pixels);
+    Some(())
 }
 
 fn unpremultiply(pixels: &mut [u8]) {
@@ -963,6 +1007,57 @@ mod tests {
         for format in [ImageFormat::Raw, ImageFormat::Heif, ImageFormat::Avif] {
             assert!(crate::decode::decode(bytes.get_ref(), format).is_err());
         }
+    }
+
+    /// A photo's colours are matched in bands of rows on several cores, and
+    /// must come out as when the whole photo is drawn at once.
+    #[test]
+    fn bands_match_colours_as_one_drawing_does() {
+        let icc = std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap();
+        let (width, height) = (1301, 907);
+        let pixels = (0..width * height)
+            .flat_map(|i: u32| {
+                let (x, y) = (i % width, i / width);
+                let alpha = if x % 97 == 0 {
+                    60 + (y % 190) as u8
+                } else {
+                    255
+                };
+                [(x * 7) as u8, (y * 5) as u8, (x ^ y) as u8, alpha]
+            })
+            .collect();
+        let photo = Frame {
+            width,
+            height,
+            pixels,
+            delay: Duration::ZERO,
+        };
+        let profile = DisplayProfile::from_icc(icc).unwrap();
+        for colours in [Colours::Display, Colours::Srgb] {
+            let mut whole = vec![0; photo.pixels.len()];
+            let data = held(&profile.0).unwrap();
+            // SAFETY: the ICC data lives through the drawing.
+            let space = Owned::new(unsafe { CGColorSpaceCreateWithICCData(data.0) }).unwrap();
+            with_image(&photo.pixels, (1301, 907), space.0, |image| {
+                draw_into(image, colours, &mut whole)
+            })
+            .unwrap();
+            assert!(profile.drawn(&photo, colours).unwrap().pixels == whole);
+        }
+        // Display P3 (204, 102, 51) is sRGB (219, 94, 32), as macOS's own
+        // `sips -m` has it.
+        let orange = Frame {
+            width: 1200,
+            height: 1000,
+            pixels: [204, 102, 51, 255].repeat(1_200_000),
+            delay: Duration::ZERO,
+        };
+        let srgb = profile.to_srgb(&orange).unwrap();
+        assert!(srgb.pixels.as_chunks::<4>().0.iter().all(|p| {
+            p.iter()
+                .zip([219, 94, 32, 255])
+                .all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 1)
+        }));
     }
 
     #[test]

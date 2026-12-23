@@ -332,7 +332,9 @@ fn highlighter_preview_lifecycle_text_caching_and_error_recovery() {
 
     let (_d4, mut v) = document();
     let ((s1, e1), (s2, mut e2)) = (highlight(&mut v, 0), highlight(&mut v, 1));
-    e2.snapshot = Err(prev_pdf::engine::Error::Engine("unreadable page".into()));
+    e2.snapshot = Some(Err(prev_pdf::engine::Error::Engine(
+        "unreadable page".into(),
+    )));
     let (bad, late) = (
         v.update(PdfMessage::Edited(s2, Ok(e2))),
         v.update(PdfMessage::Edited(s1, Ok(e1))),

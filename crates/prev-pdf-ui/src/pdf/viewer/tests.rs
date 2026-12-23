@@ -504,95 +504,8 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
 }
 
 #[test]
-fn tile_cost_lookahead_priorities_and_cancellation() {
-    // 1. TileCost separates cheap vs slow tiles, resists single spikes, and ignores macOS scheduling pauses.
-    enum Fake {
-        Work(Duration),
-        Paused,
-    }
-    impl PageDisplay for Fake {
-        fn size(&self) -> Size {
-            Size::new(100., 100.)
-        }
-        fn render(&self, _: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
-            match *self {
-                Fake::Paused => std::thread::sleep(Duration::from_millis(9)),
-                Fake::Work(w) => {
-                    let (start, limit) = (
-                        thread_cpu_time().unwrap(),
-                        Instant::now() + Duration::from_secs(2),
-                    );
-                    while thread_cpu_time().unwrap() - start < w {
-                        assert!(Instant::now() < limit);
-                        std::hint::spin_loop();
-                    }
-                }
-            }
-            Ok(Bitmap {
-                width: area.width,
-                height: area.height,
-                pixels: Vec::new(),
-            })
-        }
-        fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
-            unimplemented!()
-        }
-    }
-    let timed = |cost: &Arc<TileCost>, took| Timed {
-        display: Arc::new(Fake::Work(took)),
-        cost: Arc::clone(cost),
-    };
-    let cheap = Arc::new(TileCost::default());
-    assert_eq!(cheap.slow(), None);
-    cheap.record(Duration::from_millis(3));
-    assert_eq!(cheap.slow(), None);
-    timed(&cheap, Duration::ZERO).render(1., ONE_PIXEL).unwrap();
-    assert_eq!(cheap.slow(), Some(false));
-    let scan = Arc::new(TileCost::default());
-    scan.record(Duration::ZERO);
-    scan.record(Duration::from_millis(12));
-    assert_eq!(scan.slow(), Some(true));
-    let big = Arc::new(TileCost::default());
-    big.record(Duration::from_millis(30));
-    assert_eq!(big.slow(), Some(true));
-    let scanned = Arc::new(TileCost::default());
-    timed(&scanned, Duration::from_millis(9))
-        .render(1., ONE_PIXEL)
-        .unwrap();
-    assert_eq!(scanned.slow(), Some(true));
-    for opening in [0, 1] {
-        let text = Arc::new(TileCost::default());
-        if opening == 1 {
-            text.record(Duration::from_micros(640));
-        }
-        Timed {
-            display: Arc::new(Fake::Paused),
-            cost: Arc::clone(&text),
-        }
-        .render(1., ONE_PIXEL)
-        .unwrap();
-        if opening == 0 {
-            assert_eq!(text.slow(), None);
-            text.record(Duration::from_micros(640));
-        }
-        assert_eq!(text.slow(), Some(false));
-    }
-    let spike = TileCost::default();
-    let us = Duration::from_micros;
-    for _ in 0..95 {
-        spike.record(us(682));
-    }
-    spike.record(us(6342));
-    assert_eq!(spike.slow(), Some(false));
-    spike.record(us(610));
-    spike.record(us(45_878));
-    assert_eq!(spike.slow(), Some(false));
-    spike.record(us(9200));
-    assert_eq!(spike.slow(), Some(true));
-    spike.record(us(610));
-    assert_eq!(spike.slow(), Some(true));
-
-    // 2. Look-ahead ordering, scroll direction reversal, rest shrink, budget room, and eviction priority.
+fn lookahead_priorities_and_cancellation() {
+    // 1. Look-ahead ordering, scroll direction reversal, rest shrink, budget room, and eviction priority.
     let (_d1, mut v) = parsed_pdf();
     let view = v.view;
     let visible: HashSet<TileKey> = v
@@ -702,7 +615,7 @@ fn tile_cost_lookahead_priorities_and_cancellation() {
     ));
     assert_eq!(v.tiles[&unasked].2, 0);
 
-    // 3. Re-queued tiles counted once, drop cancels queued work, unmeasured pages timed, preview survives full budget.
+    // 2. Re-queued tiles counted once, drop cancels queued work, preview survives full budget.
     let (_d6, mut v) = parsed_pdf();
     let _ = v.update(PdfMessage::ViewChanged(v.view));
     let key = *v.tiles_in_flight.keys().next().unwrap();
@@ -733,55 +646,32 @@ fn tile_cost_lookahead_priorities_and_cancellation() {
     assert!(tickets.iter().all(Ticket::is_cancelled));
 
     let (_d8, mut v) = parsed_pdf();
-    v.slow_pages = true;
     let _ = v.update(PdfMessage::ViewChanged(v.view));
-    for p in v
-        .tiles_in_flight
-        .keys()
-        .map(|k| k.page)
-        .collect::<HashSet<_>>()
-    {
-        let timed = v.serial_in_flight.iter().filter(|k| k.page == p).count();
-        let all = v.tiles_in_flight.keys().filter(|k| k.page == p).count();
-        assert_eq!(timed, all.min(2));
-    }
-    let cost = Arc::new(TileCost::default());
-    v.tile_costs.clear();
-    v.tile_costs.insert(0, Arc::clone(&cost));
     v.remap(&[Some(1), Some(0), Some(2)], &HashSet::new());
-    assert!(
-        Arc::ptr_eq(&v.tile_costs[&1], &cost)
-            && !v.tile_costs.contains_key(&0)
-            && v.serial_in_flight.is_empty()
-            && v.ahead_in_flight.is_empty()
-    );
+    assert!(v.tiles_in_flight.is_empty() && v.ahead_in_flight.is_empty());
 
     let (_d9, mut v) = parsed_pdf();
     v.test_share = Some(1);
     let _ = v.schedule();
     assert!(
         v.ahead_in_flight.is_empty()
-            && v.previews_requested[&0].priority == 17
+            && v.previews_requested[&0].priority == 0
             && v.previews_requested[&1].priority < TEXT_PRIORITY
             && !v.previews_requested.contains_key(&2)
     );
-    v.slow_pages = true;
-    let _ = v.schedule();
-    assert_eq!(v.previews_requested[&0].priority, 0);
 }
 
 #[test]
 fn real_worker_queue_ordering_and_ahead_memory_cap() {
     // 1. Tile drawn ahead moves up when reached without duplicate request; remaining ahead waits for text.
     let (_d1, mut v) = navigation_pdf();
-    let worker = v.serial_pool();
+    let worker = Arc::clone(&v.pool);
     let (log, release, blocked) = block_worker(&worker);
     for page in 0..v.page_count() {
         v.displays.insert(page, logged_page(&log, page));
         v.previews_requested.insert(
             page,
             PendingPreview {
-                pool: Arc::clone(&worker),
                 ticket: Ticket::new(),
                 priority: 0,
                 generation: v.generation(page),
@@ -835,17 +725,13 @@ fn real_worker_queue_ordering_and_ahead_memory_cap() {
         }
     }
 
-    // 2. Scan previews promote in visibility order; unmeasured scan draws preview before parallel tiles.
+    // 2. Previews promote in visibility order; a page's preview is drawn before its tiles.
     let (_d2, mut v) = navigation_pdf();
     let pool = Arc::clone(&v.pool);
     let (log, release, blocked) = block_worker(&pool);
     let mut reqs = Vec::new();
     for p in [2, 1, 0] {
         let disp = logged_page(&log, p);
-        v.tile_costs
-            .entry(p)
-            .or_default()
-            .record(Duration::from_millis(10));
         reqs.push(v.request_preview(p, &disp, AHEAD_PRIORITY - 4));
         v.displays.insert(p, disp);
     }
@@ -881,41 +767,6 @@ fn real_worker_queue_ordering_and_ahead_memory_cap() {
             && text < pos_small(2)
             && log.iter().filter(|r| r.3 == small).count() == 3
     );
-
-    let (_d3, mut v) = navigation_pdf();
-    v.slow_pages = true;
-    let (log, release, blocked) = block_worker(&v.pool);
-    for p in 0..v.page_count() {
-        v.displays.insert(p, logged_page(&log, p));
-        v.texts_requested.insert(p, Ticket::new());
-    }
-    let tasks = v.schedule();
-    let parallel: Vec<_> = v
-        .tiles_in_flight
-        .keys()
-        .filter(|k| {
-            k.page == 0 && !v.serial_in_flight.contains(k) && !v.ahead_in_flight.contains(k)
-        })
-        .copied()
-        .collect();
-    assert!(!parallel.is_empty() && v.previews_requested.contains_key(&0));
-    release.send(()).unwrap();
-    if let Some(mut s) = iced_runtime::task::into_stream(tasks) {
-        while block_on(s.next()).is_some() {}
-    }
-    block_on(blocked).unwrap().unwrap();
-    let log = log.lock().unwrap();
-    let pw = PREVIEW_WIDTH.round() as u32;
-    let prev_i = log.iter().position(|r| r.0 == 0 && r.3 == pw).unwrap();
-    for k in parallel {
-        assert!(
-            prev_i
-                < log
-                    .iter()
-                    .position(|r| (r.0, r.1, r.2) == (0, k.x, k.y) && r.3 != pw)
-                    .unwrap()
-        );
-    }
 
     // 3. Abandoned ahead tiles stay within the 3/4 ahead memory share.
     let (_d4, mut v) = picture_pdf("long.pdf", 48);
@@ -1010,6 +861,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
         let ch = flatten(block_on(v.handle.edit(p, Edit::Add(note, None))))
             .unwrap()
             .snapshot
+            .unwrap()
             .unwrap();
         if p == 1 {
             v.texts.insert(p, Arc::new(ch.display.text().unwrap()));
@@ -1040,10 +892,10 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
     let edited = prev_pdf::worker::Edited {
         other_pages: Vec::new(),
         page: 2,
-        snapshot: Ok(prev_pdf::worker::EditedPage {
+        snapshot: Some(Ok(prev_pdf::worker::EditedPage {
             display: v.displays[&2].clone(),
             markup: PageMarkup::default(),
-        }),
+        })),
         removed: None,
     };
     let t = v.update(PdfMessage::Edited(editing::Sent::plain(&v), Ok(edited)));
@@ -1171,7 +1023,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
     let mut note = grade_box(100.);
     note.contents = "FINAL GRADE".into();
     let ed = flatten(block_on(v.handle.edit(2, Edit::Add(note, None)))).unwrap();
-    let fresh = Arc::clone(&ed.snapshot.as_ref().unwrap().display);
+    let fresh = Arc::clone(&ed.snapshot.as_ref().unwrap().as_ref().unwrap().display);
     let _ = v.update(PdfMessage::Edited(editing::Sent::numbered(&v, 1), Ok(ed)));
     let mut s = iced_runtime::task::into_stream(old).unwrap();
     while let Some(a) = block_on(s.next()) {

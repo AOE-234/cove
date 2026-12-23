@@ -39,13 +39,14 @@ pub(super) fn header<'a>(
     .into()
 }
 
-/// A sidebar's 28-point "…" button and its menu, as in the Notes sidebar:
+/// A sidebar's 28-point "…" button and its menu, `width` wide:
 /// `rows` first, then a divider, then the destructive `last` row, which
 /// still asks for confirmation before removing anything.
 pub(super) fn actions_button<'a>(
     tooltip: String,
     open: bool,
     toggle: fn(bool) -> Message,
+    width: f32,
     rows: Vec<(String, Option<Message>)>,
     last: (String, Option<Message>),
 ) -> Element<'a, Message> {
@@ -81,13 +82,10 @@ pub(super) fn actions_button<'a>(
             .style(|theme, status| bar::menu_row_style(theme, status, false))
             .into()
         };
-        let divider = container(
-            container(space().width(Fill).height(1))
-                .style(|t| container::Style::default().background(bar::hairline(t))),
-        )
-        .padding([4, 8]);
-        let mut menu = column(rows.into_iter().map(item)).width(Fill);
-        menu = menu.push(divider).push(item(last));
+        let menu = column(rows.into_iter().map(item))
+            .width(Fill)
+            .push(container(bar::rule()).padding([4, 8]))
+            .push(item(last));
         container(menu)
             .padding(6)
             .width(Fill)
@@ -97,9 +95,7 @@ pub(super) fn actions_button<'a>(
     bar::popover::anchored_popover(
         anchor,
         menu,
-        // Wide enough for "Remove Bookmark from This Page" with a right
-        // margin at least as wide as its left one.
-        bar::popover::Placement::BelowEnd { width: 240. },
+        bar::popover::Placement::BelowEnd { width },
         true,
         toggle(false),
     )

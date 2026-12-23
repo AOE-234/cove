@@ -1,24 +1,7 @@
-## Cove 0.14.28
+## Cove 0.14.29
 
-- **A tidier Folder Bar.** A thin coral progress line now runs under “File 13 of 15” on the top and bottom bar, the previous and next arrows are wider and stay put as you step, and the small up arrow is gone. Click the count to open the file list.
-- **Paste warns you too.** Pasting text from a page’s right-click menu now tells you if a character, such as a color emoji, can’t be drawn.
-- **Checks, crosses and formulas reach your students.** ✓, ✗, H₂O, CO₂, Ca²⁺ and ⅔ typed on a page now show for whoever opens the file. Before, some of them arrived blank. Cove tells you if a character, such as a color emoji, still can’t be drawn.
-- **Safer files.** An export never replaces a file that turned up while Cove was working, a photo keeps its own caption, and a scan with several pages keeps them all. Cove warns you before a copy leaves out the words in your sticky notes.
-- **What you are typing is saved.** A grade, text box or note is saved after a short pause, even while you are still in it.
-- **Revert To.** Choose File > Revert To… to bring back an earlier version Cove kept of a PDF or photo. The version you have now is kept too.
-- **Every name over its own page.** With two tabs side by side, each name sits above the page it belongs to.
-- **Bad files don’t stop you.** A damaged, empty or locked file says what is wrong and offers Next File. Next File and Previous File are in the Go menu, and pointing at an arrow shows which file is next.
-- **No more waiting on lists.** Opening many files at once and stepping to the next one no longer pause the window.
-- **Smoother changes.** Pages turn the right way, the next file replaces the last without a white page, and panels, menus and notices move together.
-- **Emoji and dictation.** Text from the emoji panel or dictation goes where you are typing.
-- **Quicker everyday steps.** iPhone photos open sooner, two large photos in Split View redraw without delay, reopening the Folder Bar’s previews is almost instant, stepping through Markdown search results is quicker, and erasing on a heavily marked page takes about a third less time.
-- **Safer saving and renaming.** If another app replaces a file at the moment Cove saves, exports or renames it, Cove leaves that file alone and keeps yours. This now covers every kind of file, and drives that cannot swap two files in one step.
-- **SVGs from other people stay in their own file.** Pictures stored inside an SVG still show. Links to other files on your Mac are ignored.
-- **Fit and Fit Width side by side.** They sit together in the ⋯ menu for photos and SVGs, and Rotate stays on the bar longer in a narrow window.
-- **A smaller app.** Code left over from Linux and Windows is gone.
-- **One file count for photos in a folder.** Photo windows now show only the Folder Bar’s count, with no second picture-only count in the title bar.
-- **Fit Width for photos and SVGs.** Choose Fit Width from the zoom menu, the right-click menu or View in the menu bar.
-- **Drag the Folder Bar past the window edge.** The bar stays in your hand when the pointer leaves the window, docks cleanly on the nearest edge when you let go, and never leaves the grab hand stuck.
-- **A reliable ⌘ grab hand.** Holding ⌘ or ⌘-dragging shows the grab hand every time, and it always goes back to the normal pointer when you let go or switch apps.
-- **Smooth turns.** Rotating a PDF page, photo or SVG now turns smoothly like Preview, even when you rotate several times in a row, and turns instantly when Reduce Motion is on.
-- **Safer Combine Files and saving.** Combine Files warns before combining an open photo or SVG with unsaved markup or rotations, and Cove guards saved documents and memory more carefully when opening files from unknown sources.
+- **Pages look sharp sooner.** A page of text is ready in about a third of the time when you open, scroll or zoom a PDF. Scanned pages take about half as long.
+- **Marking keeps up with you.** Pen, highlighter, shapes and both erasers settle on the page much sooner, most of all when a page already has a lot of markup.
+- **Quicker search.** Searching a 300-page PDF takes well under half the time.
+- **Photos save and open sooner.** Saving an edited photo as a JPEG is about five times quicker, and iPhone photos open in about half to two thirds of the time.
+- **A lighter app.** Cove takes 4 MB less space, with nothing taken out.

@@ -60,7 +60,8 @@ pub enum Edit {
 pub struct Edited {
     pub other_pages: Vec<usize>,
     pub page: usize,
-    pub snapshot: Result<EditedPage>,
+    /// None when a later edit in the same burst brings the page.
+    pub snapshot: Option<Result<EditedPage>>,
     /// Set when the edit removed an annotation, to undo it with.
     pub removed: Option<Removed>,
 }

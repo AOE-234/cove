@@ -190,7 +190,10 @@ impl PdfViewer {
                 }
                 Task::none()
             }
-            PdfMessage::TileReady(key, ticket, result) => self.tile_ready(key, &ticket, result),
+            PdfMessage::TileReady(key, ticket, result) => {
+                self.tile_ready(key, &ticket, result);
+                Task::none()
+            }
             PdfMessage::TextReady(page, read_from, text, ticket) => {
                 // A cancelled worker can still deliver an answer, including
                 // a failure, after the same page has been requested again.

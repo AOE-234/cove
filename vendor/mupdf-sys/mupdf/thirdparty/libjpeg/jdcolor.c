@@ -174,6 +174,53 @@ build_bg_ycc_rgb_table (j_decompress_ptr cinfo)
 
 
 /*
+ * Cove: eight pixels at a time, with the rounding of build_ycc_rgb_table.
+ * Whole parts of a factor are added apart so what is left fits 16 bits.
+ */
+
+#if defined(__ARM_NEON) && BITS_IN_JSAMPLE == 8 && RGB_PIXELSIZE == 3
+#define COVE_LANES
+#include <arm_neon.h>
+
+#define SCALED(x,k) \
+  vcombine_s16(vrshrn_n_s32(vmull_n_s16(vget_low_s16(x), (INT16) (k)), SCALEBITS), \
+	       vrshrn_n_s32(vmull_n_s16(vget_high_s16(x), (INT16) (k)), SCALEBITS))
+
+static inline uint8x8x3_t
+ycc_rgb_8 (uint8x8_t y8, uint8x8_t cb8, uint8x8_t cr8)
+{
+  int16x8_t y = vreinterpretq_s16_u16(vmovl_u8(y8));
+  int16x8_t cb = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(cb8)), vdupq_n_s16(CENTERJSAMPLE));
+  int16x8_t cr = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(cr8)), vdupq_n_s16(CENTERJSAMPLE));
+  int32x4_t low = vmull_n_s16(vget_low_s16(cb), (INT16) - FIX(0.344136286));
+  int32x4_t high = vmull_n_s16(vget_high_s16(cb), (INT16) - FIX(0.344136286));
+  int16x8_t red, green, blue;
+  uint8x8x3_t rgb;
+
+  low = vmlal_n_s16(low, vget_low_s16(cr), (INT16) (FIX(1.0) - FIX(0.714136286)));
+  high = vmlal_n_s16(high, vget_high_s16(cr), (INT16) (FIX(1.0) - FIX(0.714136286)));
+  red = vaddq_s16(vaddq_s16(y, cr), SCALED(cr, FIX(1.402) - FIX(1.0)));
+  green = vaddq_s16(vsubq_s16(y, cr),
+		    vcombine_s16(vrshrn_n_s32(low, SCALEBITS), vrshrn_n_s32(high, SCALEBITS)));
+  blue = vaddq_s16(vaddq_s16(y, vshlq_n_s16(cb, 1)), SCALED(cb, FIX(1.772) - FIX(2.0)));
+  rgb.val[RGB_RED] = vqmovun_s16(red);
+  rgb.val[RGB_GREEN] = vqmovun_s16(green);
+  rgb.val[RGB_BLUE] = vqmovun_s16(blue);
+  return rgb;
+}
+
+LOCAL(void)
+ycc_rgb_lanes (JSAMPROW y, JSAMPROW cb, JSAMPROW cr, JSAMPROW out, JDIMENSION count)
+{
+  JDIMENSION col;
+
+  for (col = 0; col < count; col += 8)
+    vst3_u8(out + col * 3, ycc_rgb_8(vld1_u8(y + col), vld1_u8(cb + col), vld1_u8(cr + col)));
+}
+#endif
+
+
+/*
  * Convert some rows of samples to the output colorspace.
  *
  * Note that we change from noninterleaved, one-plane-per-component format
@@ -210,7 +257,15 @@ ycc_rgb_convert (j_decompress_ptr cinfo,
     inptr2 = input_buf[2][input_row];
     input_row++;
     outptr = *output_buf++;
-    for (col = 0; col < num_cols; col++) {
+    col = 0;
+#ifdef COVE_LANES
+    if (cinfo->jpeg_color_space == JCS_YCbCr) {
+      col = num_cols & ~7;
+      ycc_rgb_lanes(inptr0, inptr1, inptr2, outptr, col);
+      outptr += col * RGB_PIXELSIZE;
+    }
+#endif
+    for (; col < num_cols; col++) {
       y  = GETJSAMPLE(inptr0[col]);
       cb = GETJSAMPLE(inptr1[col]);
       cr = GETJSAMPLE(inptr2[col]);

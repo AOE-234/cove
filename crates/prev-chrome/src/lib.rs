@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod bg;
+pub mod bitmap_macos;
 pub mod color_sampler_macos;
 pub mod dialog;
 pub mod dnd;

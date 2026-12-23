@@ -80,6 +80,54 @@ effect. This keeps pattern artwork out of the list of replaceable images
 even when a clipped icon shares its image with a figure. Exercise both
 paths with `sharpen_with_a_clipped_pattern_keeps_the_icon_and_other_use_intact`.
 
+### Drawing on many threads (22 Dec 2026)
+
+Threads that drew one typed page used to spend nine tenths of their time
+waiting for MuPDF's global locks, so a screen took longer on fourteen threads
+than on one, and Cove drew typed pages on a single thread.
+
+- `wrapper/context.c` uses `os_unfair_lock` on the Mac. A pthread mutex
+  there hands itself over through the kernel whenever two threads meet.
+- `fitz/memory.c` calls the system allocator, which is thread safe, without
+  `FZ_LOCK_ALLOC`. It takes the lock only to scavenge the store when memory
+  runs out.
+- Reference counts (`fitz/context.h`, `fitz/store.c`, `fitz/path.c`) change
+  with the compiler's atomic operations, not under that lock. Every count
+  has to go through `fz_count_refs`, `fz_add_ref` or `fz_sub_ref`: a plain
+  `++` or `--` on one would lose changes, and a plain read could let the last
+  owner change an object another thread is still finishing with. These need
+  Clang or GCC, so a build with MSVC needs its interlocked functions there.
+- `fitz/draw-glyph.c` gives each context (one per thread) a small table of
+  the letters it drew last, looked at before the shared cache and its lock.
+  A purge of the shared cache bumps `purges`, which empties every table at
+  its next use. Type 3 letters stay out, since closing their PDF destroys
+  what they point to.
+- `fitz/image.c` decodes a picture of up to ten million pixels whole for a
+  screen tile and shares it, as it already did for JPEG alone. One thread
+  decodes it while others that want it wait on one of eight `FZ_LOCK_DECODE`
+  locks. A picture with a matte decodes its mask too, so it stays out: that
+  would nest the locks. Tiles then match the page drawn in one piece, which
+  parts decoded on their own did not
+  (`tiles_of_a_picture_match_the_page_drawn_in_one_piece`).
+
+`many_threads_draw_the_same_pixels_as_one` in `prev-pdf` compares tiles
+drawn on eight threads, while other PDFs open and close, with the same tiles
+drawn alone. The long `store_race` tests, run by hand, look for crashes. After
+a change here, also draw tiles on many threads with the C code built with
+`CFLAGS=-fsanitize=thread`. On 22 Dec 2026 ThreadSanitizer reported nothing but
+lcms2's `cmsD50_xyY`, which writes the same constants every time and did so
+before these patches.
+
+### Faster JPEG scans (22 Dec 2026)
+
+`fitz/filter-dct.c` copies decoded rows whole instead of a byte at a time.
+In `thirdparty/libjpeg`, `jidctint.c` does the 8x8 and 16x16 transforms on
+eight columns or rows at once and `jdcolor.c` converts eight pixels at once,
+on processors with NEON. The arithmetic is the library's own, so the pixels
+do not change; coefficients too large for 32 bits, which only a damaged file
+has, still go to the C code. `a_scan_keeps_its_exact_pixels` holds the sums
+of the unmodified decoder's pixels.
+
 ## mupdf 0.8.0 (the Rust wrapper around MuPDF)
 
 In `src/pdf/widget.rs`, `request_appearance` exposes MuPDF's request for a

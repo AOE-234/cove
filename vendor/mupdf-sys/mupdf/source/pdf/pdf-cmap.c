@@ -966,7 +966,7 @@ pdf_cmap_size(fz_context *ctx, pdf_cmap *cmap)
 {
 	if (cmap == NULL)
 		return 0;
-	if (cmap->storable.refs < 0)
+	if (fz_count_refs(&cmap->storable.refs) < 0)
 		return 0;
 
 	return pdf_cmap_size(ctx, cmap->usecmap) +

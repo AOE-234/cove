@@ -196,6 +196,16 @@ static void invert_cmyk(unsigned char *p, int n)
 		p[i] = 255 - p[i];
 }
 
+/* Cove: whole runs, not bytes. A scanned page is 11 MB here. */
+static unsigned char *
+take_scanline(fz_dctd *state, unsigned char *p, unsigned char *ep)
+{
+	size_t n = fz_minz(state->wp - state->rp, ep - p);
+	memcpy(p, state->rp, n);
+	state->rp += n;
+	return p + n;
+}
+
 static int
 next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 {
@@ -281,8 +291,7 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 			state->wp = state->scanline;
 		}
 
-		while (state->rp < state->wp && p < ep)
-			*p++ = *state->rp++;
+		p = take_scanline(state, p, ep);
 
 		while (p < ep)
 		{
@@ -305,8 +314,7 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 				state->wp = state->scanline + state->stride;
 			}
 
-			while (state->rp < state->wp && p < ep)
-				*p++ = *state->rp++;
+			p = take_scanline(state, p, ep);
 		}
 		stm->rp = state->buffer;
 		stm->wp = p;

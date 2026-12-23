@@ -26,15 +26,14 @@ use objc2::{
     msg_send,
 };
 use objc2_app_kit::{
-    NSApplication, NSAttributedStringNSStringDrawing, NSBitmapImageRep, NSColor,
-    NSDeviceRGBColorSpace, NSDragOperation, NSDraggingContext, NSDraggingInfo, NSDraggingItem,
-    NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSFont,
-    NSFontAttributeName, NSFontWeight, NSFontWeightSemibold, NSForegroundColorAttributeName,
-    NSGraphicsContext, NSImage, NSPasteboard, NSPasteboardItem, NSView, NSWindow,
+    NSApplication, NSAttributedStringNSStringDrawing, NSBitmapImageRep, NSColor, NSDragOperation,
+    NSDraggingContext, NSDraggingInfo, NSDraggingItem, NSDraggingSession, NSDraggingSource,
+    NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName, NSFontWeight,
+    NSFontWeightSemibold, NSForegroundColorAttributeName, NSGraphicsContext, NSImage, NSPasteboard,
+    NSPasteboardItem, NSView, NSWindow,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSData, NSDictionary, NSInteger, NSPoint, NSRect, NSSize,
-    NSString, NSURL,
+    NSArray, NSAttributedString, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 use winit::platform::drag_drop::{self, Phase};
 

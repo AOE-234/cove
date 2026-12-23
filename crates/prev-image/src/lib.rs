@@ -13,3 +13,12 @@ mod tiff_meta;
 pub mod xmp;
 
 pub use format::ImageFormat;
+
+/// Threads worth starting for work on this many pixels: a photo is shared
+/// among the cores, a screen icon is not.
+pub(crate) fn threads_for(pixels: usize) -> usize {
+    if pixels < 1_000_000 {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(4, |count| count.get().min(12))
+}

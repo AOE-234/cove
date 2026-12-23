@@ -29,6 +29,8 @@ mod save_checked;
 pub use protocol::*;
 
 const DISPLAY_CACHE_PAGES: usize = 48;
+/// Pages Find has open at once, waiting for or being read by a worker.
+const SEARCH_AHEAD: usize = 16;
 
 /// Marks work as no longer wanted. Cancelled jobs are skipped and their
 /// futures resolve to `Err(Canceled)`.
@@ -501,8 +503,23 @@ struct ActiveSearch {
     ticket: Ticket,
     events: stream::UnboundedSender<SearchEvent>,
     pages: std::iter::Chain<std::ops::Range<usize>, std::iter::Rev<std::ops::Range<usize>>>,
+    /// Pages handed to the search workers, in the order to report them.
+    ahead: VecDeque<mpsc::Receiver<Found>>,
     searched: usize,
     total: usize,
+}
+
+/// What Find saw on one page.
+struct Found {
+    page: usize,
+    hits: Vec<Hit>,
+    needs_reading: bool,
+}
+
+/// Reads and matches the pages Find passes, for every open document.
+fn search_pool() -> &'static RenderPool {
+    static POOL: OnceLock<Arc<RenderPool>> = OnceLock::new();
+    POOL.get_or_init(|| RenderPool::new(RenderPool::default_threads()))
 }
 
 struct DocumentThread {
@@ -517,6 +534,8 @@ struct DocumentThread {
     displays: HashMap<usize, Arc<dyn PageDisplay>>,
     recent: VecDeque<usize>,
     searches: VecDeque<ActiveSearch>,
+    /// Taken from the queue while looking for more edits, and served next.
+    next: Option<Request>,
     /// An edit was made since the document was read or last written.
     edited: bool,
     /// Set for good once the document must not write its file again.

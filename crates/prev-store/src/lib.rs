@@ -14,7 +14,30 @@ pub mod signatures;
 pub mod trash;
 pub mod versions;
 
-pub fn catalog_lock(path: &std::path::Path) -> std::io::Result<StoreLock> {
+use std::io;
+
+/// Reads a catalog. A missing file is an empty one. An unreadable file is an
+/// error, so a change never replaces it with an empty catalog.
+fn read_toml<T: Default + serde::de::DeserializeOwned>(path: &std::path::Path) -> io::Result<T> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes a catalog whole, in a folder it makes if there is none.
+fn write_toml(path: &std::path::Path, catalog: &impl serde::Serialize) -> io::Result<()> {
+    // Before anything is made, even the folder.
+    paths::refuse_real_folder_in_tests(path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = toml::to_string(catalog).map_err(io::Error::other)?;
+    atomic::write(path, text.as_bytes())
+}
+
+pub fn catalog_lock(path: &std::path::Path) -> io::Result<StoreLock> {
     // Before anything is made, even the folder or the lock file.
     paths::refuse_real_folder_in_tests(path);
     if let Some(parent) = path.parent() {

@@ -3,6 +3,7 @@
 
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
+use image::metadata::Orientation;
 
 use crate::decode::Frame;
 
@@ -86,15 +87,16 @@ impl Operation {
     }
 
     pub fn apply(&self, image: RgbaImage) -> RgbaImage {
+        let (w, h) = (image.width() as usize, image.height() as usize);
         match self {
             Self::Rotate(turns) => match turns % 4 {
-                1 => imageops::rotate90(&image),
-                2 => imageops::rotate180(&image),
-                3 => imageops::rotate270(&image),
+                1 => arrange(&image, (h, w), |x, y| (h - 1 - x) * w + y),
+                2 => arrange(&image, (w, h), |x, y| (h - 1 - y) * w + w - 1 - x),
+                3 => arrange(&image, (h, w), |x, y| x * w + w - 1 - y),
                 _ => image,
             },
-            Self::FlipHorizontal => imageops::flip_horizontal(&image),
-            Self::FlipVertical => imageops::flip_vertical(&image),
+            Self::FlipHorizontal => arrange(&image, (w, h), |x, y| y * w + w - 1 - x),
+            Self::FlipVertical => arrange(&image, (w, h), |x, y| (h - 1 - y) * w + x),
             Self::Crop(rect) => {
                 let x = rect.x.min(image.width().saturating_sub(1));
                 let y = rect.y.min(image.height().saturating_sub(1));
@@ -111,6 +113,56 @@ impl Operation {
             Self::Color(adjust) => adjust_color(image, adjust),
         }
     }
+}
+
+/// `image` turned the way its file says to hold it.
+pub(crate) fn upright(image: RgbaImage, orientation: Orientation) -> RgbaImage {
+    use Operation::{FlipHorizontal, FlipVertical, Rotate};
+    let steps: &[Operation] = match orientation {
+        Orientation::NoTransforms => &[],
+        Orientation::Rotate90 => &[Rotate(1)],
+        Orientation::Rotate180 => &[Rotate(2)],
+        Orientation::Rotate270 => &[Rotate(3)],
+        Orientation::FlipHorizontal => &[FlipHorizontal],
+        Orientation::FlipVertical => &[FlipVertical],
+        Orientation::Rotate90FlipH => &[Rotate(1), FlipHorizontal],
+        Orientation::Rotate270FlipH => &[Rotate(3), FlipHorizontal],
+    };
+    steps.iter().fold(image, |image, step| step.apply(image))
+}
+
+/// An image of `width` by `height` whose pixel (x, y) is the one at index
+/// `from(x, y)` of `image`. Squares keep both images' rows in the cache.
+fn arrange(
+    image: &RgbaImage,
+    (width, height): (usize, usize),
+    from: impl Fn(usize, usize) -> usize + Sync,
+) -> RgbaImage {
+    const SQUARE: usize = 64;
+    let source = image.as_raw().as_chunks::<4>().0;
+    let mut out = RgbaImage::new(width as u32, height as u32);
+    let pixels = out.as_mut().as_chunks_mut::<4>().0;
+    let squares = height.div_ceil(SQUARE).max(1);
+    let band = squares.div_ceil(crate::threads_for(pixels.len())) * SQUARE;
+    std::thread::scope(|scope| {
+        for (index, rows) in pixels.chunks_mut((band * width).max(1)).enumerate() {
+            let from = &from;
+            scope.spawn(move || {
+                for (row, square) in rows.chunks_mut(SQUARE * width).enumerate() {
+                    let top = index * band + row * SQUARE;
+                    for left in (0..width).step_by(SQUARE) {
+                        for (y, row) in square.chunks_mut(width).enumerate() {
+                            let right = (left + SQUARE).min(width);
+                            for (x, pixel) in row[left..right].iter_mut().enumerate() {
+                                *pixel = source[from(left + x, top + y)];
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    out
 }
 
 fn srgb_to_linear(value: f32) -> f32 {
@@ -164,16 +216,13 @@ fn adjust_color(mut image: RgbaImage, adjust: &ColorAdjust) -> RgbaImage {
         1.0 - warm + magenta * 0.5,
     ];
     let pixels = image.as_mut().as_chunks_mut::<4>().0;
-    if pixels.len() < 1_000_000 {
-        adjust_pixels(pixels, adjust, &table, gains);
-    } else {
-        // Each pixel is independent until the sharpening pass.
-        std::thread::scope(|scope| {
-            for chunk in pixels.chunks_mut(pixels.len().div_ceil(4)) {
-                scope.spawn(|| adjust_pixels(chunk, adjust, &table, gains));
-            }
-        });
-    }
+    // Each pixel is independent until the sharpening pass.
+    let each = pixels.len().div_ceil(crate::threads_for(pixels.len()));
+    std::thread::scope(|scope| {
+        for chunk in pixels.chunks_mut(each.max(1)) {
+            scope.spawn(|| adjust_pixels(chunk, adjust, &table, gains));
+        }
+    });
     if adjust.sharpness > 0.0 {
         sharpen(&mut image, adjust.sharpness);
     }
@@ -402,6 +451,26 @@ mod tests {
         assert_eq!(pixel(&flipped, 0, 0), [0, 10, 99, 255]);
         let round_trip = apply(&[Operation::Rotate(1), Operation::Rotate(3)]);
         assert_eq!(round_trip, sample());
+    }
+
+    /// Photos of every shape turn as the image library turns them, whether
+    /// they fit in one square of the copy or are shared among cores.
+    #[test]
+    fn photos_stand_upright_for_every_orientation() {
+        for (width, height) in [(3, 2), (130, 65), (1300, 900)] {
+            let image = RgbaImage::from_fn(width, height, |x, y| {
+                Rgba([x as u8, (x >> 8) as u8, y as u8, (y >> 8) as u8 + 100])
+            });
+            for number in 1..=8 {
+                let orientation = Orientation::from_exif(number).unwrap();
+                let mut expected = image::DynamicImage::ImageRgba8(image.clone());
+                expected.apply_orientation(orientation);
+                assert!(
+                    upright(image.clone(), orientation) == expected.into_rgba8(),
+                    "{width}x{height}, orientation {number}"
+                );
+            }
+        }
     }
 
     #[test]

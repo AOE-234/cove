@@ -98,6 +98,17 @@ pub(crate) fn add_annotation(
         )
         .map_err(engine_error)?;
     write_properties(page, &mut annot, annotation)?;
+    draw_annotation(document, page, &mut annot, annotation, content)
+}
+
+/// Draws a mark whose properties are written: a new one, or one just changed.
+fn draw_annotation(
+    document: &mut PdfDocument,
+    page: &mut PdfPage,
+    annot: &mut PdfAnnotation,
+    annotation: &Annotation,
+    content: Option<&StampContent>,
+) -> Result<()> {
     if annotation.kind == Kind::Note {
         // The pin occupies page points and follows the page when rotated.
         let flags = annot.flags().map_err(engine_error)?;
@@ -105,25 +116,25 @@ pub(crate) fn add_annotation(
             .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
             .map_err(engine_error)?;
     }
-    update_appearance(document, &mut annot, annotation)?;
+    update_appearance(document, annot, annotation)?;
     // Last, so MuPDF's own update does not replace it with a standard stamp.
     if let Some(content) = content {
-        set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
+        set_stamp_appearance(document, page, annot, annotation.rect, content)?;
     }
     match annotation.kind {
         Kind::Note => set_note_appearance(
             document,
             page,
-            &mut annot,
+            annot,
             annotation.rect,
             annotation.style.color,
         )?,
         Kind::Redact => {
-            set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
+            set_redaction_appearance(document, page, annot, annotation.rect)?;
             set_redaction_fill(
                 document,
                 page,
-                &mut annot,
+                annot,
                 annotation.rect,
                 annotation.style.fill,
             )?;
@@ -494,38 +505,7 @@ pub(crate) fn update_annotation(
             None => object.dict_delete("Subj").map_err(engine_error)?,
         }
     }
-    if annotation.kind == Kind::Note {
-        // The pin occupies page points and follows the page when rotated.
-        let flags = annot.flags().map_err(engine_error)?;
-        annot
-            .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
-            .map_err(engine_error)?;
-    }
-    update_appearance(document, &mut annot, annotation)?;
-    if let Some(content) = content {
-        set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
-    }
-    match annotation.kind {
-        Kind::Note => set_note_appearance(
-            document,
-            page,
-            &mut annot,
-            annotation.rect,
-            annotation.style.color,
-        )?,
-        Kind::Redact => {
-            set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
-            set_redaction_fill(
-                document,
-                page,
-                &mut annot,
-                annotation.rect,
-                annotation.style.fill,
-            )?;
-        }
-        _ => {}
-    }
-    Ok(())
+    draw_annotation(document, page, &mut annot, annotation, content)
 }
 
 fn write_text_properties(annot: &mut PdfAnnotation, annotation: &Annotation) -> Result<()> {

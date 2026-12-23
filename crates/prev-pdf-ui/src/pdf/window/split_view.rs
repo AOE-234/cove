@@ -144,28 +144,11 @@ impl PdfWindow {
                 },
             ),
             Request::OpenUri(uri) => Task::perform(portal::open_uri(uri), Message::OpenUriFinished),
-            Request::Notice(notice) => {
-                self.notice = Some(notice);
-                Task::none()
+            // The second pane is read-only, but a change it reported would
+            // still have to be saved.
+            Request::Notice(_) | Request::RedactionsApplied(_) | Request::Changed => {
+                self.perform_request(request)
             }
-            Request::RedactionsApplied(count) if self.image_mode => {
-                self.notice = Some(crate::fl!("pages-redactions-applied", count = count));
-                Task::none()
-            }
-            Request::RedactionsApplied(count) => {
-                if self.save_failed || self.discarded || self.rename_in_progress() {
-                    return Task::none();
-                }
-                let generation = self.save_generation;
-                self.pending_redaction_notice = Some((
-                    generation,
-                    crate::fl!("pages-redactions-applied", count = count),
-                ));
-                self.write(generation, false)
-            }
-            // Belt-and-suspenders: split_viewer is read_only, but if any change
-            // notification ever surfaced, never discard autosave tracking.
-            Request::Changed => self.perform_request(Request::Changed),
             _ => Task::none(),
         }
     }

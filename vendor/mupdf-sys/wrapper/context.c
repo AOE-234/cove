@@ -2,8 +2,14 @@
 
 /* Put the fz_context in thread-local storage */
 
+/* The Mac's pthread mutex hands itself over through the kernel when threads
+ * meet. MuPDF holds these for a few instructions at a time, which is what
+ * the unfair lock is for. See vendor/PATCHES.md. */
 #ifdef _WIN32
 static CRITICAL_SECTION mutexes[FZ_LOCK_MAX];
+#elif defined(__APPLE__)
+#include <os/lock.h>
+static os_unfair_lock mutexes[FZ_LOCK_MAX];
 #else
 static pthread_mutex_t mutexes[FZ_LOCK_MAX];
 #endif
@@ -14,6 +20,8 @@ static void lock(void *user, int lock)
     (void)user;
 #ifdef _WIN32
     EnterCriticalSection(&mutexes[lock]);
+#elif defined(__APPLE__)
+    os_unfair_lock_lock(&mutexes[lock]);
 #else
     (void)pthread_mutex_lock(&mutexes[lock]);
 #endif
@@ -25,6 +33,8 @@ static void unlock(void *user, int lock)
     (void)user;
 #ifdef _WIN32
     LeaveCriticalSection(&mutexes[lock]);
+#elif defined(__APPLE__)
+    os_unfair_lock_unlock(&mutexes[lock]);
 #else
     (void)pthread_mutex_unlock(&mutexes[lock]);
 #endif
@@ -44,7 +54,7 @@ void mupdf_drop_base_context(fz_context *ctx)
     {
 #ifdef _WIN32
         DeleteCriticalSection(&mutexes[i]);
-#else
+#elif !defined(__APPLE__)
         (void)pthread_mutex_destroy(&mutexes[i]);
 #endif
     }
@@ -60,6 +70,8 @@ fz_context *mupdf_new_base_context()
     {
 #ifdef _WIN32
         InitializeCriticalSection(&mutexes[i]);
+#elif defined(__APPLE__)
+        mutexes[i] = OS_UNFAIR_LOCK_INIT;
 #else
         (void)pthread_mutex_init(&mutexes[i], NULL);
 #endif

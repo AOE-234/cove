@@ -54,9 +54,30 @@ typedef struct fz_glyph_cache_entry
 	fz_glyph *val;
 } fz_glyph_cache_entry;
 
+/* Cove: the letters one thread drew last, so that drawing them again takes no
+ * lock. A page is mostly the same few hundred letters, and with only the shared
+ * cache its drawing threads spent nine tenths of their time queueing for it.
+ * Each entry keeps its font and glyph. Type 3 glyphs stay out: a closing PDF
+ * must be able to let go of theirs at once. Large glyphs stay out as well, so
+ * a thread holds at most RECENT_GLYPHS * MAX_RECENT_SIZE. See
+ * vendor/PATCHES.md. */
+#define RECENT_GLYPHS 512
+#define MAX_RECENT_SIZE 8192
+
+struct fz_recent_glyphs
+{
+	int purges;
+	struct
+	{
+		fz_glyph_key key;
+		fz_glyph *val;
+	} entry[RECENT_GLYPHS];
+};
+
 struct fz_glyph_cache
 {
 	int refs;
+	int purges;
 	size_t total;
 #ifndef NDEBUG
 	int num_evictions;
@@ -112,12 +133,78 @@ drop_glyph_cache_entry(fz_context *ctx, fz_glyph_cache_entry *entry)
 	fz_free(ctx, entry);
 }
 
+static void
+forget_recent_glyphs(fz_context *ctx, fz_recent_glyphs *recent)
+{
+	int i;
+
+	for (i = 0; i < RECENT_GLYPHS; i++)
+	{
+		if (recent->entry[i].val == NULL)
+			continue;
+		fz_drop_font(ctx, recent->entry[i].key.font);
+		fz_drop_glyph(ctx, recent->entry[i].val);
+		recent->entry[i].val = NULL;
+	}
+}
+
+void
+fz_drop_recent_glyphs(fz_context *ctx)
+{
+	if (ctx->recent_glyphs)
+		forget_recent_glyphs(ctx, ctx->recent_glyphs);
+	fz_free(ctx, ctx->recent_glyphs);
+	ctx->recent_glyphs = NULL;
+}
+
+/* This thread's letters, or NULL without memory for them. A purge of the shared
+ * cache reaches each thread the next time it draws. */
+static fz_recent_glyphs *
+recent_glyphs(fz_context *ctx)
+{
+	fz_recent_glyphs *recent = ctx->recent_glyphs;
+	int purges = __atomic_load_n(&ctx->glyph_cache->purges, __ATOMIC_RELAXED);
+
+	if (recent == NULL)
+	{
+		recent = ctx->recent_glyphs = fz_calloc_no_throw(ctx, 1, sizeof *recent);
+		if (recent)
+			recent->purges = purges;
+	}
+	else if (recent->purges != purges)
+	{
+		forget_recent_glyphs(ctx, recent);
+		recent->purges = purges;
+	}
+	return recent;
+}
+
+static void
+remember_glyph(fz_context *ctx, fz_recent_glyphs *recent, unsigned slot, const fz_glyph_key *key, fz_glyph *val)
+{
+	fz_font *old_font = recent->entry[slot].key.font;
+	fz_glyph *old = recent->entry[slot].val;
+
+	if (fz_glyph_size(ctx, val) > MAX_RECENT_SIZE)
+		return;
+	recent->entry[slot].key = *key;
+	fz_keep_font(ctx, key->font);
+	recent->entry[slot].val = fz_keep_glyph(ctx, val);
+	if (old)
+	{
+		fz_drop_font(ctx, old_font);
+		fz_drop_glyph(ctx, old);
+	}
+}
+
 /* The glyph cache lock is always held when this function is called. */
 static void
 do_purge(fz_context *ctx)
 {
 	fz_glyph_cache *cache = ctx->glyph_cache;
 	int i;
+
+	(void)__atomic_add_fetch(&cache->purges, 1, __ATOMIC_RELAXED);
 
 	for (i = 0; i < GLYPH_HASH_LEN; i++)
 	{
@@ -239,20 +326,18 @@ fz_render_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *trm,
 	return fz_render_glyph(ctx, font, gid, trm, model, scissor, 1, aa);
 }
 
-static unsigned do_hash(unsigned char *s, int len)
+/* Cove: eight bytes at a time, for every letter drawn. */
+static unsigned do_hash(const fz_glyph_key *key)
 {
-	unsigned val = 0;
-	int i;
-	for (i = 0; i < len; i++)
+	uint64_t word, val = 0;
+	size_t i;
+	for (i = 0; i + sizeof word <= sizeof *key; i += sizeof word)
 	{
-		val += s[i];
-		val += (val << 10);
-		val ^= (val >> 6);
+		memcpy(&word, (const unsigned char *)key + i, sizeof word);
+		val = (val ^ word) * 0x9E3779B97F4A7C15u;
+		val ^= val >> 32;
 	}
-	val += (val << 3);
-	val ^= (val >> 11);
-	val += (val << 15);
-	return val;
+	return (unsigned)val;
 }
 
 static inline void
@@ -286,7 +371,8 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 	fz_glyph *val;
 	int do_cache, locked, caching;
 	fz_glyph_cache_entry *entry;
-	unsigned hash;
+	fz_recent_glyphs *recent = NULL;
+	unsigned hash, slot;
 	int is_ft_font = !!fz_font_ft_face(ctx, font);
 
 	fz_var(locked);
@@ -322,7 +408,14 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 	key.d = subpix_ctm.d * 65536;
 	key.aa = aa;
 
-	hash = do_hash((unsigned char *)&key, sizeof(key)) % GLYPH_HASH_LEN;
+	hash = do_hash(&key);
+	slot = hash % RECENT_GLYPHS;
+	hash %= GLYPH_HASH_LEN;
+	if (do_cache && is_ft_font)
+		recent = recent_glyphs(ctx);
+	if (recent && recent->entry[slot].val && memcmp(&recent->entry[slot].key, &key, sizeof(key)) == 0)
+		return fz_keep_glyph(ctx, recent->entry[slot].val);
+
 	fz_lock(ctx, FZ_LOCK_GLYPHCACHE);
 	entry = cache->entry[hash];
 	while (entry)
@@ -332,6 +425,8 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 			move_to_front(cache, entry);
 			val = fz_keep_glyph(ctx, entry->val);
 			fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
+			if (recent)
+				remember_glyph(ctx, recent, slot, &key, val);
 			return val;
 		}
 		entry = entry->bucket_next;
@@ -439,6 +534,8 @@ unlock_and_return_val:
 		else
 			fz_rethrow(ctx);
 	}
+	if (recent && val)
+		remember_glyph(ctx, recent, slot, &key, val);
 
 	return val;
 }

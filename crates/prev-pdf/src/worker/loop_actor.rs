@@ -23,6 +23,7 @@ impl DocumentThread {
             displays: HashMap::new(),
             recent: VecDeque::new(),
             searches: VecDeque::new(),
+            next: None,
             edited: false,
             typing_on_disk: false,
         }
@@ -72,6 +73,42 @@ impl DocumentThread {
         })
     }
 
+    /// Applies `edit` and every edit to the same page queued behind it, then
+    /// reads the page back once. An eraser sends one for each stroke it cuts.
+    fn edit_burst(
+        &mut self,
+        page: usize,
+        edit: Edit,
+        reply: oneshot::Sender<Result<Edited>>,
+        queue: &mpsc::Receiver<Request>,
+    ) {
+        let mut done = vec![(self.edit(page, edit), reply)];
+        while let Ok(request) = queue.try_recv() {
+            match request {
+                Request::Edit(same, edit, reply) if same == page => {
+                    done.push((self.edit(page, *edit), reply));
+                }
+                other => {
+                    self.next = Some(other);
+                    break;
+                }
+            }
+        }
+        if let Some(last) = done
+            .iter_mut()
+            .rev()
+            .find_map(|(result, _)| result.as_mut().ok())
+        {
+            last.snapshot = Some(self.display(page).and_then(|display| {
+                self.markup(page)
+                    .map(|markup| EditedPage { display, markup })
+            }));
+        }
+        for (result, reply) in done {
+            let _ = reply.send(result);
+        }
+    }
+
     fn edit(&mut self, page: usize, edit: Edit) -> Result<Edited> {
         let mut removed = None;
         let mut other_pages = Vec::new();
@@ -107,14 +144,10 @@ impl DocumentThread {
         self.displays
             .retain(|p, _| *p != page && !other_pages.contains(p));
         self.recent.retain(|p| self.displays.contains_key(p));
-        let snapshot = self.display(page).and_then(|display| {
-            self.markup(page)
-                .map(|markup| EditedPage { display, markup })
-        });
         Ok(Edited {
             other_pages,
             page,
-            snapshot,
+            snapshot: None,
             removed,
         })
     }
@@ -240,8 +273,10 @@ impl DocumentThread {
 
     pub(super) fn run(&mut self, requests: mpsc::Receiver<Request>) {
         loop {
-            // Serve requests first; search one page whenever the queue is idle.
-            let request = if !self.searches.is_empty() {
+            // Serve requests first; move a search on whenever the queue is idle.
+            let request = if let Some(request) = self.next.take() {
+                Some(request)
+            } else if !self.searches.is_empty() {
                 match requests.recv_timeout(Duration::ZERO) {
                     Ok(request) => Some(request),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -254,13 +289,13 @@ impl DocumentThread {
                 }
             };
             match request {
-                Some(request) => self.handle(request),
-                None => self.search_next_page(),
+                Some(request) => self.handle(request, &requests),
+                None => self.advance_search(),
             }
         }
     }
 
-    fn handle(&mut self, request: Request) {
+    fn handle(&mut self, request: Request, queue: &mpsc::Receiver<Request>) {
         match request {
             Request::Authenticate(password, reply) => {
                 let result = if self.document.authenticate(&password) {
@@ -298,7 +333,7 @@ impl DocumentThread {
             }
             Request::Edit(page, edit, reply) => {
                 self.edited = true;
-                let _ = reply.send(self.edit(page, *edit));
+                self.edit_burst(page, *edit, reply, queue);
             }
             Request::Figures(revision, map) => {
                 self.figures.revision = revision;
@@ -370,6 +405,7 @@ impl DocumentThread {
                     ticket,
                     events,
                     pages: (origin..total).chain((0..origin).rev()),
+                    ahead: VecDeque::new(),
                     searched: 0,
                     total,
                 });
@@ -377,7 +413,9 @@ impl DocumentThread {
         }
     }
 
-    fn search_next_page(&mut self) {
+    /// Opens one more page for the search workers or, with enough of them
+    /// waiting, takes the next page's result. Pages are reported in order.
+    fn advance_search(&mut self) {
         let Some(mut search) = self.searches.pop_front() else {
             return;
         };
@@ -387,40 +425,69 @@ impl DocumentThread {
         {
             return;
         }
-        let Some(page) = search.pages.next() else {
+        let room = search.ahead.len() < SEARCH_AHEAD;
+        if let Some(page) = room.then(|| search.pages.next()).flatten() {
+            // Remember the page the reader asked about. A long background
+            // sweep may fill free slots but must not push reading pages out.
+            let first = search.searched == 0 && search.ahead.is_empty();
+            let display = if first || self.displays.len() < DISPLAY_CACHE_PAGES {
+                self.display(page)
+            } else if let Some(cached) = self.displays.get(&page) {
+                Ok(Arc::clone(cached))
+            } else {
+                self.document.display(page)
+            };
+            let needle = search.needle.clone();
+            let (sender, found) = mpsc::channel();
+            drop(search_pool().submit(0, search.ticket.clone(), move || {
+                let hits = display
+                    .as_ref()
+                    .ok()
+                    .and_then(|display| display.search(&needle).ok())
+                    .unwrap_or_default();
+                let needs_reading = display
+                    .is_ok_and(|display| display.needs_reading(!hits.is_empty()).unwrap_or(false));
+                let _ = sender.send(Found {
+                    page,
+                    hits,
+                    needs_reading,
+                });
+            }));
+            search.ahead.push_back(found);
+        } else if let Some(next) = search.ahead.pop_front() {
+            if let Ok(found) = next.recv() {
+                search.report(found);
+            }
+        } else {
             let _ = search.events.unbounded_send(SearchEvent::Finished);
             return;
-        };
-        search.searched += 1;
-        // Remember the page the reader asked about. A long background
-        // sweep may fill free slots but must not push reading pages out.
-        let display = if search.searched == 1 || self.displays.len() < DISPLAY_CACHE_PAGES {
-            self.display(page)
-        } else if let Some(cached) = self.displays.get(&page) {
-            Ok(Arc::clone(cached))
-        } else {
-            self.document.display(page)
-        };
-        let hits = display
-            .as_ref()
-            .ok()
-            .and_then(|display| display.search(&search.needle).ok())
-            .unwrap_or_default();
-        let matched = !hits.is_empty();
-        if matched {
-            let _ = search
-                .events
-                .unbounded_send(SearchEvent::Matches { page, hits });
         }
-        if display.is_ok_and(|display| display.needs_reading(matched).unwrap_or(false)) {
-            let _ = search
+        while let Some(found) = search.ahead.front().and_then(|next| next.try_recv().ok()) {
+            search.ahead.pop_front();
+            search.report(found);
+        }
+        self.searches.push_back(search);
+    }
+}
+
+impl ActiveSearch {
+    fn report(&mut self, found: Found) {
+        self.searched += 1;
+        let page = found.page;
+        if !found.hits.is_empty() {
+            let _ = self.events.unbounded_send(SearchEvent::Matches {
+                page,
+                hits: found.hits,
+            });
+        }
+        if found.needs_reading {
+            let _ = self
                 .events
                 .unbounded_send(SearchEvent::NeedsReading { page });
         }
-        let _ = search.events.unbounded_send(SearchEvent::Progress {
-            searched: search.searched,
-            total: search.total,
+        let _ = self.events.unbounded_send(SearchEvent::Progress {
+            searched: self.searched,
+            total: self.total,
         });
-        self.searches.push_back(search);
     }
 }

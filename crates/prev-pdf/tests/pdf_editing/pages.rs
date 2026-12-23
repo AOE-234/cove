@@ -282,6 +282,7 @@ fn extracted_and_copied_pages_keep_links_annotations_and_form_fields() {
     let states: Vec<bool> = edited
         .snapshot
         .unwrap()
+        .unwrap()
         .markup
         .fields
         .iter()

@@ -4,53 +4,19 @@ impl PdfWindow {
     /// Snapshots the active drop target synchronously when a drop is released,
     /// before async file decoding runs, and clears transient hover visuals.
     pub fn take_drop_target(&mut self, x: f32, y: f32, to_panel: bool) -> DropTarget {
-        let over_sidebar = self.drops_on_pages(x, y);
-        let at_gap = self
-            .sidebar_drop_gap()
-            .filter(|&gap| over_sidebar && self.thumbnail_gap(y) == Some(gap));
+        let target = self.drop_target_now(x, y, to_panel);
         self.clear_thumbnail_hover();
-        let overlay_hover = self.canvas_drop_hover.take();
-        let open_card = self.open_card_rect(self.drop_cards.unwrap_or(WindowCards::BOTH));
+        self.canvas_drop_hover = None;
         self.open_drop_card_bounds.set(iced::Rectangle::default());
-        let add_card =
-            self.add_card_for(overlay_hover.is_some_and(|hover| hover.page_count.is_some()));
         self.add_drop_card_bounds.set(iced::Rectangle::default());
-        if self.image_mode || self.rename_in_progress() || !matches!(self.state, State::Ready(_)) {
-            if let Some(prev) = self.drag_prev_sidebar.take() {
-                self.sidebar = prev;
-            }
-            return DropTarget::Default;
-        }
-        if let Some(gap) = at_gap {
-            // Keep the auto-opened Pages sidebar visible so the user immediately
-            // sees the newly inserted pages in place.
-            self.drag_prev_sidebar = None;
-            return DropTarget::PagesGap(gap);
-        }
-        if let Some(prev) = self.drag_prev_sidebar.take() {
+        // The auto-opened Pages sidebar stays after a drop among its pages,
+        // so the new ones are seen in place.
+        if let Some(prev) = self.drag_prev_sidebar.take()
+            && !matches!(target, DropTarget::PagesGap(_))
+        {
             self.sidebar = prev;
         }
-        if over_sidebar {
-            return DropTarget::Cancel;
-        }
-        let control_add = crate::dnd::sidebar_shortcut(self.modifiers)
-            && overlay_hover.is_some_and(|hover| hover.card == Some(CanvasDropCard::AddToThisPdf));
-        if (to_panel || control_add) && self.is_over_pages(x, y) {
-            return DropTarget::AddToThisPdf;
-        }
-        if let Some(hover) = overlay_hover {
-            let point = iced::Point::new(x, y);
-            return match hover.card {
-                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => {
-                    DropTarget::AddToThisPdf
-                }
-                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => {
-                    DropTarget::OpenInNewTab
-                }
-                _ => DropTarget::Cancel,
-            };
-        }
-        DropTarget::Default
+        target
     }
 
     /// What letting go at `(x, y)` would do now, as

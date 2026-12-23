@@ -71,6 +71,7 @@ fn add_black_mark(viewer: &mut PdfViewer) -> prev_pdf::annotation::Annotation {
     ))
     .unwrap()
     .snapshot
+    .unwrap()
     .unwrap();
     viewer.displays.insert(0, edited.display);
     viewer.markup.insert(0, edited.markup.into());

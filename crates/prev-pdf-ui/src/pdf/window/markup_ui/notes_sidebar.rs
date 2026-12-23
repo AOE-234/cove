@@ -492,65 +492,19 @@ impl PdfWindow {
     /// "New Folder…", a divider, then "Delete All…", which still asks for
     /// confirmation before removing anything.
     fn note_actions_button(&self, total_count: usize) -> Element<'_, Message> {
-        let open = self.note_actions_open;
-        let anchor = bar::hover(
-            iced::widget::button(
-                container(bar::sf_symbol(
-                    "ellipsis",
-                    Icon::MoreVert,
-                    13.0,
-                    16,
-                    false,
-                    bar::SymbolTint::Ink,
-                ))
-                .center(NOTE_ACTION_SIZE),
-            )
-            .width(NOTE_ACTION_SIZE)
-            .height(NOTE_ACTION_SIZE)
-            .padding(0)
-            .on_press(Message::NoteActions(!open))
-            .style(move |theme, status| bar::menu_row_style(theme, status, open)),
+        super::super::sidebar_clear::actions_button(
             crate::fl!("markup-actions"),
-        );
-        let menu = open.then(|| {
-            let item = |label: String, message: Option<Message>| -> Element<'_, Message> {
-                iced::widget::button(
-                    container(text(label).size(13).wrapping(text::Wrapping::None))
-                        .height(Fill)
-                        .align_y(Center),
-                )
-                .width(Fill)
-                .height(28)
-                .padding([0, 8])
-                .on_press_maybe(message)
-                .style(|theme, status| bar::menu_row_style(theme, status, false))
-                .into()
-            };
-            container(
-                column![
-                    item(
-                        crate::fl!("markup-actions-new-folder"),
-                        Some(Message::NewNoteFolder)
-                    ),
-                    container(hairline_h(bar::hairline)).padding([4, 8]),
-                    item(
-                        crate::fl!("markup-actions-delete-all"),
-                        (total_count > 0).then_some(Message::ClearNotes)
-                    ),
-                ]
-                .width(Fill),
-            )
-            .padding(6)
-            .width(Fill)
-            .style(bar::menu_surface)
-            .into()
-        });
-        bar::popover::anchored_popover(
-            anchor,
-            menu,
-            bar::popover::Placement::BelowEnd { width: 200. },
-            true,
-            Message::NoteActions(false),
+            self.note_actions_open,
+            Message::NoteActions,
+            200.,
+            vec![(
+                crate::fl!("markup-actions-new-folder"),
+                Some(Message::NewNoteFolder),
+            )],
+            (
+                crate::fl!("markup-actions-delete-all"),
+                (total_count > 0).then_some(Message::ClearNotes),
+            ),
         )
     }
 }

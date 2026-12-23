@@ -369,6 +369,8 @@ impl PdfWindow {
             crate::fl!("bookmark-actions"),
             self.bookmark_actions_open,
             Message::BookmarkActions,
+            // Room for "Remove Bookmark from This Page" with even margins.
+            240.,
             vec![(toggle, Some(Message::BookmarkThisPage))],
             (
                 crate::fl!("bookmark-actions-delete-all"),

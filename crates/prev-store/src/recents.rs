@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::paths;
 
 /// Maximum number of recent files persisted on disk, matching `recents_macos::KEPT`.
 pub const LIMIT: usize = 50;
@@ -57,12 +57,7 @@ impl Recents {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let text = toml::to_string(catalog).map_err(io::Error::other)?;
-        atomic::write(path, text.as_bytes())
+        crate::write_toml(path, catalog)
     }
 
     /// Reads the stored recent paths, newest first.

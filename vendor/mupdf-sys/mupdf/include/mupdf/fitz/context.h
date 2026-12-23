@@ -39,6 +39,7 @@ typedef struct fz_style_context fz_style_context;
 typedef struct fz_tuning_context fz_tuning_context;
 typedef struct fz_store fz_store;
 typedef struct fz_glyph_cache fz_glyph_cache;
+typedef struct fz_recent_glyphs fz_recent_glyphs;
 typedef struct fz_document_handler_context fz_document_handler_context;
 typedef struct fz_archive_handler_context fz_archive_handler_context;
 typedef struct fz_output fz_output;
@@ -280,7 +281,8 @@ enum {
 	FZ_LOCK_ALLOC = 0,
 	FZ_LOCK_FREETYPE,
 	FZ_LOCK_GLYPHCACHE,
-	FZ_LOCK_MAX
+	FZ_LOCK_DECODE, /* Cove: eight, shared out among pictures by address. */
+	FZ_LOCK_MAX = FZ_LOCK_DECODE + 8
 };
 
 #if defined(MEMENTO) || !defined(NDEBUG)
@@ -880,6 +882,7 @@ struct fz_context
 	int cove_display; /* Only while replaying a page for the viewer. */
 #endif
 	int throw_on_repair;
+	fz_recent_glyphs *recent_glyphs; /* Cove: made when first needed. */
 
 	/* TODO: should these be unshared? */
 	fz_document_handler_context *handler;
@@ -920,146 +923,104 @@ fz_unlock(fz_context *ctx, int lock)
 
 /* Lock-safe reference counting functions */
 
-static inline void *
-fz_keep_imp(fz_context *ctx, void *p, int *refs)
-{
-	if (p)
-	{
-		(void)Memento_checkIntPointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
-		{
-			(void)Memento_takeRef(p);
-			++*refs;
-		}
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
-	}
-	return p;
-}
+/* Cove: a count changes in one atomic step, not under FZ_LOCK_ALLOC, which
+ * every drawing thread had to queue for several times a letter. Whoever adds
+ * a reference already holds one, or holds the lock and finds the object in the
+ * store, so a count that reached zero is never raised again. A count is read to
+ * leave static objects (below zero) alone, and to see that one owner is left,
+ * who may then change the object: that read waits for the others' last use of
+ * it. All code that reads or changes a count must use these. See
+ * vendor/PATCHES.md. */
+#define fz_count_refs(refs) __atomic_load_n(refs, __ATOMIC_ACQUIRE)
+#define fz_add_ref(refs) __atomic_add_fetch(refs, 1, __ATOMIC_RELAXED)
+#define fz_sub_ref(refs) __atomic_sub_fetch(refs, 1, __ATOMIC_ACQ_REL)
 
 static inline void *
-fz_keep_imp_locked(fz_context *ctx FZ_UNUSED, void *p, int *refs)
+fz_keep_imp(fz_context *ctx FZ_UNUSED, void *p, int *refs)
 {
 	if (p)
 	{
 		(void)Memento_checkIntPointerOrNull(refs);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_takeRef(p);
-			++*refs;
+			(void)fz_add_ref(refs);
 		}
 	}
 	return p;
 }
 
 static inline void *
-fz_keep_imp8_locked(fz_context *ctx FZ_UNUSED, void *p, int8_t *refs)
-{
-	if (p)
-	{
-		(void)Memento_checkIntPointerOrNull(refs);
-		if (*refs > 0)
-		{
-			(void)Memento_takeRef(p);
-			++*refs;
-		}
-	}
-	return p;
-}
-
-static inline void *
-fz_keep_imp8(fz_context *ctx, void *p, int8_t *refs)
+fz_keep_imp8(fz_context *ctx FZ_UNUSED, void *p, int8_t *refs)
 {
 	if (p)
 	{
 		(void)Memento_checkBytePointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_takeRef(p);
-			++*refs;
+			(void)fz_add_ref(refs);
 		}
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
 	}
 	return p;
 }
 
 static inline void *
-fz_keep_imp16(fz_context *ctx, void *p, int16_t *refs)
+fz_keep_imp16(fz_context *ctx FZ_UNUSED, void *p, int16_t *refs)
 {
 	if (p)
 	{
 		(void)Memento_checkShortPointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_takeRef(p);
-			++*refs;
+			(void)fz_add_ref(refs);
 		}
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
 	}
 	return p;
 }
 
 static inline int
-fz_drop_imp(fz_context *ctx, void *p, int *refs)
+fz_drop_imp(fz_context *ctx FZ_UNUSED, void *p, int *refs)
 {
 	if (p)
 	{
-		int drop;
 		(void)Memento_checkIntPointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_dropIntRef(p);
-			drop = --*refs == 0;
+			return fz_sub_ref(refs) == 0;
 		}
-		else
-			drop = 0;
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
-		return drop;
 	}
 	return 0;
 }
 
 static inline int
-fz_drop_imp8(fz_context *ctx, void *p, int8_t *refs)
+fz_drop_imp8(fz_context *ctx FZ_UNUSED, void *p, int8_t *refs)
 {
 	if (p)
 	{
-		int drop;
 		(void)Memento_checkBytePointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_dropByteRef(p);
-			drop = --*refs == 0;
+			return fz_sub_ref(refs) == 0;
 		}
-		else
-			drop = 0;
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
-		return drop;
 	}
 	return 0;
 }
 
 static inline int
-fz_drop_imp16(fz_context *ctx, void *p, int16_t *refs)
+fz_drop_imp16(fz_context *ctx FZ_UNUSED, void *p, int16_t *refs)
 {
 	if (p)
 	{
-		int drop;
 		(void)Memento_checkShortPointerOrNull(refs);
-		fz_lock(ctx, FZ_LOCK_ALLOC);
-		if (*refs > 0)
+		if (fz_count_refs(refs) > 0)
 		{
 			(void)Memento_dropShortRef(p);
-			drop = --*refs == 0;
+			return fz_sub_ref(refs) == 0;
 		}
-		else
-			drop = 0;
-		fz_unlock(ctx, FZ_LOCK_ALLOC);
-		return drop;
 	}
 	return 0;
 }

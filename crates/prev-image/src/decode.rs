@@ -247,15 +247,29 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     }
     .and_then(crate::apple::DisplayProfile::from_icc);
     let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder)?;
-    image.apply_orientation(orientation);
+    let frame = to_frame(DynamicImage::from_decoder(decoder)?);
     Ok(Decoded {
-        frames: vec![to_frame(image)],
+        frames: vec![upright(frame, orientation)],
         display_profile,
     })
 }
 
-pub(crate) fn to_frame(image: DynamicImage) -> Frame {
+pub(crate) fn upright(frame: Frame, orientation: image::metadata::Orientation) -> Frame {
+    if orientation == image::metadata::Orientation::NoTransforms {
+        return frame;
+    }
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
+        .expect("frame pixels match its size");
+    let image = crate::edit::upright(image, orientation);
+    Frame {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+        delay: frame.delay,
+    }
+}
+
+fn to_frame(image: DynamicImage) -> Frame {
     let (width, height) = (image.width(), image.height());
     let pixels = match image {
         // Floating point images hold linear light.

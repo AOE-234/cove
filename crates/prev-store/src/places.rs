@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::paths;
 
 const LIMIT: usize = 500;
 
@@ -245,12 +245,7 @@ impl Entries {
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let text = toml::to_string(self).map_err(io::Error::other)?;
-        atomic::write(path, text.as_bytes())
+        crate::write_toml(path, self)
     }
 }
 

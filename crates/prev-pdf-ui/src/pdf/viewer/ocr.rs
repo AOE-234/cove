@@ -27,9 +27,7 @@ impl PdfViewer {
         let ticket = Ticket::new();
         self.texts_requested.insert(page, ticket.clone());
         let read_from = SharedDisplay(Arc::clone(display));
-        let receiver = self
-            .pool_for(page)
-            .text(Arc::clone(display), TEXT_PRIORITY, ticket.clone());
+        let receiver = background_pool().text(Arc::clone(display), TEXT_PRIORITY, ticket.clone());
         self.current(receiver, move |result| {
             PdfMessage::TextReady(
                 page,

@@ -1,25 +1,6 @@
 use super::*;
 
 impl PdfViewer {
-    /// Background work on measured scans can also use the parallel pool.
-    pub(super) fn pool_for(&self, page: usize) -> Arc<RenderPool> {
-        let slow = self
-            .tile_costs
-            .get(&page)
-            .and_then(|cost| cost.slow())
-            .unwrap_or(self.slow_pages);
-        if slow {
-            Arc::clone(&self.pool)
-        } else {
-            background_pool()
-        }
-    }
-
-    /// The worker that draws this viewer's cheap pages one at a time.
-    pub(crate) fn serial_pool(&self) -> Arc<RenderPool> {
-        one_at_a_time()
-    }
-
     /// Follows the scroll's speed and direction from each move of the view.
     pub(super) fn note_scroll(&mut self, view: &Area, resized: bool) {
         let now = Instant::now();
@@ -179,25 +160,11 @@ impl PdfViewer {
                 }
             }
         }
-        self.serial_in_flight
-            .retain(|key| self.tiles_in_flight.contains_key(key));
         for (order, &page) in visible.iter().enumerate() {
             let Some(display) = self.displays.get(&page).cloned() else {
                 continue;
             };
-            // Cheap tiles go one at a time, slow ones side by side; a page
-            // not yet measured goes as the last one measured did.
-            let cost = Arc::clone(self.tile_costs.entry(page).or_default());
-            let known = cost.slow();
-            // Let the first tiles measure an unknown document. Once a scan
-            // is detected, show the next preview before its parallel tiles.
-            let preview = order as u32
-                + if known.is_none() && !self.slow_pages {
-                    17
-                } else {
-                    0
-                };
-            tasks.push(self.request_preview(page, &display, preview));
+            tasks.push(self.request_preview(page, &display, order as u32));
             tasks.push(self.request_text(page, &display));
             if self.should_auto_ocr(page) {
                 tasks.push(self.request_ocr(page, &display, false));
@@ -205,12 +172,8 @@ impl PdfViewer {
             let Some(area) = self.layout.page_area(page) else {
                 continue;
             };
-            if let Some(slow) = known {
-                self.slow_pages = slow;
-            }
             for (rank, tile) in self.tiles_to_render(page, &area).into_iter().enumerate() {
                 let key = self.tile_key(page, &tile);
-                let serial = self.goes_serial(&key, known);
                 wanted_tiles.insert(key);
                 // A tile drawn ahead that the view has reached is no longer
                 // the first to give way, and if still waiting for a worker
@@ -221,24 +184,11 @@ impl PdfViewer {
                     entry.2 = self.use_clock;
                     continue;
                 }
-                // A tile waiting on the one-at-a-time thread for a page now
-                // known to be slow moves to the pool.
-                if self.serial_in_flight.contains(&key) && !serial {
-                    if let Some((ticket, _)) = self.tiles_in_flight.remove(&key) {
-                        ticket.cancel();
-                    }
-                    self.serial_in_flight.remove(&key);
-                }
                 let priority =
                     16 + (order as u32).min(TEXT_PRIORITY - 32) + (rank as u32 / 5).min(12);
                 if let Some((ticket, _)) = self.tiles_in_flight.get(&key) {
                     if was_ahead {
-                        let pool = if self.serial_in_flight.contains(&key) {
-                            self.serial_pool()
-                        } else {
-                            Arc::clone(&self.pool)
-                        };
-                        pool.raise(ticket, priority);
+                        self.pool.raise(ticket, priority);
                     }
                     continue;
                 }
@@ -251,17 +201,7 @@ impl PdfViewer {
                     self.paper_mode,
                     self.image_edits(page),
                 );
-                let receiver = if serial {
-                    self.serial_in_flight.insert(key);
-                    let timed: Arc<dyn PageDisplay> = Arc::new(Timed {
-                        display: drawing,
-                        cost: Arc::clone(&cost),
-                    });
-                    self.serial_pool()
-                        .render(timed, scale, tile, priority, ticket)
-                } else {
-                    self.pool.render(drawing, scale, tile, priority, ticket)
-                };
+                let receiver = self.pool.render(drawing, scale, tile, priority, ticket);
                 tasks.push(self.picture(None, receiver, move |result| {
                     PdfMessage::TileReady(
                         key,
@@ -289,66 +229,30 @@ impl PdfViewer {
         Task::batch(tasks)
     }
 
-    /// Whether a tile goes to the one-at-a-time thread: those of cheap
-    /// pages do, those of slow pages do not. On a page not yet measured the
-    /// first two do, so they are timed, and the rest go as the last page
-    /// measured did.
-    fn goes_serial(&self, key: &TileKey, known: Option<bool>) -> bool {
-        // Independent image tiles benefit from parallel replacement. Dense
-        // type contends on MuPDF's glyph cache, so keep the measured policy
-        // below for text, even on edits that repaint the entire page.
-        if key.generation > 0
-            && (self.edit.image_mode
-                || (self.is_page_ocr(key.page) && !self.page_has_native_text(key.page)))
-            && self.tiles.contains_key(&TileKey {
-                generation: key.generation - 1,
-                ..*key
-            })
-        {
-            return false;
-        }
-        match known {
-            Some(slow) => !slow,
-            None => {
-                !self.slow_pages
-                    || self.serial_in_flight.contains(key)
-                    || self
-                        .serial_in_flight
-                        .iter()
-                        .filter(|other| other.page == key.page)
-                        .count()
-                        < 2
-            }
-        }
-    }
-
     /// Takes in a drawn tile. Only the reply to the request now on its way
-    /// settles that request: an older one for the same tile, from before it
-    /// moved between workers, leaves its replacement waiting. A tile that
+    /// settles that request: an older one for the same tile leaves its
+    /// replacement waiting. A tile that
     /// replaces one already kept frees the bytes of the one replaced.
     pub(super) fn tile_ready(
         &mut self,
         key: TileKey,
         ticket: &Ticket,
         result: Option<(Handle, usize)>,
-    ) -> Task<PdfMessage> {
+    ) {
         let answered = self
             .tiles_in_flight
             .get(&key)
             .is_some_and(|(waiting, _)| waiting.is(ticket));
-        let (was_ahead, was_serial) = if answered {
+        let was_ahead = if answered {
             if let Some((_, requested)) = self.tiles_in_flight.remove(&key) {
                 if self.tile_latencies.len() == LATENCY_SAMPLES {
                     self.tile_latencies.pop_front();
                 }
                 self.tile_latencies.push_back(requested.elapsed());
             }
-            (
-                self.ahead_in_flight.remove(&key),
-                self.serial_in_flight.remove(&key),
-            )
+            self.ahead_in_flight.remove(&key)
         } else {
-            (false, false)
+            false
         };
         // A late tile no longer asked for, at a zoom no longer shown, is kept
         // only as a stand-in for a page with nothing drawn: otherwise stale scales
@@ -414,21 +318,6 @@ impl PdfViewer {
             self.evict_tiles();
         }
         self.settle_lift();
-        // A page found slow moves its waiting tiles to the pool.
-        let page_slow = self
-            .tile_costs
-            .get(&key.page)
-            .is_some_and(|cost| cost.slow() == Some(true));
-        if was_serial
-            && page_slow
-            && self
-                .serial_in_flight
-                .iter()
-                .any(|other| other.page == key.page)
-        {
-            return self.schedule();
-        }
-        Task::none()
     }
 
     /// The tiles of [`Self::ahead_area`] not in `wanted` (the view's own):
@@ -551,23 +440,15 @@ impl PdfViewer {
             })
             .collect();
         for (page, tile, key, display) in chosen {
-            let cost = Arc::clone(self.tile_costs.entry(page).or_default());
-            let serial = self.goes_serial(&key, cost.slow());
             let ticket = Ticket::new();
             self.tiles_in_flight
                 .insert(key, (ticket.clone(), Instant::now()));
             self.ahead_in_flight.insert(key);
             let reply = ticket.clone();
             let display = paper::screen_images(display, self.paper_mode, self.image_edits(page));
-            let receiver = if serial {
-                self.serial_in_flight.insert(key);
-                let timed: Arc<dyn PageDisplay> = Arc::new(Timed { display, cost });
-                self.serial_pool()
-                    .render(timed, scale, tile, AHEAD_PRIORITY, ticket)
-            } else {
-                self.pool
-                    .render(display, scale, tile, AHEAD_PRIORITY, ticket)
-            };
+            let receiver = self
+                .pool
+                .render(display, scale, tile, AHEAD_PRIORITY, ticket);
             tasks.push(self.picture(None, receiver, move |result| {
                 PdfMessage::TileReady(key, reply, result.ok().and_then(Result::ok).map(to_handle))
             }));
@@ -590,7 +471,7 @@ impl PdfViewer {
             // Like the sharp tiles, a preview requested ahead moves up
             // when reached. Leave all other pages behind visible work.
             if priority < pending.priority {
-                pending.pool.raise(&pending.ticket, priority);
+                self.pool.raise(&pending.ticket, priority);
                 pending.priority = priority;
             }
             return Task::none();
@@ -605,12 +486,11 @@ impl PdfViewer {
             height,
         };
         let pending = PendingPreview {
-            pool: self.pool_for(page),
             ticket: Ticket::new(),
             priority,
             generation,
         };
-        let receiver = pending.pool.render(
+        let receiver = self.pool.render(
             paper::screen_images(Arc::clone(display), self.paper_mode, self.image_edits(page)),
             scale,
             area,

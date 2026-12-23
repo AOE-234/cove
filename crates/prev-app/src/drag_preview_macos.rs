@@ -12,11 +12,8 @@ use std::cell::RefCell;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, class, msg_send};
-use objc2_app_kit::{
-    NSBackingStoreType, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSImage, NSView,
-    NSWindow, NSWindowStyleMask,
-};
+use objc2::{MainThreadMarker, MainThreadOnly, class, msg_send};
+use objc2_app_kit::{NSBackingStoreType, NSColor, NSImage, NSView, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSInteger, NSPoint, NSRect, NSSize};
 
 /// Above document windows, as a floating panel is.
@@ -89,13 +86,30 @@ pub fn show(rgba: &[u8], pixels: (u32, u32), size: (f64, f64), corner: (f64, f64
     };
     close();
     let size = NSSize::new(size.0, size.1);
-    let Some(image) = image(rgba, pixels, size) else {
+    let Some(image) = prev::bitmap_macos::image(rgba, pixels, size) else {
         return;
     };
     let frame = NSRect::new(at(corner, size), size);
-    // SAFETY: a borderless window made and used on the main thread; it is
-    // kept alive by `PREVIEW` and closed by `close`, never released by
-    // AppKit on its own.
+    let window = floating(mtm, frame, &image);
+    window.setAlphaValue(if visible { 1.0 } else { 0.0 });
+    window.orderFrontRegardless();
+    window.invalidateShadow();
+    PREVIEW.with(|preview| {
+        *preview.borrow_mut() = Some(Shown {
+            window,
+            size,
+            faded: std::cell::Cell::new(false),
+            visible: std::cell::Cell::new(visible),
+            alpha: std::cell::Cell::new(if visible { 1.0 } else { 0.0 }),
+            stepped: std::cell::Cell::new(None),
+        })
+    });
+}
+
+/// A borderless window showing `image`, taking no clicks, above the others.
+fn floating(mtm: MainThreadMarker, frame: NSRect, image: &NSImage) -> Retained<NSWindow> {
+    // SAFETY: made and used on the main thread; it is kept alive by whoever
+    // shows it until they close it, never released by AppKit on its own.
     let window = unsafe {
         let window = NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
@@ -114,7 +128,7 @@ pub fn show(rgba: &[u8], pixels: (u32, u32), size: (f64, f64), corner: (f64, f64
     window.setLevel(FLOATING_LEVEL);
     let view = NSView::initWithFrame(
         NSView::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), size),
+        NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
     );
     view.setWantsLayer(true);
     // SAFETY: a layer-backed view's layer takes an NSImage as its contents,
@@ -122,23 +136,11 @@ pub fn show(rgba: &[u8], pixels: (u32, u32), size: (f64, f64), corner: (f64, f64
     unsafe {
         let layer: *mut AnyObject = msg_send![&*view, layer];
         if !layer.is_null() {
-            let _: () = msg_send![layer, setContents: &*image];
+            let _: () = msg_send![layer, setContents: image];
         }
     }
     window.setContentView(Some(&view));
-    window.setAlphaValue(if visible { 1.0 } else { 0.0 });
-    window.orderFrontRegardless();
-    window.invalidateShadow();
-    PREVIEW.with(|preview| {
-        *preview.borrow_mut() = Some(Shown {
-            window,
-            size,
-            faded: std::cell::Cell::new(false),
-            visible: std::cell::Cell::new(visible),
-            alpha: std::cell::Cell::new(if visible { 1.0 } else { 0.0 }),
-            stepped: std::cell::Cell::new(None),
-        })
-    });
+    window
 }
 
 /// Moves the picture's top left corner to `corner` (screen points from the
@@ -197,44 +199,23 @@ pub type ScreenRect = (f64, f64, f64, f64);
 pub fn fly(rgba: &[u8], pixels: (u32, u32), from: ScreenRect, alpha: f64) -> Option<usize> {
     let mtm = MainThreadMarker::new()?;
     let start = NSSize::new(from.2.max(1.0), from.3.max(1.0));
-    let image = image(rgba, pixels, start)?;
+    let image = prev::bitmap_macos::image(rgba, pixels, start)?;
     let frame = NSRect::new(at((from.0, from.1), start), start);
-    // SAFETY: as in `show`: a borderless window made and used on the main
-    // thread, kept alive by `FLIGHTS` until `land_flight` closes it.
-    let window = unsafe {
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            frame,
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-        window.setReleasedWhenClosed(false);
-        window
-    };
-    window.setOpaque(false);
-    window.setBackgroundColor(Some(&NSColor::clearColor()));
-    window.setHasShadow(true);
-    window.setIgnoresMouseEvents(true);
-    window.setLevel(FLOATING_LEVEL);
-    let view = NSView::initWithFrame(
-        NSView::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), start),
-    );
-    view.setWantsLayer(true);
-    // Width and height follow the window as it shrinks or grows.
-    view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions(18));
-    // SAFETY: as in `show`; the layer stretches its contents to its bounds
-    // (its default gravity) and rounds its corners as a window's are.
-    unsafe {
-        let layer: *mut AnyObject = msg_send![&*view, layer];
-        if !layer.is_null() {
-            let _: () = msg_send![layer, setContents: &*image];
-            let _: () = msg_send![layer, setCornerRadius: 10.0_f64];
-            let _: () = msg_send![layer, setMasksToBounds: true];
+    let window = floating(mtm, frame, &image);
+    if let Some(view) = window.contentView() {
+        // Width and height follow the window as it shrinks or grows.
+        view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions(18));
+        // SAFETY: the view is layer-backed; its layer stretches its contents
+        // to its bounds (its default gravity) and rounds its corners as a
+        // window's are.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: 10.0_f64];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
         }
     }
-    window.setContentView(Some(&view));
     window.setAlphaValue(alpha);
     window.orderFrontRegardless();
     let id = NEXT_FLIGHT.with(|next| {
@@ -392,50 +373,4 @@ fn main_screen_height() -> f64 {
         let frame: NSRect = msg_send![first, frame];
         frame.size.height
     }
-}
-
-/// `rgba` as an image `size` points large.
-fn image(rgba: &[u8], (width, height): (u32, u32), size: NSSize) -> Option<Retained<NSImage>> {
-    if rgba.len() < (width * height * 4) as usize {
-        return None;
-    }
-    // SAFETY: a null plane pointer asks AppKit to allocate the packed pixels.
-    let rep = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            NSBitmapImageRep::alloc(),
-            std::ptr::null_mut(),
-            width as NSInteger,
-            height as NSInteger,
-            8,
-            4,
-            true,
-            false,
-            NSDeviceRGBColorSpace,
-            (width * 4) as NSInteger,
-            32,
-        )
-    }?;
-    let pixels = rep.bitmapData();
-    if pixels.is_null() {
-        return None;
-    }
-    let length = (width * height * 4) as usize;
-    // SAFETY: AppKit allocated `length` bytes for the plane above.
-    let target = unsafe { std::slice::from_raw_parts_mut(pixels, length) };
-    // AppKit's bitmaps hold premultiplied alpha.
-    for (out, pixel) in target
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(rgba.as_chunks::<4>().0)
-    {
-        let alpha = u16::from(pixel[3]);
-        for channel in 0..3 {
-            out[channel] = ((u16::from(pixel[channel]) * alpha) / 255) as u8;
-        }
-        out[3] = pixel[3];
-    }
-    let image = NSImage::initWithSize(NSImage::alloc(), size);
-    image.addRepresentation(&rep);
-    Some(image)
 }

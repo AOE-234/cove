@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::paths;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -40,21 +40,11 @@ impl BookmarkStore {
 
     /// A page edit must never replace an unreadable catalog with an empty one.
     pub fn read_for_update(path: &Path) -> io::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(io::Error::other),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+        crate::read_toml(path)
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        // Before anything is made, even the folder.
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let text = toml::to_string(self).map_err(io::Error::other)?;
-        atomic::write(path, text.as_bytes())
+        crate::write_toml(path, self)
     }
 
     /// Bookmarks of a document, sorted by page.

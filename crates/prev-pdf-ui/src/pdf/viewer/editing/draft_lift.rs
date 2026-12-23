@@ -106,9 +106,6 @@ impl PdfViewer {
                 let lifted = receiver.await.ok()?.ok()?;
                 let background = paper::screen_images(Arc::clone(&lifted.without), mode, &images);
                 let without = pool.render(background, scale, pixels, 1, Ticket::new());
-                let handle = |bitmap: Bitmap| {
-                    ImageHandle::from_rgba(bitmap.width, bitmap.height, bitmap.pixels)
-                };
                 if render_alone {
                     let overlay = paper::for_ink(lifted.alone, ink);
                     let alone = pool.render(overlay, scale, pixels, 1, Ticket::new());
@@ -225,19 +222,9 @@ impl PdfViewer {
             async move {
                 let mut bitmap = receiver.await.ok()?.ok()?;
                 round_with_border(&mut bitmap, border, LOUPE_BORDER);
-                Some(ImageHandle::from_rgba(
-                    bitmap.width,
-                    bitmap.height,
-                    bitmap.pixels,
-                ))
+                Some(handle(bitmap))
             },
-            move |image| {
-                PdfMessage::Editing(EditMessage::Drafted(Box::new(DraftRender {
-                    shape: shaped,
-                    area,
-                    image,
-                })))
-            },
+            drafted(shaped, area),
         )
     }
 
@@ -337,19 +324,9 @@ impl PdfViewer {
                     .await
                     .ok()?
                     .ok()?;
-                Some(ImageHandle::from_rgba(
-                    bitmap.width,
-                    bitmap.height,
-                    bitmap.pixels,
-                ))
+                Some(handle(bitmap))
             },
-            move |image| {
-                PdfMessage::Editing(EditMessage::Drafted(Box::new(DraftRender {
-                    shape: shaped,
-                    area,
-                    image,
-                })))
-            },
+            drafted(shaped, area),
         )
     }
 
@@ -484,4 +461,19 @@ fn whole_pixels(area: Rect, scale: f32) -> (PixelRect, Rect) {
         (pixels.y + pixels.height as i32) as f32 / scale,
     );
     (pixels, area)
+}
+
+fn handle(bitmap: Bitmap) -> ImageHandle {
+    ImageHandle::from_rgba(bitmap.width, bitmap.height, bitmap.pixels)
+}
+
+/// What a finished picture of `shape`, over `area`, tells the viewer.
+fn drafted(shape: Annotation, area: Rect) -> impl FnOnce(Option<ImageHandle>) -> PdfMessage {
+    move |image| {
+        PdfMessage::Editing(EditMessage::Drafted(Box::new(DraftRender {
+            shape,
+            area,
+            image,
+        })))
+    }
 }

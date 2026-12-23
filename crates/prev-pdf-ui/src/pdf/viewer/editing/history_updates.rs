@@ -435,8 +435,15 @@ impl PdfViewer {
             return self.flush_deferred_refresh(page);
         }
         let snapshot = match edited.snapshot {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
+            Some(Ok(snapshot)) => snapshot,
+            None => {
+                // A later edit's reply brings the page, with this mark on it.
+                if let Some(id) = sent.select {
+                    self.edit.selected = Some((page, id));
+                }
+                return self.flush_deferred_refresh(page);
+            }
+            Some(Err(error)) => {
                 self.cancel_tile_preview(sent.order);
                 // Older replies will now be stale. An earlier mark
                 // with no accepted snapshot could otherwise stay forever.

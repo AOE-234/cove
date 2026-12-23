@@ -154,12 +154,7 @@ fn footer_button<'a, M: Clone + 'a>(label: String, press: M, primary: bool) -> E
         .padding([0, if primary { 18 } else { 12 }])
         .style(move |t, status| {
             if primary {
-                button::Style {
-                    background: Some(bar::cta_fill(t, status).into()),
-                    text_color: bar::cta_ink(t),
-                    border: iced::border::rounded(8),
-                    ..Default::default()
-                }
+                bar::cta_style(t, status)
             } else {
                 button::Style {
                     text_color: bar::accent(t),

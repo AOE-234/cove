@@ -289,9 +289,7 @@ impl VersionStore {
             document: document.to_path_buf(),
             previous_paths: previous_paths.to_vec(),
         };
-        let text = toml::to_string(&entry).map_err(io::Error::other)?;
-        std::fs::create_dir_all(ledger.parent().expect("ledger has a parent folder"))?;
-        atomic::write(&ledger, text.as_bytes())
+        crate::write_toml(&ledger, &entry)
     }
 
     /// Moves every version of `old_path` to `new_path` after a rename,

@@ -252,48 +252,7 @@ pub(crate) fn tinted_stroke_eraser_symbol(
     side_pt: usize,
     color: iced::Color,
 ) -> Option<iced::widget::image::Handle> {
-    use std::collections::HashMap;
-    type SymbolCache = Mutex<HashMap<(u32, usize), Option<Vec<u8>>>>;
-    static EXTRA: OnceLock<SymbolCache> = OnceLock::new();
-    let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = ((point * 10.0).round() as u32, side_pt);
-    let side_px = side_pt * 2;
-    let mask = {
-        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(&key) {
-            existing.clone()
-        } else {
-            let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let mut rendered = render_centered_square_mask(
-                "eraser",
-                point,
-                SymbolWeight::Regular,
-                side_px,
-                side_pt as f64,
-            );
-            if let Some(mask) = rendered.as_mut() {
-                stamp_x_badge(mask);
-            }
-            map.insert(key, rendered.clone());
-            rendered
-        }
-    }?;
-    if mask.len() < 2 {
-        return None;
-    }
-    let w = u32::from(mask[0]);
-    let h = u32::from(mask[1]);
-    let pixels = &mask[2..];
-    if pixels.len() != (w as usize) * (h as usize) {
-        return None;
-    }
-    let [r, g, b, a] = color.into_rgba8();
-    let mut rgba = Vec::with_capacity(pixels.len() * 4);
-    for &alpha in pixels {
-        let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
-        rgba.extend_from_slice(&[r, g, b, out_a]);
-    }
-    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+    tinted_sf_symbol_weighted(STROKE_ERASER, point, side_pt, false, color)
 }
 
 pub(crate) fn tinted_sf_symbol_medium(
@@ -337,6 +296,9 @@ pub fn sf_symbol_ink(
     Some((left as f32 / 2., (right + 1) as f32 / 2.))
 }
 
+/// Not one of Apple's names: its eraser with an x badge.
+const STROKE_ERASER: &str = "eraser, x badge";
+
 /// The symbol's 2x alpha mask, rasterized once per process.
 fn symbol_alpha(
     name: &'static str,
@@ -361,8 +323,13 @@ fn symbol_alpha(
             } else {
                 SymbolWeight::Regular
             };
-            let rendered =
-                render_centered_square_mask(name, point, weight, side_px, side_pt as f64);
+            let badged = name == STROKE_ERASER;
+            let symbol = if badged { "eraser" } else { name };
+            let mut rendered =
+                render_centered_square_mask(symbol, point, weight, side_px, side_pt as f64);
+            if badged && let Some(mask) = rendered.as_mut() {
+                stamp_x_badge(mask);
+            }
             map.insert(key, rendered.clone());
             rendered
         }

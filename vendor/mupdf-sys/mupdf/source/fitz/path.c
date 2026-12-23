@@ -138,9 +138,9 @@ fz_keep_path(fz_context *ctx, const fz_path *pathc)
 	/* Technically, we should only access ->refs with the lock held,
 	 * so do that here. We can't actually do the trimming here, because
 	 * to do so would do memory accesses with the ALLOC lock held. */
-	if (path->refs == 1 && path->packed == FZ_PATH_UNPACKED)
+	if (fz_count_refs(&path->refs) == 1 && path->packed == FZ_PATH_UNPACKED)
 		trimmable = 1;
-	fz_keep_imp8_locked(ctx, path, &path->refs);
+	fz_keep_imp8(ctx, path, &path->refs);
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
 
 	/* This is thread safe, because we know that the only person
@@ -269,7 +269,7 @@ fz_pack_path(fz_context *ctx, uint8_t *pack_, const fz_path *path)
 static void
 push_cmd(fz_context *ctx, fz_path *path, int cmd)
 {
-	if (path->refs != 1)
+	if (fz_count_refs(&path->refs) != 1)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "cannot modify shared paths");
 
 	if (path->cmd_len + 1 >= path->cmd_cap)
@@ -1471,7 +1471,7 @@ fz_keep_stroke_state(fz_context *ctx, const fz_stroke_state *strokec)
 		return NULL;
 
 	/* -2 is the magic number we use when we have stroke states stored on the stack */
-	if (stroke->refs == -2)
+	if (fz_count_refs(&stroke->refs) == -2)
 		return fz_clone_stroke_state(ctx, stroke);
 
 	return fz_keep_imp(ctx, stroke, &stroke->refs);
@@ -1604,7 +1604,7 @@ fz_unshare_stroke_state_with_dash_len(fz_context *ctx, fz_stroke_state *shared, 
 	fz_stroke_state *unshared;
 
 	fz_lock(ctx, FZ_LOCK_ALLOC);
-	single = (shared->refs == 1);
+	single = (fz_count_refs(&shared->refs) == 1);
 	fz_unlock(ctx, FZ_LOCK_ALLOC);
 
 	if (single && len == shared->dash_len)

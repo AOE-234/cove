@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::paths;
 
 mod favorites;
 mod markup;
@@ -898,11 +898,6 @@ impl Settings {
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        // Before anything is made, even the folder.
-        paths::refuse_real_folder_in_tests(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         // Migrate a legacy custom seed before omitting the old switch.
         let migrated;
         let settings = if self.colors.is_none() && !self.system_accent {
@@ -913,8 +908,7 @@ impl Settings {
         } else {
             self
         };
-        let text = toml::to_string(settings).map_err(io::Error::other)?;
-        atomic::write(path, text.as_bytes())
+        crate::write_toml(path, settings)
     }
 }
 

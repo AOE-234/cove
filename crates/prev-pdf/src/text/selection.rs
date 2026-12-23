@@ -203,23 +203,9 @@ impl TextLayout {
                 row_lines.sort_by(|(au, ai), (bu, bi)| au.total_cmp(bu).then_with(|| ai.cmp(bi)));
                 let mut segments = Vec::with_capacity(row_lines.len());
                 for (_, idx) in row_lines {
-                    let len = self.lines[idx].chars.len();
-                    let s = if idx == left_caret.line {
-                        left_caret.offset.min(len)
-                    } else {
-                        0
-                    };
-                    let e = if idx == right_caret.line {
-                        right_caret.offset.min(len)
-                    } else {
-                        len
-                    };
-                    if s < e {
-                        segments.push(LineRange {
-                            line: idx,
-                            start: s,
-                            end: e,
-                        });
+                    let range = self.covered(idx, left_caret, right_caret);
+                    if range.start < range.end {
+                        segments.push(range);
                     }
                 }
                 if let Some(selection) = Selection::from_segments(segments, true) {
@@ -263,17 +249,6 @@ impl TextLayout {
                 let mut excluded_any = false;
                 let mut segments = Vec::with_capacity(end.line - start.line + 1);
                 for li in start.line..=end.line {
-                    let len = self.lines[li].chars.len();
-                    let s = if li == start.line {
-                        start.offset.min(len)
-                    } else {
-                        0
-                    };
-                    let e = if li == end.line {
-                        end.offset.min(len)
-                    } else {
-                        len
-                    };
                     if li != start.line
                         && li != end.line
                         && let Some(ol) = oriented[li]
@@ -294,11 +269,7 @@ impl TextLayout {
                             continue;
                         }
                     }
-                    segments.push(LineRange {
-                        line: li,
-                        start: s,
-                        end: e,
-                    });
+                    segments.push(self.covered(li, start, end));
                 }
                 if excluded_any {
                     return Selection::from_segments(segments, false);
@@ -325,17 +296,6 @@ impl TextLayout {
                 .take(end.line + 1)
                 .skip(start.line)
             {
-                let len = line.chars.len();
-                let s = if li == start.line {
-                    start.offset.min(len)
-                } else {
-                    0
-                };
-                let e = if li == end.line {
-                    end.offset.min(len)
-                } else {
-                    len
-                };
                 if li != start.line && li != end.line {
                     let b = line.bounds;
                     let overlaps = b.x1 >= corridor.x0
@@ -347,11 +307,7 @@ impl TextLayout {
                         continue;
                     }
                 }
-                segments.push(LineRange {
-                    line: li,
-                    start: s,
-                    end: e,
-                });
+                segments.push(self.covered(li, start, end));
             }
             if excluded_any {
                 return Selection::from_segments(segments, false);
@@ -359,6 +315,24 @@ impl TextLayout {
         }
 
         Some(Selection::range(start, end))
+    }
+
+    /// The part of `line` between two carets: all of it, unless one is on it.
+    fn covered(&self, line: usize, first: Caret, last: Caret) -> LineRange {
+        let len = self.lines[line].chars.len();
+        LineRange {
+            line,
+            start: if line == first.line {
+                first.offset.min(len)
+            } else {
+                0
+            },
+            end: if line == last.line {
+                last.offset.min(len)
+            } else {
+                len
+            },
+        }
     }
 
     /// The word under `point`, for double-click.

@@ -82,25 +82,108 @@ impl From<image::ImageError> for EncodeError {
 
 type Pixels<'a> = ImageBuffer<Rgba<u8>, &'a [u8]>;
 
-/// Composites onto `matte`, for formats without transparency.
-fn flatten_onto(image: &Pixels<'_>, matte: [u8; 3]) -> image::RgbImage {
-    image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
-        let [red, green, blue, alpha] = image.get_pixel(x, y).0;
-        if alpha == 255 {
-            return image::Rgb([red, green, blue]);
+/// Composites RGBA `pixels` onto `matte`, for formats without transparency.
+fn flatten_onto(pixels: &[u8], matte: [u8; 3]) -> Vec<u8> {
+    let mut rgb = vec![0; pixels.len() / 4 * 3];
+    let (from, to) = (pixels.as_chunks::<4>().0, rgb.as_chunks_mut::<3>().0);
+    for (&[red, green, blue, alpha], out) in from.iter().zip(to) {
+        *out = [red, green, blue];
+        if alpha != 255 {
+            for (channel, bg) in out.iter_mut().zip(matte) {
+                *channel = ((u16::from(*channel) * u16::from(alpha)
+                    + u16::from(bg) * (255 - u16::from(alpha))
+                    + 127)
+                    / 255) as u8;
+            }
         }
-        let blend = |channel: u8, bg: u8| {
-            ((u16::from(channel) * u16::from(alpha)
-                + u16::from(bg) * (255 - u16::from(alpha))
-                + 127)
-                / 255) as u8
-        };
-        image::Rgb([
-            blend(red, matte[0]),
-            blend(green, matte[1]),
-            blend(blue, matte[2]),
-        ])
-    })
+    }
+    rgb
+}
+
+/// Rows of a JPEG strip: whole 8x8 blocks, and no more of them than a
+/// restart interval can count.
+fn strip_rows(width: u32, height: u32) -> u32 {
+    let threads = crate::threads_for(width as usize * height as usize) as u32;
+    let most = 65_535 / width.div_ceil(8).max(1);
+    height.div_ceil(8 * threads).clamp(1, most.max(1)) * 8
+}
+
+/// Encodes strips of a large photo side by side. A restart marker between
+/// them makes each independent, as the format allows, so the file decodes
+/// to the same pixels as one encoded in a single pass.
+fn encode_jpeg(image: &Pixels<'_>, quality: u8, matte: [u8; 3]) -> Result<Vec<u8>, EncodeError> {
+    let (width, height) = image.dimensions();
+    let rows = strip_rows(width, height);
+    let strips: Vec<&[u8]> = image
+        .chunks((width as usize * rows as usize).max(1) * 4)
+        .collect();
+    let mut parts: Vec<Result<Vec<u8>, EncodeError>> = Vec::new();
+    parts.resize_with(strips.len(), || Ok(Vec::new()));
+    let each = strips
+        .len()
+        .div_ceil(crate::threads_for(image.len() / 4))
+        .max(1);
+    std::thread::scope(|scope| {
+        for (strips, parts) in strips.chunks(each).zip(parts.chunks_mut(each)) {
+            scope.spawn(move || {
+                for (strip, part) in strips.iter().zip(parts) {
+                    let mut out = Vec::new();
+                    *part = JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))
+                        .write_image(
+                            &flatten_onto(strip, matte),
+                            width,
+                            strip.len() as u32 / 4 / width,
+                            ExtendedColorType::Rgb8,
+                        )
+                        .map(|()| out)
+                        .map_err(EncodeError::from);
+                }
+            });
+        }
+    });
+    let mut parts = parts.into_iter().collect::<Result<Vec<_>, _>>()?;
+    if parts.len() == 1 {
+        return Ok(parts.remove(0));
+    }
+    join_strips(&parts, width.div_ceil(8) * (rows / 8), height)
+        .ok_or_else(|| EncodeError("the JPEG strips do not fit together".into()))
+}
+
+/// One JPEG of `height` rows from strips of `interval` blocks each.
+fn join_strips(parts: &[Vec<u8>], interval: u32, height: u32) -> Option<Vec<u8>> {
+    let first = parts.first()?;
+    // Every strip has the same header, but for its height.
+    let (mut at, mut frame) = (2, None);
+    while *first.get(at + 1)? != 0xda {
+        if first[at + 1] == 0xc0 {
+            frame = Some(at + 5);
+        }
+        at += 2 + usize::from(u16::from_be_bytes([
+            *first.get(at + 2)?,
+            *first.get(at + 3)?,
+        ]));
+    }
+    let scan = at
+        + 2
+        + usize::from(u16::from_be_bytes([
+            *first.get(at + 2)?,
+            *first.get(at + 3)?,
+        ]));
+    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+    out.extend_from_slice(&first[..at]);
+    let frame = frame?;
+    out[frame..frame + 2].copy_from_slice(&u16::try_from(height).ok()?.to_be_bytes());
+    out.extend([0xff, 0xdd, 0, 4]);
+    out.extend(u16::try_from(interval).ok()?.to_be_bytes());
+    out.extend_from_slice(&first[at..scan]);
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.extend([0xff, 0xd0 + (index as u8 - 1) % 8]);
+        }
+        out.extend_from_slice(part.get(scan..part.len() - 2)?);
+    }
+    out.extend([0xff, 0xd9]);
+    Some(out)
 }
 
 pub fn encode(frame: &Frame, format: SaveFormat) -> Result<Vec<u8>, EncodeError> {
@@ -116,15 +199,7 @@ pub fn encode_with_matte(
         .ok_or_else(|| EncodeError("frame pixels do not match its size".into()))?;
     let mut out = Vec::new();
     match format {
-        SaveFormat::Jpeg { quality } => {
-            let rgb = flatten_onto(&image, matte);
-            JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(
-                rgb.as_raw(),
-                rgb.width(),
-                rgb.height(),
-                ExtendedColorType::Rgb8,
-            )?;
-        }
+        SaveFormat::Jpeg { quality } => return encode_jpeg(&image, quality, matte),
         SaveFormat::Heic => return crate::apple::encode_heic(frame, None),
         SaveFormat::WebP => image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?,
         SaveFormat::Png => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)?,
@@ -132,8 +207,14 @@ pub fn encode_with_matte(
         // header, the layout every BMP reader takes. macOS 15's ImageIO
         // (Preview, Finder) cannot open the 32-bit V4 layout used for alpha.
         SaveFormat::Bmp if frame.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255) => {
-            flatten_onto(&image, matte)
-                .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Bmp)?;
+            image::write_buffer_with_format(
+                &mut Cursor::new(&mut out),
+                &flatten_onto(&frame.pixels, matte),
+                frame.width,
+                frame.height,
+                ExtendedColorType::Rgb8,
+                image::ImageFormat::Bmp,
+            )?;
         }
         SaveFormat::Bmp => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Bmp)?,
         SaveFormat::Tiff => {
@@ -347,6 +428,49 @@ mod tests {
                 .all(|channel| *channel > 240),
             "transparent becomes white"
         );
+    }
+
+    /// A photo is encoded in strips on several cores. It must decode to the
+    /// very pixels one pass gives, in every decoder Cove meets, and keep its
+    /// metadata when that is carried over.
+    #[test]
+    fn a_large_jpeg_decodes_as_if_encoded_in_one_pass() {
+        let (width, height) = (1501, 1203);
+        let image = RgbaImage::from_fn(width, height, |x, y| {
+            let noise = (x * 31 + y * 17) ^ (x * y / 7);
+            image::Rgba([(x / 6) as u8, noise as u8, (y / 5) as u8, 255])
+        });
+        let photo = Frame {
+            width,
+            height,
+            pixels: image.into_raw(),
+            delay: Duration::ZERO,
+        };
+        let rgb = flatten_onto(&photo.pixels, [255; 3]);
+        let mut whole = Vec::new();
+        JpegEncoder::new_with_quality(&mut whole, 90)
+            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
+            .unwrap();
+        let strips = encode(&photo, SaveFormat::Jpeg { quality: 90 }).unwrap();
+        assert_ne!(strips, whole, "encoded in strips");
+        let carried = carry_metadata(&original_jpeg(), strips.clone());
+        assert_eq!(
+            crate::xmp::extract(&carried).as_deref(),
+            Some(&b"<x:xmpmeta/>"[..])
+        );
+        let rust = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().into_rgb8();
+        assert!(rust(&strips) == rust(&whole));
+        assert!(rust(&carried) == rust(&whole));
+        let mac = |bytes: &[u8]| {
+            let bytes = std::sync::Arc::new(bytes.to_vec());
+            crate::apple::copy(&bytes, |(w, h)| w.max(h)).unwrap().frame
+        };
+        assert!(mac(&strips) == mac(&whole));
+        let mupdf = |bytes: &[u8]| {
+            let image = mupdf::Image::from_bytes(bytes).unwrap();
+            image.to_pixmap().unwrap().samples().to_vec()
+        };
+        assert!(mupdf(&strips) == mupdf(&whole));
     }
 
     #[test]

@@ -43,11 +43,7 @@ impl SignatureStore {
     }
 
     fn read_index_for_update(&self) -> io::Result<Index> {
-        match std::fs::read_to_string(self.folder.join(INDEX)) {
-            Ok(text) => toml::from_str(&text).map_err(io::Error::other),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Index::default()),
-            Err(error) => Err(error),
-        }
+        crate::read_toml(&self.folder.join(INDEX))
     }
 
     fn index(&self) -> Index {

@@ -385,20 +385,7 @@ impl MarkdownWindow {
             .height(30)
             .padding([0, 14])
             .on_press(msg.clone())
-            .style(|t, status| {
-                let s = ui::Scheme::of(t);
-                let bg = match status {
-                    button::Status::Hovered => s.filled_hover,
-                    button::Status::Pressed => s.filled_pressed,
-                    _ => s.filled,
-                };
-                button::Style {
-                    background: Some(bg.into()),
-                    text_color: s.on_filled,
-                    border: iced::border::rounded(8),
-                    ..button::Style::default()
-                }
-            });
+            .style(ui::reading::cta_style);
             ui::key_button::button(face, msg)
         };
 
@@ -407,20 +394,7 @@ impl MarkdownWindow {
                 .height(30)
                 .padding([0, 12])
                 .on_press(msg.clone())
-                .style(|t, status| {
-                    let s = ui::Scheme::of(t);
-                    let bg = match status {
-                        button::Status::Hovered => s.hover,
-                        button::Status::Pressed => s.pressed,
-                        _ => iced::Color::TRANSPARENT,
-                    };
-                    button::Style {
-                        background: Some(bg.into()),
-                        text_color: s.on_surface,
-                        border: iced::border::rounded(8).width(1).color(s.outline),
-                        ..button::Style::default()
-                    }
-                });
+                .style(ui::reading::outlined_style);
             ui::key_button::button(face, msg)
         };
 

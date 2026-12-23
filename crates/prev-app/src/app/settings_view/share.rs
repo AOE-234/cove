@@ -215,20 +215,7 @@ impl Prev {
         .height(32)
         .padding([0, 12])
         .on_press(Message::PickShareApps)
-        .style(|theme, status| {
-            let s = ui::Scheme::of(theme);
-            let bg = match status {
-                button::Status::Hovered => s.hover,
-                button::Status::Pressed => s.pressed,
-                _ => iced::Color::TRANSPARENT,
-            };
-            button::Style {
-                background: Some(bg.into()),
-                text_color: s.on_surface,
-                border: iced::border::rounded(8).width(1).color(s.outline),
-                ..button::Style::default()
-            }
-        });
+        .style(ui::reading::outlined_style);
 
         let restore_btn =
             button(container(text(prev::fl!("share-restore")).size(12.5)).center_y(32))
@@ -260,20 +247,7 @@ impl Prev {
         .height(32)
         .padding([0, 16])
         .on_press(Message::CloseShareCustomizer(id))
-        .style(|theme, status| {
-            let s = ui::Scheme::of(theme);
-            let bg = match status {
-                button::Status::Hovered => s.filled_hover,
-                button::Status::Pressed => s.filled_pressed,
-                _ => s.filled,
-            };
-            button::Style {
-                background: Some(bg.into()),
-                text_color: s.on_filled,
-                border: iced::border::rounded(8),
-                ..button::Style::default()
-            }
-        });
+        .style(ui::reading::cta_style);
 
         let footer = container(
             row![add_btn, space::horizontal(), restore_btn, done_btn]

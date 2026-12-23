@@ -178,12 +178,10 @@ impl PdfViewer {
             #[cfg(test)]
             test_share: None,
             tiles_in_flight: HashMap::new(),
-            serial_in_flight: HashSet::new(),
             ahead_in_flight: HashSet::new(),
             scroll_speed: 0.0,
             horizontal_speed: 0.0,
             scrolled_at: None,
-            tile_costs: HashMap::new(),
             edits_sent: 0,
             shared_changes: Vec::new(),
             peer_changing_pages: false,
@@ -192,7 +190,6 @@ impl PdfViewer {
             edits_shown: HashMap::new(),
             edits_in_flight: 0,
             alive: Ticket::new(),
-            slow_pages: false,
             zooming: None,
             zoom_timer: false,
             tile_latencies: VecDeque::new(),
@@ -398,7 +395,6 @@ impl PdfViewer {
         for (_, (ticket, _)) in self.tiles_in_flight.drain() {
             ticket.cancel();
         }
-        self.serial_in_flight.clear();
         self.ahead_in_flight.clear();
         self.tiles.clear();
         self.tile_bytes = 0;

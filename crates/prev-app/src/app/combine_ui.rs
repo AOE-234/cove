@@ -174,6 +174,12 @@ impl Prev {
                 );
                 return Task::none();
             }
+            if !dialog.pending_probe_slots.is_empty() {
+                // Files just added are still being read; it saves after them.
+                dialog.pending_save = Some(target);
+                dialog.error = None;
+                return Task::none();
+            }
             let combinable: Vec<CombineEntry> = dialog
                 .entries
                 .iter()
@@ -479,44 +485,8 @@ impl Prev {
                     move |res| Message::Combine(CombineMessage::SaveTarget(id, res)),
                 )
             }
-            CombineMessage::SaveTarget(id, Ok(Some(mut target))) => {
-                if !self.is_active_combine(id) {
-                    return Task::none();
-                }
-                if target.extension().is_none() {
-                    target.set_extension("pdf");
-                }
-                let should_defer = {
-                    let Some(dialog) = self.combine_dialog.as_mut() else {
-                        return Task::none();
-                    };
-                    if dialog.is_busy() {
-                        return Task::none();
-                    }
-                    let all_listed = dialog.all_paths();
-                    if combine::overwrites_input(&target, &all_listed) {
-                        dialog.error = Some(
-                            "Choose a new file name so none of your original files are overwritten."
-                                .to_owned(),
-                        );
-                        return Task::none();
-                    }
-                    if target.exists() {
-                        dialog.error = Some(
-                            "A file already exists at that name. Choose a new file name so no existing document is overwritten."
-                                .to_owned(),
-                        );
-                        return Task::none();
-                    }
-                    if !dialog.pending_probe_slots.is_empty() {
-                        dialog.pending_save = Some(target.clone());
-                        dialog.error = None;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if should_defer {
+            CombineMessage::SaveTarget(id, Ok(Some(target))) => {
+                if self.combine_dialog.as_ref().is_some_and(|d| d.is_busy()) {
                     return Task::none();
                 }
                 self.begin_combine_save(id, target)

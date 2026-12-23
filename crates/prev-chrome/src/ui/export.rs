@@ -91,37 +91,92 @@ pub fn dialog<'a, Message: Clone + 'a>(
     page: Element<'a, Message>,
     dialog: Dialog<'a, Message>,
 ) -> Element<'a, Message> {
-    let overlay = iced::widget::responsive(move |bounds| card(dialog.clone(), bounds));
+    let can_choose = dialog.svg.as_ref().is_none_or(|svg| svg.can_choose);
+    let overlay = iced::widget::responsive(move |bounds| {
+        card(
+            bounds,
+            crate::fl!("export-title"),
+            |compact| options(dialog.clone(), compact),
+            dialog.on_cancel.clone(),
+            (
+                crate::fl!("export-choose"),
+                can_choose.then(|| dialog.on_choose.clone()),
+            ),
+        )
+    });
     iced::widget::stack![page, iced::widget::opaque(overlay)].into()
 }
 
-fn card<'a, Message: Clone + 'a>(
-    dialog: Dialog<'a, Message>,
+/// The card of every export dialog: its title, the `options` made for it
+/// (told whether the window is short or narrow), and Cancel beside `choose`.
+/// It keeps clear of the 54 pt bar, so neither is cut. The title
+/// and the buttons keep their room; the options scroll in the rest.
+pub fn card<'a, Message: Clone + 'a>(
     bounds: iced::Size,
+    title: String,
+    options: impl FnOnce(bool) -> iced::widget::Column<'a, Message>,
+    on_cancel: Message,
+    choose: (String, Option<Message>),
 ) -> Element<'a, Message> {
     let compact = bounds.height < 480.0 || bounds.width < 520.0;
-    let top_inset: f32 = if compact { 54.0 + 8.0 } else { 54.0 + 16.0 };
-    let bottom_inset: f32 = if compact { 10.0 } else { 24.0 };
-    let side_inset: f32 = if compact { 12.0 } else { 24.0 };
-    let pad_v: f32 = if compact { 12.0 } else { 24.0 };
-    let pad_h: f32 = if compact { 14.0 } else { 24.0 };
-    let gap: f32 = if compact { 8.0 } else { 12.0 };
-    let (title_style, title_h) = if compact {
-        (Type::TitleMedium, 24.0)
+    let (top, bottom, side) = if compact {
+        (54.0 + 8.0, 10.0, 12.0)
     } else {
-        (Type::HeadlineSmall, 34.0)
+        (54.0 + 16.0, 24.0, 24.0)
     };
-    let action_size = if compact {
-        ButtonSize::ExtraSmall
+    let (pad_v, pad_h, gap) = if compact {
+        (12.0, 14.0, 8.0)
     } else {
-        ButtonSize::Small
+        (24.0, 24.0, 12.0)
     };
-    let body_width = (bounds.width - 2.0 * side_inset - 2.0 * pad_h).clamp(240.0, 440.0);
-    let card_h = (bounds.height - top_inset - bottom_inset).max(160.0);
-    // The title, both gaps and the button row keep their room; the
-    // choices take the rest and scroll within it.
-    let options_h = (card_h - (pad_v * 2.0 + gap * 2.0 + title_h + action_size.height())).max(60.0);
+    let (title_style, title_h, action_size) = if compact {
+        (Type::TitleMedium, 24.0, ButtonSize::ExtraSmall)
+    } else {
+        (Type::HeadlineSmall, 34.0, ButtonSize::Small)
+    };
+    let width = (bounds.width - 2.0 * side - 2.0 * pad_h).clamp(240.0, 440.0);
+    let height = (bounds.height - top - bottom).max(160.0);
+    let options_h = (height - (pad_v * 2.0 + gap * 2.0 + title_h + action_size.height())).max(60.0);
+    let mut choose_btn = super::button(Kind::Filled, choose.0).size(action_size);
+    if let Some(message) = choose.1 {
+        choose_btn = choose_btn.on_press(message);
+    }
+    let actions = row![
+        space::horizontal(),
+        super::button(Kind::Text, crate::fl!("common-cancel"))
+            .size(action_size)
+            .on_press(on_cancel),
+        choose_btn,
+    ]
+    .spacing(8)
+    .align_y(Center);
+    let options = container(
+        component::scroll(options(compact))
+            .width(Fill)
+            .height(Shrink),
+    )
+    .max_height(options_h)
+    .width(Fill);
+    let body = column![super::styled(title, title_style), options, actions]
+        .spacing(gap)
+        .width(width);
+    let card = container(body).padding([pad_v, pad_h]).style(style::dialog);
+    container(card)
+        .center(Fill)
+        .padding(iced::Padding {
+            top,
+            right: side,
+            bottom,
+            left: side,
+        })
+        .style(style::scrim)
+        .into()
+}
 
+fn options<'a, Message: Clone + 'a>(
+    dialog: Dialog<'a, Message>,
+    compact: bool,
+) -> iced::widget::Column<'a, Message> {
     let choices =
         |options: &[(&'static str, String)], chosen: &str, message: fn(&'static str) -> Message| {
             options
@@ -224,9 +279,7 @@ fn card<'a, Message: Clone + 'a>(
             ));
         }
     }
-    let mut can_choose = true;
     if let Some(svg) = dialog.svg {
-        can_choose = svg.can_choose;
         let is_jpeg = dialog.format == "jpeg";
         body = body.push(component::section("Background"));
         body = body.push(switch::switch(SvgBackground::ALL.map(|bg| {
@@ -250,40 +303,5 @@ fn card<'a, Message: Clone + 'a>(
     if let Some(warning) = dialog.warning {
         body = body.push(super::styled(warning, Type::BodyMedium));
     }
-    let choose_btn = super::button(Kind::Filled, crate::fl!("export-choose")).size(action_size);
-    let choose_btn = if can_choose {
-        choose_btn.on_press(dialog.on_choose)
-    } else {
-        choose_btn
-    };
-    let actions = row![
-        space::horizontal(),
-        super::button(Kind::Text, crate::fl!("common-cancel"))
-            .size(action_size)
-            .on_press(dialog.on_cancel),
-        choose_btn,
-    ]
-    .spacing(8)
-    .align_y(Center);
-    let options = container(component::scroll(body).width(Fill).height(Shrink))
-        .max_height(options_h)
-        .width(Fill);
-    let body = column![
-        super::styled(crate::fl!("export-title"), title_style),
-        options,
-        actions
-    ]
-    .spacing(gap)
-    .width(body_width);
-    let card = container(body).padding([pad_v, pad_h]).style(style::dialog);
-    container(card)
-        .center(Fill)
-        .padding(iced::Padding {
-            top: top_inset,
-            right: side_inset,
-            bottom: bottom_inset,
-            left: side_inset,
-        })
-        .style(style::scrim)
-        .into()
+    body
 }
