@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cove for Mac | Read, compare and mark up PDFs</title>
-  <meta name="description" content="Step through PDFs, photos, Markdown notes and SVGs in one window. Compare distant pages, mark up a paper and pick up where you left off.">
+  <title>Cove for Mac | PDFs, photos, Markdown and SVGs in one window</title>
+  <meta name="description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
   <meta name="theme-color" content="#f8f4ee">
   <link rel="canonical" href="https://aoe-234.github.io/cove/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://aoe-234.github.io/cove/">
-  <meta property="og:title" content="Cove for Mac | Read, compare and mark up PDFs">
-  <meta property="og:description" content="Step through PDFs, photos, Markdown notes and SVGs in one window. Compare distant pages, mark up a paper and pick up where you left off.">
+  <meta property="og:title" content="Cove for Mac | PDFs, photos, Markdown and SVGs in one window">
+  <meta property="og:description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
   <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/social.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="640">
@@ -43,7 +43,8 @@
       --ink:#251d18; --body:#4d4038; --soft:#69584d; --accent:#a03e25;
       --button:#a13d24; --on-button:#fffaf5;
       --sea:#1e4954; --on-sea:#f8f4ee; --sea-soft:#c9dadb; --sea-accent:#ffb9a2;
-      --edge:rgb(37 29 24 / 16%);
+      --second:var(--sea);
+      --edge:rgb(37 29 24 / 16%); --inset-edge:var(--edge);
       --shadow:0 16px 40px -16px rgb(54 34 22 / 28%);
       --sea-shadow:0 30px 60px -24px rgb(6 18 22 / 55%);
       --serif:"Cove Serif","Cove Serif Fallback",Georgia,serif;
@@ -57,8 +58,8 @@
         --page:#1f1b18; --raised:#292320; --inset:#352b26; --rule:#51423a;
         --ink:#fff6ea; --body:#e3d6cb; --soft:#c5b4a6; --accent:#ff9b7d;
         --button:#ff9b7d; --on-button:#28160f;
-        --sea:#214e5b; --on-sea:#fff6ea;
-        --edge:rgb(255 246 234 / 16%);
+        --sea:#214e5b; --on-sea:#fff6ea; --second:var(--sea-soft);
+        --edge:rgb(255 246 234 / 16%); --inset-edge:rgb(255 246 234 / 22%);
         --shadow:0 16px 40px -16px rgb(0 0 0 / 55%);
     }
     @media (prefers-color-scheme:dark) {
@@ -67,8 +68,8 @@
         --page:#1f1b18; --raised:#292320; --inset:#352b26; --rule:#51423a;
         --ink:#fff6ea; --body:#e3d6cb; --soft:#c5b4a6; --accent:#ff9b7d;
         --button:#ff9b7d; --on-button:#28160f;
-        --sea:#214e5b; --on-sea:#fff6ea;
-        --edge:rgb(255 246 234 / 16%);
+        --sea:#214e5b; --on-sea:#fff6ea; --second:var(--sea-soft);
+        --edge:rgb(255 246 234 / 16%); --inset-edge:rgb(255 246 234 / 22%);
         --shadow:0 16px 40px -16px rgb(0 0 0 / 55%);
       }
     }
@@ -82,6 +83,7 @@
     h1,h2,h3,p,ol,ul,dl,dd,table { margin:0; }
     h1,h2,h3 { color:var(--ink); font-family:var(--serif); font-weight:560; text-wrap:balance; }
     h1 { font-size:clamp(2.625rem,min(5.3vw,7.4svh),4rem); line-height:1.03; letter-spacing:-.03em; }
+    h1 span { color:var(--second); }
     h2 { font-size:clamp(2rem,3.6vw,3.125rem); line-height:1.08; letter-spacing:-.025em; }
     .stories h2,.stories h3,.three h2 { font-size:clamp(1.625rem,2.6vw,2.25rem); line-height:1.12; letter-spacing:normal; }
     .three h2 { font-size:clamp(1.5rem,2.1vw,1.75rem); line-height:1.16; }
@@ -102,6 +104,10 @@
       font-size:1.0625rem; font-weight:600; line-height:1.3; text-align:center; text-decoration:none;
     }
     .button:focus-visible { border-radius:10px; }
+    @media (prefers-reduced-motion:no-preference) {
+      .button:active,.ends button:active { translate:0 1px; }
+      .lead a:active { position:relative; top:1px; }
+    }
     .target { position:absolute; top:0; scroll-margin-top:24px; }
 
     /* Masthead */
@@ -117,6 +123,7 @@
     .masthead nav a { padding-inline:10px; }
     .masthead .quick { color:var(--accent); }
     .mode { display:grid; place-items:center; width:44px; height:44px; margin-right:-10px; padding:0; border:0; border-radius:10px; background:none; color:var(--ink); cursor:pointer; }
+    @media (hover:hover) { .mode:hover { background:var(--inset); } }
     .mode .sun,:root[data-theme="dark"] .mode .moon { display:none; }
     :root[data-theme="dark"] .mode .sun { display:block; }
 
@@ -125,9 +132,15 @@
     .intro > :first-child { grid-column:span 8; }
     .intro > :last-child { grid-column:span 4; }
     .lead { margin-top:16px; font-size:1.25rem; line-height:1.45; }
+    /* Words that open or change the picture they name. */
+    .lead a,.ends button { text-decoration:underline 1px var(--accent); text-underline-offset:.19em; }
+    .lead a:is(:hover,:focus-visible,[aria-current]),.ends button:is(:hover,:focus-visible) { text-decoration-thickness:2px; }
+    .lead a[aria-current]:not(:active) { color:var(--ink); }
+    .ends button[aria-pressed="true"] { color:var(--accent); text-decoration-thickness:3px; }
     .get .button { display:flex; margin-bottom:12px; }
     .get .small + .small { margin-top:4px; }
     .keep { white-space:nowrap; }
+    .free { display:block; }
     .scene { position:relative; isolation:isolate; margin-top:24px; padding-bottom:40px; }
     .scene::before { content:""; position:absolute; z-index:-1; inset:88px 0 0; background:var(--sea); }
     .cover-window,.scene .ask { width:min(1120px,100%,max(760px,calc((100svh - 400px)*1.875))); margin-inline:auto; }
@@ -144,24 +157,26 @@
     .shot picture { display:block; border-radius:inherit; }
     .shot img { display:block; width:100%; height:auto; border-radius:inherit; }
     .shot::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 1px var(--edge); pointer-events:none; }
+    .well .shot,.closer .shot { --edge:var(--inset-edge); }
     .shot.arriving { animation:arrive 140ms ease-out; z-index:1; }
     @keyframes arrive { from { opacity:0; } }
     .segments { position:relative; grid-area:2/1/auto/3; display:flex; flex-wrap:wrap; margin:8px 0 0 -12px; }
     .segments button {
-      min-height:44px; padding:0 12px; border:0; background:none; color:var(--soft);
+      min-height:44px; padding:0 12px; border:0; background:none; color:var(--soft); scroll-margin:8px;
       font-size:1rem; font-weight:600; line-height:1.375; cursor:pointer;
     }
     .segments button[aria-pressed="true"] { color:var(--ink); }
     .segments::after {
       content:""; position:absolute; left:0; top:0; width:100px; height:3px; background:var(--accent);
       transform-origin:0 0; transform:translate(var(--from,0),var(--down,0)) scaleX(var(--long,0));
+      pointer-events:none;
     }
     .segments.used::after { transition:transform 160ms ease-out; }
     .enlarge { grid-area:2/3; display:grid; place-items:center end; width:44px; height:44px; margin-top:8px; color:var(--soft); cursor:pointer; }
     .enlarge:hover { color:var(--ink); }
     .captions,.visual > .caption { grid-area:3/1/auto/-1; margin-top:4px; }
     .captions { display:grid; }
-    .captions p { grid-area:1/1; color:var(--soft); font-size:.9375rem; line-height:1.4667; }
+    .captions p { grid-area:1/1; max-width:none; color:var(--soft); font-size:.9375rem; line-height:1.4667; }
     .captions [data-off] { visibility:hidden; }
     .one-row .segments { grid-area:2/1; }
     .one-row .captions { grid-area:2/2; margin-top:19px; }
@@ -181,12 +196,13 @@
     .scene .ask { margin-top:28px; --rule:rgb(201 218 219 / 32%); }
 
     /* Why Cove */
-    .why { padding-block:var(--break); }
-    .why p { grid-column:3/11; max-width:none; color:var(--ink); font:560 clamp(1.375rem,1.1rem + 1.4vw,1.75rem)/1.357 var(--serif); }
+    .why { padding-block:clamp(56px,7.25vw,104px); }
+    .why p { grid-column:3/11; max-width:none; color:var(--ink); font:560 clamp(1.375rem,2.25vw,2rem)/1.32 var(--serif); letter-spacing:-.012em; }
 
     /* Coming from Apple Preview? */
     .compare h2 { margin-bottom:24px; }
-    .ledger { position:relative; min-height:calc(560px + 13.5rem); }
+    /* --words is the longest pair of answers, so the picture below stays still from task to task. */
+    .ledger { --words:8.375rem; position:relative; min-height:calc(560px + var(--words) + 5.125rem); }
     .task { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:70px; padding-block:8px; border-bottom:1px solid var(--rule); color:var(--ink); font:560 clamp(1.375rem,2.1vw,1.75rem)/1.18 var(--serif); }
     .ledger details { width:calc((100% - 11*var(--gap))*5/12 + 4*var(--gap)); }
     .ledger details[open] .task { color:var(--accent); box-shadow:0 2px 0 var(--accent); border-color:var(--accent); }
@@ -195,7 +211,7 @@
     .answer { position:absolute; top:0; right:0; width:calc((100% - 11*var(--gap))*7/12 + 6*var(--gap)); }
     .well { display:grid; place-items:center; height:560px; border-radius:14px; background:var(--inset); }
     .well .shot { position:relative; inset:auto; translate:none; width:min(420px,100% - 40px); cursor:auto; }
-    .pair { display:grid; grid-template-columns:1fr 1fr; gap:var(--gap); margin-top:20px; }
+    .pair { display:grid; grid-template-columns:1fr 1fr; gap:var(--gap); min-height:var(--words); margin-bottom:12px; }
     .pair dt { margin-bottom:4px; color:var(--ink); font-size:1rem; font-weight:600; line-height:1.375; }
     .pair dd { font-size:1.0625rem; line-height:1.53; text-wrap:pretty; }
     .example { display:inline-flex; align-items:center; min-height:44px; margin-top:8px; font-size:1rem; font-weight:600; }
@@ -218,20 +234,25 @@
     .closer .story > h2,.closer .pages { grid-column:1/-1; }
     .closer .reveal { grid-column:1/9; }
     .closer .paper { grid-column:9/13; }
-    .reveal .stage { cursor:ew-resize; touch-action:pan-y; user-select:none; -webkit-user-select:none; }
+    .reveal .stage { cursor:ew-resize; touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none; }
     .reveal .shot { cursor:inherit; }
     .reveal .before { box-shadow:none; clip-path:inset(0 calc(100% - var(--at,50%)) 0 0); }
-    .divider { position:absolute; inset:0 auto -20px var(--at,50%); width:2px; margin-left:-1px; background:var(--raised); box-shadow:0 0 0 1px rgb(37 29 24 / 55%); }
+    /* The line starts below the window's toolbar, clear of its buttons. */
+    .divider { position:absolute; inset:calc(54 / 680 * 100%) auto -20px var(--at,50%); width:2px; margin-left:-1px; background:var(--raised); box-shadow:0 0 0 1px rgb(37 29 24 / 55%); }
+    /* With one whole picture showing there is nothing to divide. Without scripts there is no slider to reach down to. */
+    .reveal:has(.ends [aria-pressed="true"]) .divider { opacity:0; }
+    :root:not([data-theme]) .divider { bottom:0; }
     /* The track lines up with the window and the middle of the thumb lines up with the divider. */
     .reveal input { --track:linear-gradient(var(--soft),var(--soft)) 14px 0/calc(100% - 28px) 100% no-repeat; grid-column:1/-1; position:relative; appearance:none; -webkit-appearance:none; width:calc(100% + 28px); height:44px; margin:0 -14px; background:none; cursor:ew-resize; border-radius:8px; }
     .reveal input:focus-visible { outline-offset:0; }
-    .reveal input::-webkit-slider-runnable-track { height:4px; background:var(--track); }
-    .reveal input::-moz-range-track { height:4px; background:var(--track); }
-    .reveal input::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-12px; border:3px solid var(--raised); border-radius:50%; background:var(--accent); box-shadow:0 0 0 1px rgb(37 29 24 / 55%); }
+    .reveal input::-webkit-slider-runnable-track { height:2px; background:var(--track); }
+    .reveal input::-moz-range-track { height:2px; background:var(--track); }
+    .reveal input::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-13px; border:3px solid var(--raised); border-radius:50%; background:var(--accent); box-shadow:0 0 0 1px rgb(37 29 24 / 55%); }
     .reveal input::-moz-range-thumb { box-sizing:border-box; width:28px; height:28px; border:3px solid var(--raised); border-radius:50%; background:var(--accent); box-shadow:0 0 0 1px rgb(37 29 24 / 55%); }
-    .ends { grid-area:3/1/auto/3; display:flex; justify-content:space-between; align-items:center; min-height:44px; color:var(--ink); font-size:1rem; font-weight:600; line-height:1.375; }
-    .reveal .enlarge { grid-row:3; margin-top:0; }
-    .reveal .caption { grid-row:4; }
+    .ends { grid-area:3/1/auto/-1; display:flex; flex-wrap:wrap; column-gap:20px; justify-content:space-between; align-items:center; min-height:44px; color:var(--ink); font-size:1rem; font-weight:600; line-height:1.375; }
+    .ends button { min-height:44px; padding:0; border:0; background:none; font-weight:600; cursor:pointer; }
+    .reveal .enlarge { grid-row:4; margin-top:0; }
+    .reveal .caption { grid-area:4/1/auto/3; margin-top:11px; }
     .pictures { grid-template-columns:1.6508fr 1fr; grid-template-rows:auto auto; column-gap:var(--gap); display:grid; }
     .pictures > div { position:relative; display:grid; grid-template-rows:subgrid; grid-row:span 2; row-gap:0; align-content:start; }
     .pictures h2,.pictures h3 { margin-bottom:24px; align-self:end; }
@@ -254,8 +275,9 @@
 
     /* Download */
     .last { background:var(--sea); padding-block:88px; }
-    .last .wrap { align-items:end; }
-    .last h2 { grid-column:span 7; }
+    .last .wrap { align-items:center; }
+    .last .invite { grid-column:span 7; }
+    .last .invite p { margin-top:16px; }
     .last .get { grid-column:9/13; }
     .last .button { --button:#fffaf5; --on-button:#28160f; }
     .help { align-items:start; padding-block:96px var(--break); }
@@ -287,6 +309,24 @@
     /* Controls that only work with scripts stay out of the way without them. */
     :root:not([data-theme]) :is(.segments,.mode,.copy,.arrow,.reveal input) { display:none; }
 
+    @media (min-width:64em) {
+      .intro { padding-top:32px; }
+      h1 { font-size:clamp(2.625rem,min(5.65vw,7.8svh),4.375rem); line-height:1.01; letter-spacing:-.035em; }
+      .intro .lead { margin-top:14px; }
+      .cover-window,.scene .ask { width:min(1120px,100%,max(760px,calc((100svh - 374px)*1.875))); }
+      .stories :is(.pen,.start,.markdown) h2 { font-size:clamp(2rem,3.05vw,2.75rem); line-height:1.06; letter-spacing:-.025em; }
+      /* The headings start beside the document, clear of the window's toolbar. */
+      .stories :is(.pen,.start,.markdown) .say { padding-top:clamp(40px,5vw,76px); }
+      /* Clear of the slider's end, which overhangs its window by half a thumb. */
+      .paper .segments { margin-left:-10px; }
+      .paper .segments button { padding-inline:10px; }
+    }
+    @media (max-width:72.49em) {
+      .ledger { --words:9.875rem; }
+    }
+    @media (max-width:52.09em) {
+      .ledger { --words:11.5rem; }
+    }
     @media (max-width:63.99em) {
       :root { --side:32px; --gap:20px; --story:72px; --break:96px; }
       .columns { grid-template-columns:repeat(8,minmax(0,1fr)); }
@@ -295,7 +335,6 @@
       .intro .get { display:grid; grid-template-columns:auto 1fr; column-gap:24px; align-items:center; }
       .intro .get .button { grid-row:span 2; margin:0; }
       .why p { grid-column:1/-1; }
-      .ledger { min-height:calc(560px + 16.5rem); }
       .ledger details { width:calc((100% - 7*var(--gap))*3/8 + 2*var(--gap)); }
       .answer { width:calc((100% - 7*var(--gap))*5/8 + 4*var(--gap)); }
       .story > *,.pen .visual,.pen .say,.start .say,.markdown .say,.start .visual,.markdown .visual,
@@ -307,7 +346,7 @@
       .three section { display:block; }
       .three p,.three .answer-text { max-width:52ch; }
       .three .ask { width:min(100%,40rem); }
-      .last h2 { grid-column:1/-1; margin-bottom:24px; }
+      .last .invite { grid-column:1/-1; margin-bottom:24px; }
       .last .get { grid-column:1/6; }
       .help #install,.help #changelog { grid-column:1/-1; }
       .help #changelog { margin-top:48px; }
@@ -318,14 +357,14 @@
       /* The largest size that keeps “Work through the folder.” on one line. */
       .intro > :first-child { container-type:inline-size; }
       h1 { font-size:clamp(1.75rem,calc(100cqi/10.3),2.75rem); }
-      .lead { font-size:1.125rem; line-height:1.4444; }
+      .lead { margin-top:12px; font-size:1.125rem; line-height:1.4444; }
       .masthead .wrap { min-height:56px; gap:16px; }
       .masthead nav a:not(.quick) { display:none; }
-      .intro { padding-top:28px; }
-      .intro > :last-child { margin-top:20px; }
+      .intro { padding-top:24px; }
+      .intro > :last-child { margin-top:16px; }
       .intro .get { display:block; }
-      .intro .get .button { margin-bottom:12px; }
-      .cover-window,.scene .ask { width:100%; }
+      .intro .get .button { margin-bottom:8px; }
+      .cover-window,.scene .ask { width:100%; max-width:420px; }
       .stage { aspect-ratio:420/520; }
       .stage .shot { width:100%; }
       .shot { border-radius:10px; }
@@ -337,17 +376,21 @@
       .captions,.visual > .caption,.one-row .captions,.pictures .visual p { grid-area:3/1/auto/3; margin-top:4px; }
       .enlarge { grid-row:3; margin-top:-6px; }
       .reveal .caption,.reveal .enlarge { grid-row:4; }
-      .reveal .enlarge { margin-top:-6px; }
-      .ends { grid-area:3/1/auto/-1; }
+      .reveal .caption { margin-top:11px; }
+      .reveal .enlarge { margin-top:0; }
+      .divider { top:calc(54 / 520 * 100%); }
       .pictures .visual p { margin-top:16px; }
       .pictures .enlarge { margin-top:8px; }
       .wide-only { display:none; }
-      .scene { padding-bottom:32px; }
+      .scene { margin-top:20px; padding-bottom:32px; }
       .scene .ask { margin-top:20px; }
+      .compare h2 { margin-bottom:16px; }
       .ledger { min-height:0; }
+      .pair { grid-template-columns:minmax(0,1fr); gap:12px; min-height:0; margin-bottom:20px; }
+      .pair > div { display:grid; grid-template-columns:7rem minmax(0,1fr); column-gap:12px; align-items:baseline; }
       .compare .ask { border-top:0; }
       .ledger details,.answer { width:100%; }
-      .answer { position:static; padding-bottom:28px; }
+      .answer { position:static; padding-bottom:12px; }
       .ledger details[open] .task { box-shadow:none; border-color:transparent; }
       .ledger details[open] .task svg { rotate:180deg; }
       .ledger details[open] { border-bottom:1px solid var(--rule); }
@@ -364,13 +407,22 @@
       .last .button { width:100%; }
       .help { padding-block:64px var(--break); }
     }
+    @media (max-width:23.49em) {
+      .pair > div { display:block; }
+    }
     @media (max-width:22.49em) {
       :root { --side:16px; }
     }
     /* Only very large text makes the screen this narrow. */
     @media (max-width:19em) {
       .keep { white-space:normal; }
-      .pair { grid-template-columns:minmax(0,1fr); }
+    }
+    @media (hover:hover) and (pointer:fine) {
+      .segments button,summary svg { transition:color 120ms; }
+      .button { transition:box-shadow 120ms; }
+      .segments button:hover { color:var(--ink); }
+      details:not([open]) > summary:hover svg { color:var(--accent); }
+      .button:hover { box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--on-button) 20%,transparent); }
     }
     @media (prefers-reduced-motion:reduce) {
       *,*::before,*::after { animation:none !important; transition:none !important; }
@@ -404,13 +456,13 @@
     <section class="cover">
       <div class="wrap columns intro">
         <div>
-          <h1>Open one file. <br>Work through the folder.</h1>
-          <p class="lead">Grade a PDF, check an iPhone photo and read the next set of notes. Use the Folder Bar to move between them without going back to Finder.</p>
+          <h1>Open one file. <br><span>Work through the folder.</span></h1>
+          <p class="lead">Mark up a <span data-opens="folder">PDF</span>, check an <span class="keep" data-opens="folder-photo">iPhone photo</span> and read your <span data-opens="folder-notes">notes</span> in one window.</p>
         </div>
         <div class="get">
           <a class="button" id="get" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg">Download for Mac</a>
-          <p class="small"><span class="keep">Free and open source ·</span> <span class="keep">Apple Silicon (M1 or newer) ·</span> <span class="keep">macOS 26 or later</span></p>
-          <p class="small">Your Mac will ask you to approve Cove the first time. <a class="keep" href="#install">See how</a></p>
+          <p class="small"><span class="free">Free and open source.</span> <span class="keep">Apple Silicon (M1 or newer),</span> <span class="keep">macOS 26 or later.</span></p>
+          <p class="small">One-time approval on first launch. <a class="keep" href="#install">See how</a></p>
         </div>
       </div>
       <div class="scene sea">
@@ -451,13 +503,13 @@
             </div>
             <div class="segments" role="group" aria-label="Files in the folder">
               <button type="button" aria-pressed="true">PDF</button>
-              <button type="button" aria-pressed="false">HEIC</button>
+              <button type="button" aria-pressed="false">Photo</button>
               <button type="button" aria-pressed="false">Notes</button>
             </div>
             <div class="captions">
-              <p>The tide chart is missing a unit. Circle it right on the page.</p>
-              <p data-off>One click opens the shore photo. No conversion needed.</p>
-              <p data-off>Read the checklist and table right in the field notes.</p>
+              <p>Missing unit on the tide chart. Circle it in ink and click next.</p>
+              <p data-off>Same window, next file. Check the shore photo without touching Finder.</p>
+              <p data-off>Step straight into the Markdown notes, where that unit is still unchecked.</p>
             </div>
             <a class="enlarge" href="screenshots/folder-survey-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
@@ -472,8 +524,8 @@
           <details class="ask" id="checkmarks">
             <summary>How do I keep track of finished files? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
             <div class="answer-text">
-              <p>The coral line shows your place in the folder. To check off finished files, click the file name and choose <strong>Folder Options → Show Checkmarks</strong>.</p>
-              <p>Turn on <strong>Skip Checked Files</strong> to go straight to the next unchecked file.</p>
+              <p>The coral line in the Folder Bar shows your place. Click the file name and turn on <strong>Folder Options → Show Checkmarks</strong> to tick off finished files.</p>
+              <p>Turn on <strong>Skip Checked Files</strong> and Cove jumps straight to the next unfinished file.</p>
             </div>
           </details>
         </div>
@@ -482,7 +534,7 @@
 
     <section class="why" aria-label="Why Cove">
       <div class="wrap columns">
-        <p>I made Cove because the files I grade come in all kinds of formats, from iPhone photos to PDFs. I also wanted to flip between distant pages in a textbook without losing my place.</p>
+        <p>I built Cove because the work I grade arrives as everything from iPhone photos to PDFs, and because reading a textbook shouldn’t mean losing your place every time a diagram is eighty pages away.</p>
       </div>
     </section>
 
@@ -490,8 +542,18 @@
       <h2>Coming from Apple Preview?</h2>
       <div class="ledger">
         <details name="compare" open>
-          <summary class="task">Work through a folder <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Step through a mixed folder <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Select files together in Finder to open them as one group.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Open any one file and step through every PDF, photo, Markdown note and SVG in that folder.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -500,22 +562,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>You can open a group of images together in one window.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Open one file and step through the PDFs, photos, Markdown notes and SVGs beside it.</dd>
-              </div>
-            </dl>
             <a class="example" href="#folder">See the folder</a>
           </div>
         </details>
         <details name="compare">
-          <summary class="task">Read two parts of one PDF <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Compare two distant pages <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>View → Two Pages shows consecutive facing pages side by side.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Pin any two pages side by side or stacked, even chapters apart, with optional Linked Scrolling.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -524,22 +586,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>Choose View → Two Pages to read facing pages side by side.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Keep a diagram beside its explanation, even chapters apart, and scroll the two pages together or separately.</dd>
-              </div>
-            </dl>
             <a class="example" href="#split-view">See Split View</a>
           </div>
         </details>
         <details name="compare">
-          <summary class="task">Point out a detail <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Point without marking the page <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Draw, highlight or drop a note, which leaves edits to undo afterward.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Press L for a glowing laser pointer that guides the eye and fades away without touching the file.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -548,22 +610,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>Highlight text, add a note or sketch on the page.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Press L for a laser pointer that fades without leaving a mark.</dd>
-              </div>
-            </dl>
             <a class="example" href="#laser-pointer">See the laser pointer</a>
           </div>
         </details>
         <details name="compare">
           <summary class="task">Sharpen a blurry figure <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Zooming in makes a low-resolution scan bigger, not clearer.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Right-click a supported figure to sharpen it at up to 4× the resolution without changing your original PDF.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -572,22 +634,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>Zoom in to get a closer look at the page.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Right-click a supported figure to sharpen it while the rest of the page stays the same size.</dd>
-              </div>
-            </dl>
-            <a class="example" href="#sharpen">Compare before and after</a>
+            <a class="example" href="#sharpen">Drag before and after</a>
           </div>
         </details>
         <details name="compare">
           <summary class="task">Check off finished files <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Tag finished files in Finder, then look for the next one yourself.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Tick files off right in the Folder Bar, then turn on Skip Checked Files to jump straight to the next unfinished one.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -596,22 +658,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>You can mark finished files with tags in Finder.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Check off files in the Folder Bar and skip them as you go.</dd>
-              </div>
-            </dl>
             <a class="example" href="#checkmarks">See how checkmarks work</a>
           </div>
         </details>
         <details name="compare">
-          <summary class="task">Read Markdown notes <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Read and edit Markdown <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Export the notes to a PDF first to see the formatted page.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Open the Markdown file directly and edit alongside live tables, checklists, diagrams and math, all offline.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -620,22 +682,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>Open a PDF copy of the notes to read the formatted page.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Open the Markdown file itself and see the page change as you type.</dd>
-              </div>
-            </dl>
             <a class="example" href="#markdown">See Markdown</a>
           </div>
         </details>
         <details name="compare">
-          <summary class="task">See a white logo <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Inspect a white SVG logo <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>Change the window background to see white artwork on a transparent PNG.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Open the SVG directly over four backdrops, including a dark one and a checkerboard, and mark up a PNG copy without touching the original.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -643,22 +705,22 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>Change the window background to see a white logo on a transparent PNG.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Open the SVG itself and choose a checkerboard to see its edges.</dd>
-              </div>
-            </dl>
             <a class="example" href="#svg">See the SVG</a>
           </div>
         </details>
         <details name="compare">
-          <summary class="task">Choose a paper color <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+          <summary class="task">Read on darker paper <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer">
+            <dl class="pair">
+              <div>
+                <dt>Apple Preview</dt>
+                <dd>One dark toggle under View → Use Dark Appearance for PDF.</dd>
+              </div>
+              <div>
+                <dt>Cove</dt>
+                <dd>Pick dark brown Hearth or deep blue Night paper per document. Maps and photos keep their real colors, and the rest of Cove stays put.</dd>
+              </div>
+            </dl>
             <div class="well">
               <div class="shot">
                 <picture>
@@ -667,24 +729,14 @@
                 </picture>
               </div>
             </div>
-            <dl class="pair">
-              <div>
-                <dt>Apple Preview</dt>
-                <dd>In the View menu, choose Use Dark Appearance for PDF.</dd>
-              </div>
-              <div>
-                <dt>Cove</dt>
-                <dd>Choose dark brown Hearth or deep blue Night paper without changing the app’s theme.</dd>
-              </div>
-            </dl>
             <a class="example" href="#paper-hearth">Try the paper colors</a>
           </div>
         </details>
       </div>
       <details class="ask">
-        <summary>What else can I do in both apps? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <summary>What works in both apps? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
         <div class="answer-text">
-          <p>Both apps have tabs, open HEIC and supported RAW photos, and let you fill out, sign and redact PDFs. Neither lets you rewrite the original text of a PDF.</p>
+          <p>Both apps support tabs, HEIC and camera RAW photos, forms, signatures and permanent redaction. Neither rewrites the original body text of a PDF.</p>
         </div>
       </details>
     </section>
@@ -693,8 +745,8 @@
       <article class="pen">
         <div class="wrap columns story">
           <div class="say">
-            <h2>Keep your pen ready for the next paper.</h2>
-            <p>Circle a mistake and move on. Your pen stays selected even when the next file is a photo.</p>
+            <h2>Keep your pen in hand across the folder.</h2>
+            <p>Circle a missing unit, step to the next file and keep marking. Your pen stays ready even on an iPhone photo.</p>
           </div>
           <div class="visual">
             <span class="target" id="pen" data-view="0"></span>
@@ -732,9 +784,9 @@
               <button type="button" aria-pressed="false">Laser Pointer</button>
             </div>
             <div class="captions">
-              <p>Press P to draw. Choose your ink color and line thickness.</p>
-              <p data-off>Press E to trim part of a line or X to erase a whole stroke.</p>
-              <p data-off>Press L to point something out. The trail fades without leaving a mark.</p>
+              <p>Press P for the pen, pick color and thickness, and carry it to the next file.</p>
+              <p data-off>Press E to shave off part of a line, or X to clear a whole stroke in one sweep.</p>
+              <p data-off>Press L during a walkthrough or screen share. The glowing trail fades away without touching the page.</p>
             </div>
             <a class="enlarge" href="screenshots/pen-dropdown-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
@@ -743,8 +795,8 @@
       <article class="spread">
         <div class="wrap columns story">
           <div class="say">
-            <h2>Read two parts of the same PDF.</h2>
-            <p>Put any two pages side by side or stack them top to bottom. You can compare two different files the same way.</p>
+            <h2>Stop flipping back to page 6.</h2>
+            <p>Pin any two pages of a PDF side by side or stacked, or open two different files together in one window.</p>
           </div>
           <div class="visual one-row">
             <span class="target" id="split-view" data-view="0"></span>
@@ -782,23 +834,23 @@
               <button type="button" aria-pressed="false">Bookmarks</button>
             </div>
             <div class="captions">
-              <p>Keep the shoreline diagram on page 6 in view while you read its explanation on page 84.</p>
-              <p data-off>Spot a familiar chart and jump straight to its page.</p>
-              <p data-off>Bookmarks stay with their pages when you rearrange a PDF.</p>
+              <p>Keep the diagram on page 6 open beside its explanation on page 84.</p>
+              <p data-off>Scan the page strip, spot the chart you remember, and jump straight to it.</p>
+              <p data-off>Reorder pages all you want. Your bookmarks travel with them.</p>
             </div>
             <a class="enlarge" href="screenshots/split-view-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
           <details class="ask">
-            <summary>What if the pages don’t line up? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+            <summary>What if one side is longer than the other? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
             <div class="answer-text">
-              <p>Turn on Linked Scrolling and adjust the speed on either side. You can also match your position on each page.</p>
+              <p>Turn on <strong>Linked Scrolling</strong> to move both panes together, tune either pane from 0.5× to 2× speed, or match your position on each page.</p>
             </div>
           </details>
         </div>
       </article>
       <article class="closer">
         <div class="wrap columns story">
-          <h2>Sharpen a figure. Choose your paper color.</h2>
+          <h2>Rescue blurry scans. Soften late-night pages.</h2>
           <div class="visual reveal">
             <span class="target" id="sharpen"></span>
             <div class="stage" style="--wide:1100/680">
@@ -821,8 +873,8 @@
               <span class="divider" aria-hidden="true"></span>
             </div>
             <input type="range" min="0" max="100" value="50" aria-label="Compare the figure before and after sharpening">
-            <div class="ends" aria-hidden="true"><span>Before</span><span>After</span></div>
-            <p class="small caption">Right-click a supported figure and choose <strong>Sharpen Image</strong>. To keep the result in a separate PDF, choose <strong>Save Enhanced Copy</strong>.</p>
+            <div class="ends" aria-hidden="true"><span>Original scan</span><span>Sharpened</span></div>
+            <p class="small caption">Drag across the 1987 scan. In Cove, right-click any supported figure for <strong>Sharpen Image</strong> without touching the original, or choose <strong class="keep">Save Enhanced Copy</strong> for a separate PDF.</p>
             <a class="enlarge" href="screenshots/sharpen-after-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
           <div class="visual paper">
@@ -854,7 +906,11 @@
               <button type="button" aria-pressed="false">Hearth</button>
               <button type="button" aria-pressed="false">Night</button>
             </div>
-            <p class="small caption">Keep the original colors, or choose dark brown Hearth or deep blue Night. The rest of the app stays the same.</p>
+            <div class="captions">
+              <p>The PDF exactly as published, ready for bright rooms and color checks.</p>
+              <p data-off>Warm dark brown paper that softens glare while keeping maps and photos in true color.</p>
+              <p data-off>Deep ink-blue paper for late-night reading. The rest of Cove stays in your chosen theme.</p>
+            </div>
             <a class="enlarge" href="screenshots/paper-original-narrow-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
         </div>
@@ -863,7 +919,7 @@
         <div class="wrap columns story">
           <div class="say">
             <h2>Pick up where you left off.</h2>
-            <p>Turn on <strong>Reopen windows and tabs after quitting</strong> to bring back your tabs and reading positions when you launch Cove. Opening a file directly skips this step.</p>
+            <p>Find any recent PDF, photo, Markdown note or SVG in seconds. Turn on <strong>Reopen windows and tabs after quitting</strong> to bring back your exact tabs and pages on launch. Opening a file directly still shows just that file.</p>
           </div>
           <div class="visual">
             <span class="target" id="recent-files" data-view="0"></span>
@@ -891,8 +947,8 @@
               <button type="button" aria-pressed="false">Drop a PDF</button>
             </div>
             <div class="captions">
-              <p>Search by name or narrow the list by file type.</p>
-              <p data-off>Drag a PDF from Finder onto a page. Add its pages to the open PDF or open it in a new tab.</p>
+              <p>Narrow recents by file type, or search by name to jump straight back in.</p>
+              <p data-off>Drop a PDF onto an open page to add its pages to the end, with ⌘Z to undo, or open it in a new tab.</p>
             </div>
             <a class="enlarge" href="screenshots/start-recents-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
@@ -901,8 +957,8 @@
       <article class="markdown">
         <div class="wrap columns story">
           <div class="say">
-            <h2>See the table as you type.</h2>
-            <p>Write Markdown and see the formatted page as you type. Tables, checklists, diagrams and formulas work offline.</p>
+            <h2>Write plain text. Read a finished page.</h2>
+            <p>Open Markdown notes straight from the folder and watch tables, checklists, flowcharts and equations update live, all offline on your Mac.</p>
           </div>
           <div class="visual">
             <span class="target" id="markdown" data-view="0"></span>
@@ -935,14 +991,14 @@
               </div>
             </div>
             <div class="segments" role="group" aria-label="Markdown views">
-              <button type="button" aria-pressed="true">Writing and preview</button>
-              <button type="button" aria-pressed="false">Diagram and formula</button>
-              <button type="button" aria-pressed="false">Selected text</button>
+              <button type="button" aria-pressed="true">Editor</button>
+              <button type="button" aria-pressed="false">Diagrams &amp; math</button>
+              <button type="button" aria-pressed="false">Selection</button>
             </div>
             <div class="captions">
-              <p>Edit a field note and watch the table update.</p>
-              <p data-off>Follow the steps in the tide model and check the equation above it.</p>
-              <p data-off>Select a few words to bring up the toolbar beside them.</p>
+              <p>Edit plain Markdown and watch the formatted table update as you type.</p>
+              <p data-off>Flowcharts and math equations render right on your Mac, completely offline.</p>
+              <p data-off>Select any phrase to copy or look it up in one click without reaching for the menu bar.</p>
             </div>
             <a class="enlarge" href="screenshots/markdown-edit-split-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
           </div>
@@ -951,7 +1007,7 @@
       <article>
         <div class="wrap pictures">
           <div>
-            <h2>Browse a folder of photos.</h2>
+            <h2>Flip through iPhone photos and RAW.</h2>
             <div class="visual">
               <span class="target" id="photos"></span>
               <div class="stage" style="--wide:1040/780">
@@ -964,12 +1020,12 @@
                   </picture>
                 </div>
               </div>
-              <p>Use the arrow keys to browse iPhone photos and supported camera RAW files.<span class="wide-only"> Click a thumbnail to jump ahead.</span></p>
+              <p>Step through HEIC photos and supported camera RAW files with the arrow keys<span class="wide-only">, or jump ahead from the filmstrip</span>. Crop, rotate and mark up a photo, or remove the location from a JPEG before you share it.</p>
               <a class="enlarge" href="screenshots/photo-filmstrip-light.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
             </div>
           </div>
           <div>
-            <h2>See a white logo on a checkerboard.</h2>
+            <h2>White logos, finally visible.</h2>
             <div class="visual">
               <span class="target" id="svg"></span>
               <div class="stage" style="--wide:420/520">
@@ -979,7 +1035,7 @@
                   </picture>
                 </div>
               </div>
-              <p>Switch the background to see the edges of an SVG. Draw on it and Cove saves a PNG copy, leaving the original SVG untouched.</p>
+              <p>Switch between four backdrops, including a dark one and a checkerboard, to inspect transparent edges. Draw on an SVG and Cove saves a <span class="keep">marked-up</span> PNG copy, leaving the original untouched.</p>
               <a class="enlarge" href="screenshots/svg-dark-backdrop-dark.webp" aria-label="Enlarge screenshot" title="Enlarge screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></a>
             </div>
           </div>
@@ -990,12 +1046,12 @@
     <div class="three">
       <div class="wrap">
         <section>
-          <h2>Move through the folder from your keyboard.</h2>
-          <p>Press <span class="keep">Option + →</span> for the next file or <span class="keep">Option + ←</span> to go back. Cove briefly keeps the current page in view while the next file opens.</p>
+          <h2>Built for fast hands on Apple Silicon.</h2>
+          <p>Step through files with <span class="keep">Option + →</span> or ←, zoom at your pointer with <span class="keep">⌘ + scroll</span> and search a 300-page PDF in a blink.</p>
           <details class="ask">
             <summary>Customize shortcuts for 108 actions <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
             <div class="answer-text">
-              <p>Open <strong>Settings → Shortcuts</strong> to change a key. Press P to draw while reading or to type a letter in a note.</p>
+              <p>Open <strong>Settings → Shortcuts</strong> to remap any key. Single-letter tools like P and L work while reading and never interrupt typing in a note or form.</p>
               <table>
                 <thead><tr><th scope="col">Default shortcut</th><th scope="col">Action</th></tr></thead>
                 <tbody>
@@ -1012,23 +1068,23 @@
           </details>
         </section>
         <section>
-          <h2>Keep your feedback in the PDF.</h2>
-          <p>Cove saves notes and form entries as you pause. Before replacing the original, it reopens the new PDF to check that it’s readable and has the expected page count.</p>
+          <h2>Every PDF save checks its own work.</h2>
+          <p>Notes and form entries save automatically when you pause. Before replacing your original file, Cove reopens the new PDF to verify that it reads cleanly and kept every page.</p>
           <details class="ask">
             <summary>What if I need an earlier copy? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
             <div class="answer-text">
-              <p>Choose <strong>File → Revert To</strong> to browse saved versions. If another app replaces the file, Cove stops saving to it so you can export your edits separately.</p>
+              <p>Choose <strong>File → Revert To</strong> to restore an earlier version. If another app replaces the file on disk, Cove stops saving over it so you can export your edits safely.</p>
             </div>
           </details>
         </section>
         <section>
-          <h2>Read and mark up files offline.</h2>
-          <p>No account needed. If you chat with the optional Assistant, your chosen service receives the file name, selected text and other document content.</p>
+          <h2>Your files stay on your Mac.</h2>
+          <p>No account, no cloud uploads and no tracking. If you chat with the optional Assistant, the service you choose receives the file name, selected text and other document content.</p>
           <details class="ask">
             <summary>When does Cove use the internet? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
             <div class="answer-text">
               <ul>
-                <li>By default, Cove checks for and downloads updates from GitHub without sending documents, usage data or user or device identifiers. Turn this off in <strong>Settings → General → Updates</strong>.</li>
+                <li>By default, Cove checks GitHub for updates and downloads them without sending documents, usage data or user or device identifiers. Turn this off in <strong>Settings → General → Updates</strong>.</li>
                 <li>Opening Assistant settings can contact a service on your Mac or online, even before you finish setup.</li>
                 <li>Drop a link to a PDF or image into Cove and it downloads that file. Links and web searches open in your usual browser or app.</li>
                 <li>Your Mac handles printing, sharing and Look Up.</li>
@@ -1041,10 +1097,13 @@
 
     <section class="last sea" id="download">
       <div class="wrap columns">
-        <h2>Try Cove with a folder of your own.</h2>
+        <div class="invite">
+          <h2>Open your messiest folder in Cove.</h2>
+          <p>PDFs, iPhone photos, Markdown notes and SVGs, all in one calm window.</p>
+        </div>
         <div class="get">
           <a class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg">Download Cove 0.14.29 for Mac</a>
-          <p class="small"><span class="keep">Free and open source ·</span> <span class="keep">Apple Silicon (M1 or newer) ·</span> <span class="keep">macOS 26 or later</span></p>
+          <p class="small"><span class="free">Free and open source.</span> <span class="keep">Apple Silicon (M1 or newer),</span> <span class="keep">macOS 26 or later.</span></p>
           <p class="small">Cove doesn’t yet support VoiceOver.</p>
         </div>
       </div>
@@ -1053,7 +1112,7 @@
     <div class="wrap columns help">
       <section id="install">
         <h2>Opening Cove for the first time</h2>
-        <p>Cove doesn’t yet have an Apple Developer ID, so your Mac asks you to approve it once. Only continue if you trust the download.</p>
+        <p>Cove is independent and doesn’t yet have a paid Apple Developer ID, so macOS asks you to approve it once. Only continue if you trust the download.</p>
         <ol>
           <li>Open <strong>Cove-0.14.29-arm64.dmg</strong>, drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it there. Click <strong>Done</strong> on the warning.</li>
           <li>Open <strong>System Settings → Privacy &amp; Security</strong>. Scroll to <strong>Security</strong> and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
@@ -1064,7 +1123,7 @@
         <details class="ask" id="check-download">
           <summary>Check the download <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer-text">
-            <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
+            <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.29-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code> and check it with:</p>
             <div class="command"><code>shasum -a 256 -c Cove-0.14.29-arm64.dmg.sha256</code><button type="button" class="copy" aria-live="polite">Copy</button></div>
             <p>If you have the <a href="https://cli.github.com/">GitHub CLI</a> installed and signed in (<code>gh auth login</code>), you can also check the <a href="https://cli.github.com/manual/gh_attestation_verify">signed GitHub build record</a> from that folder:</p>
             <div class="command"><code>gh attestation verify Cove-0.14.29-arm64.dmg -R AOE-234/cove</code><button type="button" class="copy" aria-live="polite">Copy</button></div>
@@ -1076,7 +1135,7 @@
         <details class="ask">
           <summary>How do I update Cove? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
           <div class="answer-text">
-            <p>Cove checks each update before installing it. When an update is ready, restart Cove or let it install the update when you quit.</p>
+            <p>Cove verifies each update before installing it. Restart whenever you’re ready, or let the update finish automatically the next time you quit.</p>
           </div>
         </details>
       </section>
@@ -1104,6 +1163,7 @@
     const $$ = (selector, from = document) => [...from.querySelectorAll(selector)];
     const narrow = matchMedia('(max-width:47.49em)');
     const still = matchMedia('(prefers-reduced-motion:reduce)');
+    const plain = event => !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
     // Light or dark
     const mode = $('.mode');
@@ -1125,6 +1185,8 @@
     mode.onclick = () => {
       root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
       applyTheme();
+      if (!still.matches) $$('svg', mode).forEach(icon =>
+        icon.animate({ scale:['.92','1'], rotate:['8deg','0deg'] }, { duration:120, easing:'ease-out' }));
       try { localStorage.setItem('cove-site-theme', root.dataset.theme) } catch {}
     };
 
@@ -1181,19 +1243,30 @@
         group.classList.add('used');
         moveRule(group);
         pointEnlarge(visual);
+        if (visual === cover) markLead();
       };
       picture.loading = 'eager';
-      if (picture.complete) change();
-      else {
-        picture.addEventListener('load', change, { once:true });
-        picture.addEventListener('error', change, { once:true });
-      }
+      if (picture.complete && picture.naturalWidth) return change();
+      if (picture.complete) picture.src = picture.src; // It failed earlier, so try again.
+      picture.addEventListener('load', change, { once:true });
+      // Keep the last good picture, its caption and its button together.
+      picture.addEventListener('error', () => { if (visual.wanted === index) visual.wanted = visual.at; }, { once:true });
     }
     const groups = new ResizeObserver(entries => entries.forEach(entry => moveRule(entry.target)));
     $$('.segments').forEach(group => {
-      const visual = group.parentElement;
+      const visual = group.parentElement, buttons = $$('button', group);
       visual.at = 0;
-      $$('button', group).forEach((button, index) => button.onclick = () => show(visual, index));
+      buttons.forEach((button, index) => button.onclick = () => show(visual, index));
+      // Left, Right, Home and End move through the views and stop at the ends, like the pictured arrows.
+      group.onkeydown = event => {
+        const from = buttons.indexOf(event.target);
+        const to = { ArrowLeft:from - 1, ArrowRight:from + 1, Home:0, End:buttons.length - 1 }[event.key];
+        if (from < 0 || to === undefined || !plain(event)) return;
+        event.preventDefault();
+        if (!buttons[to]) return;
+        buttons[to].focus();
+        show(visual, to);
+      };
       groups.observe(group);
     });
     $$('.arrow').forEach(arrow => {
@@ -1207,9 +1280,13 @@
 
     // Fetch the cover's other files when someone reaches for them, and the rest as they come near.
     const fetchAll = visual => $$('img', visual).forEach(img => img.loading = 'eager');
-    const cover = $('.cover-window');
-    ['pointerenter','focusin','touchstart'].forEach(type =>
-      cover.addEventListener(type, () => fetchAll(cover), { once:true, passive:true }));
+    const cover = $('.cover-window'), lead = $('.lead');
+    // The opening sentence marks the file that is really showing.
+    function markLead() {
+      $$('a', lead).forEach((link, i) => i === cover.at ? link.setAttribute('aria-current', 'true') : link.removeAttribute('aria-current'));
+    }
+    [cover, lead].forEach(area => ['pointerenter','focusin','touchstart'].forEach(type =>
+      area.addEventListener(type, () => fetchAll(cover), { once:true, passive:true })));
     const near = new IntersectionObserver(entries => entries.forEach(entry => {
       if (!entry.isIntersecting) return;
       fetchAll(entry.target);
@@ -1218,13 +1295,21 @@
     $$('.stories .visual').forEach(visual => near.observe(visual));
 
     // Before and after
-    const reveal = $('.reveal'), range = $('input', reveal), stage = $('.stage', reveal);
+    const reveal = $('.reveal'), range = $('input', reveal), stage = $('.stage', reveal), ends = $('.ends', reveal);
     function setReveal() {
       stage.style.setProperty('--at', range.value + '%');
       range.setAttribute('aria-valuetext', range.value + '% before, ' + (100 - range.value) + '% after');
+      $$('button', ends).forEach(button => button.setAttribute('aria-pressed', range.value === button.value));
       reveal.at = range.value > 50 ? 1 : 0;
       pointEnlarge(reveal);
     }
+    // The words at each end show the whole of that picture. Without scripts they only name it.
+    $$('span', ends).forEach((word, i) => {
+      const button = Object.assign(document.createElement('button'), { type:'button', value:i ? '0' : '100', textContent:word.textContent });
+      button.onclick = () => { range.value = button.value; setReveal(); };
+      word.replaceWith(button);
+    });
+    ends.removeAttribute('aria-hidden');
     range.oninput = setReveal;
     setReveal();
     const drag = event => {
@@ -1232,13 +1317,36 @@
       range.value = Math.round(100 * (event.clientX - box.left) / box.width);
       setReveal();
     };
+    // A mouse moves the divider at once. A finger scrolls the page unless it first moves sideways, and a tap sets the divider.
+    let held;
+    const letGo = event => { if (event.pointerId === held?.id) held = undefined; };
     stage.onpointerdown = event => {
-      if (event.button) return;
+      if (!event.isPrimary && !held?.drags) held = undefined; // A second finger is a pinch.
+      if (event.button || !event.isPrimary) return;
+      held = { id:event.pointerId, x:event.clientX, y:event.clientY, drags:event.pointerType === 'mouse' };
+      if (!held.drags) return;
       stage.setPointerCapture(event.pointerId);
       drag(event);
     };
+    stage.onpointermove = event => {
+      if (event.pointerId !== held?.id) return;
+      if (!held.drags) {
+        const across = Math.abs(event.clientX - held.x), along = Math.abs(event.clientY - held.y);
+        if (Math.max(across, along) < 8) return;
+        if (along >= across) return letGo(event);
+        held.drags = true;
+        stage.setPointerCapture(event.pointerId);
+      }
+      drag(event);
+    };
+    stage.onpointerup = event => {
+      if (event.pointerId === held?.id && !held.drags) drag(event);
+      letGo(event);
+    };
+    stage.onpointercancel = letGo;
+    // Taking the finger over from the picture under it also ends that picture's hold, so listen only for the stage's own.
+    stage.onlostpointercapture = event => { if (event.target === stage) letGo(event); };
     stage.ondragstart = event => event.preventDefault(); // Move the divider, not the picture.
-    stage.onpointermove = event => { if (stage.hasPointerCapture(event.pointerId)) drag(event); };
 
     // Coming from Apple Preview? On a wide screen one answer stays open. On a phone the tapped task stays put.
     $$('.task').forEach(task => task.onclick = event => {
@@ -1263,10 +1371,32 @@
     }
     document.addEventListener('click', event => {
       const link = event.target.closest('a[href^="#"]');
-      if (link) revealTarget(link.hash);
+      if (link && plain(event) && !event.defaultPrevented) revealTarget(link.hash);
     });
     addEventListener('hashchange', () => revealTarget(location.hash)?.scrollIntoView());
     revealTarget(location.hash)?.scrollIntoView();
+
+    // The opening sentence opens the files it names. Without scripts it stays an ordinary sentence.
+    $$('[data-opens]', lead).forEach(words => {
+      const link = Object.assign(document.createElement('a'), { href:'#' + words.dataset.opens, className:words.className, textContent:words.textContent });
+      words.replaceWith(link);
+    });
+    markLead();
+    lead.onclick = event => {
+      const link = event.target.closest('a');
+      if (!link || !plain(event)) return;
+      event.preventDefault();
+      const view = revealTarget(link.hash).dataset.view, choices = $('.segments', cover);
+      // Stay still when the whole view shows. Otherwise keep the sentence too, where it fits, so the next word is in reach.
+      const start = lead.getBoundingClientRect().top, top = $('.stage', cover).getBoundingClientRect().top;
+      const bottom = Math.max(choices.getBoundingClientRect().bottom, $('.captions', cover).getBoundingClientRect().bottom);
+      if (top < 0 || bottom + 8 > innerHeight) scrollBy(0, bottom - start + 24 <= innerHeight ? start - 10 : top - 16);
+      if (event.detail) return;
+      // From the keyboard, carry on at the file it opened, even on a screen too short for the window.
+      const chosen = $$('button', choices)[view];
+      chosen.focus({ preventScroll:true });
+      chosen.scrollIntoView({ block:'nearest' });
+    };
 
     // Enlarged screenshot
     const zoom = $('#zoom');
@@ -1297,7 +1427,7 @@
     $$('.visual').forEach(visual => {
       const link = $('.enlarge', visual);
       link.onclick = event => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        if (!plain(event)) return;
         event.preventDefault();
         link.focus({ preventScroll:true });
         enlarge(visual);
