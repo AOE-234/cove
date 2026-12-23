@@ -1,0 +1,29 @@
+[package]
+name = "prev-test-kit"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+# Never enable test-support or isolated-test-folders on a normal workspace
+# build. Only prev-app's dev-dependencies opt in to the headless runtime.
+[dependencies]
+prev-app.workspace = true
+# Named only for build.rs: Cargo tells it that prev-chrome is headless only
+# when this crate depends on it directly.
+prev-chrome.workspace = true
+prev-pdf.workspace = true
+prev-image.workspace = true
+prev-store.workspace = true
+iced.workspace = true
+iced_runtime = "0.14"
+iced_winit = { version = "0.14", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+tempfile = "3"
+serde_json = "1"
+prev-windows.workspace = true

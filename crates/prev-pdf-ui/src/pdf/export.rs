@@ -1,0 +1,368 @@
+//! Exporting pages as images, and the choices the export dialog offers.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::i18n::Describe;
+use prev_image::decode::Frame;
+use prev_image::encode::{self, SaveFormat};
+use prev_pdf::engine::{Bitmap, PageDisplay, page_pixels};
+use prev_pdf::geometry::PixelRect;
+
+/// What the export dialog writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Pdf,
+    Png,
+    Jpeg,
+    Tiff,
+    WebP,
+}
+
+impl Format {
+    pub const ALL: [Format; 5] = [
+        Format::Pdf,
+        Format::Png,
+        Format::Jpeg,
+        Format::Tiff,
+        Format::WebP,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Pdf => "PDF",
+            Format::Png => "PNG",
+            Format::Jpeg => "JPEG",
+            Format::Tiff => "TIFF",
+            Format::WebP => "WebP",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Pdf => "pdf",
+            Format::Png => "png",
+            Format::Jpeg => "jpg",
+            Format::Tiff => "tiff",
+            Format::WebP => "webp",
+        }
+    }
+
+    /// Whether every page goes into one file.
+    pub fn is_multipage(self) -> bool {
+        matches!(self, Format::Pdf | Format::Tiff)
+    }
+
+    fn save_format(self, quality: u8) -> SaveFormat {
+        match self {
+            Format::Jpeg => SaveFormat::Jpeg { quality },
+            Format::WebP => SaveFormat::WebP,
+            Format::Tiff => SaveFormat::Tiff,
+            Format::Pdf | Format::Png => SaveFormat::Png,
+        }
+    }
+}
+
+pub const RESOLUTIONS: [f32; 4] = [72.0, 150.0, 300.0, 600.0];
+/// JPEG quality choices as (label, quality).
+pub fn qualities() -> [(String, u8); 4] {
+    [
+        (crate::fl!("pages-export-quality-low"), 50),
+        (crate::fl!("pages-export-quality-medium"), 75),
+        (crate::fl!("pages-export-quality-high"), 92),
+        (crate::fl!("pages-export-quality-best"), 98),
+    ]
+}
+
+/// The file for page `index` of `count` when each page gets its own:
+/// "name.png" becomes "name-3.png".
+pub fn page_path(target: &Path, index: usize, count: usize) -> PathBuf {
+    if count <= 1 {
+        return target.to_owned();
+    }
+    let stem = target
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let digits = count.to_string().len();
+    let name = match target.extension() {
+        Some(extension) => format!(
+            "{stem}-{:0digits$}.{}",
+            index + 1,
+            extension.to_string_lossy()
+        ),
+        None => format!("{stem}-{:0digits$}", index + 1),
+    };
+    target.with_file_name(name)
+}
+
+fn render(display: &Arc<dyn PageDisplay>, dpi: f32) -> Result<Bitmap, String> {
+    let scale = dpi / 72.0;
+    let (width, height) = page_pixels(display.size(), scale);
+    display
+        .render(
+            scale,
+            PixelRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+        )
+        .map_err(|error| error.describe())
+}
+
+fn rgb(bitmap: &Bitmap) -> Vec<u8> {
+    let (pixels, _) = bitmap.pixels.as_chunks::<4>();
+    pixels
+        .iter()
+        .flat_map(|[red, green, blue, _]| [*red, *green, *blue])
+        .collect()
+}
+
+/// The most memory the pixels of pages drawn side by side may take.
+const PIXELS_AT_ONCE: usize = 1 << 30;
+
+/// Draws and packs pages side by side on all but one core, and hands each to
+/// `take` in page order. Large pages go fewer at a time, to spare memory.
+/// Stops after the first group with a page that failed.
+fn each_page<T: Send>(
+    pages: &[Arc<dyn PageDisplay>],
+    dpi: f32,
+    pack: impl Fn(usize, Bitmap) -> Result<T, String> + Sync,
+    mut take: impl FnMut(T) -> Result<(), String>,
+) -> Result<(), String> {
+    let largest = pages.iter().map(|page| {
+        let (width, height) = page_pixels(page.size(), dpi / 72.0);
+        width as usize * height as usize * 4
+    });
+    let fit = PIXELS_AT_ONCE / largest.max().unwrap_or(1).max(1);
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
+    let together = fit.clamp(1, cores.max(1));
+    for (group, pages) in pages.chunks(together).enumerate() {
+        let packed: Vec<_> = std::thread::scope(|scope| {
+            let pack = &pack;
+            let packing: Vec<_> = pages
+                .iter()
+                .enumerate()
+                .map(|(at, page)| {
+                    scope.spawn(move || pack(group * together + at, render(page, dpi)?))
+                })
+                .collect();
+            packing.into_iter().map(|page| page.join()).collect()
+        });
+        for page in packed {
+            take(page.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?)?;
+        }
+    }
+    Ok(())
+}
+
+/// One TIFF with a page per image, LZW compressed.
+fn write_tiff(
+    target: &prev_store::atomic::ExportTarget,
+    pages: &[Arc<dyn PageDisplay>],
+    dpi: f32,
+) -> Result<(), String> {
+    use tiff::encoder::compression::{CompressionAlgorithm, Lzw};
+    use tiff::encoder::{Rational, TiffEncoder};
+    use tiff::tags::{
+        CompressionMethod, PhotometricInterpretation, Predictor, ResolutionUnit, SampleFormat, Tag,
+    };
+    /// A page compressed in strips of whole rows, each by itself.
+    struct Page {
+        width: u32,
+        height: u32,
+        rows: u32,
+        strips: Vec<Vec<u8>>,
+    }
+    let compress = |_, bitmap: Bitmap| {
+        let row = bitmap.width as usize * 3;
+        let rows = 1_000_000_usize.div_ceil(row);
+        let strips = rgb(&bitmap)
+            .chunks(rows * row)
+            .map(|strip| {
+                let mut bytes = Vec::new();
+                Lzw.write_to(&mut bytes, strip).map(|_| bytes)
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|error| error.to_string())?;
+        Ok(Page {
+            width: bitmap.width,
+            height: bitmap.height,
+            rows: rows as u32,
+            strips,
+        })
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut encoder = TiffEncoder::new(&mut bytes).map_err(|error| error.to_string())?;
+    let mut write = |page: Page| -> tiff::TiffResult<()> {
+        let mut image = encoder.image_directory()?;
+        let (mut offsets, mut sizes) = (Vec::new(), Vec::new());
+        for strip in &page.strips {
+            offsets.push(u32::try_from(image.write_data(strip.as_slice())?)?);
+            sizes.push(u32::try_from(strip.len())?);
+        }
+        let resolution = || Rational {
+            n: dpi.round() as u32,
+            d: 1,
+        };
+        image.write_tag(Tag::ImageWidth, page.width)?;
+        image.write_tag(Tag::ImageLength, page.height)?;
+        image.write_tag(Tag::BitsPerSample, &[8_u16; 3][..])?;
+        image.write_tag(Tag::SampleFormat, &[SampleFormat::Uint.to_u16(); 3][..])?;
+        image.write_tag(Tag::Compression, CompressionMethod::LZW.to_u16())?;
+        image.write_tag(Tag::Predictor, Predictor::None.to_u16())?;
+        image.write_tag(
+            Tag::PhotometricInterpretation,
+            PhotometricInterpretation::RGB.to_u16(),
+        )?;
+        image.write_tag(Tag::StripOffsets, &offsets[..])?;
+        image.write_tag(Tag::SamplesPerPixel, 3_u16)?;
+        image.write_tag(Tag::RowsPerStrip, page.rows)?;
+        image.write_tag(Tag::StripByteCounts, &sizes[..])?;
+        image.write_tag(Tag::XResolution, resolution())?;
+        image.write_tag(Tag::YResolution, resolution())?;
+        image.write_tag(Tag::ResolutionUnit, ResolutionUnit::Inch.to_u16())?;
+        image.finish()
+    };
+    each_page(pages, dpi, compress, |page| {
+        write(page).map_err(|error| error.to_string())
+    })?;
+    target
+        .write(bytes.get_ref())
+        .map_err(|error| error.to_string())
+}
+
+/// Renders `pages` at `dpi` and writes them to `target`: one TIFF, or a
+/// file per page for other formats. Returns the files written.
+pub fn write_images(
+    target: &prev_store::atomic::ExportTarget,
+    pages: &[Arc<dyn PageDisplay>],
+    format: Format,
+    dpi: f32,
+    quality: u8,
+) -> Result<Vec<PathBuf>, String> {
+    if format == Format::Tiff {
+        write_tiff(target, pages, dpi)?;
+        return Ok(vec![target.to_path_buf()]);
+    }
+    let paths: Vec<_> = (0..pages.len())
+        .map(|i| page_path(target, i, pages.len()))
+        .collect();
+    if paths.len() > 1 {
+        for path in &paths {
+            match path.symlink_metadata() {
+                Ok(_) => {
+                    return Err(format!(
+                        "{} already exists. Choose a different name.",
+                        path.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    }
+    let write = |page: usize, bitmap: Bitmap| {
+        let frame = Frame {
+            width: bitmap.width,
+            height: bitmap.height,
+            pixels: bitmap.pixels,
+            delay: std::time::Duration::ZERO,
+        };
+        let bytes = encode::encode(&frame, format.save_format(quality))
+            .map_err(|error| error.describe())?;
+        if paths.len() == 1 {
+            return target.write(&bytes).map_err(|error| error.to_string());
+        }
+        let path = &paths[page];
+        prev_store::atomic::write_create_new(path, &bytes)
+            .map(|_| ())
+            .map_err(|error| format!("{}: {error}", path.display()))
+    };
+    each_page(pages, dpi, write, Ok)?;
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_files_are_numbered() {
+        let target = Path::new(r"C:\Exports\report.png");
+        assert_eq!(page_path(target, 0, 1), target);
+        for (index, count, name) in [
+            (2, 12, r"C:\Exports\report-03.png"),
+            (0, 3, r"C:\Exports\report-1.png"),
+        ] {
+            assert_eq!(page_path(target, index, count), Path::new(name));
+        }
+    }
+
+    /// Every page has its own width and grey, so one out of place shows.
+    #[test]
+    fn pages_drawn_side_by_side_come_out_whole_and_in_order() {
+        use prev_pdf::engine::Engine;
+        use tiff::decoder::{Decoder, DecodingResult};
+        use tiff::tags::Tag;
+        let count = 2 * std::thread::available_parallelism().unwrap().get() + 3;
+        let grey = |page: usize| (page * 250 / count) as u8;
+        let displays: Vec<_> = (0..count)
+            .map(|page| {
+                let bitmap = Bitmap {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![grey(page), grey(page), grey(page), 255],
+                };
+                let size = prev_pdf::geometry::Size::new(30. + page as f32, 700.);
+                let page = prev_pdf::image_page_document(&bitmap, size).unwrap();
+                let document = prev_pdf::mupdf_engine::MupdfEngine
+                    .open_bytes(&page)
+                    .unwrap();
+                document.display(0).unwrap()
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let export = |name: &str, format| {
+            let target = prev_store::atomic::ExportTarget::capture(dir.path().join(name));
+            write_images(&target, &displays, format, 144., 90)
+        };
+
+        let mut pictures = Vec::new();
+        for (page, path) in export("scan.png", Format::Png).unwrap().iter().enumerate() {
+            assert_eq!(*path, page_path(&dir.path().join("scan.png"), page, count));
+            let picture = image::open(path).unwrap().into_rgb8();
+            assert_eq!(picture.dimensions(), (60 + 2 * page as u32, 1400));
+            let middle = picture.get_pixel(30 + page as u32, 700).0[0];
+            assert!(middle.abs_diff(grey(page)) <= 2, "page {page}: {middle}");
+            pictures.push(picture);
+        }
+        let first = page_path(&dir.path().join("scan.png"), 0, count);
+        let before = std::fs::read(&first).unwrap();
+        assert!(
+            export("scan.png", Format::Png)
+                .unwrap_err()
+                .contains("already exists")
+        );
+        assert_eq!(std::fs::read(&first).unwrap(), before);
+
+        export("scan.tiff", Format::Tiff).unwrap();
+        let file = std::fs::File::open(dir.path().join("scan.tiff")).unwrap();
+        let mut scan = Decoder::new(std::io::BufReader::new(file)).unwrap();
+        for (page, picture) in pictures.iter().enumerate() {
+            assert_eq!(scan.dimensions().unwrap(), picture.dimensions());
+            let resolution = scan.get_tag(Tag::XResolution).unwrap();
+            assert_eq!(resolution, tiff::decoder::ifd::Value::Rational(144, 1));
+            let DecodingResult::U8(pixels) = scan.read_image().unwrap() else {
+                panic!("eight bits a colour")
+            };
+            assert!(pixels == *picture.as_raw(), "page {page}");
+            assert_eq!(scan.more_images(), page + 1 < count);
+            if scan.more_images() {
+                scan.next_image().unwrap();
+            }
+        }
+    }
+}

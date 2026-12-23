@@ -1,0 +1,698 @@
+# The English, i18n/en/prev.ftl, says what each message is for. What is missing here shows in English.
+
+## Language
+
+language-name = Magyar
+
+## Common
+
+common-cancel = Mégse
+common-close = Bezárás
+common-save = Mentés
+
+## Settings
+
+settings-title = Beállítások
+settings-appearance = Megjelenés
+settings-colors = Színek
+settings-windows = Ablakok
+settings-default-app = Alapértelmezett alkalmazás
+settings-default-app-label = A fájlokat a Cove nyissa meg
+settings-default-app-note = A Windowsban az alapértelmezett alkalmazások csak a rendszer saját Beállítások alkalmazásában választhatók ki. Ez ott megnyitja a Cove oldalát.
+settings-default-app-status = { $total } fájltípusból { $set } nyílik meg a Cove-val.
+settings-default-app-button = Beállítás alapértelmezettként
+settings-default-app-failed = Nem sikerült a Cove-ot alapértelmezetté tenni: { $error }
+settings-storage = Tárolás
+settings-version = Cove { $version } ({ $build })
+
+## Markup toolbar
+
+markup-tool-select = Kijelölés
+markup-tool-area = Téglalap alakú kijelölés
+markup-tool-highlight = Kiemelés
+markup-tool-note = Jegyzet
+markup-tool-sign = Aláírás
+markup-tool-redact = Kitakarás
+markup-apply-redactions = Kitakarások alkalmazása
+markup-shape-style = Alakzatstílus
+markup-border-color = Szegély színe
+markup-fill-color = Kitöltés színe
+markup-text-style = Szövegstílus
+markup-text-bold = Félkövér
+markup-text-italic = Dőlt
+markup-text-box-color = A doboz színe
+markup-delete = Törlés
+markup-undo = Visszavonás
+markup-redo = Ismétlés
+
+## Markup menus
+
+markup-shape-rectangle = Téglalap
+markup-shape-rounded-rectangle = Lekerekített téglalap
+markup-shape-oval = Ellipszis
+markup-shape-line = Vonal
+markup-shape-arrow = Nyíl
+markup-shape-star = Csillag
+markup-shape-polygon = Sokszög
+markup-shape-speech-bubble = Szövegbuborék
+markup-shape-loupe = Nagyító
+markup-shape-mask = Maszk
+markup-style-highlight = Kiemelés
+markup-style-underline = Aláhúzás
+markup-style-strikethrough = Áthúzás
+markup-style-squiggly = Hullámos aláhúzás
+markup-menu-color = Szín
+markup-menu-font = Betűtípus
+markup-menu-size = Méret
+markup-menu-alignment = Igazítás
+markup-line-width = { $width } pt
+markup-dashed = Szaggatott
+
+## Notes
+
+markup-kind-note = Jegyzet
+markup-kind-text-box = Szövegdoboz
+markup-kind-stamp = Bélyegző
+markup-kind-redaction = Kitakarás
+markup-kind-shape = Alakzat
+markup-note-done = Kész
+markup-note-placeholder = Írjon jegyzetet
+markup-notes-empty = Nincsenek kiemelések vagy jegyzetek
+markup-notes-empty-hint = A kiemelések, jegyzetek és szövegdobozok itt jelennek meg.
+markup-notes-page = { $page }. oldal
+
+## Markup errors
+
+markup-change-failed = Nem sikerült módosítani a dokumentumot: { $error }
+markup-copy-area-failed = Nem sikerült másolni a területet: { $error }
+markup-document-closed = a dokumentum bezárult
+markup-render-area-failed = nem sikerült megjeleníteni a területet
+markup-copy-stopped = a másolás leállt
+
+## Signatures
+
+signature-menu-empty = Még nincsenek aláírások.
+signature-delete = Aláírás törlése
+signature-create = Aláírás létrehozása…
+signature-dialog-title = Aláírás létrehozása
+signature-tab-draw = Rajzolás
+signature-tab-type = Gépelés
+signature-tab-image = Kép
+signature-draw-hint = Írjon alá a vonalon egérrel, tollal vagy érintőpaddal.
+signature-your-name = Az Ön neve
+signature-image-hint = Válasszon fényképet vagy szkennelt képet a fehér papírra írt aláírásáról.
+signature-choose-image = Kép kiválasztása…
+signature-description = Leírás, például Teljes név vagy Monogram
+signature-clear = Ürítés
+signature-ink = Tinta
+signature-thickness = Vastagság
+signature-sign-first = Előbb írjon alá, aztán mentsen.
+signature-default-name = Aláírás { $number }
+signature-change-failed = Nem sikerült módosítani az aláírásokat: { $error }
+signature-removing-stopped = az eltávolítás leállt
+signature-saving-stopped = a mentés leállt
+signature-reading-stopped = az olvasás leállt
+signature-not-an-image = a fájl nem olyan kép, amelyet a Cove be tud olvasni
+signature-no-frames = a képnek nincsenek képkockái
+signature-not-found = a képen nem található aláírás
+
+## Dragging
+
+drag-pages-need-document = Oldalakat csak dokumentumra lehet ejteni.
+drag-image-unsupported = A Cove nem tudja megnyitni ezt a képet.
+drag-area-failed = Nem sikerült áthúzni a területet: { $error }
+drag-pages-failed = Nem sikerült áthúzni az oldalakat: { $error }
+drag-start-failed = Nem sikerült elkezdeni a húzást.
+drag-file-pages = Oldalak
+drag-file-one-page = { $name } ({ $page }. oldal)
+drag-file-page-range = { $name } ({ $first }–{ $last }. oldal)
+drag-file-image = Kép
+
+## PDF window
+
+pdf-opening = Megnyitás…
+pdf-open-failed = A Cove nem tudja megnyitni ezt a dokumentumot
+pdf-no-pages = A dokumentumnak nincsenek oldalai.
+pdf-document-closed = a dokumentum bezárult
+pdf-keep-original-failed = nem sikerült megtartani az eredeti változatot: { $error }
+pdf-save-failed = Nem sikerült menteni: { $error }
+pdf-nothing-to-paste = Nincs mit beilleszteni.
+pdf-pasting-stopped = a beillesztés leállt
+pdf-file-dialog-failed = Nem sikerült megjeleníteni a fájlválasztó ablakot: { $error }
+pdf-bookmarks-save-failed = Nem sikerült menteni a könyvjelzőket: { $error }
+pdf-bookmark-page = { $page }. oldal
+pdf-password-protected = Ez a fájl jelszóval védett: „{ $name }”
+pdf-password = Jelszó
+pdf-password-wrong = Helytelen jelszó. Próbálja újra.
+pdf-unlock = Feloldás
+pdf-sidebar = Oldalsáv
+pdf-page-of = / { $count }
+pdf-fit-page = Oldalhoz igazítás
+pdf-fit-width = Szélességhez igazítás
+pdf-view-two-pages = Két oldal
+pdf-undo = Visszavonás
+pdf-redo = Ismétlés
+pdf-rotate-left = Forgatás balra
+pdf-rotate-right = Forgatás jobbra
+pdf-inspector = Felügyelő
+pdf-markup = Jelölés
+pdf-search = Keresés
+pdf-searching = Keresés…
+pdf-search-match = { $current } / { $total }
+pdf-search-match-more = { $current } / { $total }+
+pdf-inspector-file = Fájl
+pdf-inspector-document = Dokumentum
+pdf-inspector-pages = Oldalak
+pdf-inspector-title = Cím
+pdf-inspector-author = Szerző
+pdf-inspector-subject = Tárgy
+pdf-inspector-keywords = Kulcsszavak
+pdf-inspector-created = Létrehozva
+pdf-inspector-modified = Módosítva
+pdf-inspector-application = Alkalmazás
+pdf-inspector-producer = PDF-előállító
+pdf-inspector-version = Verzió
+pdf-inspector-security = Biztonság
+pdf-inspector-not-encrypted = Nincs titkosítva
+pdf-inspector-encrypted = Titkosítva ({ $method })
+pdf-inspector-page-count = { $count ->
+    [one] { $count } oldal
+   *[other] { $count } oldal
+}
+pdf-inspector-page-size = Oldalméret
+pdf-inspector-page-size-value = { $width_mm } × { $height_mm } mm ({ $width_in } × { $height_in } hüvelyk)
+pdf-loading = Betöltés…
+pdf-tab-pages = Oldalak
+pdf-tab-contents = Tartalom
+pdf-tab-notes = Kiemelések és jegyzetek
+pdf-tab-bookmarks = Könyvjelzők
+pdf-no-outline = Nincs tartalomjegyzék
+pdf-no-outline-detail = Ez a dokumentum nem tartalmaz tartalomjegyzéket.
+pdf-no-bookmarks = Nincsenek könyvjelzők
+pdf-no-bookmarks-detail = Könyvjelző hozzáadása egy oldalhoz: { $keys }
+pdf-no-bookmarks-detail-unbound = A könyvjelzővel ellátott oldalak itt jelennek meg.
+pdf-remove-bookmark = Könyvjelző eltávolítása
+
+## Page editing
+
+pages-insert-blank = Üres oldal beszúrása
+pages-insert-file = Beszúrás fájlból…
+pages-copy = { $count ->
+    [one] Oldal másolása
+   *[other] Oldalak másolása
+}
+pages-paste = { $count ->
+    [one] Oldal beillesztése
+   *[other] { $count } oldal beillesztése
+}
+pages-crop = Körülvágás a kijelölésre
+pages-select-all = Összes oldal kijelölése
+pages-delete = { $count ->
+    [one] Oldal törlése
+   *[other] Oldalak törlése
+}
+pages-apply-redactions = Kitakarások alkalmazása…
+pages-no-copied = Nincsenek beilleszthető másolt oldalak.
+pages-copied = { $count ->
+    [one] { $count } oldal másolva.
+   *[other] { $count } oldal másolva.
+}
+pages-copy-failed = Nem sikerült másolni az oldalakat: { $error }
+pages-reading-stopped = az olvasás leállt
+pages-read-failed = Nem sikerült beolvasni a fájlt: { $error }
+pages-at-least-one = A dokumentumnak legalább egy oldalt tartalmaznia kell.
+pages-crop-needs-area = Előbb jelöljön ki egy területet a téglalap alakú kijelölés eszközzel.
+pages-change-failed = Nem sikerült módosítani az oldalakat: { $error }
+pages-no-redactions = Nem volt alkalmazandó kitakarás.
+pages-redactions-applied = { $count ->
+    [one] { $count } kitakarás alkalmazva.
+   *[other] { $count } kitakarás alkalmazva.
+}
+pages-forget-versions-failed = Nem sikerült törölni a korábbi változatokat: { $error }
+pages-redact-title = Alkalmazza a kitakarásokat?
+pages-redact-body = { $count ->
+    [one] A kitakarás alatti szöveg, képek és rajzok véglegesen törlődnek a dokumentumból, a kitakarás pedig fekete téglalappá válik. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
+   *[other] A kitakarások alatti szöveg, képek és rajzok ({ $count } helyen) véglegesen törlődnek a dokumentumból, a kitakarások pedig fekete téglalapokká válnak. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
+}
+pages-redact-apply = Alkalmaz
+
+## PDF export
+
+pages-export-title = Exportálás
+pages-export-format = Formátum
+pages-export-reduce = Fájlméret csökkentése (képek 150 dpi felbontással)
+pages-export-flatten = Annotációk és űrlapmezők véglegesítése
+pages-export-flatten-detail = A jelölések és a kitöltött mezők az oldalak részévé válnak, és többé nem szerkeszthetők. A még nem alkalmazott kitakarások kimaradnak.
+pages-export-encrypt = Titkosítás jelszóval
+pages-export-password = Jelszó
+pages-export-verify-password = Jelszó megerősítése
+pages-export-resolution = Felbontás
+pages-export-dpi = { $dpi } dpi
+pages-export-quality = Minőség
+pages-export-quality-low = Alacsony
+pages-export-quality-medium = Közepes
+pages-export-quality-high = Magas
+pages-export-quality-best = Legjobb
+pages-export-one-file = Minden oldal egy fájlba kerül.
+pages-export-file-per-page = Minden oldal külön fájlba kerül, a választott név után számozva.
+pages-export-selected-only = { $count ->
+    [one] Csak a kijelölt oldal
+   *[other] Csak a kijelölt { $count } oldal
+}
+pages-export-choose = Exportálás…
+pages-export-no-password = Adjon meg egy jelszót.
+pages-export-password-mismatch = A jelszavak nem egyeznek.
+pages-export-file-name = { $name } (exportált)
+pages-export-untitled = dokumentum
+pages-export-same-file = Exportáljon új fájlba; ez a dokumentum magától menti magát.
+pages-export-exporting = Exportálás: „{ $name }”…
+pages-export-done = Exportálva: „{ $name }”.
+pages-export-done-images = { $count } kép exportálva.
+pages-export-failed = Nem sikerült exportálni: { $error }
+pages-export-stopped = az exportálás leállt
+
+## Start window
+
+app-start-open = Megnyitás…
+app-viewer-missing = { $kind }: ez a megjelenítő még nem készült el.
+app-cannot-open = A Cove nem tudja megnyitni ezt a fájltípust.
+app-cannot-read = A Cove nem tudja beolvasni ezt a fájlt: { $error }
+app-kind-pdf = PDF-dokumentum
+app-kind-image = { $format }-kép
+app-kind-svg = SVG-rajz
+app-kind-markdown = Markdown-dokumentum
+app-file-dialog-failed = Nem sikerült megjeleníteni a fájlválasztó ablakot: { $error }
+
+## Actions
+
+action-open = Megnyitás
+action-settings = Beállítások
+
+## Toolbar
+
+app-toolbar-more = Továbbiak
+
+## File facts
+
+app-fact-name = Név
+app-fact-folder = Mappa
+app-fact-size = Méret
+app-fact-modified = Módosítva
+app-size-bytes = { $count } bájt
+app-size-kb = { $size } KB
+app-size-mb = { $size } MB
+app-size-gb = { $size } GB
+app-size-tb = { $size } TB
+
+## Links and clipboard
+
+app-link-open-failed = Nem sikerült megnyitni a hivatkozást ({ $uri }): { $error }
+app-copy-no-pixels = a területen nincsenek képpontok
+app-clipboard-open-failed = Nem sikerült megnyitni a vágólapot: { $error }
+
+## Printing
+
+print-failed = Nem sikerült nyomtatni: { $error }
+print-stopped = A nyomtatás leállt
+print-no-window = Nem sikerült nyomtatni: nincs ablak, amely fölött a nyomtatási párbeszédpanel megjelenhetne
+print-dialog-failed = Nem sikerült megjeleníteni a nyomtatási párbeszédpanelt: { $error }
+print-job-not-started = a nyomtató nem indította el a feladatot
+print-printer-stopped = a nyomtató leállt
+
+## File dialogs
+
+dialog-open = Megnyitás
+dialog-filter-all = Minden támogatott fájl
+dialog-filter-pdf = PDF-dokumentumok
+dialog-filter-images = Képek
+dialog-filter-svg = SVG-rajzok
+dialog-filter-markdown = Markdown-fájlok
+dialog-choose-signatures = Válassza ki az aláírások mappáját
+dialog-choose-versions = Válassza ki a verzióelőzmények mappáját
+
+## Settings, continued
+
+settings-language = Nyelv
+settings-language-system = Rendszer alapértelmezése: { $language }
+settings-input-language = Beviteli nyelv
+settings-input-language-system = A billentyűzetkiosztás szerint
+settings-input-language-note = Meghatározza, melyik oldalon kezdődik egy üres szövegmező. A begépelt szöveg megtartja a saját irányát.
+settings-appearance-system = Rendszer
+settings-appearance-light = Világos
+settings-appearance-dark = Sötét
+settings-system-accent-note = A színek a rendszer kiemelőszínéből készülnek.
+settings-accent-chosen-note = A színek az alább kiválasztott színből készülnek.
+settings-animations = Animációk
+settings-animations-note = Becsúszó sávok és panelek, sikló oldalak, valamint lágyan áttűnő menük és párbeszédpanelek.
+settings-animations-reduced = Kikapcsolva, amíg a rendszer csökkentett mozgást kér.
+settings-recent-previews = Előnézet mutatása a legutóbbi fájlokról
+settings-recent-previews-note = Kis kép minden legutóbbi PDF-ről vagy képről a kezdőablakban. Kikapcsolva a sorok a típusuk csempéjét mutatják, és egyetlen legutóbbi fájl sem kerül beolvasásra.
+settings-storage-signatures = Aláírások mappája
+settings-storage-versions = Verzióelőzmények mappája
+settings-storage-bookmarks = Könyvjelzőfájl
+settings-storage-apply = Alkalmaz
+settings-storage-choose = Tallózás…
+settings-storage-note = A régi helyen tárolt fájlok ott maradnak; helyezze át őket, ha továbbra is használni szeretné őket. A Cove alkalmazás beállításainak helye: { $file }.
+settings-save-failed = Nem sikerült menteni a beállításokat: { $error }
+settings-full-path = Teljes elérési utat adjon meg, például C:\Cove.
+settings-path-is-folder = Ez mappa, nem fájl: { $path }
+settings-folder-missing = Nincs ilyen mappa: { $path }. Előbb hozza létre, vagy válasszon egy másikat.
+settings-path-is-file = Ez fájl, nem mappa: { $path }
+settings-cannot-write = A Cove nem tud írni ide: { $path } – { $error }.
+
+## Export dialog
+
+export-title = Exportálás
+export-format = Formátum
+export-quality = Minőség
+export-size = Méret
+export-choose = Exportálás…
+export-menu-export = Exportálás…
+export-menu-print = Nyomtatás…
+export-format-webp = WebP (veszteségmentes)
+export-format-unknown = kép
+export-quality-low = Alacsony
+export-quality-medium = Közepes
+export-quality-high = Magas
+export-quality-best = Legjobb
+export-size-actual = Tényleges méret
+export-size-scale = { $scale }×
+export-size-pixels = { $width } × { $height } képpont
+export-dialog-failed = Nem sikerült megjeleníteni a mentési párbeszédpanelt: { $error }
+export-done = Exportálva: { $path }
+export-failed = Nem sikerült exportálni: { $error }
+export-stopped = az exportálás leállt
+
+## Image window
+
+image-marked-no-edit = A jelöléseket tartalmazó képek nem szerkeszthetők. A jelölések megtartásához exportálja a képet, vagy törölje a jelöléseket, és zárja be a Jelölés eszközsort.
+image-loading-stopped = a betöltés leállt
+image-reverting-stopped = a visszaállítás leállt
+image-rendering-stopped = a megjelenítés leállt
+image-saving-stopped = a mentés leállt
+image-markup-stopped = a jelölés leállt
+image-no-version-store = Nincs hely a változatok tárolására
+image-revert-failed = Nem sikerült visszaállítani: { $error }
+image-read-failed = Nem sikerült beolvasni a fájlt ({ $path }): { $error }
+image-keep-original-failed = Nem sikerült megtartani az eredeti változatot: { $error }
+image-save-failed = Nem sikerült menteni a fájlt ({ $path }): { $error }
+image-markup-start-failed = Nem sikerült elindítani a jelölést: { $error }
+image-cannot-edit = Animációk és SVG-rajzok nem szerkeszthetők.
+image-mark-up-wait = Várja meg, amíg a szerkesztés befejeződik, majd jelöljön.
+image-crop-needs-selection = Előbb húzzon ki egy kijelölést (Kijelölés eszköz), aztán vágja körül.
+image-size-needed = Adja meg a szélességet és a magasságot képpontban.
+image-cannot-save-format = „{ $name }”: a módosítások nem menthetők a fájl formátumában. Használja az Exportálást ({ $keys }).
+image-cannot-save-format-unbound = „{ $name }”: a módosítások nem menthetők a fájl formátumában. Használja az Exportálást.
+image-cannot-export-animation = Animációk még nem exportálhatók.
+image-drop-pages = Oldalakat csak dokumentumra lehet ejteni.
+image-drag-failed = Nem sikerült elkezdeni a húzást.
+image-picture-save-failed = Nem sikerült menteni a képet a Letöltések mappába.
+image-open-failed = A Cove nem tudja megnyitni ezt a képet
+image-opening = Megnyitás…
+image-name-mismatch-title = A név nem egyezik a formátummal
+image-name-mismatch = A fájl („{ $name }”) { $format } formátumban lesz mentve, de a neve .{ $extension } végződésű. Előfordulhat, hogy más alkalmazások nem tudják megnyitni.
+image-name-mismatch-no-extension = A fájl („{ $name }”) { $format } formátumban lesz mentve, de a nevének nincs kiterjesztése. Előfordulhat, hogy más alkalmazások nem tudják megnyitni.
+image-choose-again = Újraválasztás
+image-save-as-is = Mentés így
+image-dimensions = { $width } × { $height }
+image-frame-position = képkocka: { $current } / { $total }
+image-position = { $current } / { $total }
+image-fit = Ablakhoz igazítás
+image-undo = Visszavonás
+image-redo = Ismétlés
+image-inspector = Felügyelő
+image-adjust-color = Színek módosítása
+image-adjust-size = Méret módosítása
+image-exposure = Expozíció
+image-contrast = Kontraszt
+image-saturation = Telítettség
+image-temperature = Színhőmérséklet
+image-tint = Színárnyalat
+image-sepia = Szépia
+image-sharpness = Élesség
+image-levels = Szintek
+image-black-point = Fekete pont
+image-midtones = Középtónusok
+image-white-point = Fehér pont
+image-reset-all = Összes visszaállítása
+image-current-size = Jelenlegi méret: { $width } × { $height } képpont
+image-width = Szélesség
+image-height = Magasság
+image-scale-proportionally = Arányos méretezés
+image-resize = Átméretezés
+image-inspector-loading = Betöltés…
+image-file = Fájl
+image-format = Formátum
+image-dimensions-label = Méretek
+image-pixels = { $width } × { $height } képpont
+image-no-camera = Nincsenek fényképezőgép-adatok.
+image-location = Hely
+image-remove-location = Helyadatok eltávolítása
+image-no-location = Nincsenek helyadatok.
+image-keywords-description = Kulcsszavak és leírás
+image-keywords-hint = Kulcsszavak, vesszővel elválasztva
+image-description = Leírás
+image-keywords-unsupported = Kulcsszavak JPEG-, PNG- és WebP-fájlokba menthetők.
+image-revert-to = Visszaállítás korábbi változatra
+image-no-versions = Nincsenek korábbi változatok.
+image-revert = Visszaállítás
+image-close-title = Bezárja a jelölések exportálása nélkül?
+image-close-body = { $count ->
+    [one] A képen lévő jelölések csak addig maradnak meg, amíg az ablaka nyitva van. Megtartásukhoz exportálja a képet: a jelölések a mentett másolatba kerülnek.
+   *[other] A képeken lévő jelölések csak addig maradnak meg, amíg az ablakuk nyitva van. Megtartásukhoz exportálja az egyes képeket: a jelölések a mentett másolatba kerülnek.
+}
+image-close-anyway = Bezárás mindenképp
+
+## Markdown
+
+markdown-reading-stopped = az olvasás leállt
+markdown-read-failed = A Cove nem tudja beolvasni ezt a fájlt
+markdown-draw-failed = Nem sikerült megjeleníteni a dokumentumot
+markdown-export-size = A teljes dokumentum, { $width } × { $height } képpont
+markdown-match = { $current } / { $total }
+markdown-search = Keresés
+markdown-inspector = Felügyelő
+markdown-file = Fájl
+markdown-document = Dokumentum
+markdown-words = Szavak
+markdown-lines = Sorok
+markdown-pictures = Képek
+
+## Image details
+
+image-meta-camera = Fényképezőgép
+image-meta-exposure = Expozíció
+image-meta-image = Kép
+image-meta-make = Gyártó
+image-meta-model = Modell
+image-meta-lens = Objektív
+image-meta-exposure-time = Expozíciós idő
+image-meta-f-number = Rekeszérték
+image-meta-iso = ISO
+image-meta-focal-length = Gyújtótávolság
+image-meta-exposure-bias = Expozíciókorrekció
+image-meta-flash = Vaku
+image-meta-date-taken = Készítés dátuma
+image-meta-orientation = Tájolás
+image-meta-color-space = Színtér
+image-meta-software = Szoftver
+image-meta-artist = Alkotó
+image-meta-copyright = Szerzői jog
+image-meta-seconds = { $value } mp
+image-meta-millimeters = { $value } mm
+image-meta-ev = { $value } EV
+image-meta-orientation-value = { $value ->
+    [1] Normál
+    [2] Vízszintesen tükrözve
+    [3] 180°-kal elforgatva
+    [4] Függőlegesen tükrözve
+    [5] Vízszintesen tükrözve, 90°-kal elforgatva az óramutató járásával ellentétesen
+    [6] 90°-kal elforgatva az óramutató járásával megegyezően
+    [7] Vízszintesen tükrözve, 90°-kal elforgatva az óramutató járásával megegyezően
+    [8] 90°-kal elforgatva az óramutató járásával ellentétesen
+   *[other] Ismeretlen ({ $value })
+}
+image-meta-flash-value = { $fired ->
+    [yes] Villant
+   *[no] Nem villant
+}{ $mode ->
+    [on] , kényszerített mód
+    [off] , kikapcsolt mód
+    [auto] , automatikus mód
+   *[unknown] {""}
+}{ $redeye ->
+    [yes] , vörösszemhatás-csökkentés
+   *[no] {""}
+}
+image-meta-color-space-value = { $space ->
+    [srgb] sRGB
+    [adobe] Adobe RGB
+    [uncalibrated] Kalibrálatlan
+   *[other] Egyéb ({ $code })
+}
+
+## Errors
+
+error-pdf-open = a dokumentum nem nyitható meg: { $detail }
+error-pdf-page-out-of-range = nincs { $page }. oldal
+error-pdf-password-protected = a dokumentum jelszóval védett; nyissa meg, és inkább az oldalait másolja
+error-pdf-no-pages = nincsenek kinyerhető oldalak
+error-pdf-crop-outside = a körülvágási terület az oldalon kívül esik
+error-pdf-closed = a dokumentum bezárult
+error-pdf-saved-unreadable = a mentett dokumentum már nem nyitható meg
+error-image-read = a fájl nem olvasható: { $detail }
+error-image-invalid = a kép sérült vagy érvénytelen: { $detail }
+error-image-unsupported = ez a képformátum még nem támogatott: { $format }
+error-image-encode = a kép nem kódolható: { $detail }
+error-exif-malformed = az EXIF-adatok hibásak
+error-settings-read = a beállítások nem olvashatók: { $detail }
+error-settings-invalid = érvénytelen beállítások: { $detail }
+error-remove-location = nem sikerült eltávolítani a helyadatokat: { $error }
+error-location-unsupported = helyadatok JPEG-, PNG-, WebP- és TIFF-fájlokból távolíthatók el
+error-xmp-unsupported = kulcsszavak és leírások csak JPEG-, PNG- és WebP-fájlokba menthetők
+
+## Formats
+
+format-camera-raw = Nyers RAW
+
+## The menu
+
+menu-about = A Cove névjegye
+menu-settings = Beállítások…
+menu-quit = Kilépés
+menu-file = Fájl
+menu-open = Megnyitás…
+menu-clear-recent = Menü törlése
+menu-close = Ablak bezárása
+menu-export = Exportálás…
+menu-share = Megosztás
+menu-print = Nyomtatás…
+menu-edit = Szerkesztés
+menu-undo = Visszavonás
+menu-redo = Ismétlés
+menu-cut = Kivágás
+menu-copy = Másolás
+menu-paste = Beillesztés
+menu-select-all = Az összes kijelölése
+menu-find = Keresés
+menu-find-next = Következő keresése
+menu-find-previous = Előző keresése
+menu-view = Nézet
+menu-hide-sidebar = Oldalsáv elrejtése
+menu-thumbnails = Miniatűrök
+menu-contents = Tartalomjegyzék
+menu-notes = Kiemelések és jegyzetek
+menu-bookmarks = Könyvjelzők
+menu-zoom-in = Nagyítás
+menu-zoom-out = Kicsinyítés
+menu-actual-size = Tényleges méret
+menu-zoom-to-fit = Méretezés az ablakhoz
+menu-inspector = Felügyelő megjelenítése
+menu-slideshow = Diavetítés
+menu-full-screen = Teljes képernyő
+menu-go = Ugrás
+menu-next-page = Következő oldal
+menu-previous-page = Előző oldal
+menu-go-to-page = Ugrás oldalra…
+menu-bookmark = Könyvjelző hozzáadása
+menu-tools = Eszközök
+menu-markup = Jelölés eszközsor megjelenítése
+menu-rotate-left = Forgatás balra
+menu-rotate-right = Forgatás jobbra
+menu-crop = Körülvágás
+menu-adjust-color = Színek módosítása…
+menu-window = Ablak
+menu-minimize = Kis méret
+menu-zoom = Teljes méret
+
+## Outside control
+
+settings-tab-general = Általános
+settings-tab-agents = Ügynökök
+settings-allow-outside-control = Külső vezérlés engedélyezése
+settings-allow-outside-control-note = Az MI-ügynökök a Cove --mcp segítségével olvashatják és módosíthatják a Cove-ban lévő fájljait. A Cove minden új ügynök előtt rákérdez.
+settings-allowed-agents = Engedélyezve: { $agents }
+settings-forget-agents = Elfelejtés
+agent-prompt-title = Engedélyezi, hogy { $agent } vezérelje a Cove-ot?
+agent-prompt-body = { $agent } szeretné használni a Cove külső vezérlését, hogy olvassa és módosítsa a megnyitott fájljait. A külső vezérlést a Beállításokban kapcsolhatja ki.
+agent-prompt-allow = Engedélyezés
+agent-prompt-deny = Tiltás
+settings-ask-before-note = Rákérdezés az ügynök alábbi műveletei előtt:
+settings-ask-reading = Fájl olvasása
+settings-ask-viewing = A nézet vagy egy ablak módosítása
+settings-ask-marking-up = Fájl jelölése
+agent-ask-read = Engedélyezi, hogy { $agent } beolvassa ezt a fájlt?
+agent-ask-view = Engedélyezi, hogy { $agent } módosítsa a nézetet?
+agent-ask-markup = Engedélyezi, hogy { $agent } jelöléseket tegyen erre a fájlra?
+agent-ask-body = { $agent } szeretné használni ezt: „{ $tool }”. A Beállításokban választhatja ki, mire kérdez rá a Cove.
+
+## The assistant
+
+settings-tab-assistant = Asszisztens
+settings-assistant-none = Még nincs modell. Adjon hozzá egyet lent: a helyi modell, például egy Ollama-modell, ezen a számítógépen marad; a felhőalapú modellhez API-kulcs kell a szolgáltatójától.
+settings-assistant-in-use = Használatban
+settings-assistant-use = Használat
+settings-assistant-remove = Eltávolítás
+settings-assistant-add = Modell hozzáadása
+settings-assistant-compatible = OpenAI-kompatibilis kiszolgáló
+settings-assistant-model = Modell, például { $example }
+settings-assistant-key = API-kulcs
+settings-assistant-address = Cím, például { $example }
+settings-assistant-context = Kontextus
+settings-assistant-context-size = { $thousands } ezer token
+settings-assistant-context-note = Nagyobb kontextussal az asszisztens egy csevegésben nagyobb részt olvashat el egy fájlból, de a modell több memóriát foglal, és lassabban válaszolhat.
+settings-assistant-add-button = Hozzáadás
+settings-assistant-use-key = Tovább
+settings-assistant-key-where = Hozzon létre egy kulcsot a szolgáltató webhelyén ({ $provider }), és illessze be ide.
+settings-assistant-get-key = API-kulcs beszerzése
+settings-assistant-key-kept = A kulcsát ({ $provider }) a rendszer kulcstartója őrzi.
+settings-assistant-change-key = Kulcs módosítása
+settings-assistant-key-refused = { $provider } elutasította ezt a kulcsot. Ellenőrizze, hogy teljes egészében és a megfelelő fiókból másolta-e ki.
+settings-assistant-found-at = { $provider } fut ezen a címen: { $address }.
+settings-assistant-no-server = A Cove nem talált futó { $provider }-kiszolgálót ezen a számítógépen. Indítsa el, vagy adja meg lent a címét.
+settings-assistant-get-server = { $provider } letöltése
+settings-assistant-look-again = Keresés újra
+settings-assistant-other-address = Másik cím használata
+settings-assistant-looking = Modellek keresése…
+settings-assistant-found-none = { $provider }: még nincs modell. Töltsön le vele egyet, majd keressen újra.
+settings-assistant-recommended = Ajánlott
+settings-assistant-uses-tools = Eszközöket használ
+settings-assistant-sees = Képeket is lát
+settings-assistant-no-tools = Nem tud eszközöket használni, pedig az asszisztensnek erre szüksége van
+settings-assistant-added-tag = Hozzáadva
+settings-assistant-trying = Próba…
+settings-assistant-fix-it = Oldal megnyitása
+settings-assistant-added = { $model } válaszolt, és hozzá lett adva.
+settings-assistant-key-needed = Ehhez a modellhez API-kulcs kell.
+settings-assistant-key-failed = A kulcsot nem sikerült a kulcstartóba menteni: { $error }
+assistant-title = Asszisztens
+assistant-new-chat = Új csevegés
+assistant-ask = Kérdezzen erről a fájlról
+assistant-send = Küldés
+assistant-stop = Leállítás
+assistant-thinking = Gondolkodik…
+assistant-thoughts = Gondolatok
+assistant-running = Fut…
+assistant-stopped = Leállítva.
+assistant-compacting = A korábbi beszélgetés összefoglalása
+assistant-compacted = A beszélgetés túl hosszú kezdett lenni ahhoz, hogy a(z) { $model } egyszerre elolvassa, ezért a korábbi részét összefoglaltuk. Az asszisztens néhány oldalt talán újra elolvas.
+assistant-shortened = A beszélgetés túl hosszú volt ahhoz, hogy a(z) { $model } egyszerre elolvassa, ezért a korábbi eszközeredmények kimaradtak. Az asszisztens néhány oldalt talán újra elolvas.
+assistant-no-model = Előbb adjon hozzá egy modellt a Beállításokban.
+assistant-add-model = Az asszisztensnek modell kell: felhőalapú modell az API-kulcsával, vagy helyi modell.
+assistant-open-settings = Modell hozzáadása
+assistant-switched = Most ezzel a modellel beszélget: { $model }.
+assistant-add-another = Modell hozzáadása…
+assistant-group-local = { $provider } ezen a számítógépen
+assistant-group-remote = { $provider } itt: { $host }
+assistant-problem-context = A beszélgetés már nem fér bele abba, amit { $model } egyszerre el tud olvasni. Kezdjen új csevegést, vagy válasszon olyan modellt, amely többet tud olvasni.
+assistant-problem-key = { $provider } elutasította az API-kulcsot. Ellenőrizze a Beállításokban.
+assistant-problem-rate = { $provider } lassítást kér. Próbálja újra egy kis idő múlva.
+assistant-problem-rate-said = { $provider } lassítást kér: { $message }
+assistant-problem-credit = { $provider } szerint a fióknak nincs kreditje. Új fiók esetén előbb kreditet kell vásárolni a szolgáltató webhelyén ({ $provider }), csak utána működik a kulcs; ezután próbálja újra.
+assistant-problem-model = { $provider } nem ismer { $model } nevű modellt. Ellenőrizze a nevét a Beállításokban.
+assistant-problem-unavailable = { $provider } túlterhelt, vagy problémái vannak. Próbálja újra egy kis idő múlva.
+assistant-problem-unreachable = A Cove nem tudott kapcsolódni a szolgáltatóhoz: { $provider }. Ellenőrizze a kapcsolatot, vagy hogy fut-e a kiszolgáló.
+assistant-problem-refused = { $model } nem volt hajlandó válaszolni.
+assistant-problem-other = { $model } nem válaszolt: { $message }
+pdf-look-up = „{ $text }” keresése a szótárban (Google)
+pdf-open-link = Hivatkozás megnyitása

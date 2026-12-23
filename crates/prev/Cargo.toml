@@ -1,0 +1,44 @@
+[package]
+name = "prev"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+public-updates = ["prev-app/public-updates"]
+default = ["all-locales"]
+all-locales = ["prev-app/all-locales"]
+mac-icons = ["prev-app/mac-icons"]
+mcp = ["prev-app/mcp"]
+# For trying out on Windows what happens when the graphics card goes away, and
+# how long each part of starting takes.
+trials = ["prev-windows/trials"]
+
+[dependencies]
+prev-app.workspace = true
+prev-frame-timing = { path = "../prev-frame-timing" }
+prev-store.workspace = true
+iced = { workspace = true, features = ["markdown"] }
+i18n-embed-fl = "0.10"
+iced_wgpu = "0.14"
+prev-windows.workspace = true
+prev-pdf.workspace = true
+
+[dev-dependencies]
+prev-test-kit.workspace = true
+prev-chrome = { workspace = true, features = ["test-support"] }
+# Tests keep every file Cove makes in a folder of their own, never in the
+# person's real Cove folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+iced_runtime = "0.14"
+iced_winit = { version = "0.14", default-features = false }
+
+# Each crash ends a disposable copy of the test program itself.
+[[test]]
+name = "crash_note"
+harness = false

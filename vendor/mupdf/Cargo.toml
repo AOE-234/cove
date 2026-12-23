@@ -1,0 +1,22 @@
+[package]
+name = "mupdf"
+version = "0.8.0"
+edition = "2021"
+description = "What Cove uses of MuPDF, in Rust"
+license = "AGPL-3.0"
+repository = "https://github.com/messense/mupdf-rs"
+
+[dependencies]
+bitflags = "2.0.2"
+mupdf-sys = "0.8.0"
+prev-windows = { path = "../../crates/prev-windows" }
+
+[lints.clippy]
+multiple_unsafe_ops_per_block = "allow"
+undocumented_unsafe_blocks = "allow"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"

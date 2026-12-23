@@ -1,0 +1,33 @@
+[package]
+name = "prev-photo-ui"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+prev-chrome.workspace = true
+iced.workspace = true
+iced_runtime = "0.14"
+i18n-embed-fl = "0.10"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+tempfile = "3"
+prev-pdf-ui.workspace = true
+bytes = "1"
+winit = { version = "0.30", default-features = false }
+prev-windows.workspace = true
+
+[dev-dependencies]
+prev-chrome = { workspace = true, features = ["test-support"] }
+# Tests keep every file Cove makes in a folder of their own, never in the
+# person's real Cove folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+iced_winit = { version = "0.14", default-features = false }

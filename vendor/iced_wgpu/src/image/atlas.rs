@@ -1,0 +1,563 @@
+pub mod entry;
+
+mod allocation;
+mod allocator;
+mod layer;
+
+pub use allocation::Allocation;
+pub use entry::Entry;
+pub use layer::Layer;
+
+use allocator::Allocator;
+
+/// The width and height of a layer of the atlas a window's small pictures
+/// share, and of one for a picture larger than the graphics card takes whole.
+const SIZE: u32 = 2048;
+
+use crate::core::Size;
+
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub struct Binding {
+    pub raw: wgpu::BindGroup,
+    _bytes: prev_frame_timing::pictures::Texture,
+}
+
+impl Binding {
+    fn new(raw: wgpu::BindGroup, texture: &wgpu::Texture) -> Arc<Self> {
+        let size = texture.size();
+        Arc::new(Self {
+            raw,
+            _bytes: prev_frame_timing::pictures::Texture::new(
+                size.width,
+                size.height,
+                size.depth_or_array_layers,
+            ),
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Atlas {
+    size: u32,
+    texture: wgpu::Texture,
+    texture_view: wgpu::TextureView,
+    texture_bind_group: Arc<Binding>,
+    texture_layout: wgpu::BindGroupLayout,
+    layers: Vec<Layer>,
+}
+
+impl Atlas {
+    pub fn new(
+        device: &wgpu::Device,
+        texture_layout: wgpu::BindGroupLayout,
+    ) -> Self {
+        Self::with_size(device, texture_layout, SIZE, SIZE)
+    }
+
+    pub fn with_size(
+        device: &wgpu::Device,
+        texture_layout: wgpu::BindGroupLayout,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        // Workers upload a single rectangle. Keep the existing fragmented
+        // path for artwork larger than the device supports in one texture.
+        let size = width.max(height);
+        let (width, height, size) =
+            if size > device.limits().max_texture_dimension_2d {
+                (SIZE, SIZE, SIZE)
+            } else {
+                (width, height, size)
+            };
+
+        let texture = create_texture(device, width, height, 1);
+
+        let texture_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+
+        let texture_bind_group =
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iced_wgpu::image texture atlas bind group"),
+                layout: &texture_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture_view),
+                }],
+            });
+
+        let texture_bind_group = Binding::new(texture_bind_group, &texture);
+        Atlas {
+            size,
+            texture,
+            texture_view,
+            texture_bind_group,
+            texture_layout,
+            layers: vec![Layer::Empty],
+        }
+    }
+
+    pub fn bind_group(&self) -> &Arc<Binding> {
+        &self.texture_bind_group
+    }
+
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        belt: &mut wgpu::util::StagingBelt,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Option<Entry> {
+        let entry = {
+            let current_size = self.layers.len();
+            let entry = self.allocate(width, height)?;
+
+            // We grow the internal texture after allocating if necessary
+            let new_layers = self.layers.len() - current_size;
+            if new_layers != 0 {
+                self.resize(device, encoder, 0..current_size);
+            }
+
+            entry
+        };
+
+        log::debug!("Allocated atlas entry: {entry:?}");
+
+        match &entry {
+            Entry::Contiguous(allocation) => {
+                self.upload_allocation(
+                    pixels, width, 0, allocation, device, encoder, belt,
+                );
+            }
+            Entry::Fragmented { fragments, .. } => {
+                for fragment in fragments {
+                    let (x, y) = fragment.position;
+                    let offset = 4 * (y * width + x) as usize;
+
+                    self.upload_allocation(
+                        pixels,
+                        width,
+                        offset,
+                        &fragment.allocation,
+                        device,
+                        encoder,
+                        belt,
+                    );
+                }
+            }
+        }
+
+        if log::log_enabled!(log::Level::Debug) {
+            log::debug!(
+                "Atlas layers: {} (busy: {}, allocations: {})",
+                self.layers.len(),
+                self.layers.iter().filter(|layer| !layer.is_empty()).count(),
+                self.layers.iter().map(Layer::allocations).sum::<usize>(),
+            );
+        }
+
+        Some(entry)
+    }
+
+    pub fn remove(&mut self, entry: &Entry) {
+        log::debug!("Removing atlas entry: {entry:?}");
+
+        match entry {
+            Entry::Contiguous(allocation) => {
+                self.deallocate(allocation);
+            }
+            Entry::Fragmented { fragments, .. } => {
+                for fragment in fragments {
+                    self.deallocate(&fragment.allocation);
+                }
+            }
+        }
+    }
+
+    fn allocate(&mut self, width: u32, height: u32) -> Option<Entry> {
+        // Allocate one layer if texture fits perfectly
+        if width == self.texture.width() && height == self.texture.height() {
+            let mut empty_layers = self
+                .layers
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, layer)| layer.is_empty());
+
+            if let Some((i, layer)) = empty_layers.next() {
+                *layer = Layer::Full;
+
+                return Some(Entry::Contiguous(Allocation::Full {
+                    layer: i,
+                    size: Size::new(width, height),
+                }));
+            }
+
+            self.layers.push(Layer::Full);
+
+            return Some(Entry::Contiguous(Allocation::Full {
+                layer: self.layers.len() - 1,
+                size: Size::new(width, height),
+            }));
+        }
+
+        // Split big textures across multiple layers
+        if width > self.size || height > self.size {
+            let mut fragments = Vec::new();
+            let mut y = 0;
+
+            while y < height {
+                let height = std::cmp::min(height - y, self.size);
+                let mut x = 0;
+
+                while x < width {
+                    let width = std::cmp::min(width - x, self.size);
+
+                    let allocation = self.allocate(width, height)?;
+
+                    if let Entry::Contiguous(allocation) = allocation {
+                        fragments.push(entry::Fragment {
+                            position: (x, y),
+                            allocation,
+                        });
+                    }
+
+                    x += width;
+                }
+
+                y += height;
+            }
+
+            return Some(Entry::Fragmented {
+                size: Size::new(width, height),
+                fragments,
+            });
+        }
+
+        // Try allocating on an existing layer
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            match layer {
+                Layer::Empty => {
+                    let mut allocator = Allocator::new(self.size);
+
+                    if let Some(region) = allocator.allocate(width, height) {
+                        *layer = Layer::Busy(allocator);
+
+                        return Some(Entry::Contiguous(Allocation::Partial {
+                            region,
+                            layer: i,
+                            atlas_size: self.size,
+                        }));
+                    }
+                }
+                Layer::Busy(allocator) => {
+                    if let Some(region) = allocator.allocate(width, height) {
+                        return Some(Entry::Contiguous(Allocation::Partial {
+                            region,
+                            layer: i,
+                            atlas_size: self.size,
+                        }));
+                    }
+                }
+                Layer::Full => {}
+            }
+        }
+
+        // Create new layer with atlas allocator
+        let mut allocator = Allocator::new(self.size);
+
+        if let Some(region) = allocator.allocate(width, height) {
+            self.layers.push(Layer::Busy(allocator));
+
+            return Some(Entry::Contiguous(Allocation::Partial {
+                region,
+                layer: self.layers.len() - 1,
+                atlas_size: self.size,
+            }));
+        }
+
+        // We ran out of memory (?)
+        None
+    }
+
+    fn deallocate(&mut self, allocation: &Allocation) {
+        log::debug!("Deallocating atlas: {allocation:?}");
+
+        match allocation {
+            Allocation::Full { layer, .. } => {
+                self.layers[*layer] = Layer::Empty;
+            }
+            Allocation::Partial { layer, region, .. } => {
+                let layer = &mut self.layers[*layer];
+
+                if let Layer::Busy(allocator) = layer {
+                    allocator.deallocate(region);
+
+                    if allocator.is_empty() {
+                        *layer = Layer::Empty;
+                    }
+                }
+            }
+        }
+    }
+
+    fn upload_allocation(
+        &self,
+        pixels: &[u8],
+        image_width: u32,
+        offset: usize,
+        allocation: &Allocation,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        belt: &mut wgpu::util::StagingBelt,
+    ) {
+        let (x, y) = allocation.position();
+        let Size { width, height } = allocation.size();
+        let layer = allocation.layer();
+        let padding = allocation.padding();
+
+        // It is a webgpu requirement that:
+        //   BufferCopyView.layout.bytes_per_row % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT == 0
+        // So we calculate bytes_per_row by rounding width up to the next
+        // multiple of wgpu::COPY_BYTES_PER_ROW_ALIGNMENT.
+        let bytes_per_row = (4 * (width + padding.width * 2))
+            .next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            as usize;
+        let total_bytes =
+            bytes_per_row * (height + padding.height * 2) as usize;
+
+        let buffer_slice = belt.allocate(
+            wgpu::BufferSize::new(total_bytes as u64).unwrap(),
+            // Where a picture in a buffer has to start for the graphics card
+            // to copy it into a texture.
+            const { wgpu::BufferSize::new(512).unwrap() },
+            device,
+        );
+
+        const PIXEL: usize = 4;
+
+        let mut fragment = buffer_slice.get_mapped_range_mut();
+        let w = width as usize;
+        let h = height as usize;
+        let pad_w = padding.width as usize;
+        let pad_h = padding.height as usize;
+        let stride = PIXEL * w;
+
+        // Copy image rows
+        for row in 0..h {
+            let src = offset + row * PIXEL * image_width as usize;
+            let dst = (row + pad_h) * bytes_per_row;
+
+            fragment[dst + PIXEL * pad_w..dst + PIXEL * pad_w + stride]
+                .copy_from_slice(&pixels[src..src + stride]);
+
+            // Add padding to the sides, if needed
+            for i in 0..pad_w {
+                fragment[dst + PIXEL * i..dst + PIXEL * (i + 1)]
+                    .copy_from_slice(&pixels[src..src + PIXEL]);
+
+                fragment[dst + stride + PIXEL * (pad_w + i)
+                    ..dst + stride + PIXEL * (pad_w + i + 1)]
+                    .copy_from_slice(
+                        &pixels[src + stride - PIXEL..src + stride],
+                    );
+            }
+        }
+
+        // Add padding on top and bottom
+        for row in 0..pad_h {
+            let dst_top = row * bytes_per_row;
+            let dst_bottom = (pad_h + h + row) * bytes_per_row;
+            let src_top = offset;
+            let src_bottom = offset + (h - 1) * PIXEL * image_width as usize;
+
+            // Top
+            fragment[dst_top + PIXEL * pad_w..dst_top + PIXEL * (pad_w + w)]
+                .copy_from_slice(&pixels[src_top..src_top + PIXEL * w]);
+
+            // Bottom
+            fragment
+                [dst_bottom + PIXEL * pad_w..dst_bottom + PIXEL * (pad_w + w)]
+                .copy_from_slice(&pixels[src_bottom..src_bottom + PIXEL * w]);
+
+            // Corners
+            for i in 0..pad_w {
+                // Top left
+                fragment[dst_top + PIXEL * i..dst_top + PIXEL * (i + 1)]
+                    .copy_from_slice(&pixels[offset..offset + PIXEL]);
+
+                // Top right
+                fragment[dst_top + PIXEL * (w + pad_w + i)
+                    ..dst_top + PIXEL * (w + pad_w + i + 1)]
+                    .copy_from_slice(
+                        &pixels[offset + PIXEL * (w - 1)..offset + PIXEL * w],
+                    );
+
+                // Bottom left
+                fragment[dst_bottom + PIXEL * i..dst_bottom + PIXEL * (i + 1)]
+                    .copy_from_slice(&pixels[src_bottom..src_bottom + PIXEL]);
+
+                // Bottom right
+                fragment[dst_bottom + PIXEL * (w + pad_w + i)
+                    ..dst_bottom + PIXEL * (w + pad_w + i + 1)]
+                    .copy_from_slice(
+                        &pixels[src_bottom + PIXEL * (w - 1)
+                            ..src_bottom + PIXEL * w],
+                    );
+            }
+        }
+
+        // Copy actual image
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: buffer_slice.buffer(),
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: buffer_slice.offset(),
+                    bytes_per_row: Some(bytes_per_row as u32),
+                    rows_per_image: Some(height + padding.height * 2),
+                },
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: x - padding.width,
+                    y: y - padding.height,
+                    z: layer as u32,
+                },
+                aspect: wgpu::TextureAspect::default(),
+            },
+            wgpu::Extent3d {
+                width: width + padding.width * 2,
+                height: height + padding.height * 2,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    // Called after rendering. Draws already encoded keep their own bindings.
+    // Copy occupied layers only, and return the new indices for every cache
+    // sharing this atlas. Keep one spare layer to avoid resize oscillations.
+    pub fn shrink(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Option<Vec<usize>> {
+        let busy = self.layers.iter().filter(|layer| !layer.is_empty()).count();
+        if self.layers.len() <= busy + 1 {
+            return None;
+        }
+
+        let mut indices = vec![0; self.layers.len()];
+        let mut old = Vec::with_capacity(busy);
+        for (i, layer) in
+            std::mem::take(&mut self.layers).into_iter().enumerate()
+        {
+            if !layer.is_empty() {
+                indices[i] = self.layers.len();
+                self.layers.push(layer);
+                old.push(i);
+            }
+        }
+        self.layers.resize_with(busy.max(1), || Layer::Empty);
+        self.resize(device, encoder, old.into_iter());
+        Some(indices)
+    }
+
+    fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        old_layers: impl Iterator<Item = usize>,
+    ) {
+        let new_texture = create_texture(
+            device,
+            self.size,
+            self.size,
+            self.layers.len() as u32,
+        );
+
+        for (i, old) in old_layers.enumerate() {
+            if self.layers[i].is_empty() {
+                continue;
+            }
+
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: old as u32,
+                    },
+                    aspect: wgpu::TextureAspect::default(),
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &new_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: i as u32,
+                    },
+                    aspect: wgpu::TextureAspect::default(),
+                },
+                wgpu::Extent3d {
+                    width: self.size,
+                    height: self.size,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
+        self.texture = new_texture;
+        self.texture_view =
+            self.texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+
+        self.texture_bind_group = Binding::new(
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iced_wgpu::image texture atlas bind group"),
+                layout: &self.texture_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.texture_view,
+                    ),
+                }],
+            }),
+            &self.texture,
+        );
+    }
+}
+
+fn create_texture(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    layers: u32,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("iced_wgpu::image texture atlas"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}

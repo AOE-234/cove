@@ -1,0 +1,161 @@
+use super::*;
+
+impl Prev {
+    pub(super) fn on_open_explorer_in_new_window(&mut self) -> Task<Message> {
+        let doc = self
+            .focused
+            .filter(|id| self.windows.contains_key(id))
+            .and_then(|id| self.active(id))
+            .unwrap_or(DocId(0));
+        Task::perform(dialog::open_files(), move |result| {
+            Message::DialogFinished(OpenFrom::NewWindow, doc, result)
+        })
+    }
+
+    pub(super) fn on_recent_files_read(
+        &mut self,
+        read: u64,
+        found: Option<Vec<start::RecentFile>>,
+    ) -> Task<Message> {
+        self.recent_slow = false;
+        let again = std::mem::take(&mut self.recent_again);
+        let listed = match found {
+            Some(files) if read == self.recent_reads => self.list_recent_files(files),
+            _ => Task::none(),
+        };
+        let more = if again {
+            self.refresh_recent_files()
+        } else {
+            Task::none()
+        };
+        Task::batch([listed, more])
+    }
+
+    pub(super) fn on_customize_share(&mut self) -> Task<Message> {
+        let Some(window) = self.focused else {
+            return Task::none();
+        };
+        self.refresh_share_customizer_entries();
+        if let Some(w) = self.windows.get_mut(&window) {
+            w.share_customizer_open = true;
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_close_share_customizer(&mut self, id: window::Id) -> Task<Message> {
+        if let Some(w) = self.windows.get_mut(&id) {
+            w.share_customizer_open = false;
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_toggle_share_entry(
+        &mut self,
+        entry_id: String,
+        enabled: bool,
+    ) -> Task<Message> {
+        if enabled {
+            self.settings.share_hidden.retain(|id| id != &entry_id);
+        } else if !self.settings.share_hidden.contains(&entry_id) {
+            self.settings.share_hidden.push(entry_id);
+        }
+        self.save_settings();
+        Task::none()
+    }
+
+    pub(super) fn on_move_share_entry(&mut self, entry_id: String, delta: i8) -> Task<Message> {
+        if self.share_customizer_entries.is_empty() {
+            self.refresh_share_customizer_entries();
+        }
+        let entries = &self.share_customizer_entries;
+        let Some(pos) = entries.iter().position(|e| e.id == entry_id) else {
+            return Task::none();
+        };
+        let target = pos
+            .saturating_add_signed(delta.into())
+            .min(entries.len() - 1);
+        self.on_reorder_share(pos, target)
+    }
+
+    pub(super) fn on_reorder_share(&mut self, from: usize, to: usize) -> Task<Message> {
+        if self.share_customizer_entries.is_empty() {
+            self.refresh_share_customizer_entries();
+        }
+        let len = self.share_customizer_entries.len();
+        if from < len && to < len && from != to {
+            let item = self.share_customizer_entries.remove(from);
+            self.share_customizer_entries.insert(to, item);
+            self.settings.share_order = self
+                .share_customizer_entries
+                .iter()
+                .map(|e| e.id.clone())
+                .collect();
+            self.save_settings();
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_restore_share_defaults(&mut self) -> Task<Message> {
+        self.settings.share_order.clear();
+        self.settings.share_hidden.clear();
+        self.refresh_share_customizer_entries();
+        self.save_settings();
+        Task::none()
+    }
+
+    pub(super) fn on_share_apps_chosen(&mut self, chosen: Vec<PathBuf>) -> Task<Message> {
+        let mut apps = self.settings.share_apps.clone();
+        for app in chosen
+            .into_iter()
+            .filter(|path| path.exists())
+            .map(|path| prev_store::paths::canonical(&path))
+        {
+            if prev::share::app_kind(&app) != prev::share::AppKind::Missing
+                && !apps
+                    .iter()
+                    .any(|stored| *stored == app || prev_store::paths::canonical(stored) == app)
+            {
+                apps.push(app);
+            }
+        }
+        self.save_share_apps(apps);
+        self.refresh_share_customizer_entries();
+        Task::none()
+    }
+
+    pub(super) fn on_menu_command(&mut self, action: Action) -> Task<Message> {
+        let target = self
+            .focused
+            .filter(|id| self.windows.contains_key(id))
+            .or_else(|| self.windows.keys().next().copied())
+            .and_then(|id| self.active(id));
+        match (target, action) {
+            (Some(id), action) => self.shortcut(id, action),
+            (None, Action::ReopenClosedTab) => self.reopen_closed(),
+            (None, Action::Quit) => self.quit_when_saved(),
+            (None, Action::NewWindow | Action::StartScreen) => self.new_start_window(),
+            (None, Action::Settings) => {
+                let opened = self.new_start_window();
+                let settings = self
+                    .focused
+                    .or_else(|| self.windows.keys().next().copied())
+                    .and_then(|id| self.active(id))
+                    .map_or_else(Task::none, |doc| self.perform(doc, Action::Settings));
+                Task::batch([opened, settings])
+            }
+            (None, Action::Open | Action::OpenFolder | Action::NewTab) => Task::perform(
+                dialog::open_selection(action == Action::OpenFolder),
+                Message::OpenChosen,
+            ),
+            (None, Action::CombineFiles) => {
+                let opened = self.new_start_window();
+                let combine = self
+                    .focused
+                    .or_else(|| self.windows.keys().next().copied())
+                    .map_or_else(Task::none, |id| self.open_combine_dialog(id));
+                Task::batch([opened, combine])
+            }
+            (None, _) => Task::none(),
+        }
+    }
+}

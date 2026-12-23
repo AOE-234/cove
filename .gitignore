@@ -1,0 +1,5 @@
+/target
+*.swp
+.DS_Store
+# The commit, for a copy of the source without .git: crates/prev-app/build.rs.
+/BUILD

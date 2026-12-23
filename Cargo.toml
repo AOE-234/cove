@@ -1,0 +1,161 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "2.4.2"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/AOE-234/cove"
+
+[workspace.dependencies]
+prev-test-kit = { path = "crates/prev-test-kit" }
+prev-app = { path = "crates/prev-app", default-features = false }
+prev-pdf-ui = { path = "crates/prev-pdf-ui" }
+prev-photo-ui = { path = "crates/prev-photo-ui" }
+prev-chrome = { path = "crates/prev-chrome", default-features = false }
+prev-markdown = { path = "crates/prev-markdown" }
+prev-image = { path = "crates/prev-image" }
+prev-pdf = { path = "crates/prev-pdf" }
+prev-store = { path = "crates/prev-store" }
+prev-assist = { path = "crates/prev-assist" }
+prev-heif = { path = "crates/prev-heif" }
+prev-windows = { path = "crates/prev-windows" }
+# iced's own defaults less what Cove does itself.
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "canvas", "image-without-codecs", "lazy"] }
+# Material Design 3 for iced; [patch] below has the copy in use.
+scramble-ui = { path = "vendor/scramble-ui", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The headless tests lay out and draw hundreds of windows. Level 1 keeps them
+# fast and rebuilds about 28% quicker than level 2.
+[profile.test.package.prev-test-kit]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-app]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-pdf-ui]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-photo-ui]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+# The whole program at once: 11% smaller than "thin", and no slower at anything
+# measured on the Mac (22 Dec 2026).
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Favor size where nobody waits. What draws a page or a picture, and what lays
+# out a window again on every change (prev-chrome, scramble-ui, iced_core,
+# iced_widget), stays at the release default: for size, a window with a long
+# folder list took 1.5 to 1.8 times as long to lay out (Mac, 22 Dec 2026).
+[profile.release.package.prev-app]
+opt-level = "z"
+
+[profile.release.package.prev-markdown]
+opt-level = "z"
+
+[profile.release.package.prev-store]
+opt-level = "z"
+
+[profile.release.package.prev-assist]
+opt-level = "z"
+
+[profile.release.package.naga]
+opt-level = "z"
+
+[profile.release.package.mermaid-rs-renderer]
+opt-level = "z"
+
+[profile.release.package.latex-rust]
+opt-level = "z"
+
+[profile.release.package.winit]
+opt-level = "z"
+
+[profile.release.package.muda]
+opt-level = "z"
+
+[profile.release.package.regex-automata]
+opt-level = "z"
+
+[profile.release.package.regex-syntax]
+opt-level = "z"
+
+[profile.release.package.pulldown-cmark]
+opt-level = "z"
+
+[profile.release.package.toml]
+opt-level = "z"
+
+[profile.release.package.toml_edit]
+opt-level = "z"
+
+[profile.release.package.prev-frame-timing]
+opt-level = "z"
+
+[profile.release.package.usvg]
+opt-level = "z"
+
+[profile.release.package.aho-corasick]
+opt-level = "z"
+
+[profile.release.package.i18n-embed]
+opt-level = "z"
+
+[profile.release.package.fluent-bundle]
+opt-level = "z"
+
+[profile.release.package.iced_winit]
+opt-level = "z"
+
+[profile.release.package.iced_runtime]
+opt-level = "z"
+
+[profile.release.package.iced_program]
+opt-level = "z"
+
+[profile.release.package.serde_json]
+opt-level = "z"
+
+[patch.crates-io]
+mupdf-sys = { path = "vendor/mupdf-sys" }
+# Device callbacks that cannot abort on unusual PDF text; see vendor/PATCHES.md.
+mupdf = { path = "vendor/mupdf" }
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_winit = { path = "vendor/iced_winit" }
+iced_wgpu = { path = "vendor/iced_wgpu" }
+# Right to left text in text inputs; the copies live with scramble-ui, see
+# its vendor/PATCHES.md.
+iced_graphics = { path = "vendor/scramble-ui/vendor/iced_graphics" }
+iced_widget = { path = "vendor/scramble-ui/vendor/iced_widget" }
+# Dropped files, pointers and the keyboard layout in use; see vendor/PATCHES.md.
+winit = { path = "vendor/winit" }
+# Windows' graphics card ready sooner; see vendor/PATCHES.md.
+wgpu-hal = { path = "vendor/wgpu-hal" }
+
+# The interface library with Cove's coral theme.
+[patch."https://github.com/scrambletools/scramble-ui"]
+scramble-ui = { path = "vendor/scramble-ui" }

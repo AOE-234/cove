@@ -1,0 +1,150 @@
+//! A press that belongs to what was pressed, not to where it was pressed.
+//!
+//! Iced keeps a button's state, including a mouse press in progress, by
+//! the button's place in the widget tree. In a list whose rows can change
+//! while the mouse is down (a recent file removed, two swapped, a picture
+//! replaced), the row under the pointer at the release can be another
+//! file's, and the plain button would open it. [`Bound`] names what its
+//! content stands for; when the widget at its place stands for something
+//! else, everything under it starts afresh, so the press is forgotten and
+//! the release does nothing. A press and release on an unchanged row work
+//! as they always did.
+
+use iced::advanced::layout::Layout;
+use iced::advanced::widget::{Tree, tree};
+use iced::advanced::{Clipboard, Shell, Widget, renderer};
+use iced::{Element, Event, Rectangle, mouse};
+
+type Observe<'a, M> = Box<dyn Fn(&Event, mouse::Cursor, Rectangle) -> Option<(M, bool)> + 'a>;
+
+/// `content`, whose state lasts only while it stands for `target`.
+pub struct Bound<'a, T, Message, Theme, Renderer> {
+    target: T,
+    keyboard_blocked: bool,
+    keep_modifiers: bool,
+    observe: Option<Observe<'a, Message>>,
+    content: Element<'a, Message, Theme, Renderer>,
+}
+
+impl<'a, T, Message, Theme, Renderer> Bound<'a, T, Message, Theme, Renderer> {
+    pub fn new(target: T, content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
+        Self {
+            target,
+            keyboard_blocked: false,
+            keep_modifiers: false,
+            observe: None,
+            content: content.into(),
+        }
+    }
+
+    pub fn block_keyboard(mut self, blocked: bool) -> Self {
+        self.keyboard_blocked = blocked;
+        self
+    }
+
+    /// A second viewport still hears of Ctrl, for zooming by a pinch or the
+    /// wheel over it.
+    pub fn viewport_only(mut self) -> Self {
+        self.keyboard_blocked = true;
+        self.keep_modifiers = true;
+        self
+    }
+
+    pub fn observe(
+        mut self,
+        observe: impl Fn(&Event, mouse::Cursor, Rectangle) -> Option<(Message, bool)> + 'a,
+    ) -> Self {
+        self.observe = Some(Box::new(observe));
+        self
+    }
+}
+
+/// What the content at this place stood for when its state was made.
+struct Target<T>(T);
+
+impl<T, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for Bound<'_, T, Message, Theme, Renderer>
+where
+    T: Clone + PartialEq + 'static,
+    Renderer: renderer::Renderer,
+{
+    crate::delegate_widget!(
+        self.content,
+        Message, Theme, Renderer => children, size, size_hint, layout, draw, operate, mouse_interaction, overlay
+    );
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Target<T>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Target(self.target.clone()))
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let was = tree.state.downcast_mut::<Target<T>>();
+        if was.0 == self.target {
+            tree.diff_children(std::slice::from_ref(&self.content));
+        } else {
+            was.0 = self.target.clone();
+            tree.children = self.children();
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if self.keyboard_blocked
+            && matches!(event, Event::Keyboard(_) | Event::InputMethod(_))
+            && !(self.keep_modifiers
+                && matches!(
+                    event,
+                    Event::Keyboard(iced::keyboard::Event::ModifiersChanged(_))
+                ))
+        {
+            return;
+        }
+        if let Some((message, capture)) = self
+            .observe
+            .as_ref()
+            .and_then(|observe| observe(event, cursor, layout.bounds()))
+        {
+            shell.publish(message);
+            if capture {
+                shell.capture_event();
+                return;
+            }
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+}
+
+impl<'a, T, Message, Theme, Renderer> From<Bound<'a, T, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    T: Clone + PartialEq + 'static,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: renderer::Renderer + 'a,
+{
+    fn from(bound: Bound<'a, T, Message, Theme, Renderer>) -> Self {
+        Element::new(bound)
+    }
+}

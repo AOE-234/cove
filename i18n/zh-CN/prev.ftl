@@ -1,0 +1,671 @@
+# The English, i18n/en/prev.ftl, says what each message is for. What is missing here shows in English.
+
+## Language
+
+language-name = 简体中文
+
+## Common
+
+common-cancel = 取消
+common-close = 关闭
+common-save = 保存
+
+## Settings
+
+settings-title = 设置
+settings-appearance = 外观
+settings-colors = 颜色
+settings-windows = 窗口
+settings-default-app = 默认应用
+settings-default-app-label = 用 Cove 打开文件
+settings-default-app-note = Windows 只允许在其自身的“设置”中选择默认应用。此按钮会在那里打开 Cove 的页面。
+settings-default-app-status = { $total } 种文件类型中有 { $set } 种用 Cove 打开。
+settings-default-app-button = 设为默认
+settings-default-app-failed = 无法将 Cove 设为默认：{ $error }
+settings-storage = 存储位置
+settings-version = Cove { $version }（{ $build }）
+
+## Markup toolbar
+
+markup-tool-select = 选择
+markup-tool-area = 矩形选择
+markup-tool-highlight = 高亮
+markup-tool-note = 备注
+markup-tool-sign = 签名
+markup-tool-redact = 涂黑
+markup-apply-redactions = 应用涂黑
+markup-shape-style = 形状样式
+markup-border-color = 边框颜色
+markup-fill-color = 填充颜色
+markup-text-style = 文本样式
+markup-text-bold = 粗体
+markup-text-italic = 斜体
+markup-text-box-color = 文本框颜色
+markup-delete = 删除
+markup-undo = 撤销
+markup-redo = 重做
+
+## Markup menus
+
+markup-shape-rectangle = 矩形
+markup-shape-rounded-rectangle = 圆角矩形
+markup-shape-oval = 椭圆
+markup-shape-line = 直线
+markup-shape-arrow = 箭头
+markup-shape-star = 星形
+markup-shape-polygon = 多边形
+markup-shape-speech-bubble = 对话气泡
+markup-shape-loupe = 放大镜
+markup-shape-mask = 遮罩
+markup-style-highlight = 高亮
+markup-style-underline = 下划线
+markup-style-strikethrough = 删除线
+markup-style-squiggly = 波浪线
+markup-menu-color = 颜色
+markup-menu-font = 字体
+markup-menu-size = 大小
+markup-menu-alignment = 对齐
+markup-line-width = { $width } pt
+markup-dashed = 虚线
+
+## Notes
+
+markup-kind-note = 备注
+markup-kind-text-box = 文本框
+markup-kind-stamp = 图章
+markup-kind-redaction = 涂黑
+markup-kind-shape = 形状
+markup-note-done = 完成
+markup-note-placeholder = 输入备注
+markup-notes-empty = 没有高亮或备注
+markup-notes-empty-hint = 高亮、备注和文本框会显示在这里。
+markup-notes-page = 第 { $page } 页
+
+## Markup errors
+
+markup-change-failed = 无法更改文档：{ $error }
+markup-copy-area-failed = 无法复制该区域：{ $error }
+markup-document-closed = 文档已关闭
+markup-render-area-failed = 无法渲染该区域
+markup-copy-stopped = 复制已中断
+
+## Signatures
+
+signature-menu-empty = 还没有签名。
+signature-delete = 删除签名
+signature-create = 创建签名…
+signature-dialog-title = 创建签名
+signature-tab-draw = 手写
+signature-tab-type = 键入
+signature-tab-image = 图像
+signature-draw-hint = 使用鼠标、手写笔或触控板在线上签名。
+signature-your-name = 你的姓名
+signature-image-hint = 选择一张写在白纸上的签名照片或扫描件。
+signature-choose-image = 选择图像…
+signature-description = 描述，例如全名或姓名首字母
+signature-clear = 清除
+signature-ink = 墨水
+signature-thickness = 粗细
+signature-sign-first = 请先签名，然后保存。
+signature-default-name = 签名 { $number }
+signature-change-failed = 无法更改签名：{ $error }
+signature-removing-stopped = 移除已中断
+signature-saving-stopped = 保存已中断
+signature-reading-stopped = 读取已中断
+signature-not-an-image = 该文件不是 Cove 可以读取的图像
+signature-no-frames = 该图像没有帧
+signature-not-found = 在图像中未找到签名
+
+## Dragging
+
+drag-pages-need-document = 页面可以拖放到文档上。
+drag-image-unsupported = Cove 无法打开此图像。
+drag-area-failed = 无法拖移该区域：{ $error }
+drag-pages-failed = 无法拖移页面：{ $error }
+drag-start-failed = 无法开始拖移。
+drag-file-pages = 页面
+drag-file-one-page = { $name }（第 { $page } 页）
+drag-file-page-range = { $name }（第 { $first }–{ $last } 页）
+drag-file-image = 图像
+
+## PDF window
+
+pdf-opening = 正在打开…
+pdf-open-failed = Cove 无法打开此文档
+pdf-no-pages = 此文档没有页面。
+pdf-document-closed = 文档已关闭
+pdf-keep-original-failed = 无法保留原始版本：{ $error }
+pdf-save-failed = 无法保存：{ $error }
+pdf-nothing-to-paste = 没有可粘贴的内容。
+pdf-pasting-stopped = 粘贴已中断
+pdf-file-dialog-failed = 无法显示文件对话框：{ $error }
+pdf-bookmarks-save-failed = 无法保存书签：{ $error }
+pdf-bookmark-page = 第 { $page } 页
+pdf-password-protected = “{ $name }”受密码保护
+pdf-password = 密码
+pdf-password-wrong = 密码不正确，请重试。
+pdf-unlock = 解锁
+pdf-sidebar = 边栏
+pdf-page-of = / { $count }
+pdf-fit-page = 适合页面
+pdf-fit-width = 适合宽度
+pdf-view-two-pages = 双页
+pdf-undo = 撤销
+pdf-redo = 重做
+pdf-rotate-left = 向左旋转
+pdf-rotate-right = 向右旋转
+pdf-inspector = 检查器
+pdf-markup = 标记
+pdf-search = 搜索
+pdf-searching = 正在搜索…
+pdf-search-match = { $current } / { $total }
+pdf-search-match-more = { $current } / { $total }+
+pdf-inspector-file = 文件
+pdf-inspector-document = 文档
+pdf-inspector-pages = 页面
+pdf-inspector-title = 标题
+pdf-inspector-author = 作者
+pdf-inspector-subject = 主题
+pdf-inspector-keywords = 关键词
+pdf-inspector-created = 创建时间
+pdf-inspector-modified = 修改时间
+pdf-inspector-application = 应用程序
+pdf-inspector-producer = PDF 生成器
+pdf-inspector-version = 版本
+pdf-inspector-security = 安全性
+pdf-inspector-not-encrypted = 未加密
+pdf-inspector-encrypted = 已加密（{ $method }）
+pdf-inspector-page-count = { $count } 页
+pdf-inspector-page-size = 页面大小
+pdf-inspector-page-size-value = { $width_mm } × { $height_mm } mm（{ $width_in } × { $height_in } in）
+pdf-loading = 正在载入…
+pdf-tab-pages = 页面
+pdf-tab-contents = 目录
+pdf-tab-notes = 高亮和备注
+pdf-tab-bookmarks = 书签
+pdf-no-outline = 没有目录
+pdf-no-outline-detail = 此文档没有大纲。
+pdf-no-bookmarks = 没有书签
+pdf-no-bookmarks-detail = 按 { $keys } 可为页面添加书签。
+pdf-no-bookmarks-detail-unbound = 添加了书签的页面会显示在这里。
+pdf-remove-bookmark = 移除书签
+
+## Page editing
+
+pages-insert-blank = 插入空白页
+pages-insert-file = 从文件插入…
+pages-copy = 复制页面
+pages-paste = 粘贴 { $count } 个页面
+pages-crop = 裁剪到所选范围
+pages-select-all = 选择全部页面
+pages-delete = 删除页面
+pages-apply-redactions = 应用涂黑…
+pages-no-copied = 没有可粘贴的已复制页面。
+pages-copied = 已复制 { $count } 个页面。
+pages-copy-failed = 无法复制页面：{ $error }
+pages-reading-stopped = 读取已中断
+pages-read-failed = 无法读取文件：{ $error }
+pages-at-least-one = 文档至少需要一个页面。
+pages-crop-needs-area = 请先用矩形选择工具选择一个区域。
+pages-change-failed = 无法更改页面：{ $error }
+pages-no-redactions = 没有可应用的涂黑。
+pages-redactions-applied = 已应用 { $count } 处涂黑。
+pages-forget-versions-failed = 无法删除早期版本：{ $error }
+pages-redact-title = 要应用涂黑吗？
+pages-redact-body = { $count } 处标记下的文本、图像和绘图将从文档中永久移除，标记会变成黑色方块。此操作无法撤销，并且 Cove 保留的此文件的早期版本也会被删除。
+pages-redact-apply = 应用
+
+## PDF export
+
+pages-export-title = 导出
+pages-export-format = 格式
+pages-export-reduce = 减小文件大小（图像为 150 dpi）
+pages-export-flatten = 拼合注释和表单域
+pages-export-flatten-detail = 标记和已填写的表单域将成为页面的一部分，无法再编辑。尚未应用的涂黑标记不会包含在内。
+pages-export-encrypt = 使用密码加密
+pages-export-password = 密码
+pages-export-verify-password = 验证密码
+pages-export-resolution = 分辨率
+pages-export-dpi = { $dpi } dpi
+pages-export-quality = 质量
+pages-export-quality-low = 低
+pages-export-quality-medium = 中
+pages-export-quality-high = 高
+pages-export-quality-best = 最佳
+pages-export-one-file = 所有页面导出到一个文件中。
+pages-export-file-per-page = 每个页面保存为单独的文件，并在你选择的名称后编号。
+pages-export-selected-only = 仅所选的 { $count } 页
+pages-export-choose = 导出…
+pages-export-no-password = 请输入密码。
+pages-export-password-mismatch = 密码不匹配。
+pages-export-file-name = { $name }（已导出）
+pages-export-untitled = 文档
+pages-export-same-file = 请导出到新文件；此文档会自动保存。
+pages-export-exporting = 正在导出“{ $name }”…
+pages-export-done = 已导出“{ $name }”。
+pages-export-done-images = 已导出 { $count } 张图像。
+pages-export-failed = 无法导出：{ $error }
+pages-export-stopped = 导出已中断
+
+## Start window
+
+app-start-open = 打开…
+app-viewer-missing = { $kind }：此查看器尚未完成。
+app-cannot-open = Cove 无法打开此类文件。
+app-cannot-read = Cove 无法读取此文件：{ $error }
+app-kind-pdf = PDF 文档
+app-kind-image = { $format } 图像
+app-kind-svg = SVG 绘图
+app-kind-markdown = Markdown 文档
+app-file-dialog-failed = 无法显示文件对话框：{ $error }
+
+## Actions
+
+action-open = 打开
+action-settings = 设置
+
+## Toolbar
+
+app-toolbar-more = 更多
+
+## File facts
+
+app-fact-name = 名称
+app-fact-folder = 文件夹
+app-fact-size = 大小
+app-fact-modified = 修改时间
+app-size-bytes = { $count } 字节
+app-size-kb = { $size } KB
+app-size-mb = { $size } MB
+app-size-gb = { $size } GB
+app-size-tb = { $size } TB
+
+## Links and clipboard
+
+app-link-open-failed = 无法打开 { $uri }：{ $error }
+app-copy-no-pixels = 该区域没有像素
+app-clipboard-open-failed = 无法打开剪贴板：{ $error }
+
+## Printing
+
+print-failed = 无法打印：{ $error }
+print-stopped = 打印已中断
+print-no-window = 无法打印：没有可显示打印对话框的窗口
+print-dialog-failed = 无法显示打印对话框：{ $error }
+print-job-not-started = 打印机未开始打印任务
+print-printer-stopped = 打印机已停止
+
+## File dialogs
+
+dialog-open = 打开
+dialog-filter-all = 所有支持的文件
+dialog-filter-pdf = PDF 文档
+dialog-filter-images = 图像
+dialog-filter-svg = SVG 绘图
+dialog-filter-markdown = Markdown
+dialog-choose-signatures = 选择签名文件夹
+dialog-choose-versions = 选择版本历史记录文件夹
+
+## Settings, continued
+
+settings-language = 语言
+settings-language-system = 系统默认：{ $language }
+settings-input-language = 输入语言
+settings-input-language-system = 跟随键盘布局
+settings-input-language-note = 决定空文本框从哪一侧开始。你键入的文本保持其自身的方向。
+settings-appearance-system = 系统
+settings-appearance-light = 浅色
+settings-appearance-dark = 深色
+settings-system-accent-note = 颜色根据系统的强调色生成。
+settings-accent-chosen-note = 颜色根据下方选择的颜色生成。
+settings-animations = 动画
+settings-animations-note = 滑动的栏、面板和页面，以及柔和淡入淡出的菜单和对话框。
+settings-animations-reduced = 系统要求减弱动态效果时关闭。
+settings-recent-previews = 显示最近文件的预览
+settings-recent-previews-note = 在开始窗口中为每个最近的 PDF 或图像显示一张小图。关闭时，各行只显示其类型的图块，不读取任何最近文件。
+settings-storage-signatures = 签名文件夹
+settings-storage-versions = 版本历史记录文件夹
+settings-storage-bookmarks = 书签文件
+settings-storage-apply = 应用
+settings-storage-choose = 选择…
+settings-storage-note = 已存放在旧位置的文件会留在原处；如需继续使用，请将它们移过去。Cove 的应用设置保存在 { $file } 中。
+settings-save-failed = 无法保存设置：{ $error }
+settings-full-path = 请使用完整路径，例如 C:\Cove。
+settings-path-is-folder = { $path } 是文件夹，不是文件。
+settings-folder-missing = 文件夹 { $path } 不存在。请先创建它，或选择一个文件夹。
+settings-path-is-file = { $path } 是文件，不是文件夹。
+settings-cannot-write = Cove 无法写入 { $path }：{ $error }。
+
+## Export dialog
+
+export-title = 导出
+export-format = 格式
+export-quality = 质量
+export-size = 大小
+export-choose = 导出…
+export-menu-export = 导出…
+export-menu-print = 打印…
+export-format-webp = WebP（无损）
+export-format-unknown = 图像
+export-quality-low = 低
+export-quality-medium = 中
+export-quality-high = 高
+export-quality-best = 最佳
+export-size-actual = 实际大小
+export-size-scale = { $scale }×
+export-size-pixels = { $width } × { $height } 像素
+export-dialog-failed = 无法显示保存对话框：{ $error }
+export-done = 已导出 { $path }
+export-failed = 无法导出：{ $error }
+export-stopped = 导出已中断
+
+## Image window
+
+image-marked-no-edit = 带有标记的图像无法编辑。请导出以保留标记，或删除标记并关闭标记栏。
+image-loading-stopped = 载入已中断
+image-reverting-stopped = 复原已中断
+image-rendering-stopped = 渲染已中断
+image-saving-stopped = 保存已中断
+image-markup-stopped = 标记已中断
+image-no-version-store = 没有保存版本的位置
+image-revert-failed = 无法复原：{ $error }
+image-read-failed = 无法读取 { $path }：{ $error }
+image-keep-original-failed = 无法保留原始版本：{ $error }
+image-save-failed = 无法保存 { $path }：{ $error }
+image-markup-start-failed = 无法开始标记：{ $error }
+image-cannot-edit = 动画和 SVG 绘图无法编辑。
+image-mark-up-wait = 请等待编辑完成，然后再添加标记。
+image-crop-needs-selection = 请先拖出一个选区（选择工具），然后再裁剪。
+image-size-needed = 请输入以像素为单位的宽度和高度。
+image-cannot-save-format = 对“{ $name }”的更改无法以其格式保存。请使用导出（{ $keys }）。
+image-cannot-save-format-unbound = 对“{ $name }”的更改无法以其格式保存。请使用导出。
+image-cannot-export-animation = 暂时无法导出动画。
+image-drop-pages = 页面可以拖放到文档上。
+image-drag-failed = 无法开始拖移。
+image-picture-save-failed = 无法将图像保存到“下载”文件夹。
+image-open-failed = Cove 无法打开此图像
+image-opening = 正在打开…
+image-name-mismatch-title = 名称与格式不符
+image-name-mismatch = “{ $name }”将保存为 { $format } 文件，但其名称以 .{ $extension } 结尾。其他应用可能无法打开它。
+image-name-mismatch-no-extension = “{ $name }”将保存为 { $format } 文件，但其名称没有扩展名。其他应用可能无法打开它。
+image-choose-again = 重新选择
+image-save-as-is = 按原样保存
+image-dimensions = { $width } × { $height }
+image-frame-position = 帧 { $current } / { $total }
+image-position = { $current } / { $total }
+image-fit = 适合窗口
+image-undo = 撤销
+image-redo = 重做
+image-inspector = 检查器
+image-adjust-color = 调整颜色
+image-adjust-size = 调整大小
+image-exposure = 曝光
+image-contrast = 对比度
+image-saturation = 饱和度
+image-temperature = 色温
+image-tint = 色调
+image-sepia = 棕褐色
+image-sharpness = 锐度
+image-levels = 色阶
+image-black-point = 黑点
+image-midtones = 中间调
+image-white-point = 白点
+image-reset-all = 全部复位
+image-current-size = 当前大小：{ $width } × { $height } 像素
+image-width = 宽度
+image-height = 高度
+image-scale-proportionally = 按比例缩放
+image-resize = 调整大小
+image-inspector-loading = 正在载入…
+image-file = 文件
+image-format = 格式
+image-dimensions-label = 尺寸
+image-pixels = { $width } × { $height } 像素
+image-no-camera = 没有相机信息。
+image-location = 位置
+image-remove-location = 移除位置信息
+image-no-location = 没有位置信息。
+image-keywords-description = 关键词和描述
+image-keywords-hint = 关键词，以逗号分隔
+image-description = 描述
+image-keywords-unsupported = 关键词可以保存在 JPEG、PNG 和 WebP 文件中。
+image-revert-to = 复原到
+image-no-versions = 没有早期版本。
+image-revert = 复原
+image-close-title = 不导出标记就关闭吗？
+image-close-body = 图像上的标记仅在其窗口打开期间保留。要保留标记，请导出图像：标记会绘制到你保存的副本中。
+image-close-anyway = 仍然关闭
+
+## Markdown
+
+markdown-reading-stopped = 读取已中断
+markdown-read-failed = Cove 无法读取此文件
+markdown-draw-failed = 无法绘制文档
+markdown-export-size = 整个文档，{ $width } × { $height } 像素
+markdown-match = { $current } / { $total }
+markdown-search = 搜索
+markdown-inspector = 检查器
+markdown-file = 文件
+markdown-document = 文档
+markdown-words = 字数
+markdown-lines = 行数
+markdown-pictures = 图片
+
+## Image details
+
+image-meta-camera = 相机
+image-meta-exposure = 曝光
+image-meta-image = 图像
+image-meta-make = 制造商
+image-meta-model = 型号
+image-meta-lens = 镜头
+image-meta-exposure-time = 曝光时间
+image-meta-f-number = 光圈值
+image-meta-iso = ISO
+image-meta-focal-length = 焦距
+image-meta-exposure-bias = 曝光补偿
+image-meta-flash = 闪光灯
+image-meta-date-taken = 拍摄日期
+image-meta-orientation = 方向
+image-meta-color-space = 色彩空间
+image-meta-software = 软件
+image-meta-artist = 作者
+image-meta-copyright = 版权
+image-meta-seconds = { $value } s
+image-meta-millimeters = { $value } mm
+image-meta-ev = { $value } EV
+image-meta-orientation-value = { $value ->
+    [1] 正常
+    [2] 水平镜像
+    [3] 旋转 180°
+    [4] 垂直镜像
+    [5] 水平镜像，逆时针旋转 90°
+    [6] 顺时针旋转 90°
+    [7] 水平镜像，顺时针旋转 90°
+    [8] 逆时针旋转 90°
+   *[other] 未知（{ $value }）
+}
+image-meta-flash-value = { $fired ->
+    [yes] 已闪光
+   *[no] 未闪光
+}{ $mode ->
+    [on] ，强制闪光
+    [off] ，关闭
+    [auto] ，自动
+   *[unknown] {""}
+}{ $redeye ->
+    [yes] ，防红眼
+   *[no] {""}
+}
+image-meta-color-space-value = { $space ->
+    [srgb] sRGB
+    [adobe] Adobe RGB
+    [uncalibrated] 未校准
+   *[other] 其他（{ $code }）
+}
+
+## Errors
+
+error-pdf-open = 无法打开文档：{ $detail }
+error-pdf-page-out-of-range = 第 { $page } 页不存在
+error-pdf-password-protected = 文档受密码保护；请打开它，然后复制其页面
+error-pdf-no-pages = 没有可提取的页面
+error-pdf-crop-outside = 裁剪区域在页面之外
+error-pdf-closed = 文档已关闭
+error-pdf-saved-unreadable = 保存的文档无法再打开
+error-image-read = 无法读取文件：{ $detail }
+error-image-invalid = 图像已损坏或无效：{ $detail }
+error-image-unsupported = 暂不支持 { $format } 图像
+error-image-encode = 无法编码图像：{ $detail }
+error-exif-malformed = EXIF 数据格式错误
+error-settings-read = 无法读取设置：{ $detail }
+error-settings-invalid = 设置无效：{ $detail }
+error-remove-location = 无法移除位置：{ $error }
+error-location-unsupported = 只能从 JPEG、PNG、WebP 和 TIFF 文件中移除位置信息
+error-xmp-unsupported = 关键词和描述只能保存在 JPEG、PNG 和 WebP 文件中
+
+## Formats
+
+format-camera-raw = 相机 RAW
+
+## The menu
+
+menu-about = 关于 Cove
+menu-settings = 设置…
+menu-quit = 退出
+menu-file = 文件
+menu-open = 打开…
+menu-clear-recent = 清除菜单
+menu-close = 关闭窗口
+menu-export = 导出…
+menu-share = 共享
+menu-print = 打印…
+menu-edit = 编辑
+menu-undo = 撤销
+menu-redo = 重做
+menu-cut = 剪切
+menu-copy = 复制
+menu-paste = 粘贴
+menu-select-all = 全选
+menu-find = 查找
+menu-find-next = 查找下一个
+menu-find-previous = 查找上一个
+menu-view = 查看
+menu-hide-sidebar = 隐藏边栏
+menu-thumbnails = 缩略图
+menu-contents = 目录
+menu-notes = 高亮和备注
+menu-bookmarks = 书签
+menu-zoom-in = 放大
+menu-zoom-out = 缩小
+menu-actual-size = 实际大小
+menu-zoom-to-fit = 缩放以适合
+menu-inspector = 显示检查器
+menu-slideshow = 幻灯片放映
+menu-full-screen = 全屏
+menu-go = 前往
+menu-next-page = 下一页
+menu-previous-page = 上一页
+menu-go-to-page = 前往页面…
+menu-bookmark = 添加书签
+menu-tools = 工具
+menu-markup = 显示标记工具栏
+menu-rotate-left = 向左旋转
+menu-rotate-right = 向右旋转
+menu-crop = 裁剪
+menu-adjust-color = 调整颜色…
+menu-window = 窗口
+menu-minimize = 最小化
+menu-zoom = 最大化
+
+## Outside control
+
+settings-tab-general = 通用
+settings-tab-agents = 智能体
+settings-allow-outside-control = 允许外部控制
+settings-allow-outside-control-note = AI 智能体可以通过 Cove --mcp 读取和更改你在 Cove 中的文件。每个新智能体接入前，Cove 都会先询问。
+settings-allowed-agents = 已允许：{ $agents }
+settings-forget-agents = 忘记
+agent-prompt-title = 允许 { $agent } 控制 Cove？
+agent-prompt-body = { $agent } 请求使用 Cove 的外部控制，以读取和更改你打开的文件。你可以在“设置”中关闭外部控制。
+agent-prompt-allow = 允许
+agent-prompt-deny = 不允许
+settings-ask-before-note = 智能体执行以下操作前先询问：
+settings-ask-reading = 读取文件
+settings-ask-viewing = 更改视图或窗口
+settings-ask-marking-up = 为文件添加标记
+agent-ask-read = 允许 { $agent } 读取此文件？
+agent-ask-view = 允许 { $agent } 更改视图？
+agent-ask-markup = 允许 { $agent } 为此文件添加标记？
+agent-ask-body = { $agent } 请求使用“{ $tool }”。你可以在“设置”中选择 Cove 询问哪些操作。
+
+## The assistant
+
+settings-tab-assistant = 助手
+settings-assistant-none = 还没有模型。请在下方添加：本地模型（例如 Ollama 的模型）只在这台电脑上运行；云端模型需要其提供商的 API 密钥。
+settings-assistant-in-use = 使用中
+settings-assistant-use = 使用
+settings-assistant-remove = 移除
+settings-assistant-add = 添加模型
+settings-assistant-compatible = 兼容 OpenAI 的服务器
+settings-assistant-model = 模型，例如 { $example }
+settings-assistant-key = API 密钥
+settings-assistant-address = 地址，例如 { $example }
+settings-assistant-context = 上下文
+settings-assistant-context-size = { $thousands }K Token
+settings-assistant-context-note = 调大后，助手在一次对话中可以读取文件的更多内容，但模型会占用更多内存，回答也可能变慢。
+settings-assistant-add-button = 添加
+settings-assistant-use-key = 继续
+settings-assistant-key-where = 在 { $provider } 的网站上创建密钥，然后粘贴到这里。
+settings-assistant-get-key = 获取 API 密钥
+settings-assistant-key-kept = 你的 { $provider } 密钥保存在系统密钥环中。
+settings-assistant-change-key = 更改密钥
+settings-assistant-key-refused = { $provider } 拒绝了此密钥。请检查是否从正确的账户完整复制了密钥。
+settings-assistant-found-at = { $provider } 正在 { $address } 运行。
+settings-assistant-no-server = Cove 未在这台电脑上找到正在运行的 { $provider }。请启动它，或在下方输入它的地址。
+settings-assistant-get-server = 获取 { $provider }
+settings-assistant-look-again = 重新查找
+settings-assistant-other-address = 使用其他地址
+settings-assistant-looking = 正在查找模型…
+settings-assistant-found-none = { $provider } 还没有模型。请先用它下载一个模型，然后重新查找。
+settings-assistant-recommended = 推荐
+settings-assistant-uses-tools = 可使用工具
+settings-assistant-sees = 可识别图片
+settings-assistant-no-tools = 无法使用工具，而助手需要工具
+settings-assistant-added-tag = 已添加
+settings-assistant-trying = 正在尝试…
+settings-assistant-fix-it = 打开页面
+settings-assistant-added = { $model } 已应答，已添加。
+settings-assistant-key-needed = 此模型需要 API 密钥。
+settings-assistant-key-failed = 无法将密钥保存到密钥环：{ $error }
+assistant-title = 助手
+assistant-new-chat = 新对话
+assistant-ask = 询问有关此文件的问题
+assistant-send = 发送
+assistant-stop = 停止
+assistant-thinking = 正在思考…
+assistant-thoughts = 思考过程
+assistant-running = 正在运行…
+assistant-stopped = 已停止。
+assistant-compacting = 正在总结之前的对话
+assistant-compacted = 对话越来越长，{ $model } 无法一次读完，因此已将之前的部分总结。助手可能会重新阅读部分页面。
+assistant-shortened = 对话太长，{ $model } 无法一次读完，因此省略了之前的工具结果。助手可能会重新阅读部分页面。
+assistant-no-model = 请先在“设置”中添加模型。
+assistant-add-model = 助手需要一个模型：带 API 密钥的云端模型，或本地模型。
+assistant-open-settings = 添加模型
+assistant-switched = 现在使用 { $model } 对话。
+assistant-add-another = 添加模型…
+assistant-group-local = 这台电脑上的 { $provider }
+assistant-group-remote = { $host } 上的 { $provider }
+assistant-problem-context = 对话内容已超出 { $model } 一次能读取的范围。请开始新对话，或选择能读取更多内容的模型。
+assistant-problem-key = { $provider } 拒绝了 API 密钥。请在“设置”中检查。
+assistant-problem-rate = { $provider } 要求降低请求频率。请稍后再试。
+assistant-problem-rate-said = { $provider } 要求降低请求频率：{ $message }
+assistant-problem-credit = { $provider } 表示账户没有余额。新账户需要先在 { $provider } 的网站上购买额度，密钥才能使用；购买后请再试一次。
+assistant-problem-model = { $provider } 没有名为 { $model } 的模型。请在“设置”中检查名称。
+assistant-problem-unavailable = { $provider } 繁忙或出现问题。请稍后再试。
+assistant-problem-unreachable = Cove 无法连接到 { $provider }。请检查网络连接，或确认服务器正在运行。
+assistant-problem-refused = { $model } 拒绝回答。
+assistant-problem-other = { $model } 未回答：{ $message }
+pdf-look-up = 查询“{ $text }” (Google)
+pdf-open-link = 打开链接

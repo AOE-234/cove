@@ -1,0 +1,26 @@
+Where the icons of the bars and menus come from
+===============================================
+
+Each `.mask` file, and each mask in `icons.bin`, holds alpha alone, two pixels
+to the point. No Apple artwork is stored here.
+
+icons.bin
+  Made by packaging/windows/make-icons.py from the drawings in `drawings`. Each
+  drawing names where it comes from:
+  - Lucide 1.96.0 (ISC, and MIT for those it has from Feather), some changed
+  - Tabler Icons 3.61.0 (MIT), one of the two changed
+  - Cove's own (AGPL-3.0-or-later)
+  Their files go by the names Apple gave its own icons, which is what the code
+  shared with the Mac app asks for. `two.pages` is a name of Cove's.
+
+Cove's own (AGPL-3.0-or-later)
+  sidebar.mask, pen.mask, more.mask, and the same in `window`
+
+Material Symbols Rounded (Apache-2.0), changed
+  prev.rotate-right-crisp.mask and prev.rotate-left-crisp.mask, and the same in
+  `window`, from `rotate_right` (U+E41A) and `rotate_left` (U+E419)
+
+A program built with `mac-icons` carries the Mac app's icons in place of
+icons.bin. They are Apple's artwork, which Apple allows only on its own
+systems: they are not stored here, and a program meant for other people is
+built without that feature.

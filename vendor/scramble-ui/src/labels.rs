@@ -1,0 +1,34 @@
+//! The few words the components show themselves, such as tooltips on
+//! their own buttons. English until the app sets its translations.
+
+use std::sync::RwLock;
+
+#[derive(Debug, Clone)]
+pub struct Labels {
+    pub more: String,
+}
+
+impl Default for Labels {
+    fn default() -> Self {
+        Self {
+            more: "More".to_owned(),
+        }
+    }
+}
+
+static LABELS: RwLock<Option<Labels>> = RwLock::new(None);
+
+/// Replaces the labels, after the app loads or changes its language.
+pub fn set(labels: Labels) {
+    if let Ok(mut current) = LABELS.write() {
+        *current = Some(labels);
+    }
+}
+
+pub fn get() -> Labels {
+    LABELS
+        .read()
+        .ok()
+        .and_then(|labels| labels.clone())
+        .unwrap_or_default()
+}

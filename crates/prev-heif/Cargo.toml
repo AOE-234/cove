@@ -1,0 +1,13 @@
+[package]
+name = "prev-heif"
+description = "Reads HEIC and AVIF and writes HEIC, through libheif"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The other crates forbid unsafe code; libheif's own calls live here.
+[lints.clippy]
+all = { level = "warn", priority = -1 }

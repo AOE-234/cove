@@ -1,0 +1,12 @@
+# User files go through prev-store. Temporary files use their open handles.
+# The crates that write files themselves have a clippy.toml of their own.
+disallowed-methods = [
+    "std::fs::write",
+    "std::fs::rename",
+    "std::fs::remove_file",
+    "std::fs::remove_dir",
+    "std::fs::remove_dir_all",
+    "std::fs::copy",
+    "std::fs::hard_link",
+    "std::fs::File::create",
+]

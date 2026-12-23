@@ -1,0 +1,17 @@
+[package]
+name = "prev-frame-timing"
+description = "Local, content-free measurements of document scrolling"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crossbeam-channel = "0.5"
+iced_core = "0.14"
+prev-windows.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

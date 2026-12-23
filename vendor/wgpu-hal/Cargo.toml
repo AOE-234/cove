@@ -1,0 +1,45 @@
+# wgpu's library of the same name, cut down to what Cove draws with: Direct3D 12.
+# `src/lib.rs` says what is left.
+
+[package]
+name = "wgpu-hal"
+version = "27.0.4"
+edition = "2021"
+rust-version = "1.82.0"
+authors = ["gfx-rs developers"]
+description = "Direct3D 12 for wgpu"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# wgpu-core turns these on; there is nothing to turn off.
+dx12 = []
+portable-atomic = []
+renderdoc = []
+
+[dependencies]
+arrayvec = { version = "0.7.1", default-features = false }
+bit-set = { version = "0.8", default-features = false }
+bitflags = "2.9"
+gpu-allocator = { version = "0.27", default-features = false, features = ["d3d12"] }
+libloading = "0.8"
+log = "0.4.21"
+naga = { version = "27.0.0", features = ["hlsl-out"] }
+parking_lot = "0.12.3"
+range-alloc = "0.1"
+raw-window-handle = { version = "0.6.2", default-features = false }
+thiserror = { version = "2.0.12", default-features = false }
+wgpu-types = { version = "27.0.0", default-features = false }
+windows-core = { version = "0.58", default-features = false }
+
+[dependencies.windows]
+version = "0.58"
+default-features = false
+features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+]

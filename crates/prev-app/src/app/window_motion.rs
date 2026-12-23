@@ -1,0 +1,257 @@
+//! Cove's windows and the pictures flying between a window and
+//! its tab fade, glide and fly a step every frame, driven from here.
+//! Windows animates no window for an app, so Cove moves each one itself, at
+//! 120 frames a second, easing out; at once with animations off in Windows.
+
+use std::time::{Duration, Instant};
+
+use iced::{Point, Rectangle};
+
+use super::*;
+
+/// One frame at 120 Hz.
+pub(super) const FRAME: Duration = Duration::from_micros(8_333);
+
+/// What moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mover {
+    /// A Cove window: its opacity, and its top left corner.
+    Window(window::Id),
+    /// A picture flying between a window and its tab.
+    Flight(usize),
+}
+
+/// One movement under way.
+#[derive(Debug, Clone, Copy)]
+pub struct Motion {
+    pub mover: Mover,
+    pub alpha: (f64, f64),
+    /// Where it goes on the screen, if it moves: a window by its corner, a
+    /// picture by its whole rectangle.
+    pub rect: Option<(Rectangle, Rectangle)>,
+    pub start: Instant,
+    pub seconds: f64,
+    /// Animations are off (in Cove's settings or Windows'): it lands at
+    /// once.
+    pub instant: bool,
+}
+
+impl Motion {
+    /// How far along it is at `now`, eased out: 0 to 1.
+    fn eased(&self, now: Instant) -> f64 {
+        if self.seconds <= 0.0 || self.instant {
+            return 1.0;
+        }
+        prev::ui::motion::eased(self.start, now, self.seconds as f32).into()
+    }
+
+    fn alpha_at(&self, now: Instant) -> f64 {
+        let t = self.eased(now);
+        self.alpha.0 + (self.alpha.1 - self.alpha.0) * t
+    }
+
+    fn rect_at(&self, now: Instant) -> Option<Rectangle> {
+        let t = self.eased(now) as f32;
+        self.rect.map(|(from, to)| Rectangle {
+            x: from.x + (to.x - from.x) * t,
+            y: from.y + (to.y - from.y) * t,
+            width: from.width + (to.width - from.width) * t,
+            height: from.height + (to.height - from.height) * t,
+        })
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        self.eased(now) >= 1.0
+    }
+}
+
+impl Prev {
+    /// Fades window `id` to `alpha` over `seconds`, from however strongly
+    /// it shows now.
+    pub(super) fn fade_window_to(
+        &mut self,
+        id: window::Id,
+        alpha: f64,
+        seconds: f64,
+    ) -> Task<Message> {
+        let from = self.window_alpha(id);
+        if (from - alpha).abs() < 0.001
+            && !self.motions.iter().any(|m| m.mover == Mover::Window(id))
+        {
+            return Task::none();
+        }
+        self.start_motion(Motion {
+            mover: Mover::Window(id),
+            alpha: (from, alpha),
+            rect: None,
+            start: Instant::now(),
+            seconds,
+            instant: self.motion_off(),
+        })
+    }
+
+    /// Window `id` glides from `from` to `to` (its top left corner) and
+    /// shows fully again.
+    pub(super) fn glide_window_to(
+        &mut self,
+        id: window::Id,
+        from: Point,
+        to: Point,
+        seconds: f64,
+    ) -> Task<Message> {
+        let size = iced::Size::new(1.0, 1.0);
+        self.start_motion(Motion {
+            mover: Mover::Window(id),
+            alpha: (self.window_alpha(id), 1.0),
+            rect: Some((Rectangle::new(from, size), Rectangle::new(to, size))),
+            start: Instant::now(),
+            seconds,
+            instant: self.motion_off(),
+        })
+    }
+
+    /// Whether animations are off, in Cove's settings or Windows'.
+    pub(super) fn motion_off(&self) -> bool {
+        !self.settings.animations || !self.system_animations
+    }
+
+    /// How strongly window `id` shows now, as Cove last set it.
+    pub fn window_alpha(&self, id: window::Id) -> f64 {
+        let now = Instant::now();
+        self.motions
+            .iter()
+            .find(|motion| motion.mover == Mover::Window(id))
+            .map_or_else(
+                || self.window_alphas.get(&id).copied().unwrap_or(1.0),
+                |motion| motion.alpha_at(now),
+            )
+    }
+
+    /// Starts `motion`, in place of any other of the same window or
+    /// picture, and the frames that move it.
+    pub(super) fn start_motion(&mut self, motion: Motion) -> Task<Message> {
+        if let Mover::Window(id) = motion.mover
+            && !self.windows.contains_key(&id)
+        {
+            return Task::none();
+        }
+        self.motions.retain(|other| other.mover != motion.mover);
+        self.motions.push(motion);
+        let first = self.motion_frame();
+        Task::batch([first, self.keep_motion_going()])
+    }
+
+    /// Frames come while anything moves: from the window drag's own tick
+    /// while there is one (one tick, so each frame draws once), else from
+    /// a tick of their own.
+    pub(super) fn keep_motion_going(&mut self) -> Task<Message> {
+        if self.motion_ticking || self.window_drop.is_some() || self.motions.is_empty() {
+            return Task::none();
+        }
+        self.motion_ticking = true;
+        next_tick(None)
+    }
+
+    /// A frame: every movement under way steps on; finished pictures go.
+    pub(super) fn motion_tick(&mut self) -> Task<Message> {
+        // Its steps are Windows' own (window strength, place, flying
+        // pictures): no Cove window needs redrawing for them.
+        prev_frame_timing::scope_redraw([]);
+        self.motion_ticking = false;
+        // A window drag's tick drives them now.
+        if self.window_drop.is_some() {
+            return Task::none();
+        }
+        let task = self.motion_frame();
+        Task::batch([task, self.keep_motion_going()])
+    }
+
+    pub(super) fn motion_frame(&mut self) -> Task<Message> {
+        let now = Instant::now();
+        let mut tasks = Vec::new();
+        let windows = &self.windows;
+        self.motions.retain(|motion| match motion.mover {
+            Mover::Window(id) => windows.contains_key(&id),
+            Mover::Flight(_) => true,
+        });
+        for motion in &self.motions {
+            let alpha = motion.alpha_at(now);
+            let rect = motion.rect_at(now);
+            match motion.mover {
+                Mover::Window(id) => {
+                    self.window_alphas.insert(id, alpha);
+                    tasks.push(set_window_alpha(id, alpha));
+                    if let Some(rect) = rect {
+                        tasks.push(window::move_to(id, rect.position()));
+                    }
+                }
+                Mover::Flight(flight) => {
+                    if let Some(rect) = rect {
+                        prev::drag_preview_system::place_flight(
+                            flight,
+                            (
+                                f64::from(rect.x),
+                                f64::from(rect.y),
+                                f64::from(rect.width),
+                                f64::from(rect.height),
+                            ),
+                            alpha,
+                        );
+                    }
+                }
+            }
+        }
+        let (done, going): (Vec<_>, Vec<_>) =
+            self.motions.drain(..).partition(|motion| motion.done(now));
+        self.motions = going;
+        for motion in done {
+            match motion.mover {
+                Mover::Window(id) => {
+                    // Fully shown again: nothing more to remember.
+                    if motion.alpha.1 >= 1.0 {
+                        self.window_alphas.remove(&id);
+                    }
+                }
+                Mover::Flight(flight) => {
+                    prev::drag_preview_system::land_flight(flight);
+                }
+            }
+        }
+        Task::batch(tasks)
+    }
+}
+
+/// Sets how strongly window `id` shows.
+fn set_window_alpha(id: window::Id, alpha: f64) -> Task<Message> {
+    window::run(id, move |window| {
+        if let Ok(handle) = window.window_handle() {
+            prev::title_bar::set_alpha(handle, alpha);
+        }
+    })
+    .discard()
+}
+
+/// Drag and animation clocks stay independent when a drag starts or
+/// finishes with a frame already queued. Count from the previous deadline
+/// to avoid accumulating the time spent drawing each frame.
+pub(super) fn next_tick(drag: Option<u64>) -> Task<Message> {
+    use std::cell::Cell;
+    thread_local! {
+        static DRAG: Cell<Option<Instant>> = const { Cell::new(None) };
+        static MOTION: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    let due = if drag.is_some() { &DRAG } else { &MOTION };
+    let now = Instant::now();
+    let next = due
+        .get()
+        .map(|last| last + FRAME)
+        .filter(|next| *next + FRAME > now)
+        .unwrap_or(now + FRAME);
+    due.set(Some(next));
+    let wait = next
+        .saturating_duration_since(now)
+        .max(Duration::from_millis(1));
+    Task::perform(futures_timer::Delay::new(wait), move |()| {
+        drag.map_or(Message::MotionTick, Message::WindowDropTick)
+    })
+}

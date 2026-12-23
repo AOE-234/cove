@@ -1,0 +1,42 @@
+name: Windows toolchain
+description: Rust, llvm-mingw and the photo libraries on a Mac that builds for Windows
+runs:
+  using: composite
+  steps:
+    - name: Rust
+      shell: bash
+      run: |
+        rustup toolchain install 1.100.1 --profile minimal --no-self-update --target x86_64-pc-windows-gnullvm
+        echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+    - name: llvm-mingw
+      shell: bash
+      run: |
+        name=llvm-mingw-20261215-ucrt-macos-universal
+        cd "$RUNNER_TEMP"
+        curl -fsSL -O "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.tar.xz"
+        echo "b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c  $name.tar.xz" | shasum -a 256 -c -
+        tar -xJf "$name.tar.xz"
+        echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+        {
+          echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          echo "CLANG_PATH=/usr/bin/clang"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnullvm=--target=x86_64-w64-mingw32 -isystem $RUNNER_TEMP/$name/generic-w64-mingw32/include"
+          echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang"
+          echo "CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++"
+          echo "AR_x86_64_pc_windows_gnullvm=llvm-ar"
+          echo "RANLIB_x86_64_pc_windows_gnullvm=llvm-ranlib"
+          echo "COVE_HEIF_DIR=$RUNNER_TEMP/heif"
+          echo "CARGO_INCREMENTAL=0"
+        } >> "$GITHUB_ENV"
+    - name: Photo libraries built before
+      id: heif
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/heif
+        key: heif-20261215-${{ hashFiles('packaging/windows/build-heif.zsh') }}
+    - name: Photo libraries
+      if: steps.heif.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        command -v ninja > /dev/null || brew install --quiet ninja
+        packaging/windows/build-heif.zsh "$RUNNER_TEMP/heif" > "$RUNNER_TEMP/heif.log" 2>&1 || { tail -40 "$RUNNER_TEMP/heif.log"; exit 1; }

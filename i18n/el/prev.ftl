@@ -1,0 +1,698 @@
+# The English, i18n/en/prev.ftl, says what each message is for. What is missing here shows in English.
+
+## Language
+
+language-name = Ελληνικά
+
+## Common
+
+common-cancel = Ακύρωση
+common-close = Κλείσιμο
+common-save = Αποθήκευση
+
+## Settings
+
+settings-title = Ρυθμίσεις
+settings-appearance = Εμφάνιση
+settings-colors = Χρώματα
+settings-windows = Παράθυρα
+settings-default-app = Προεπιλεγμένη εφαρμογή
+settings-default-app-label = Άνοιγμα αρχείων με το Cove
+settings-default-app-note = Στα Windows οι προεπιλεγμένες εφαρμογές ορίζονται μόνο από τις Ρυθμίσεις του συστήματος. Με αυτό ανοίγει εκεί η σελίδα του Cove.
+settings-default-app-status = Τύποι αρχείων που ανοίγουν με το Cove: { $set } από { $total }.
+settings-default-app-button = Ορισμός ως προεπιλογής
+settings-default-app-failed = Δεν ήταν δυνατός ο ορισμός του Cove ως προεπιλογής: { $error }
+settings-storage = Χώρος αποθήκευσης
+settings-version = Cove { $version } ({ $build })
+
+## Markup toolbar
+
+markup-tool-select = Επιλογή
+markup-tool-area = Ορθογώνια επιλογή
+markup-tool-highlight = Επισήμανση
+markup-tool-note = Σημείωση
+markup-tool-sign = Υπογραφή
+markup-tool-redact = Απόκρυψη
+markup-apply-redactions = Εφαρμογή αποκρύψεων
+markup-shape-style = Στιλ σχήματος
+markup-border-color = Χρώμα περιγράμματος
+markup-fill-color = Χρώμα γεμίσματος
+markup-text-style = Στιλ κειμένου
+markup-text-bold = Έντονα
+markup-text-italic = Πλάγια
+markup-text-box-color = Χρώμα πλαισίου
+markup-delete = Διαγραφή
+markup-undo = Αναίρεση
+markup-redo = Επανάληψη
+
+## Markup menus
+
+markup-shape-rectangle = Ορθογώνιο
+markup-shape-rounded-rectangle = Στρογγυλεμένο ορθογώνιο
+markup-shape-oval = Οβάλ
+markup-shape-line = Γραμμή
+markup-shape-arrow = Βέλος
+markup-shape-star = Αστέρι
+markup-shape-polygon = Πολύγωνο
+markup-shape-speech-bubble = Συννεφάκι ομιλίας
+markup-shape-loupe = Μεγεθυντικός φακός
+markup-shape-mask = Μάσκα
+markup-style-highlight = Επισήμανση
+markup-style-underline = Υπογράμμιση
+markup-style-strikethrough = Διακριτή διαγραφή
+markup-style-squiggly = Κυματιστή υπογράμμιση
+markup-menu-color = Χρώμα
+markup-menu-font = Γραμματοσειρά
+markup-menu-size = Μέγεθος
+markup-menu-alignment = Στοίχιση
+markup-line-width = { $width } στ.
+markup-dashed = Διακεκομμένη
+
+## Notes
+
+markup-kind-note = Σημείωση
+markup-kind-text-box = Πλαίσιο κειμένου
+markup-kind-stamp = Σφραγίδα
+markup-kind-redaction = Απόκρυψη
+markup-kind-shape = Σχήμα
+markup-note-done = Τέλος
+markup-note-placeholder = Πληκτρολογήστε μια σημείωση
+markup-notes-empty = Δεν υπάρχουν επισημάνσεις ή σημειώσεις
+markup-notes-empty-hint = Οι επισημάνσεις, οι σημειώσεις και τα πλαίσια κειμένου εμφανίζονται εδώ.
+markup-notes-page = Σελίδα { $page }
+
+## Markup errors
+
+markup-change-failed = Δεν ήταν δυνατή η αλλαγή του εγγράφου: { $error }
+markup-copy-area-failed = Δεν ήταν δυνατή η αντιγραφή της περιοχής: { $error }
+markup-document-closed = το έγγραφο έκλεισε
+markup-render-area-failed = δεν ήταν δυνατή η απόδοση της περιοχής
+markup-copy-stopped = η αντιγραφή διακόπηκε
+
+## Signatures
+
+signature-menu-empty = Δεν υπάρχουν ακόμη υπογραφές.
+signature-delete = Διαγραφή υπογραφής
+signature-create = Δημιουργία υπογραφής…
+signature-dialog-title = Δημιουργία υπογραφής
+signature-tab-draw = Σχεδίαση
+signature-tab-type = Πληκτρολόγηση
+signature-tab-image = Εικόνα
+signature-draw-hint = Υπογράψτε πάνω στη γραμμή με το ποντίκι, τη γραφίδα ή την επιφάνεια αφής.
+signature-your-name = Το όνομά σας
+signature-image-hint = Επιλέξτε μια φωτογραφία ή σάρωση της υπογραφής σας σε λευκό χαρτί.
+signature-choose-image = Επιλογή εικόνας…
+signature-description = Περιγραφή, π.χ. Ονοματεπώνυμο ή Αρχικά
+signature-clear = Απαλοιφή
+signature-ink = Μελάνι
+signature-thickness = Πάχος
+signature-sign-first = Υπογράψτε πρώτα και μετά αποθηκεύστε.
+signature-default-name = Υπογραφή { $number }
+signature-change-failed = Δεν ήταν δυνατή η αλλαγή των υπογραφών: { $error }
+signature-removing-stopped = η αφαίρεση διακόπηκε
+signature-saving-stopped = η αποθήκευση διακόπηκε
+signature-reading-stopped = η ανάγνωση διακόπηκε
+signature-not-an-image = το αρχείο δεν είναι εικόνα που μπορεί να διαβάσει το Cove
+signature-no-frames = η εικόνα δεν έχει καρέ
+signature-not-found = δεν βρέθηκε υπογραφή στην εικόνα
+
+## Dragging
+
+drag-pages-need-document = Οι σελίδες μπορούν να αφεθούν μόνο σε έγγραφο.
+drag-image-unsupported = Το Cove δεν μπορεί να ανοίξει αυτήν την εικόνα.
+drag-area-failed = Δεν ήταν δυνατή η μεταφορά της περιοχής: { $error }
+drag-pages-failed = Δεν ήταν δυνατή η μεταφορά των σελίδων: { $error }
+drag-start-failed = Δεν ήταν δυνατή η έναρξη της μεταφοράς.
+drag-file-pages = Σελίδες
+drag-file-one-page = { $name } (σελίδα { $page })
+drag-file-page-range = { $name } (σελίδες { $first }–{ $last })
+drag-file-image = Εικόνα
+
+## PDF window
+
+pdf-opening = Άνοιγμα…
+pdf-open-failed = Το Cove δεν μπορεί να ανοίξει αυτό το έγγραφο
+pdf-no-pages = Το έγγραφο δεν έχει σελίδες.
+pdf-document-closed = το έγγραφο έκλεισε
+pdf-keep-original-failed = δεν ήταν δυνατή η διατήρηση της αρχικής έκδοσης: { $error }
+pdf-save-failed = Δεν ήταν δυνατή η αποθήκευση: { $error }
+pdf-nothing-to-paste = Δεν υπάρχει τίποτα για επικόλληση.
+pdf-pasting-stopped = η επικόλληση διακόπηκε
+pdf-file-dialog-failed = Δεν ήταν δυνατή η εμφάνιση του παραθύρου αρχείων: { $error }
+pdf-bookmarks-save-failed = Δεν ήταν δυνατή η αποθήκευση των σελιδοδεικτών: { $error }
+pdf-bookmark-page = Σελίδα { $page }
+pdf-password-protected = Το «{ $name }» προστατεύεται με κωδικό πρόσβασης
+pdf-password = Κωδικός πρόσβασης
+pdf-password-wrong = Λανθασμένος κωδικός πρόσβασης. Δοκιμάστε ξανά.
+pdf-unlock = Ξεκλείδωμα
+pdf-sidebar = Πλαϊνή στήλη
+pdf-page-of = από { $count }
+pdf-fit-page = Προσαρμογή στη σελίδα
+pdf-fit-width = Προσαρμογή στο πλάτος
+pdf-view-two-pages = Δύο σελίδες
+pdf-undo = Αναίρεση
+pdf-redo = Επανάληψη
+pdf-rotate-left = Περιστροφή αριστερά
+pdf-rotate-right = Περιστροφή δεξιά
+pdf-inspector = Επιθεωρητής
+pdf-markup = Σήμανση
+pdf-search = Αναζήτηση
+pdf-searching = Αναζήτηση…
+pdf-search-match = { $current } από { $total }
+pdf-search-match-more = { $current } από { $total }+
+pdf-inspector-file = Αρχείο
+pdf-inspector-document = Έγγραφο
+pdf-inspector-pages = Σελίδες
+pdf-inspector-title = Τίτλος
+pdf-inspector-author = Συντάκτης
+pdf-inspector-subject = Θέμα
+pdf-inspector-keywords = Λέξεις-κλειδιά
+pdf-inspector-created = Δημιουργία
+pdf-inspector-modified = Τροποποίηση
+pdf-inspector-application = Εφαρμογή
+pdf-inspector-producer = Παραγωγός PDF
+pdf-inspector-version = Έκδοση
+pdf-inspector-security = Ασφάλεια
+pdf-inspector-not-encrypted = Χωρίς κρυπτογράφηση
+pdf-inspector-encrypted = Κρυπτογραφημένο ({ $method })
+pdf-inspector-page-count = { $count ->
+    [one] { $count } σελίδα
+   *[other] { $count } σελίδες
+}
+pdf-inspector-page-size = Μέγεθος σελίδας
+pdf-inspector-page-size-value = { $width_mm } × { $height_mm } mm ({ $width_in } × { $height_in } ίντσες)
+pdf-loading = Φόρτωση…
+pdf-tab-pages = Σελίδες
+pdf-tab-contents = Περιεχόμενα
+pdf-tab-notes = Επισημάνσεις και σημειώσεις
+pdf-tab-bookmarks = Σελιδοδείκτες
+pdf-no-outline = Χωρίς πίνακα περιεχομένων
+pdf-no-outline-detail = Αυτό το έγγραφο δεν έχει διάρθρωση.
+pdf-no-bookmarks = Χωρίς σελιδοδείκτες
+pdf-no-bookmarks-detail = Πατήστε { $keys } για να προσθέσετε σελιδοδείκτη σε μια σελίδα.
+pdf-no-bookmarks-detail-unbound = Οι σελίδες με σελιδοδείκτη εμφανίζονται εδώ.
+pdf-remove-bookmark = Αφαίρεση σελιδοδείκτη
+
+## Page editing
+
+pages-insert-blank = Εισαγωγή κενής σελίδας
+pages-insert-file = Εισαγωγή από αρχείο…
+pages-copy = { $count ->
+    [one] Αντιγραφή σελίδας
+   *[other] Αντιγραφή σελίδων
+}
+pages-paste = { $count ->
+    [one] Επικόλληση σελίδας
+   *[other] Επικόλληση { $count } σελίδων
+}
+pages-crop = Περικοπή στην επιλογή
+pages-select-all = Επιλογή όλων των σελίδων
+pages-delete = { $count ->
+    [one] Διαγραφή σελίδας
+   *[other] Διαγραφή σελίδων
+}
+pages-apply-redactions = Εφαρμογή αποκρύψεων…
+pages-no-copied = Δεν υπάρχουν αντιγραμμένες σελίδες για επικόλληση.
+pages-copied = { $count ->
+    [one] Αντιγράφηκε { $count } σελίδα.
+   *[other] Αντιγράφηκαν { $count } σελίδες.
+}
+pages-copy-failed = Δεν ήταν δυνατή η αντιγραφή των σελίδων: { $error }
+pages-reading-stopped = η ανάγνωση διακόπηκε
+pages-read-failed = Δεν ήταν δυνατή η ανάγνωση του αρχείου: { $error }
+pages-at-least-one = Ένα έγγραφο πρέπει να έχει τουλάχιστον μία σελίδα.
+pages-crop-needs-area = Επιλέξτε πρώτα μια περιοχή με το εργαλείο ορθογώνιας επιλογής.
+pages-change-failed = Δεν ήταν δυνατή η αλλαγή των σελίδων: { $error }
+pages-no-redactions = Δεν υπήρχαν αποκρύψεις για εφαρμογή.
+pages-redactions-applied = { $count ->
+    [one] Εφαρμόστηκε { $count } απόκρυψη.
+   *[other] Εφαρμόστηκαν { $count } αποκρύψεις.
+}
+pages-forget-versions-failed = Δεν ήταν δυνατή η διαγραφή των προηγούμενων εκδόσεων: { $error }
+pages-redact-title = Εφαρμογή αποκρύψεων;
+pages-redact-body = { $count ->
+    [one] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τη σήμανση απόκρυψης αφαιρούνται οριστικά από το έγγραφο και η σήμανση γίνεται μαύρο πλαίσιο. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το Cove διαγράφονται.
+   *[other] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τις { $count } σημάνσεις απόκρυψης αφαιρούνται οριστικά από το έγγραφο και οι σημάνσεις γίνονται μαύρα πλαίσια. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το Cove διαγράφονται.
+}
+pages-redact-apply = Εφαρμογή
+
+## PDF export
+
+pages-export-title = Εξαγωγή
+pages-export-format = Μορφή
+pages-export-reduce = Μείωση μεγέθους αρχείου (εικόνες στα 150 dpi)
+pages-export-flatten = Ενσωμάτωση σχολιασμών και πεδίων φόρμας
+pages-export-flatten-detail = Η σήμανση και τα συμπληρωμένα πεδία γίνονται μέρος των σελίδων και δεν μπορούν πλέον να τροποποιηθούν. Οι σημάνσεις απόκρυψης που δεν έχουν εφαρμοστεί παραλείπονται.
+pages-export-encrypt = Κρυπτογράφηση με κωδικό πρόσβασης
+pages-export-password = Κωδικός πρόσβασης
+pages-export-verify-password = Επιβεβαίωση κωδικού πρόσβασης
+pages-export-resolution = Ανάλυση
+pages-export-dpi = { $dpi } dpi
+pages-export-quality = Ποιότητα
+pages-export-quality-low = Χαμηλή
+pages-export-quality-medium = Μέτρια
+pages-export-quality-high = Υψηλή
+pages-export-quality-best = Βέλτιστη
+pages-export-one-file = Όλες οι σελίδες μπαίνουν σε ένα αρχείο.
+pages-export-file-per-page = Κάθε σελίδα αποθηκεύεται ως ξεχωριστό αρχείο, αριθμημένο με βάση το όνομα που επιλέγετε.
+pages-export-selected-only = { $count ->
+    [one] Μόνο η επιλεγμένη σελίδα
+   *[other] Μόνο οι { $count } επιλεγμένες σελίδες
+}
+pages-export-choose = Εξαγωγή…
+pages-export-no-password = Εισαγάγετε κωδικό πρόσβασης.
+pages-export-password-mismatch = Οι κωδικοί πρόσβασης δεν ταιριάζουν.
+pages-export-file-name = { $name } (εξαγωγή)
+pages-export-untitled = έγγραφο
+pages-export-same-file = Εξαγάγετε σε νέο αρχείο· αυτό το έγγραφο αποθηκεύεται αυτόματα.
+pages-export-exporting = Εξαγωγή του «{ $name }»…
+pages-export-done = Ολοκληρώθηκε η εξαγωγή του «{ $name }».
+pages-export-done-images = Εικόνες που εξήχθησαν: { $count }.
+pages-export-failed = Δεν ήταν δυνατή η εξαγωγή: { $error }
+pages-export-stopped = η εξαγωγή διακόπηκε
+
+## Start window
+
+app-start-open = Άνοιγμα…
+app-viewer-missing = { $kind }: αυτό το πρόγραμμα προβολής δεν έχει υλοποιηθεί ακόμη.
+app-cannot-open = Το Cove δεν μπορεί να ανοίξει αυτό το είδος αρχείου.
+app-cannot-read = Το Cove δεν μπορεί να διαβάσει αυτό το αρχείο: { $error }
+app-kind-pdf = Έγγραφο PDF
+app-kind-image = Εικόνα { $format }
+app-kind-svg = Σχέδιο SVG
+app-kind-markdown = Έγγραφο Markdown
+app-file-dialog-failed = Δεν ήταν δυνατή η εμφάνιση του παραθύρου αρχείων: { $error }
+
+## Actions
+
+action-open = Άνοιγμα
+action-settings = Ρυθμίσεις
+
+## Toolbar
+
+app-toolbar-more = Περισσότερα
+
+## File facts
+
+app-fact-name = Όνομα
+app-fact-folder = Φάκελος
+app-fact-size = Μέγεθος
+app-fact-modified = Τροποποίηση
+app-size-bytes = { $count } byte
+app-size-kb = { $size } KB
+app-size-mb = { $size } MB
+app-size-gb = { $size } GB
+app-size-tb = { $size } TB
+
+## Links and clipboard
+
+app-link-open-failed = Δεν ήταν δυνατό το άνοιγμα του { $uri }: { $error }
+app-copy-no-pixels = η περιοχή δεν έχει εικονοστοιχεία
+app-clipboard-open-failed = Δεν ήταν δυνατό το άνοιγμα του προχείρου: { $error }
+
+## Printing
+
+print-failed = Δεν ήταν δυνατή η εκτύπωση: { $error }
+print-stopped = Η εκτύπωση διακόπηκε
+print-no-window = Δεν ήταν δυνατή η εκτύπωση: δεν υπάρχει παράθυρο πάνω από το οποίο να εμφανιστεί το παράθυρο διαλόγου εκτύπωσης
+print-dialog-failed = Δεν ήταν δυνατή η εμφάνιση του παραθύρου διαλόγου εκτύπωσης: { $error }
+print-job-not-started = ο εκτυπωτής δεν ξεκίνησε την εργασία
+print-printer-stopped = ο εκτυπωτής σταμάτησε
+
+## File dialogs
+
+dialog-open = Άνοιγμα
+dialog-filter-all = Όλα τα υποστηριζόμενα αρχεία
+dialog-filter-pdf = Έγγραφα PDF
+dialog-filter-images = Εικόνες
+dialog-filter-svg = Σχέδια SVG
+dialog-filter-markdown = Αρχεία Markdown
+dialog-choose-signatures = Επιλέξτε τον φάκελο υπογραφών
+dialog-choose-versions = Επιλέξτε τον φάκελο ιστορικού εκδόσεων
+
+## Settings, continued
+
+settings-language = Γλώσσα
+settings-language-system = Προεπιλογή συστήματος: { $language }
+settings-input-language = Γλώσσα εισαγωγής
+settings-input-language-system = Σύμφωνα με τη διάταξη πληκτρολογίου
+settings-input-language-note = Ορίζει από ποια πλευρά ξεκινά ένα κενό πεδίο κειμένου. Το κείμενο που πληκτρολογείτε διατηρεί τη δική του κατεύθυνση.
+settings-appearance-system = Σύστημα
+settings-appearance-light = Φωτεινή
+settings-appearance-dark = Σκούρα
+settings-system-accent-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του συστήματος.
+settings-accent-chosen-note = Τα χρώματα προκύπτουν από το χρώμα που έχει επιλεγεί παρακάτω.
+settings-animations = Κινούμενα εφέ
+settings-animations-note = Γραμμές και πλαίσια που γλιστρούν, σελίδες που κινούνται ομαλά και μενού και παράθυρα διαλόγου που εμφανίζονται απαλά.
+settings-animations-reduced = Ανενεργά όσο το σύστημα ζητά μειωμένη κίνηση.
+settings-recent-previews = Εμφάνιση προεπισκοπήσεων πρόσφατων αρχείων
+settings-recent-previews-note = Μια μικρή εικόνα κάθε πρόσφατου PDF ή εικόνας στο παράθυρο έναρξης. Όταν είναι ανενεργό, οι γραμμές δείχνουν το πλακίδιο του τύπου τους και κανένα πρόσφατο αρχείο δεν διαβάζεται.
+settings-storage-signatures = Φάκελος υπογραφών
+settings-storage-versions = Φάκελος ιστορικού εκδόσεων
+settings-storage-bookmarks = Αρχείο σελιδοδεικτών
+settings-storage-apply = Εφαρμογή
+settings-storage-choose = Επιλογή…
+settings-storage-note = Τα αρχεία που βρίσκονται ήδη σε παλιά θέση μένουν εκεί· μετακινήστε τα για να συνεχίσετε να τα χρησιμοποιείτε. Οι ρυθμίσεις της εφαρμογής Cove αποθηκεύονται στο { $file }.
+settings-save-failed = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων: { $error }
+settings-full-path = Χρησιμοποιήστε πλήρη διαδρομή, π.χ. C:\Cove.
+settings-path-is-folder = Το { $path } είναι φάκελος, όχι αρχείο.
+settings-folder-missing = Ο φάκελος { $path } δεν υπάρχει. Δημιουργήστε τον πρώτα ή επιλέξτε έναν άλλο.
+settings-path-is-file = Το { $path } είναι αρχείο, όχι φάκελος.
+settings-cannot-write = Το Cove δεν μπορεί να γράψει στο { $path }: { $error }.
+
+## Export dialog
+
+export-title = Εξαγωγή
+export-format = Μορφή
+export-quality = Ποιότητα
+export-size = Μέγεθος
+export-choose = Εξαγωγή…
+export-menu-export = Εξαγωγή…
+export-menu-print = Εκτύπωση…
+export-format-webp = WebP (χωρίς απώλειες)
+export-format-unknown = εικόνα
+export-quality-low = Χαμηλή
+export-quality-medium = Μέτρια
+export-quality-high = Υψηλή
+export-quality-best = Βέλτιστη
+export-size-actual = Πραγματικό μέγεθος
+export-size-scale = { $scale }×
+export-size-pixels = { $width } × { $height } εικονοστοιχεία
+export-dialog-failed = Δεν ήταν δυνατή η εμφάνιση του παραθύρου αποθήκευσης: { $error }
+export-done = Ολοκληρώθηκε η εξαγωγή: { $path }
+export-failed = Δεν ήταν δυνατή η εξαγωγή: { $error }
+export-stopped = η εξαγωγή διακόπηκε
+
+## Image window
+
+image-marked-no-edit = Δεν είναι δυνατή η επεξεργασία εικόνων με σήμανση. Εξαγάγετε την εικόνα για να κρατήσετε τη σήμανση ή διαγράψτε τη σήμανση και κλείστε τη γραμμή σήμανσης.
+image-loading-stopped = η φόρτωση διακόπηκε
+image-reverting-stopped = η επαναφορά διακόπηκε
+image-rendering-stopped = η απόδοση διακόπηκε
+image-saving-stopped = η αποθήκευση διακόπηκε
+image-markup-stopped = η σήμανση διακόπηκε
+image-no-version-store = Δεν υπάρχει θέση για τη διατήρηση εκδόσεων
+image-revert-failed = Δεν ήταν δυνατή η επαναφορά: { $error }
+image-read-failed = Δεν ήταν δυνατή η ανάγνωση του { $path }: { $error }
+image-keep-original-failed = Δεν ήταν δυνατή η διατήρηση της αρχικής έκδοσης: { $error }
+image-save-failed = Δεν ήταν δυνατή η αποθήκευση του { $path }: { $error }
+image-markup-start-failed = Δεν ήταν δυνατή η έναρξη της σήμανσης: { $error }
+image-cannot-edit = Δεν είναι δυνατή η επεξεργασία κινούμενων εικόνων και σχεδίων SVG.
+image-mark-up-wait = Περιμένετε να ολοκληρωθεί η επεξεργασία και μετά προσθέστε σήμανση.
+image-crop-needs-selection = Σύρετε πρώτα μια επιλογή (εργαλείο Επιλογή) και μετά περικόψτε.
+image-size-needed = Εισαγάγετε πλάτος και ύψος σε εικονοστοιχεία.
+image-cannot-save-format = Οι αλλαγές στο «{ $name }» δεν μπορούν να αποθηκευτούν στη μορφή του. Χρησιμοποιήστε την Εξαγωγή ({ $keys }).
+image-cannot-save-format-unbound = Οι αλλαγές στο «{ $name }» δεν μπορούν να αποθηκευτούν στη μορφή του. Χρησιμοποιήστε την Εξαγωγή.
+image-cannot-export-animation = Οι κινούμενες εικόνες δεν μπορούν ακόμη να εξαχθούν.
+image-drop-pages = Οι σελίδες μπορούν να αφεθούν μόνο σε έγγραφο.
+image-drag-failed = Δεν ήταν δυνατή η έναρξη της μεταφοράς.
+image-picture-save-failed = Δεν ήταν δυνατή η αποθήκευση της εικόνας στον φάκελο Λήψεις.
+image-open-failed = Το Cove δεν μπορεί να ανοίξει αυτήν την εικόνα
+image-opening = Άνοιγμα…
+image-name-mismatch-title = Το όνομα δεν ταιριάζει με τη μορφή
+image-name-mismatch = Το «{ $name }» θα αποθηκευτεί ως αρχείο { $format }, αλλά το όνομά του τελειώνει σε .{ $extension }. Άλλες εφαρμογές ίσως να μην μπορούν να το ανοίξουν.
+image-name-mismatch-no-extension = Το «{ $name }» θα αποθηκευτεί ως αρχείο { $format }, αλλά το όνομά του δεν έχει επέκταση. Άλλες εφαρμογές ίσως να μην μπορούν να το ανοίξουν.
+image-choose-again = Νέα επιλογή
+image-save-as-is = Αποθήκευση ως έχει
+image-dimensions = { $width } × { $height }
+image-frame-position = καρέ { $current } από { $total }
+image-position = { $current } από { $total }
+image-fit = Προσαρμογή στο παράθυρο
+image-undo = Αναίρεση
+image-redo = Επανάληψη
+image-inspector = Επιθεωρητής
+image-adjust-color = Προσαρμογή χρώματος
+image-adjust-size = Προσαρμογή μεγέθους
+image-exposure = Έκθεση
+image-contrast = Αντίθεση
+image-saturation = Κορεσμός
+image-temperature = Θερμοκρασία
+image-tint = Απόχρωση
+image-sepia = Σέπια
+image-sharpness = Οξύτητα
+image-levels = Επίπεδα
+image-black-point = Μαύρο σημείο
+image-midtones = Μεσαίοι τόνοι
+image-white-point = Λευκό σημείο
+image-reset-all = Επαναφορά όλων
+image-current-size = Τρέχον μέγεθος: { $width } × { $height } εικονοστοιχεία
+image-width = Πλάτος
+image-height = Ύψος
+image-scale-proportionally = Αναλογική κλιμάκωση
+image-resize = Αλλαγή μεγέθους
+image-inspector-loading = Φόρτωση…
+image-file = Αρχείο
+image-format = Μορφή
+image-dimensions-label = Διαστάσεις
+image-pixels = { $width } × { $height } εικονοστοιχεία
+image-no-camera = Δεν υπάρχουν πληροφορίες κάμερας.
+image-location = Τοποθεσία
+image-remove-location = Αφαίρεση πληροφοριών τοποθεσίας
+image-no-location = Δεν υπάρχουν πληροφορίες τοποθεσίας.
+image-keywords-description = Λέξεις-κλειδιά και περιγραφή
+image-keywords-hint = Λέξεις-κλειδιά, χωρισμένες με κόμματα
+image-description = Περιγραφή
+image-keywords-unsupported = Οι λέξεις-κλειδιά μπορούν να αποθηκευτούν σε αρχεία JPEG, PNG και WebP.
+image-revert-to = Επαναφορά σε έκδοση
+image-no-versions = Δεν υπάρχουν προηγούμενες εκδόσεις.
+image-revert = Επαναφορά
+image-close-title = Κλείσιμο χωρίς εξαγωγή της σήμανσης;
+image-close-body = { $count ->
+    [one] Η σήμανση σε μια εικόνα διαρκεί μόνο όσο είναι ανοιχτό το παράθυρό της. Εξαγάγετε την εικόνα για να την κρατήσετε: η σήμανση σχεδιάζεται στο αντίγραφο που αποθηκεύετε.
+   *[other] Η σήμανση στις εικόνες διαρκεί μόνο όσο είναι ανοιχτό το παράθυρό τους. Εξαγάγετε κάθε εικόνα για να την κρατήσετε: η σήμανση σχεδιάζεται στο αντίγραφο που αποθηκεύετε.
+}
+image-close-anyway = Κλείσιμο παρ’ όλα αυτά
+
+## Markdown
+
+markdown-reading-stopped = η ανάγνωση διακόπηκε
+markdown-read-failed = Το Cove δεν μπορεί να διαβάσει αυτό το αρχείο
+markdown-draw-failed = Δεν ήταν δυνατή η σχεδίαση του εγγράφου
+markdown-export-size = Ολόκληρο το έγγραφο, { $width } × { $height } εικονοστοιχεία
+markdown-match = { $current } από { $total }
+markdown-search = Αναζήτηση
+markdown-inspector = Επιθεωρητής
+markdown-file = Αρχείο
+markdown-document = Έγγραφο
+markdown-words = Λέξεις
+markdown-lines = Γραμμές
+markdown-pictures = Εικόνες
+
+## Image details
+
+image-meta-camera = Κάμερα
+image-meta-exposure = Έκθεση
+image-meta-image = Εικόνα
+image-meta-make = Κατασκευαστής
+image-meta-model = Μοντέλο
+image-meta-lens = Φακός
+image-meta-exposure-time = Χρόνος έκθεσης
+image-meta-f-number = Αριθμός f
+image-meta-iso = ISO
+image-meta-focal-length = Εστιακή απόσταση
+image-meta-exposure-bias = Αντιστάθμιση έκθεσης
+image-meta-flash = Φλας
+image-meta-date-taken = Ημερομηνία λήψης
+image-meta-orientation = Προσανατολισμός
+image-meta-color-space = Χρωματικός χώρος
+image-meta-software = Λογισμικό
+image-meta-artist = Δημιουργός
+image-meta-copyright = Πνευματικά δικαιώματα
+image-meta-seconds = { $value } δευτ.
+image-meta-millimeters = { $value } mm
+image-meta-ev = { $value } EV
+image-meta-orientation-value = { $value ->
+    [1] Κανονικός
+    [2] Κατοπτρισμός οριζόντια
+    [3] Περιστροφή 180°
+    [4] Κατοπτρισμός κατακόρυφα
+    [5] Κατοπτρισμός οριζόντια, περιστροφή 90° αριστερόστροφα
+    [6] Περιστροφή 90° δεξιόστροφα
+    [7] Κατοπτρισμός οριζόντια, περιστροφή 90° δεξιόστροφα
+    [8] Περιστροφή 90° αριστερόστροφα
+   *[other] Άγνωστος ({ $value })
+}
+image-meta-flash-value = { $fired ->
+    [yes] Ενεργοποιήθηκε
+   *[no] Δεν ενεργοποιήθηκε
+}{ $mode ->
+    [on] , υποχρεωτικό
+    [off] , ανενεργό
+    [auto] , αυτόματο
+   *[unknown] {""}
+}{ $redeye ->
+    [yes] , μείωση κόκκινων ματιών
+   *[no] {""}
+}
+image-meta-color-space-value = { $space ->
+    [srgb] sRGB
+    [adobe] Adobe RGB
+    [uncalibrated] Χωρίς βαθμονόμηση
+   *[other] Άλλος ({ $code })
+}
+
+## Errors
+
+error-pdf-open = δεν είναι δυνατό το άνοιγμα του εγγράφου: { $detail }
+error-pdf-page-out-of-range = η σελίδα { $page } δεν υπάρχει
+error-pdf-password-protected = το έγγραφο προστατεύεται με κωδικό πρόσβασης· ανοίξτε το και αντιγράψτε αντ’ αυτού τις σελίδες του
+error-pdf-no-pages = δεν υπάρχουν σελίδες για απόσπαση
+error-pdf-crop-outside = η περιοχή περικοπής βρίσκεται εκτός της σελίδας
+error-pdf-closed = το έγγραφο έκλεισε
+error-pdf-saved-unreadable = το αποθηκευμένο έγγραφο δεν ανοίγει πλέον
+error-image-read = δεν είναι δυνατή η ανάγνωση του αρχείου: { $detail }
+error-image-invalid = η εικόνα είναι κατεστραμμένη ή μη έγκυρη: { $detail }
+error-image-unsupported = οι εικόνες { $format } δεν υποστηρίζονται ακόμη
+error-image-encode = δεν είναι δυνατή η κωδικοποίηση της εικόνας: { $detail }
+error-exif-malformed = τα δεδομένα EXIF είναι κατεστραμμένα
+error-settings-read = δεν είναι δυνατή η ανάγνωση των ρυθμίσεων: { $detail }
+error-settings-invalid = μη έγκυρες ρυθμίσεις: { $detail }
+error-remove-location = δεν ήταν δυνατή η αφαίρεση της τοποθεσίας: { $error }
+error-location-unsupported = οι πληροφορίες τοποθεσίας μπορούν να αφαιρεθούν από αρχεία JPEG, PNG, WebP και TIFF
+error-xmp-unsupported = οι λέξεις-κλειδιά και οι περιγραφές μπορούν να αποθηκευτούν μόνο σε αρχεία JPEG, PNG και WebP
+
+## Formats
+
+format-camera-raw = RAW κάμερας
+
+## The menu
+
+menu-about = Πληροφορίες για το Cove
+menu-settings = Ρυθμίσεις…
+menu-quit = Έξοδος
+menu-file = Αρχείο
+menu-open = Άνοιγμα…
+menu-clear-recent = Εκκαθάριση μενού
+menu-close = Κλείσιμο παραθύρου
+menu-export = Εξαγωγή…
+menu-share = Κοινή χρήση
+menu-print = Εκτύπωση…
+menu-edit = Επεξεργασία
+menu-undo = Αναίρεση
+menu-redo = Επανάληψη
+menu-cut = Αποκοπή
+menu-copy = Αντιγραφή
+menu-paste = Επικόλληση
+menu-select-all = Επιλογή όλων
+menu-find = Εύρεση
+menu-find-next = Εύρεση επόμενου
+menu-find-previous = Εύρεση προηγούμενου
+menu-view = Προβολή
+menu-hide-sidebar = Απόκρυψη πλαϊνής στήλης
+menu-thumbnails = Μικρογραφίες
+menu-contents = Πίνακας περιεχομένων
+menu-notes = Επισημάνσεις και σημειώσεις
+menu-bookmarks = Σελιδοδείκτες
+menu-zoom-in = Μεγέθυνση
+menu-zoom-out = Σμίκρυνση
+menu-actual-size = Πραγματικό μέγεθος
+menu-zoom-to-fit = Ζουμ για προσαρμογή
+menu-inspector = Εμφάνιση επιθεωρητή
+menu-slideshow = Παρουσίαση
+menu-full-screen = Πλήρης οθόνη
+menu-go = Μετάβαση
+menu-next-page = Επόμενη σελίδα
+menu-previous-page = Προηγούμενη σελίδα
+menu-go-to-page = Μετάβαση σε σελίδα…
+menu-bookmark = Προσθήκη σελιδοδείκτη
+menu-tools = Εργαλεία
+menu-markup = Εμφάνιση γραμμής εργαλείων σήμανσης
+menu-rotate-left = Περιστροφή αριστερά
+menu-rotate-right = Περιστροφή δεξιά
+menu-crop = Περικοπή
+menu-adjust-color = Προσαρμογή χρώματος…
+menu-window = Παράθυρο
+menu-minimize = Ελαχιστοποίηση
+menu-zoom = Μεγιστοποίηση
+
+## Outside control
+
+settings-tab-general = Γενικά
+settings-tab-agents = Πράκτορες
+settings-allow-outside-control = Να επιτρέπεται ο εξωτερικός έλεγχος
+settings-allow-outside-control-note = Πράκτορες AI μπορούν να διαβάζουν και να αλλάζουν τα αρχεία σας στο Cove, μέσω του Cove --mcp. Το Cove ρωτά πριν από κάθε νέο πράκτορα.
+settings-allowed-agents = Επιτρέπονται: { $agents }
+settings-forget-agents = Διαγραφή
+agent-prompt-title = Να επιτραπεί στο { $agent } να ελέγχει το Cove;
+agent-prompt-body = Το { $agent } ζητά να χρησιμοποιήσει τον εξωτερικό έλεγχο του Cove, για να διαβάζει τα ανοιχτά αρχεία σας και να τα αλλάζει. Μπορείτε να απενεργοποιήσετε τον εξωτερικό έλεγχο στις Ρυθμίσεις.
+agent-prompt-allow = Να επιτραπεί
+agent-prompt-deny = Να μην επιτραπεί
+settings-ask-before-note = Ερώτηση πριν από τις εξής ενέργειες ενός πράκτορα:
+settings-ask-reading = Ανάγνωση αρχείου
+settings-ask-viewing = Αλλαγή προβολής ή παραθύρου
+settings-ask-marking-up = Σήμανση αρχείου
+agent-ask-read = Να επιτραπεί στο { $agent } να διαβάσει αυτό το αρχείο;
+agent-ask-view = Να επιτραπεί στο { $agent } να αλλάξει την προβολή;
+agent-ask-markup = Να επιτραπεί στο { $agent } να προσθέσει σήμανση σε αυτό το αρχείο;
+agent-ask-body = Το { $agent } ζητά να χρησιμοποιήσει το «{ $tool }». Στις Ρυθμίσεις επιλέγετε για τι ρωτά το Cove.
+
+## The assistant
+
+settings-tab-assistant = Βοηθός
+settings-assistant-none = Δεν υπάρχουν ακόμη μοντέλα. Προσθέστε ένα παρακάτω: ένα τοπικό μοντέλο, όπως ένα του Ollama, μένει σε αυτόν τον υπολογιστή· ένα μοντέλο cloud χρειάζεται κλειδί API από τον πάροχό του.
+settings-assistant-in-use = Σε χρήση
+settings-assistant-use = Χρήση
+settings-assistant-remove = Αφαίρεση
+settings-assistant-add = Προσθήκη μοντέλου
+settings-assistant-compatible = Διακομιστής συμβατός με OpenAI
+settings-assistant-model = Μοντέλο, π.χ. { $example }
+settings-assistant-key = Κλειδί API
+settings-assistant-address = Διεύθυνση, π.χ. { $example }
+settings-assistant-context = Παράθυρο περιβάλλοντος
+settings-assistant-context-size = { $thousands } χιλ. tokens
+settings-assistant-context-note = Μεγαλύτερο παράθυρο επιτρέπει στον βοηθό να διαβάσει μεγαλύτερο μέρος ενός αρχείου σε μία συνομιλία, αλλά το μοντέλο καταλαμβάνει περισσότερη μνήμη και μπορεί να απαντά πιο αργά.
+settings-assistant-add-button = Προσθήκη
+settings-assistant-use-key = Συνέχεια
+settings-assistant-key-where = Δημιουργήστε ένα κλειδί στον ιστότοπο του παρόχου { $provider } και επικολλήστε το εδώ.
+settings-assistant-get-key = Λήψη κλειδιού API
+settings-assistant-key-kept = Το κλειδί σας για τον πάροχο { $provider } φυλάσσεται στην κλειδοθήκη του συστήματος.
+settings-assistant-change-key = Αλλαγή κλειδιού
+settings-assistant-key-refused = Ο πάροχος { $provider } απέρριψε αυτό το κλειδί. Ελέγξτε ότι αντιγράφηκε ολόκληρο, από τον σωστό λογαριασμό.
+settings-assistant-found-at = Ο διακομιστής { $provider } εκτελείται στη διεύθυνση { $address }.
+settings-assistant-no-server = Το Cove δεν βρήκε διακομιστή { $provider } σε λειτουργία σε αυτόν τον υπολογιστή. Ξεκινήστε τον ή δώστε τη διεύθυνσή του παρακάτω.
+settings-assistant-get-server = Λήψη { $provider }
+settings-assistant-look-again = Νέα αναζήτηση
+settings-assistant-other-address = Χρήση άλλης διεύθυνσης
+settings-assistant-looking = Αναζήτηση μοντέλων…
+settings-assistant-found-none = Ο διακομιστής { $provider } δεν έχει ακόμη μοντέλα. Κατεβάστε ένα μέσω αυτού και αναζητήστε ξανά.
+settings-assistant-recommended = Προτείνεται
+settings-assistant-uses-tools = Χρησιμοποιεί εργαλεία
+settings-assistant-sees = Βλέπει εικόνες
+settings-assistant-no-tools = Δεν μπορεί να χρησιμοποιήσει εργαλεία, που τα χρειάζεται ο βοηθός
+settings-assistant-added-tag = Προστέθηκε
+settings-assistant-trying = Δοκιμή…
+settings-assistant-fix-it = Άνοιγμα σελίδας
+settings-assistant-added = Το μοντέλο { $model } απάντησε και προστέθηκε.
+settings-assistant-key-needed = Αυτό το μοντέλο χρειάζεται κλειδί API.
+settings-assistant-key-failed = Δεν ήταν δυνατή η φύλαξη του κλειδιού στην κλειδοθήκη: { $error }
+assistant-title = Βοηθός
+assistant-new-chat = Νέα συνομιλία
+assistant-ask = Ρωτήστε για αυτό το αρχείο
+assistant-send = Αποστολή
+assistant-stop = Διακοπή
+assistant-thinking = Σκέφτεται…
+assistant-thoughts = Σκέψεις
+assistant-running = Εκτελείται…
+assistant-stopped = Διακόπηκε.
+assistant-compacting = Γίνεται σύνοψη της προηγούμενης συζήτησης
+assistant-compacted = Η συζήτηση είχε γίνει πολύ μεγάλη για να τη διαβάσει το { $model } μονομιάς, γι' αυτό το προηγούμενο μέρος της συνοψίστηκε. Ο βοηθός μπορεί να ξαναδιαβάσει κάποιες σελίδες.
+assistant-shortened = Η συζήτηση ήταν πολύ μεγάλη για να τη διαβάσει το { $model } μονομιάς, γι' αυτό παραλείφθηκαν προηγούμενα αποτελέσματα εργαλείων. Ο βοηθός μπορεί να ξαναδιαβάσει κάποιες σελίδες.
+assistant-no-model = Προσθέστε πρώτα ένα μοντέλο στις Ρυθμίσεις.
+assistant-add-model = Ο βοηθός χρειάζεται ένα μοντέλο: ένα μοντέλο cloud με το κλειδί API του ή ένα τοπικό μοντέλο.
+assistant-open-settings = Προσθήκη μοντέλου
+assistant-switched = Τώρα μιλάτε με το μοντέλο { $model }.
+assistant-add-another = Προσθήκη μοντέλου…
+assistant-group-local = { $provider } σε αυτόν τον υπολογιστή
+assistant-group-remote = { $provider } στη διεύθυνση { $host }
+assistant-problem-context = Η συνομιλία δεν χωρά πλέον σε όσα μπορεί να διαβάσει μονομιάς το μοντέλο { $model }. Ξεκινήστε νέα συνομιλία ή επιλέξτε ένα μοντέλο που διαβάζει περισσότερα.
+assistant-problem-key = Ο πάροχος { $provider } απέρριψε το κλειδί API. Ελέγξτε το στις Ρυθμίσεις.
+assistant-problem-rate = Ο πάροχος { $provider } ζητά να μειωθεί ο ρυθμός των αιτημάτων. Δοκιμάστε ξανά σε λίγο.
+assistant-problem-rate-said = Ο πάροχος { $provider } ζητά να μειωθεί ο ρυθμός των αιτημάτων: { $message }
+assistant-problem-credit = Ο πάροχος { $provider } αναφέρει ότι ο λογαριασμός δεν έχει υπόλοιπο πίστωσης. Σε νέο λογαριασμό πρέπει πρώτα να αγοράσετε πίστωση στον ιστότοπο του παρόχου { $provider } για να λειτουργήσει το κλειδί· έπειτα δοκιμάστε ξανά.
+assistant-problem-model = Ο πάροχος { $provider } δεν έχει μοντέλο με το όνομα { $model }. Ελέγξτε το όνομά του στις Ρυθμίσεις.
+assistant-problem-unavailable = Ο πάροχος { $provider } είναι απασχολημένος ή αντιμετωπίζει προβλήματα. Δοκιμάστε ξανά σε λίγο.
+assistant-problem-unreachable = Το Cove δεν μπόρεσε να συνδεθεί με τον πάροχο { $provider }. Ελέγξτε τη σύνδεσή σας ή ότι ο διακομιστής λειτουργεί.
+assistant-problem-refused = Το μοντέλο { $model } αρνήθηκε να απαντήσει.
+assistant-problem-other = Το μοντέλο { $model } δεν απάντησε: { $message }
+pdf-look-up = Αναζήτηση του «{ $text }» (Google)
+pdf-open-link = Άνοιγμα συνδέσμου

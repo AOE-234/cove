@@ -1,0 +1,6 @@
+# The Windows version is one file that needs no other: its runtime is part of
+# it. It takes the instructions every x64 processor since about 2009 has,
+# which Windows 11 needs anyway. Windows gives a program's first thread 1 MB of
+# stack where a Mac gives 8; a deeply nested document gets as much here.
+[target.x86_64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "target-cpu=x86-64-v2", "-C", "link-arg=-Wl,--stack,8388608"]

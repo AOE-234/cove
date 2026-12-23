@@ -1,0 +1,698 @@
+# The English, i18n/en/prev.ftl, says what each message is for. What is missing here shows in English.
+
+## Language
+
+language-name = Svenska
+
+## Common
+
+common-cancel = Avbryt
+common-close = Stäng
+common-save = Spara
+
+## Settings
+
+settings-title = Inställningar
+settings-appearance = Utseende
+settings-colors = Färger
+settings-windows = Fönster
+settings-default-app = Standardapp
+settings-default-app-label = Öppna filer med Cove
+settings-default-app-note = I Windows kan du bara välja standardappar i systemets egna Inställningar. Det här öppnar Coves sida där.
+settings-default-app-status = { $set } av { $total } filtyper öppnas med Cove.
+settings-default-app-button = Gör till standard
+settings-default-app-failed = Det gick inte att göra Cove till standard: { $error }
+settings-storage = Lagring
+settings-version = Cove { $version } ({ $build })
+
+## Markup toolbar
+
+markup-tool-select = Välj
+markup-tool-area = Rektangulär markering
+markup-tool-highlight = Överstrykning
+markup-tool-note = Anteckning
+markup-tool-sign = Signera
+markup-tool-redact = Svärta
+markup-apply-redactions = Verkställ svärtningar
+markup-shape-style = Formstil
+markup-border-color = Kantfärg
+markup-fill-color = Fyllnadsfärg
+markup-text-style = Textstil
+markup-text-bold = Fet
+markup-text-italic = Kursiv
+markup-text-box-color = Rutans färg
+markup-delete = Radera
+markup-undo = Ångra
+markup-redo = Gör om
+
+## Markup menus
+
+markup-shape-rectangle = Rektangel
+markup-shape-rounded-rectangle = Rundad rektangel
+markup-shape-oval = Ellips
+markup-shape-line = Linje
+markup-shape-arrow = Pil
+markup-shape-star = Stjärna
+markup-shape-polygon = Månghörning
+markup-shape-speech-bubble = Pratbubbla
+markup-shape-loupe = Lupp
+markup-shape-mask = Mask
+markup-style-highlight = Överstrykning
+markup-style-underline = Understrykning
+markup-style-strikethrough = Genomstrykning
+markup-style-squiggly = Vågig linje
+markup-menu-color = Färg
+markup-menu-font = Typsnitt
+markup-menu-size = Storlek
+markup-menu-alignment = Justering
+markup-line-width = { $width } pt
+markup-dashed = Streckad
+
+## Notes
+
+markup-kind-note = Anteckning
+markup-kind-text-box = Textruta
+markup-kind-stamp = Stämpel
+markup-kind-redaction = Svärtning
+markup-kind-shape = Form
+markup-note-done = Klar
+markup-note-placeholder = Skriv en anteckning
+markup-notes-empty = Inga överstrykningar eller anteckningar
+markup-notes-empty-hint = Överstrykningar, anteckningar och textrutor visas här.
+markup-notes-page = Sida { $page }
+
+## Markup errors
+
+markup-change-failed = Det gick inte att ändra dokumentet: { $error }
+markup-copy-area-failed = Det gick inte att kopiera området: { $error }
+markup-document-closed = dokumentet stängdes
+markup-render-area-failed = det gick inte att återge området
+markup-copy-stopped = kopieringen avbröts
+
+## Signatures
+
+signature-menu-empty = Inga signaturer ännu.
+signature-delete = Radera signatur
+signature-create = Skapa signatur…
+signature-dialog-title = Skapa signatur
+signature-tab-draw = Rita
+signature-tab-type = Skriv
+signature-tab-image = Bild
+signature-draw-hint = Signera på linjen med musen, pennan eller styrplattan.
+signature-your-name = Ditt namn
+signature-image-hint = Välj ett foto eller en skanning av din signatur på vitt papper.
+signature-choose-image = Välj bild…
+signature-description = Beskrivning, till exempel Fullständigt namn eller Initialer
+signature-clear = Rensa
+signature-ink = Bläck
+signature-thickness = Tjocklek
+signature-sign-first = Signera först och spara sedan.
+signature-default-name = Signatur { $number }
+signature-change-failed = Det gick inte att ändra signaturerna: { $error }
+signature-removing-stopped = borttagningen avbröts
+signature-saving-stopped = sparandet avbröts
+signature-reading-stopped = läsningen avbröts
+signature-not-an-image = filen är inte en bild som Cove kan läsa
+signature-no-frames = bilden har inga bildrutor
+signature-not-found = ingen signatur hittades i bilden
+
+## Dragging
+
+drag-pages-need-document = Sidor kan släppas på ett dokument.
+drag-image-unsupported = Cove kan inte öppna den här bilden.
+drag-area-failed = Det gick inte att dra området: { $error }
+drag-pages-failed = Det gick inte att dra sidorna: { $error }
+drag-start-failed = Det gick inte att börja dra.
+drag-file-pages = Sidor
+drag-file-one-page = { $name } (sida { $page })
+drag-file-page-range = { $name } (sidorna { $first }–{ $last })
+drag-file-image = Bild
+
+## PDF window
+
+pdf-opening = Öppnar…
+pdf-open-failed = Cove kan inte öppna det här dokumentet
+pdf-no-pages = Dokumentet har inga sidor.
+pdf-document-closed = dokumentet stängdes
+pdf-keep-original-failed = det gick inte att behålla originalversionen: { $error }
+pdf-save-failed = Det gick inte att spara: { $error }
+pdf-nothing-to-paste = Det finns inget att klistra in.
+pdf-pasting-stopped = inklistringen avbröts
+pdf-file-dialog-failed = Det gick inte att visa fildialogen: { $error }
+pdf-bookmarks-save-failed = Det gick inte att spara bokmärkena: { $error }
+pdf-bookmark-page = Sida { $page }
+pdf-password-protected = ”{ $name }” är lösenordsskyddad
+pdf-password = Lösenord
+pdf-password-wrong = Fel lösenord. Försök igen.
+pdf-unlock = Lås upp
+pdf-sidebar = Sidofält
+pdf-page-of = av { $count }
+pdf-fit-page = Anpassa till sida
+pdf-fit-width = Anpassa till bredd
+pdf-view-two-pages = Två sidor
+pdf-undo = Ångra
+pdf-redo = Gör om
+pdf-rotate-left = Rotera åt vänster
+pdf-rotate-right = Rotera åt höger
+pdf-inspector = Inspektör
+pdf-markup = Märkning
+pdf-search = Sök
+pdf-searching = Söker…
+pdf-search-match = { $current } av { $total }
+pdf-search-match-more = { $current } av { $total }+
+pdf-inspector-file = Fil
+pdf-inspector-document = Dokument
+pdf-inspector-pages = Sidor
+pdf-inspector-title = Titel
+pdf-inspector-author = Författare
+pdf-inspector-subject = Ämne
+pdf-inspector-keywords = Nyckelord
+pdf-inspector-created = Skapad
+pdf-inspector-modified = Ändrad
+pdf-inspector-application = Program
+pdf-inspector-producer = PDF-producent
+pdf-inspector-version = Version
+pdf-inspector-security = Säkerhet
+pdf-inspector-not-encrypted = Inte krypterad
+pdf-inspector-encrypted = Krypterad ({ $method })
+pdf-inspector-page-count = { $count ->
+    [one] { $count } sida
+   *[other] { $count } sidor
+}
+pdf-inspector-page-size = Sidstorlek
+pdf-inspector-page-size-value = { $width_mm } × { $height_mm } mm ({ $width_in } × { $height_in } tum)
+pdf-loading = Läser in…
+pdf-tab-pages = Sidor
+pdf-tab-contents = Innehåll
+pdf-tab-notes = Överstrykningar och anteckningar
+pdf-tab-bookmarks = Bokmärken
+pdf-no-outline = Ingen innehållsförteckning
+pdf-no-outline-detail = Det här dokumentet har ingen disposition.
+pdf-no-bookmarks = Inga bokmärken
+pdf-no-bookmarks-detail = Tryck på { $keys } för att lägga till ett bokmärke för en sida.
+pdf-no-bookmarks-detail-unbound = Sidor med bokmärken visas här.
+pdf-remove-bookmark = Ta bort bokmärke
+
+## Page editing
+
+pages-insert-blank = Infoga tom sida
+pages-insert-file = Infoga från fil…
+pages-copy = { $count ->
+    [one] Kopiera sida
+   *[other] Kopiera sidor
+}
+pages-paste = { $count ->
+    [one] Klistra in sida
+   *[other] Klistra in { $count } sidor
+}
+pages-crop = Beskär till markering
+pages-select-all = Markera alla sidor
+pages-delete = { $count ->
+    [one] Radera sida
+   *[other] Radera sidor
+}
+pages-apply-redactions = Verkställ svärtningar…
+pages-no-copied = Det finns inga kopierade sidor att klistra in.
+pages-copied = { $count ->
+    [one] { $count } sida kopierades.
+   *[other] { $count } sidor kopierades.
+}
+pages-copy-failed = Det gick inte att kopiera sidorna: { $error }
+pages-reading-stopped = läsningen avbröts
+pages-read-failed = Det gick inte att läsa filen: { $error }
+pages-at-least-one = Ett dokument måste ha minst en sida.
+pages-crop-needs-area = Välj först ett område med verktyget för rektangulär markering.
+pages-change-failed = Det gick inte att ändra sidorna: { $error }
+pages-no-redactions = Det fanns inga svärtningar att verkställa.
+pages-redactions-applied = { $count ->
+    [one] { $count } svärtning verkställdes.
+   *[other] { $count } svärtningar verkställdes.
+}
+pages-forget-versions-failed = Det gick inte att radera tidigare versioner: { $error }
+pages-redact-title = Verkställa svärtningar?
+pages-redact-body = { $count ->
+    [one] Text, bilder och teckningar under svärtningen tas bort permanent från dokumentet, och svärtningen blir en svart ruta. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
+   *[other] Text, bilder och teckningar under de { $count } svärtningarna tas bort permanent från dokumentet, och svärtningarna blir svarta rutor. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
+}
+pages-redact-apply = Verkställ
+
+## PDF export
+
+pages-export-title = Exportera
+pages-export-format = Filformat
+pages-export-reduce = Minska filstorleken (bilder i 150 dpi)
+pages-export-flatten = Platta till annoteringar och formulärfält
+pages-export-flatten-detail = Märkning och ifyllda fält blir en del av sidorna och kan inte längre redigeras. Svärtningar som inte har verkställts utelämnas.
+pages-export-encrypt = Kryptera med lösenord
+pages-export-password = Lösenord
+pages-export-verify-password = Bekräfta lösenord
+pages-export-resolution = Upplösning
+pages-export-dpi = { $dpi } dpi
+pages-export-quality = Kvalitet
+pages-export-quality-low = Låg
+pages-export-quality-medium = Medel
+pages-export-quality-high = Hög
+pages-export-quality-best = Bäst
+pages-export-one-file = Alla sidor hamnar i en fil.
+pages-export-file-per-page = Varje sida sparas som en egen fil med namnet du väljer följt av ett nummer.
+pages-export-selected-only = { $count ->
+    [one] Endast den markerade sidan
+   *[other] Endast de { $count } markerade sidorna
+}
+pages-export-choose = Exportera…
+pages-export-no-password = Ange ett lösenord.
+pages-export-password-mismatch = Lösenorden stämmer inte överens.
+pages-export-file-name = { $name } (exporterad)
+pages-export-untitled = dokument
+pages-export-same-file = Exportera till en ny fil; det här dokumentet sparas automatiskt.
+pages-export-exporting = Exporterar ”{ $name }”…
+pages-export-done = ”{ $name }” har exporterats.
+pages-export-done-images = { $count } bilder har exporterats.
+pages-export-failed = Det gick inte att exportera: { $error }
+pages-export-stopped = exporten avbröts
+
+## Start window
+
+app-start-open = Öppna…
+app-viewer-missing = { $kind }: den här visaren är inte byggd ännu.
+app-cannot-open = Cove kan inte öppna den här typen av fil.
+app-cannot-read = Cove kan inte läsa den här filen: { $error }
+app-kind-pdf = PDF-dokument
+app-kind-image = { $format }-bild
+app-kind-svg = SVG-teckning
+app-kind-markdown = Markdown-dokument
+app-file-dialog-failed = Det gick inte att visa fildialogen: { $error }
+
+## Actions
+
+action-open = Öppna
+action-settings = Inställningar
+
+## Toolbar
+
+app-toolbar-more = Mer
+
+## File facts
+
+app-fact-name = Namn
+app-fact-folder = Mapp
+app-fact-size = Storlek
+app-fact-modified = Ändrad
+app-size-bytes = { $count } byte
+app-size-kb = { $size } kB
+app-size-mb = { $size } MB
+app-size-gb = { $size } GB
+app-size-tb = { $size } TB
+
+## Links and clipboard
+
+app-link-open-failed = Det gick inte att öppna { $uri }: { $error }
+app-copy-no-pixels = området har inga pixlar
+app-clipboard-open-failed = Det gick inte att öppna Urklipp: { $error }
+
+## Printing
+
+print-failed = Det gick inte att skriva ut: { $error }
+print-stopped = Utskriften avbröts
+print-no-window = Det gick inte att skriva ut: det finns inget fönster att visa utskriftsdialogen över
+print-dialog-failed = Det gick inte att visa utskriftsdialogen: { $error }
+print-job-not-started = skrivaren startade inte jobbet
+print-printer-stopped = skrivaren stannade
+
+## File dialogs
+
+dialog-open = Öppna
+dialog-filter-all = Alla filer som stöds
+dialog-filter-pdf = PDF-dokument
+dialog-filter-images = Bilder
+dialog-filter-svg = SVG-teckningar
+dialog-filter-markdown = Markdown-filer
+dialog-choose-signatures = Välj mappen för signaturer
+dialog-choose-versions = Välj mappen för versionshistorik
+
+## Settings, continued
+
+settings-language = Språk
+settings-language-system = Systemstandard: { $language }
+settings-input-language = Inmatningsspråk
+settings-input-language-system = Följ tangentbordslayouten
+settings-input-language-note = Anger vilken sida ett tomt textfält börjar på. Text du skriver behåller sin egen riktning.
+settings-appearance-system = Följ systemet
+settings-appearance-light = Ljust
+settings-appearance-dark = Mörkt
+settings-system-accent-note = Färgerna bygger på systemets accentfärg.
+settings-accent-chosen-note = Färgerna bygger på färgen som är vald nedan.
+settings-animations = Animeringar
+settings-animations-note = Glidande fält, paneler och sidor samt menyer och dialogrutor som tonas mjukt in och ut.
+settings-animations-reduced = Av så länge systemet begär minskad rörelse.
+settings-recent-previews = Visa förhandsvisningar av senaste filer
+settings-recent-previews-note = En liten bild av varje senaste PDF eller bild i startfönstret. Av visar raderna sin typs ruta och ingen senaste fil läses.
+settings-storage-signatures = Mapp för signaturer
+settings-storage-versions = Mapp för versionshistorik
+settings-storage-bookmarks = Fil för bokmärken
+settings-storage-apply = Verkställ
+settings-storage-choose = Välj…
+settings-storage-note = Filer som redan finns på en gammal plats ligger kvar där; flytta dem om du vill fortsätta använda dem. Inställningarna för Cove sparas i { $file }.
+settings-save-failed = Det gick inte att spara inställningarna: { $error }
+settings-full-path = Använd en fullständig sökväg, till exempel C:\Cove.
+settings-path-is-folder = { $path } är en mapp, inte en fil.
+settings-folder-missing = Mappen { $path } finns inte. Skapa den först eller välj en annan.
+settings-path-is-file = { $path } är en fil, inte en mapp.
+settings-cannot-write = Cove kan inte skriva i { $path }: { $error }.
+
+## Export dialog
+
+export-title = Exportera
+export-format = Filformat
+export-quality = Kvalitet
+export-size = Storlek
+export-choose = Exportera…
+export-menu-export = Exportera…
+export-menu-print = Skriv ut…
+export-format-webp = WebP (förlustfri)
+export-format-unknown = bild
+export-quality-low = Låg
+export-quality-medium = Medel
+export-quality-high = Hög
+export-quality-best = Bäst
+export-size-actual = Verklig storlek
+export-size-scale = { $scale }×
+export-size-pixels = { $width } × { $height } pixlar
+export-dialog-failed = Det gick inte att visa dialogrutan Spara: { $error }
+export-done = { $path } har exporterats
+export-failed = Det gick inte att exportera: { $error }
+export-stopped = exporten avbröts
+
+## Image window
+
+image-marked-no-edit = Bilder med märkning kan inte redigeras. Exportera för att behålla märkningen, eller radera den och stäng märkningsfältet.
+image-loading-stopped = inläsningen avbröts
+image-reverting-stopped = återställningen avbröts
+image-rendering-stopped = återgivningen avbröts
+image-saving-stopped = sparandet avbröts
+image-markup-stopped = märkningen avbröts
+image-no-version-store = Ingen plats att spara versioner på
+image-revert-failed = Det gick inte att återställa: { $error }
+image-read-failed = Det gick inte att läsa { $path }: { $error }
+image-keep-original-failed = Det gick inte att behålla originalversionen: { $error }
+image-save-failed = Det gick inte att spara { $path }: { $error }
+image-markup-start-failed = Det gick inte att starta märkningen: { $error }
+image-cannot-edit = Animeringar och SVG-teckningar kan inte redigeras.
+image-mark-up-wait = Vänta tills redigeringen är klar och lägg sedan till märkning.
+image-crop-needs-selection = Dra först en markering (verktyget Välj) och beskär sedan.
+image-size-needed = Ange bredd och höjd i pixlar.
+image-cannot-save-format = Ändringar i ”{ $name }” kan inte sparas i filens format. Använd Exportera ({ $keys }).
+image-cannot-save-format-unbound = Ändringar i ”{ $name }” kan inte sparas i filens format. Använd Exportera.
+image-cannot-export-animation = Animeringar kan inte exporteras ännu.
+image-drop-pages = Sidor kan släppas på ett dokument.
+image-drag-failed = Det gick inte att börja dra.
+image-picture-save-failed = Det gick inte att spara bilden i mappen Hämtade filer.
+image-open-failed = Cove kan inte öppna den här bilden
+image-opening = Öppnar…
+image-name-mismatch-title = Namnet stämmer inte med formatet
+image-name-mismatch = ”{ $name }” sparas som en { $format }-fil, men namnet slutar på .{ $extension }. Andra appar kanske inte kan öppna den.
+image-name-mismatch-no-extension = ”{ $name }” sparas som en { $format }-fil, men namnet saknar filändelse. Andra appar kanske inte kan öppna den.
+image-choose-again = Välj igen
+image-save-as-is = Spara som den är
+image-dimensions = { $width } × { $height }
+image-frame-position = bildruta { $current } av { $total }
+image-position = { $current } av { $total }
+image-fit = Anpassa till fönster
+image-undo = Ångra
+image-redo = Gör om
+image-inspector = Inspektör
+image-adjust-color = Justera färg
+image-adjust-size = Justera storlek
+image-exposure = Exponering
+image-contrast = Kontrast
+image-saturation = Mättnad
+image-temperature = Temperatur
+image-tint = Färgton
+image-sepia = Sepiaton
+image-sharpness = Skärpa
+image-levels = Nivåer
+image-black-point = Svartpunkt
+image-midtones = Mellantoner
+image-white-point = Vitpunkt
+image-reset-all = Återställ alla
+image-current-size = Aktuell storlek: { $width } × { $height } pixlar
+image-width = Bredd
+image-height = Höjd
+image-scale-proportionally = Skala proportionellt
+image-resize = Ändra storlek
+image-inspector-loading = Läser in…
+image-file = Fil
+image-format = Filformat
+image-dimensions-label = Mått
+image-pixels = { $width } × { $height } pixlar
+image-no-camera = Ingen kamerainformation.
+image-location = Plats
+image-remove-location = Ta bort platsinformation
+image-no-location = Ingen platsinformation.
+image-keywords-description = Nyckelord och beskrivning
+image-keywords-hint = Nyckelord, åtskilda med kommatecken
+image-description = Beskrivning
+image-keywords-unsupported = Nyckelord kan sparas i JPEG-, PNG- och WebP-filer.
+image-revert-to = Återställ till
+image-no-versions = Inga tidigare versioner.
+image-revert = Återställ
+image-close-title = Stänga utan att exportera märkningen?
+image-close-body = { $count ->
+    [one] Märkning på en bild finns bara kvar medan fönstret är öppet. Exportera bilden för att behålla den: märkningen ritas in i kopian du sparar.
+   *[other] Märkning på bilder finns bara kvar medan fönstret är öppet. Exportera varje bild för att behålla den: märkningen ritas in i kopian du sparar.
+}
+image-close-anyway = Stäng ändå
+
+## Markdown
+
+markdown-reading-stopped = läsningen avbröts
+markdown-read-failed = Cove kan inte läsa den här filen
+markdown-draw-failed = Det gick inte att rita dokumentet
+markdown-export-size = Hela dokumentet, { $width } × { $height } pixlar
+markdown-match = { $current } av { $total }
+markdown-search = Sök
+markdown-inspector = Inspektör
+markdown-file = Fil
+markdown-document = Dokument
+markdown-words = Ord
+markdown-lines = Rader
+markdown-pictures = Bilder
+
+## Image details
+
+image-meta-camera = Kamera
+image-meta-exposure = Exponering
+image-meta-image = Bild
+image-meta-make = Tillverkare
+image-meta-model = Modell
+image-meta-lens = Objektiv
+image-meta-exposure-time = Exponeringstid
+image-meta-f-number = Bländartal
+image-meta-iso = ISO
+image-meta-focal-length = Brännvidd
+image-meta-exposure-bias = Exponeringskompensation
+image-meta-flash = Blixt
+image-meta-date-taken = Fotodatum
+image-meta-orientation = Orientering
+image-meta-color-space = Färgrymd
+image-meta-software = Programvara
+image-meta-artist = Fotograf
+image-meta-copyright = Upphovsrätt
+image-meta-seconds = { $value } s
+image-meta-millimeters = { $value } mm
+image-meta-ev = { $value } EV
+image-meta-orientation-value = { $value ->
+    [1] Normal
+    [2] Spegelvänd vågrätt
+    [3] Roterad 180°
+    [4] Spegelvänd lodrätt
+    [5] Spegelvänd vågrätt, roterad 90° moturs
+    [6] Roterad 90° medurs
+    [7] Spegelvänd vågrätt, roterad 90° medurs
+    [8] Roterad 90° moturs
+   *[other] Okänd ({ $value })
+}
+image-meta-flash-value = { $fired ->
+    [yes] Utlöstes
+   *[no] Utlöstes inte
+}{ $mode ->
+    [on] , påtvingad
+    [off] , av
+    [auto] , automatisk
+   *[unknown] {""}
+}{ $redeye ->
+    [yes] , reducering av röda ögon
+   *[no] {""}
+}
+image-meta-color-space-value = { $space ->
+    [srgb] sRGB
+    [adobe] Adobe RGB
+    [uncalibrated] Okalibrerad
+   *[other] Annan ({ $code })
+}
+
+## Errors
+
+error-pdf-open = det går inte att öppna dokumentet: { $detail }
+error-pdf-page-out-of-range = sidan { $page } finns inte
+error-pdf-password-protected = dokumentet är lösenordsskyddat; öppna det och kopiera sidorna i stället
+error-pdf-no-pages = inga sidor att extrahera
+error-pdf-crop-outside = beskärningsområdet ligger utanför sidan
+error-pdf-closed = dokumentet är stängt
+error-pdf-saved-unreadable = det sparade dokumentet går inte längre att öppna
+error-image-read = det går inte att läsa filen: { $detail }
+error-image-invalid = bilden är skadad eller ogiltig: { $detail }
+error-image-unsupported = { $format }-bilder stöds inte ännu
+error-image-encode = det går inte att koda bilden: { $detail }
+error-exif-malformed = EXIF-data är felaktiga
+error-settings-read = det går inte att läsa inställningarna: { $detail }
+error-settings-invalid = ogiltiga inställningar: { $detail }
+error-remove-location = det gick inte att ta bort platsen: { $error }
+error-location-unsupported = platsinformation kan tas bort från JPEG-, PNG-, WebP- och TIFF-filer
+error-xmp-unsupported = nyckelord och beskrivningar kan bara sparas i JPEG-, PNG- och WebP-filer
+
+## Formats
+
+format-camera-raw = Kamera-RAW
+
+## The menu
+
+menu-about = Om Cove
+menu-settings = Inställningar…
+menu-quit = Avsluta
+menu-file = Arkiv
+menu-open = Öppna…
+menu-clear-recent = Rensa menyn
+menu-close = Stäng fönster
+menu-export = Exportera…
+menu-share = Dela
+menu-print = Skriv ut…
+menu-edit = Redigera
+menu-undo = Ångra
+menu-redo = Gör om
+menu-cut = Klipp ut
+menu-copy = Kopiera
+menu-paste = Klistra in
+menu-select-all = Markera allt
+menu-find = Sök
+menu-find-next = Sök nästa
+menu-find-previous = Sök föregående
+menu-view = Visa
+menu-hide-sidebar = Göm sidofält
+menu-thumbnails = Miniatyrer
+menu-contents = Innehållsförteckning
+menu-notes = Överstrykningar och anteckningar
+menu-bookmarks = Bokmärken
+menu-zoom-in = Zooma in
+menu-zoom-out = Zooma ut
+menu-actual-size = Verklig storlek
+menu-zoom-to-fit = Zooma till passande storlek
+menu-inspector = Visa inspektör
+menu-slideshow = Bildspel
+menu-full-screen = Helskärm
+menu-go = Gå
+menu-next-page = Nästa sida
+menu-previous-page = Föregående sida
+menu-go-to-page = Gå till sida…
+menu-bookmark = Lägg till bokmärke
+menu-tools = Verktyg
+menu-markup = Visa verktygsfältet Märkning
+menu-rotate-left = Rotera åt vänster
+menu-rotate-right = Rotera åt höger
+menu-crop = Beskär
+menu-adjust-color = Justera färg…
+menu-window = Fönster
+menu-minimize = Minimera
+menu-zoom = Maximera
+
+## Outside control
+
+settings-tab-general = Allmänt
+settings-tab-agents = Agenter
+settings-allow-outside-control = Tillåt extern styrning
+settings-allow-outside-control-note = AI-agenter kan läsa och ändra dina filer i Cove via Cove --mcp. Cove frågar före varje ny agent.
+settings-allowed-agents = Tillåtna: { $agents }
+settings-forget-agents = Glöm
+agent-prompt-title = Vill du låta { $agent } styra Cove?
+agent-prompt-body = { $agent } ber om att få använda Coves externa styrning för att läsa dina öppna filer och ändra dem. Du kan stänga av extern styrning i Inställningar.
+agent-prompt-allow = Tillåt
+agent-prompt-deny = Tillåt inte
+settings-ask-before-note = Fråga innan en agent:
+settings-ask-reading = Läser en fil
+settings-ask-viewing = Ändrar visningen eller ett fönster
+settings-ask-marking-up = Lägger till märkning i en fil
+agent-ask-read = Vill du låta { $agent } läsa den här filen?
+agent-ask-view = Vill du låta { $agent } ändra visningen?
+agent-ask-markup = Vill du låta { $agent } lägga till märkning i den här filen?
+agent-ask-body = { $agent } ber om att få använda ”{ $tool }”. I Inställningar väljer du vad Cove frågar om.
+
+## The assistant
+
+settings-tab-assistant = Assistent
+settings-assistant-none = Inga modeller än. Lägg till en nedan: en lokal modell, som Ollamas, stannar på den här datorn; en molnmodell behöver en API-nyckel från leverantören.
+settings-assistant-in-use = Används
+settings-assistant-use = Använd
+settings-assistant-remove = Ta bort
+settings-assistant-add = Lägg till en modell
+settings-assistant-compatible = OpenAI-kompatibel server
+settings-assistant-model = Modell, till exempel { $example }
+settings-assistant-key = API-nyckel
+settings-assistant-address = Adress, till exempel { $example }
+settings-assistant-context = Kontext
+settings-assistant-context-size = { $thousands }K token
+settings-assistant-context-note = Mer låter assistenten läsa mer av en fil i en chatt, men modellen tar mer minne och kan svara långsammare.
+settings-assistant-add-button = Lägg till
+settings-assistant-use-key = Fortsätt
+settings-assistant-key-where = Skapa en nyckel på webbplatsen för { $provider } och klistra in den här.
+settings-assistant-get-key = Skaffa en API-nyckel
+settings-assistant-key-kept = Din nyckel för { $provider } förvaras i systemets nyckelring.
+settings-assistant-change-key = Byt nyckel
+settings-assistant-key-refused = { $provider } avvisade den här nyckeln. Kontrollera att den kopierades i sin helhet, från rätt konto.
+settings-assistant-found-at = { $provider } körs på { $address }.
+settings-assistant-no-server = Cove hittade ingen { $provider } som körs på den här datorn. Starta den, eller ange dess adress nedan.
+settings-assistant-get-server = Hämta { $provider }
+settings-assistant-look-again = Sök igen
+settings-assistant-other-address = Använd en annan adress
+settings-assistant-looking = Söker efter modeller…
+settings-assistant-found-none = { $provider } har inga modeller än. Hämta en med den och sök sedan igen.
+settings-assistant-recommended = Rekommenderas
+settings-assistant-uses-tools = Använder verktyg
+settings-assistant-sees = Ser bilder
+settings-assistant-no-tools = Kan inte använda verktyg, vilket assistenten behöver
+settings-assistant-added-tag = Tillagd
+settings-assistant-trying = Provar…
+settings-assistant-fix-it = Öppna sidan
+settings-assistant-added = { $model } svarade och har lagts till.
+settings-assistant-key-needed = Den här modellen behöver en API-nyckel.
+settings-assistant-key-failed = Nyckeln kunde inte sparas i nyckelringen: { $error }
+assistant-title = Assistent
+assistant-new-chat = Ny chatt
+assistant-ask = Fråga om den här filen
+assistant-send = Skicka
+assistant-stop = Stoppa
+assistant-thinking = Tänker…
+assistant-thoughts = Tankar
+assistant-running = Kör…
+assistant-stopped = Stoppad.
+assistant-compacting = Sammanfattar den tidigare delen av chatten
+assistant-compacted = Chatten höll på att bli för lång för att { $model } ska kunna läsa den på en gång, så den tidigare delen sammanfattades. Assistenten kanske läser vissa sidor igen.
+assistant-shortened = Chatten var för lång för att { $model } ska kunna läsa den på en gång, så tidigare verktygsresultat utelämnades. Assistenten kanske läser vissa sidor igen.
+assistant-no-model = Lägg först till en modell i Inställningar.
+assistant-add-model = Assistenten behöver en modell: en molnmodell med sin API-nyckel, eller en lokal modell.
+assistant-open-settings = Lägg till en modell
+assistant-switched = Pratar nu med { $model }.
+assistant-add-another = Lägg till en modell…
+assistant-group-local = { $provider } på den här datorn
+assistant-group-remote = { $provider } på { $host }
+assistant-problem-context = Samtalet ryms inte längre i det som { $model } kan läsa på en gång. Starta en ny chatt, eller välj en modell som kan läsa mer.
+assistant-problem-key = { $provider } avvisade API-nyckeln. Kontrollera den i Inställningar.
+assistant-problem-rate = { $provider } ber dig sakta ner. Försök igen om en stund.
+assistant-problem-rate-said = { $provider } ber dig sakta ner: { $message }
+assistant-problem-credit = { $provider } säger att kontot saknar saldo. För ett nytt konto måste saldot först fyllas på via webbplatsen för { $provider } innan nyckeln fungerar; försök sedan igen.
+assistant-problem-model = { $provider } har ingen modell som heter { $model }. Kontrollera namnet i Inställningar.
+assistant-problem-unavailable = { $provider } är upptagen eller har problem. Försök igen om en stund.
+assistant-problem-unreachable = Cove kunde inte nå { $provider }. Kontrollera anslutningen, eller att servern körs.
+assistant-problem-refused = { $model } avböjde att svara.
+assistant-problem-other = { $model } svarade inte: { $message }
+pdf-look-up = Slå upp ”{ $text }” (Google)
+pdf-open-link = Öppna länk

@@ -1,0 +1,335 @@
+//! How far a document window is from having every edit it shows in its
+//! file, for closing, quitting and sharing, which wait for the writes to
+//! finish.
+
+use std::path::Path;
+
+/// What a window's file lacks of what the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveState {
+    /// Nothing, as far as the window can tell.
+    Saved,
+    /// Edits wait for a save that has not been asked for yet.
+    Owed,
+    /// A save is under way.
+    Saving,
+    /// The last save failed: the edits are only in the window.
+    Failed,
+}
+
+pub fn save_error(path: &Path, error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound
+        && path
+            .parent()
+            .is_some_and(|p| matches!(p.try_exists(), Ok(false)))
+    {
+        crate::fl!("save-missing-folder")
+    } else {
+        error.to_string()
+    }
+}
+
+pub use prev_windows::files::same as same_file;
+
+/// Whether `path` is marked Read-only in Explorer (Properties >
+/// Read-only), which no app may write over either.
+pub fn marked_read_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| prev_windows::files::read_only(&metadata))
+}
+
+/// Whether writing `path` failed with `error` because the file is locked
+/// in File Explorer.
+pub fn refused_as_locked(path: &Path, error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied && marked_read_only(path)
+}
+
+/// A file opened in multiple independent readers may have one pending edit
+/// session at a time. Keep ownership through asynchronous saves and recovery.
+/// Closing the writer drops its ticket. Peers consume a successful save before
+/// they can start editing the next revision.
+pub struct SharedFile<T> {
+    group: std::rc::Rc<std::cell::RefCell<SharedState<T>>>,
+    ticket: std::rc::Rc<()>,
+    seen: u64,
+}
+
+struct SharedState<T> {
+    writer: std::rc::Weak<()>,
+    revision: u64,
+    saved: Option<T>,
+}
+
+impl<T> Default for SharedFile<T> {
+    fn default() -> Self {
+        Self {
+            group: std::rc::Rc::new(std::cell::RefCell::new(SharedState {
+                writer: Default::default(),
+                revision: 0,
+                saved: None,
+            })),
+            ticket: Default::default(),
+            seen: 0,
+        }
+    }
+}
+
+impl<T> SharedFile<T> {
+    pub fn shared(&self) -> bool {
+        std::rc::Rc::strong_count(&self.group) > 1
+    }
+
+    pub fn another_view(&self) -> Self {
+        Self {
+            group: self.group.clone(),
+            ticket: Default::default(),
+            seen: self.seen,
+        }
+    }
+
+    pub fn acquire(&self) -> bool {
+        let mut state = self.group.borrow_mut();
+        if state.revision != self.seen {
+            return false;
+        }
+        if let Some(writer) = state.writer.upgrade() {
+            return std::rc::Rc::ptr_eq(&writer, &self.ticket);
+        }
+        state.writer = std::rc::Rc::downgrade(&self.ticket);
+        true
+    }
+
+    pub fn release(&self) {
+        let mut state = self.group.borrow_mut();
+        if state.writer.ptr_eq(&std::rc::Rc::downgrade(&self.ticket)) {
+            state.writer = Default::default();
+        }
+    }
+
+    pub fn another_writer(&self) -> bool {
+        let state = self.group.borrow();
+        state.revision != self.seen
+            || state
+                .writer
+                .upgrade()
+                .is_some_and(|owner| !std::rc::Rc::ptr_eq(&owner, &self.ticket))
+    }
+
+    pub fn publish(&mut self, saved: T) {
+        let mut state = self.group.borrow_mut();
+        state.revision += 1;
+        state.saved = Some(saved);
+        self.seen = state.revision;
+    }
+
+    pub fn update(&mut self) -> Option<T>
+    where
+        T: Clone,
+    {
+        let state = self.group.borrow();
+        if state.revision == self.seen {
+            return None;
+        }
+        self.seen = state.revision;
+        state.saved.clone()
+    }
+}
+
+/// Tells the versions of `path` that Cove's own save replaced its file. One
+/// that cannot be told only stops being offered.
+pub fn follow_versions(
+    path: &Path,
+    before: &prev_store::atomic::FileIdentity,
+    after: &prev_store::atomic::FileIdentity,
+) {
+    if let Some(store) = prev_store::versions::VersionStore::default_location() {
+        let _ = store.wrote(path, before, after);
+    }
+}
+
+/// Guarded photo saves and picture exports, including rendered Markdown.
+pub mod picture {
+    use crate::i18n::Describe;
+    use prev_image::ImageFormat;
+    use prev_image::decode::Frame;
+    use prev_image::encode::{self, SaveFormat};
+    use prev_store::atomic::{ExportTarget, FileIdentity};
+    use prev_store::versions::VersionStore;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    /// Guarded writes for a decoded image share the revision they last put on disk.
+    #[derive(Debug, Clone)]
+    pub struct Revision(Arc<std::sync::Mutex<prev_store::atomic::FileIdentity>>);
+
+    impl Revision {
+        pub fn new(identity: prev_store::atomic::FileIdentity) -> Self {
+            Self(Arc::new(std::sync::Mutex::new(identity)))
+        }
+
+        pub fn snapshot(&self) -> Option<prev_store::atomic::FileIdentity> {
+            self.0.try_lock().ok().map(|identity| identity.clone())
+        }
+
+        pub fn matches(&self, path: &Path) -> bool {
+            self.0
+                .try_lock()
+                .is_ok_and(|identity| identity.seems_at(path))
+        }
+
+        /// Read metadata only from the file the pixels came from, even
+        /// when a sync client changes the name between lookup and open.
+        pub fn read(&self, path: &Path) -> Option<Vec<u8>> {
+            self.0.lock().ok()?.read_current(path).ok()
+        }
+
+        /// `chosen` is what the reader agreed to replace, when a picker asked.
+        pub fn write(
+            &self,
+            path: &Path,
+            keep_original: bool,
+            chosen: Option<&FileIdentity>,
+            edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
+        ) -> Result<(), String> {
+            let mut identity = self.0.lock().map_err(|error| save_failed(path, error))?;
+            if chosen.is_some_and(|picked| *picked != *identity) {
+                return Err(crate::fl!("rename-changed"));
+            }
+            let original = identity
+                .read_current(path)
+                .map_err(|error| save_failed(path, super::save_error(path, error)))?;
+            let bytes = edit(original)?;
+            identity
+                .require_at(path)
+                .map_err(|error| save_failed(path, super::save_error(path, error)))?;
+            keep_version(path, keep_original)?;
+            let written = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity))
+                .map_err(|error| {
+                    // A photo locked in File Explorer. The window tries
+                    // again at the next save, so unlocking it is the way on.
+                    if crate::saving::refused_as_locked(path, &error) {
+                        let name = path.file_name().unwrap_or(path.as_os_str());
+                        crate::fl!(
+                            "image-save-failed-locked",
+                            name = name.to_string_lossy().into_owned()
+                        )
+                    } else {
+                        save_failed(path, super::save_error(path, error))
+                    }
+                })?;
+            crate::saving::follow_versions(path, &identity, &written);
+            *identity = written;
+            Ok(())
+        }
+    }
+
+    /// Writes an edited image over its file: keeps the original as a version
+    /// first (once per session), carries the metadata over, writes atomically.
+    pub fn save_revision(
+        revision: &Revision,
+        path: &Path,
+        frame: &Frame,
+        format: SaveFormat,
+        keep_original: bool,
+    ) -> Result<(), String> {
+        if format == SaveFormat::Heic {
+            return revision.write(path, keep_original, None, |original| {
+                let bytes = prev_image::system::encode_heic(frame, Some(original))
+                    .map_err(|error| error.describe())?;
+                check_picture(&bytes, format, frame)?;
+                Ok(bytes)
+            });
+        }
+        let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
+        revision.write(path, keep_original, None, |original| {
+            Ok(encode::carry_metadata(&original, encoded))
+        })
+    }
+
+    fn save_failed(path: &Path, error: impl std::fmt::Display) -> String {
+        crate::fl!(
+            "image-save-failed",
+            path = path.display().to_string(),
+            error = error.to_string()
+        )
+    }
+
+    /// Keeps the file at `path` as a version first, when `keep_original`.
+    fn keep_version(path: &Path, keep_original: bool) -> Result<(), String> {
+        if keep_original && let Some(store) = VersionStore::default_location() {
+            store.keep(path).map_err(|error| {
+                crate::fl!("image-keep-original-failed", error = error.to_string())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Writes a drawing, which has no photo details to copy, onto `matte`
+    /// if the format does not store transparency (such as JPEG).
+    pub fn export_with_matte(
+        frame: &Frame,
+        target: &ExportTarget,
+        format: SaveFormat,
+        matte: [u8; 3],
+    ) -> Result<(), String> {
+        let bytes =
+            encode::encode_with_matte(frame, format, matte).map_err(|error| error.describe())?;
+        check_picture(&bytes, format, frame)?;
+        target
+            .write(&bytes)
+            .map_err(|error| crate::fl!("export-failed", error = error.to_string()))
+    }
+
+    /// Writes a copy with the details (caption, keywords, location) of the
+    /// loaded photo, or without them once another file has its name.
+    pub fn export_revision(
+        original: &Path,
+        frame: &Frame,
+        target: &ExportTarget,
+        format: SaveFormat,
+        revision: Option<&Revision>,
+    ) -> Result<(), String> {
+        let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
+        if crate::saving::same_file(target, original) || &**target == original {
+            let revision = revision.ok_or_else(|| crate::fl!("rename-changed"))?;
+            let chosen = target
+                .expected()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| crate::fl!("rename-changed"))?;
+            return revision.write(target, true, Some(chosen), |original| {
+                let bytes = encode::carry_metadata(&original, encoded);
+                check_picture(&bytes, format, frame)?;
+                Ok(bytes)
+            });
+        }
+        let bytes = match revision.and_then(|r| r.read(original)) {
+            Some(source) => encode::carry_metadata(&source, encoded),
+            None => encoded,
+        };
+        check_picture(&bytes, format, frame)?;
+        target
+            .write(&bytes)
+            .map_err(|error| crate::fl!("export-failed", error = error.to_string()))
+    }
+
+    /// Whether `bytes`, written in `format`, read back as a picture the size
+    /// of `frame`.
+    fn check_picture(bytes: &[u8], format: SaveFormat, frame: &Frame) -> Result<(), String> {
+        let read_as = match format {
+            SaveFormat::Png => ImageFormat::Png,
+            SaveFormat::Jpeg { .. } => ImageFormat::Jpeg,
+            SaveFormat::WebP => ImageFormat::WebP,
+            SaveFormat::Tiff => ImageFormat::Tiff,
+            SaveFormat::Bmp => ImageFormat::Bmp,
+            SaveFormat::Heic => ImageFormat::Heif,
+        };
+        let failed = |why: String| crate::fl!("export-failed", error = why);
+        let decoded =
+            prev_image::decode::decode(bytes, read_as).map_err(|error| failed(error.describe()))?;
+        if (decoded.width(), decoded.height()) != (frame.width, frame.height) {
+            return Err(failed(
+                "the copy did not come out the size of the picture".into(),
+            ));
+        }
+        Ok(())
+    }
+}

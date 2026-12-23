@@ -1,0 +1,29 @@
+[package]
+name = "prev-markdown"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+iced_runtime = "0.14"
+prev-chrome.workspace = true
+iced = { workspace = true, features = ["markdown"] }
+i18n-embed-fl = "0.10"
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+latex-rust = "3.0.3"
+# Whole characters, for shortening text to fit.
+unicode-segmentation = "1"
+prev-image.workspace = true
+prev-store.workspace = true
+winit = { version = "0.30", default-features = false }
+
+[dev-dependencies]
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }

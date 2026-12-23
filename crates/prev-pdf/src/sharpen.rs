@@ -1,0 +1,189 @@
+//! Per-occurrence image edits. Keep the original resources in the worker's
+//! editing document. Only materialize replacements on a private output.
+mod cache;
+mod detail;
+mod diagram;
+mod replay;
+pub(crate) use cache::Cache;
+pub use cache::{cached_bytes, release_idle};
+
+use crate::engine::{Error, Result};
+use mupdf::{Image, Matrix};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strength {
+    Normal,
+    Strong,
+}
+
+/// Ordinal among the page's raster draws, guarded by the full transform
+/// and native size. An xref alone would also select every other use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageId {
+    /// Stencils and soft-mask content are drawable but are not rewrite
+    /// slots. Their separate numbering cannot shift a later PDF edit.
+    copy_only: bool,
+    ordinal: usize,
+    size: (u32, u32),
+    transform: [f32; 6],
+}
+
+impl ImageId {
+    fn new(ordinal: usize, image: &Image, m: &Matrix) -> Self {
+        Self {
+            copy_only: false,
+            ordinal,
+            size: (image.width(), image.height()),
+            transform: [m.a, m.b, m.c, m.d, m.e, m.f],
+        }
+    }
+
+    pub fn ordinal(self) -> usize {
+        self.ordinal
+    }
+
+    pub fn can_sharpen(self) -> bool {
+        !self.copy_only
+    }
+
+    fn same_draw(self, other: Self) -> bool {
+        self.copy_only == other.copy_only && self.ordinal == other.ordinal
+    }
+
+    pub(crate) fn rotate(&mut self, size: crate::geometry::Size, turns: i32) {
+        let (mut w, mut h) = (size.width, size.height);
+        for _ in 0..turns.rem_euclid(4) {
+            let [a, b, c, d, e, f] = self.transform;
+            self.transform = [-b, a, -d, c, h - f, e];
+            std::mem::swap(&mut w, &mut h);
+        }
+    }
+
+    fn matches(self, other: Self) -> bool {
+        self.same_draw(other)
+            && self.size == other.size
+            && self
+                .transform
+                .iter()
+                .zip(other.transform)
+                .all(|(a, b)| (a - b).abs() < 0.002)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enhancement {
+    pub image: ImageId,
+    pub strength: Strength,
+}
+
+pub type Enhancements = BTreeMap<usize, Vec<Enhancement>>;
+
+fn mismatch() -> Error {
+    Error::Engine("Could not safely identify the same image in the copy.".into())
+}
+
+pub(crate) use replay::{FigureIndex, diagram_pixels, enhanced, figure_at, page_list, pixels};
+
+/// Called only on a private, whole-document copy. MuPDF assigns a fresh
+/// resource name to each invocation and recursively instances shared forms.
+pub(crate) fn apply(
+    bytes: &[u8],
+    changes: &Enhancements,
+    password: Option<&str>,
+) -> Result<Vec<u8>> {
+    use mupdf::pdf::{PdfDocument, PdfWriteOptions};
+    let doc = PdfDocument::from_bytes(bytes)?;
+    let mut expected = Vec::new();
+    for (&index, edits) in changes {
+        let mut page = doc.load_pdf_page(index as i32)?;
+        let mut before = replay::images(&page.to_display_list(false)?)?;
+        let page_ctm = page.ctm()?;
+        let mut seen = 0;
+        let mut replaced = 0;
+        let mut matched = true;
+        page.filter_image_instances(|ctm, image| {
+            // PDF image coordinates have their origin at the bottom left.
+            let m = Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * page_ctm.clone();
+            let id = ImageId::new(seen, image, &m);
+            matched &= before
+                .get(seen)
+                .is_some_and(|expected| expected.matches(id));
+            seen += 1;
+            if matched && let Some(edit) = edits.iter().find(|e| e.image.matches(id)) {
+                replaced += 1;
+                let result = detail::restore(image, id, edit.strength)?;
+                before[id.ordinal].size = (result.width(), result.height());
+                return Ok(Some(result));
+            }
+            Ok(None)
+        })?;
+        if !matched || seen != before.len() || replaced != edits.len() {
+            return Err(mismatch());
+        }
+        expected.push((index, before));
+    }
+    let mut options = PdfWriteOptions::default();
+    options
+        .set_garbage_level(1)
+        .set_compress(true)
+        .set_compress_images(true);
+    if let Some(password) = password {
+        crate::mupdf_pages::protect(&mut options, password)?;
+    }
+    let out = crate::mupdf_pages::write(&doc, options)?;
+    // Re-identify every invocation on each rewritten page, including the
+    // new native dimensions, before the writer can publish any bytes.
+    let mut reopened = PdfDocument::from_bytes(&out)?;
+    if let Some(password) = password
+        && !reopened.authenticate(password)?
+    {
+        return Err(Error::PasswordProtected);
+    }
+    for (index, wanted) in expected {
+        let page = reopened.load_pdf_page(index as i32)?;
+        let actual = replay::images(&page.to_display_list(false)?)?;
+        if actual.len() != wanted.len() || actual.iter().zip(wanted).any(|(a, b)| !a.matches(b)) {
+            return Err(mismatch());
+        }
+    }
+    Ok(out)
+}
+
+/// Validate the actual staged bytes before publishing the new name.
+pub(crate) fn validate(
+    bytes: &[u8],
+    pages: usize,
+    password: Option<&str>,
+) -> Result<Box<dyn crate::engine::Document>> {
+    let engine = &crate::mupdf_engine::MupdfEngine;
+    let doc = crate::worker::opened_whole(engine, bytes, password, pages)
+        .filter(|_| pages > 0)
+        .ok_or(Error::SavedUnreadable)?;
+    for n in 0..pages {
+        let page = doc.display(n)?;
+        let size = page.size();
+        let extent = size.width.max(size.height);
+        if !extent.is_finite() || size.width <= 0. || size.height <= 0. {
+            return Err(Error::SavedUnreadable);
+        }
+        let scale = (96. / extent).min(1.);
+        let (width, height) = crate::engine::page_pixels(size, scale);
+        page.render(
+            scale,
+            crate::geometry::PixelRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+        )?;
+    }
+    if doc.was_repaired() {
+        return Err(Error::SavedUnreadable);
+    }
+    Ok(doc)
+}
+
+#[cfg(test)]
+mod tests;

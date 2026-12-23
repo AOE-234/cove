@@ -1,0 +1,19 @@
+**A first test version of Cove for Windows.** It opens PDFs, photos, SVG drawings and Markdown on 64-bit Windows 10 and 11, and lets you mark them up. For the Mac app, see the [latest release](https://github.com/AOE-234/cove/releases/latest).
+
+It passes its tests on GitHub's rented Windows machines, but we know of nobody who has used it on a PC of their own yet. **Keep a copy of every file that matters while you try it.**
+
+### Install it
+
+1. Download **Cove.Setup.exe** below and open it.
+2. Windows does not know the program yet, because it has no paid signature. If it says **Windows protected your PC**, choose **More info**, then **Run anyway**.
+3. Choose **Install**. Cove needs no administrator. Windows' **Settings > Apps > Installed apps** removes it.
+
+### Tell us how it goes
+
+[Open an issue](https://github.com/AOE-234/cove/issues/new?title=Windows%3A%20) for anything that goes wrong. Say what you did, what happened, and which Windows and PC you have. Please do not attach a file that holds other people's names or work. [Known limits](https://github.com/AOE-234/cove/tree/windows#known-limits) lists what we know already.
+
+### Check the download
+
+In PowerShell, `Get-FileHash Cove.Setup.exe` shows a long number. Capitals aside, it should be the one in **SHA256SUMS.txt**. GitHub built this very file from the public source and signed a record of that: `gh attestation verify Cove.Setup.exe --repo AOE-234/cove` checks it.
+
+The [source](https://github.com/AOE-234/cove/tree/windows) is on the branch `windows`, under the AGPL 3.0 or later. **Licenses.txt** has the licenses of everything built in.

@@ -1,0 +1,53 @@
+[package]
+name = "prev-chrome"
+publish = false
+links = "prev_chrome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+public-updates = []
+default = ["all-locales"]
+all-locales = []
+# Shows the Mac app's icons, not the free ones: ui/reading/symbols/draw.rs.
+mac-icons = []
+# Headless tests in the app also use a private clipboard and simulated input.
+test-support = ["prev-store/isolated-test-folders", "prev-windows/unattended"]
+
+[build-dependencies]
+flate2 = "1"
+
+[dependencies]
+prev-frame-timing = { path = "../prev-frame-timing" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iced = { workspace = true, features = ["markdown"] }
+scramble-ui.workspace = true
+i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
+i18n-embed-fl = "0.10"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+toml = "1"
+unicode-segmentation = "1"
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+futures-timer = "3"
+winit = { version = "0.30", default-features = false }
+rfd = { version = "0.15", default-features = false }
+muda = { version = "0.20", default-features = false }
+prev-windows.workspace = true
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+iced_runtime = "0.14"
+prev-store = { workspace = true, features = ["isolated-test-folders"] }

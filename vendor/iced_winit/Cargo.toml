@@ -1,0 +1,47 @@
+# iced_winit 0.14.1 with only what Cove's windows use; see `vendor/PATCHES.md`.
+[package]
+edition = "2024"
+name = "iced_winit"
+version = "0.14.1"
+authors = ["Héctor Ramón Jiménez <hector@hecrj.dev>"]
+license = "MIT"
+repository = "https://github.com/iced-rs/iced"
+
+[dependencies]
+iced_program = "0.14.0"
+log = "0.4"
+prev-frame-timing = { path = "../../crates/prev-frame-timing" }
+prev-windows = { path = "../../crates/prev-windows" }
+rustc-hash = "2.0"
+thiserror = "2"
+winit = { version = "0.30", default-features = false }
+
+[lints.clippy]
+default_trait_access = "deny"
+filter_map_next = "deny"
+from_over_into = "deny"
+large-enum-variant = "allow"
+manual_let_else = "deny"
+map-entry = "allow"
+match-wildcard-for-single-variants = "deny"
+needless_borrow = "deny"
+new_without_default = "deny"
+redundant-closure-for-method-calls = "deny"
+result_large_err = "allow"
+semicolon_if_nothing_returned = "deny"
+trivially-copy-pass-by-ref = "deny"
+type-complexity = "allow"
+unused_async = "deny"
+useless_conversion = "deny"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+unused_results = "deny"
+
+[lints.rust.rust_2018_idioms]
+level = "deny"
+priority = -1
+
+[lints.rustdoc]
+broken_intra_doc_links = "forbid"

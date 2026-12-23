@@ -1,0 +1,181 @@
+use super::*;
+
+impl PdfWindow {
+    pub fn rename_in_progress(&self) -> bool {
+        self.name_popover
+            .as_ref()
+            .is_some_and(|p| matches!(p.phase, RenamePhase::Renaming { .. }))
+    }
+
+    /// Destination path reserved while a rename is in flight on the document
+    /// thread; cleared once the rename completes or fails.
+    pub fn pending_rename_target(&self) -> Option<&Path> {
+        match self.name_popover.as_ref().map(|p| &p.phase) {
+            Some(RenamePhase::Renaming { target }) => Some(target.as_path()),
+            _ => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn name_popover_open(&self) -> bool {
+        self.name_popover.is_some()
+    }
+
+    pub fn name_popover_phase(&self) -> Option<&RenamePhase> {
+        self.name_popover.as_ref().map(|p| &p.phase)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn name_popover_error(&self) -> Option<&str> {
+        self.name_popover.as_ref().and_then(|p| p.error.as_deref())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn name_popover_text(&self) -> Option<String> {
+        self.name_popover.as_ref().map(|p| p.draft().to_owned())
+    }
+
+    pub fn validated_rename_target(&self) -> Result<Option<PathBuf>, String> {
+        self.name_popover
+            .as_ref()
+            .map_or(Ok(None), |name| name.target(&self.path))
+    }
+
+    pub fn open_name_popover_with_text(&mut self, text: &str) -> Task<Message> {
+        self.close_overflow();
+        self.menu = None;
+        self.name_popover = Some(RenameController::named(text));
+        Task::batch([
+            self.search_dropdown(false),
+            crate::ui::reading::document::focus_name_stem(self.name_popover_id.clone(), text),
+        ])
+    }
+
+    /// Whether the window is settled for a rename: no live typing, no edits in
+    /// flight, no unsaved edits, no writes or exports running, and no earlier
+    /// save failure.
+    pub fn is_settled(&self) -> bool {
+        let Some(viewer) = self.viewer() else {
+            return false;
+        };
+        !self.image_mode
+            && !self.save_failed
+            && !self.is_typing()
+            && !viewer.has_edits_in_flight()
+            && !viewer.figures_dirty()
+            && self.save_generation == self.saved_generation
+            && self.saves_running == 0
+            && !self.has_exports_running()
+    }
+
+    pub fn needs_write_to_settle(&self) -> bool {
+        let Some(viewer) = self.viewer() else {
+            return false;
+        };
+        !self.image_mode
+            && !self.save_failed
+            && !self.rename_in_progress()
+            && self.saves_running == 0
+            && !viewer.has_edits_in_flight()
+            && self.save_generation > self.saved_generation
+    }
+
+    pub fn write_owed_for_rename(&mut self) -> Task<Message> {
+        if !self.needs_write_to_settle() {
+            return Task::none();
+        }
+        let generation = self.save_generation;
+        self.write(generation, false)
+    }
+
+    pub fn set_name_popover_error(&mut self, error: String) {
+        if let Some(popover) = self.name_popover.as_mut() {
+            popover.refuse(error);
+        }
+    }
+
+    pub fn close_name_popover(&mut self) -> Task<Message> {
+        self.name_popover = None;
+        unfocus_widget(self.name_popover_id.clone())
+    }
+
+    pub fn cancel_name_popover_if_not_renaming(&mut self) {
+        if !self.rename_in_progress() {
+            self.name_popover = None;
+        }
+    }
+
+    pub fn wait_for_rename_settle(&mut self, target: PathBuf) -> Task<Message> {
+        let Some(popover) = self.name_popover.as_mut() else {
+            return Task::none();
+        };
+        self.rename_waits += 1;
+        let wait_id = self.rename_waits;
+        popover.transition(RenamePhase::WaitingToSettle { target, wait_id });
+        Task::perform(crate::bg::delay(RENAME_SETTLE_TIMEOUT), move |()| {
+            Message::RenameWaitOver(wait_id)
+        })
+    }
+
+    pub fn waiting_rename_target(&self) -> Option<PathBuf> {
+        match self.name_popover.as_ref().map(|p| &p.phase) {
+            Some(RenamePhase::WaitingToSettle { target, .. }) => Some(target.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn begin_rename(&mut self, new_path: PathBuf) -> Task<Message> {
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        if self.live_reload_pending.is_some() {
+            return Task::none();
+        }
+        if let Some(popover) = self.name_popover.as_mut() {
+            popover.transition(RenamePhase::Renaming {
+                target: new_path.clone(),
+            });
+        }
+        let receiver = viewer.handle.rename(Box::new(move |old_path, expected| {
+            crate::rename_system::rename_file(old_path, &new_path, expected)
+        }));
+        Task::perform(receiver, |result| Message::Renamed(flatten(result)))
+    }
+
+    pub fn has_saves_running(&self) -> bool {
+        self.saves_running > 0
+    }
+
+    /// Checks whether the file on disk at `self.path` still exists, is not a
+    /// symbolic link, and matches the identity last recorded by the document
+    /// thread on open, save, or rename.
+    pub fn disk_identity_matches(&self) -> bool {
+        self.last_known_stamp
+            .is_some_and(|expected| super::saving::file_identity(&expected).seems_at(&self.path))
+    }
+
+    pub fn apply_renamed_path(
+        &mut self,
+        new_path: PathBuf,
+        identity: Option<prev_pdf::worker::FileStamp>,
+    ) -> Task<Message> {
+        self.path = new_path;
+        self.last_known_stamp = identity;
+        self.close_name_popover()
+    }
+
+    pub fn mark_rename_stopped(&mut self, message: String) {
+        if let State::Ready(viewer) = &self.state {
+            viewer.handle.stop_writes();
+        }
+        self.save_failed = true;
+        self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        self.set_name_popover_error(message);
+    }
+
+    pub fn mark_save_failed_for_rename(&mut self) {
+        self.save_failed = true;
+        self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        self.set_name_popover_error(crate::fl!("rename-save-failed"));
+    }
+}

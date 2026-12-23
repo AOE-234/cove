@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+  <defs>
+    <linearGradient id="tint" x2="0.8" y2="1">
+      <stop stop-color="#1cadac"/>
+      <stop offset="1" stop-color="#154376"/>
+    </linearGradient>
+    <clipPath id="port"><circle cx="125" cy="50" r="45"/></clipPath>
+  </defs>
+  <circle cx="75" cy="50" r="44" fill="url(#tint)" fill-opacity=".8"/>
+  <g clip-path="url(#port)" opacity=".68">
+    <rect x="60" width="120" height="100" fill="#fa6533"/>
+    <path d="M55 88L167 6M87 96L177 30" stroke="#ffd570" stroke-width="7"/>
+  </g>
+  <path fill-rule="evenodd" fill="#fff" d="M53 50l17-17 17 17-17 17zM61 50l9 9 9-9-9-9z"/>
+</svg>

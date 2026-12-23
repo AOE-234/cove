@@ -1,0 +1,730 @@
+//! Moving a tab out of its window: pulled out of the tab row and
+//! let go over another Cove document window, it joins that window;
+//! let go anywhere else, it gets a window of its own there, over its own
+//! window's page too when that window keeps other tabs.
+//!
+//! The tab itself moves: the same `Tab` value, with its document, its
+//! unsaved edits, undo history, save state and document thread. Nothing is
+//! written, read again or reopened, so no edit can be left behind or reach
+//! another file, and the file is never open twice. Everything the app keeps
+//! about a document is addressed by its `DocId`, which does not change, so
+//! saves, shares, close waits and agent requests under way follow it.
+//!
+//! What stays behind is what iced keeps in the old window's widgets: how
+//! far the document was scrolled. A PDF goes back to its page, zoom and
+//! point the way it does when reopened at its reading place; a Markdown
+//! page or a zoomed photo is scrolled back once its new window is there.
+use super::*;
+
+/// Room between the top of a new window and the pointer, so that a tab let
+/// go becomes a window held by its top bar, under the pointer.
+pub const GRAB_TOP: f32 = 20.0;
+
+/// How far a moved tab was scrolled, for the views iced builds afresh in
+/// its new window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Carry {
+    Markdown(f32),
+    Photo(f32, f32),
+}
+
+/// What is under the pointer where a tab is carried or let go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Under {
+    /// The tab row of a Cove window that takes the tab, at this point of
+    /// that window.
+    Takes(window::Id, iced::Point),
+    /// The tab's own window, in front there: over its page, with other
+    /// tabs left in it, the tab gets a window of its own;
+    /// elsewhere on it the tab stays where it was.
+    Own,
+    /// A Cove window showing a choice, a sheet or a menu, or closing: the
+    /// tab stays where it was.
+    Busy,
+    /// Another visible window, outside a compatible tab row. Only an
+    /// explicit card, gap or split target can take the tab here.
+    Other(window::Id, iced::Point),
+    /// No visible Cove window. The tab can detach onto the desktop.
+    Nothing,
+}
+
+/// Where a moved tab goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Destination {
+    /// A window of its own, its top-left corner at this point of the
+    /// screen (or where the system puts new windows, if unknown).
+    NewWindow(Option<iced::Point>),
+    /// Another window, at this place among its tabs, or last.
+    Window(window::Id, Option<usize>),
+    /// Dock without changing the receiving window’s active document.
+    Companion(window::Id),
+}
+
+impl Prev {
+    /// Tab `doc` of window `id` was pulled out of the tab row and let go at
+    /// `to`; its press began at `from`. Both are in window `id`'s
+    /// coordinates.
+    pub fn drag_tab_out(
+        &mut self,
+        id: window::Id,
+        doc: DocId,
+        from: iced::Point,
+        to: iced::Point,
+    ) -> Task<Message> {
+        // A full-screen window may fill its own vacant side. No tab may
+        // detach or move across windows in full screen.
+        if let Some(win) = self.windows.get(&id).filter(|w| w.fullscreen) {
+            return match win.vacant_at(to) {
+                Some(ticket) if self.locate(doc).is_some_and(|(owner, _)| owner == id) => {
+                    self.fill_pane(ticket, doc)
+                }
+                _ => Task::none(),
+            };
+        }
+        // Let go on a card another PDF window shows for it: it
+        // does what the card says.
+        let screen = self
+            .windows
+            .get(&id)
+            .and_then(|window| window.on_screen(to));
+        let indicated = self
+            .windows
+            .get_mut(&id)
+            .and_then(|win| win.file_split.take());
+        let (dropped, on_card) = self.tab_dropped(doc, screen);
+        self.end_new_window_card();
+        if on_card {
+            self.clear_incoming();
+            self.close_preview();
+            return dropped;
+        }
+        if self.own_thumbnail_target(id, doc, to) {
+            // If an insert was blocked, never detach or split the tab as
+            // a fallback for dropping it over a page gap.
+            self.clear_incoming();
+            self.close_preview();
+            return dropped;
+        }
+        if let Some(ticket) = self.windows.get(&id).and_then(|w| w.vacant_at(to))
+            && self.over_own_page(id, doc, to)
+        {
+            self.clear_incoming();
+            self.close_preview();
+            return Task::batch([dropped, self.fill_pane(ticket, doc)]);
+        }
+        if let Some(edge) = self.own_split_edge(id, doc, to)
+            && self.over_own_page(id, doc, to)
+        {
+            self.clear_incoming();
+            self.close_preview();
+            if indicated.is_some_and(|h| h.ready(Some(edge), Some(doc), paired::edge_now())) {
+                return Task::batch([dropped, self.split_carried_tab(id, doc, edge)]);
+            }
+            return dropped;
+        }
+        // Let go away from every tab row, with a tab of a window that
+        // keeps others: the picture under the pointer stays until the new
+        // window opens there. Otherwise it goes now.
+        let opens_window = self
+            .drag_preview
+            .as_ref()
+            .is_some_and(|preview| preview.doc == doc && preview.visible && preview.ready)
+            && self
+                .windows
+                .get(&id)
+                .is_some_and(|window| window.tabs.len() > 1);
+        let count = self.windows.len();
+        let task = Task::batch([dropped, self.let_go(id, doc, from, to)]);
+        self.clear_incoming();
+        if opens_window && self.windows.len() > count {
+            Task::batch([task, self.await_preview_window()])
+        } else {
+            self.close_preview();
+            task
+        }
+    }
+
+    fn let_go(
+        &mut self,
+        id: window::Id,
+        doc: DocId,
+        from: iced::Point,
+        to: iced::Point,
+    ) -> Task<Message> {
+        if self.locate(doc).map(|(owner, _)| owner) != Some(id) || !self.can_move_tab(doc) {
+            return Task::none();
+        }
+        let source = &self.windows[&id];
+        let screen = source.on_screen(to);
+        let under = match screen {
+            Some(screen) => self.window_under(screen, id),
+            None if iced::Rectangle::new(iced::Point::ORIGIN, source.size).contains(to) => {
+                Under::Own
+            }
+            None => Under::Nothing,
+        };
+        match under {
+            // A window showing a choice or a sheet keeps it in view: the
+            // tab stays where it was. So does one let go over its own
+            // window, the front window there, away from its page or as its
+            // only tab, as the click that began the drag left it, whatever
+            // window may be behind.
+            Under::Busy | Under::Other(..) => Task::none(),
+            Under::Own
+                if !self.within_own_page(id, doc, to) || !source.card_bounds().contains(to) =>
+            {
+                Task::none()
+            }
+            Under::Takes(target, local) => {
+                let window = &self.windows[&target];
+                // Where the gap opened for it, or else the nearest one.
+                let index = window
+                    .strip
+                    .landing()
+                    .filter(|_| window.strip.incoming() == Some(doc))
+                    .or_else(|| {
+                        window
+                            .strip
+                            .drop_index(local, window.tabs.len(), window.active)
+                    });
+                self.move_tab(doc, Destination::Window(target, index))
+            }
+            // Only the centre card or a release out on the
+            // desktop detaches it.
+            Under::Own | Under::Nothing => {
+                // The new window's top bar is under the pointer, as far in
+                // from its left as the tab was in from the old window's.
+                let grab = iced::Vector::new(from.x.clamp(0.0, source.size.width), GRAB_TOP);
+                let corner = screen.map(|at| {
+                    // Not above the main screen's top, unless it was let go
+                    // on a screen that stands above it.
+                    let highest = if at.y < 0.0 { f32::MIN } else { 0.0 };
+                    iced::Point::new(at.x - grab.x, (at.y - grab.y).max(highest))
+                });
+                if source.tabs.len() == 1 {
+                    // Its window's only tab: the window goes there.
+                    return corner.map_or_else(Task::none, |corner| window::move_to(id, corner));
+                }
+                self.move_tab(doc, Destination::NewWindow(corner))
+            }
+        }
+    }
+
+    /// Tab `doc` of window `id`, pulled out of its row, is carried over
+    /// `at` (window `id`'s coordinates), held `grab` in from its corner, or
+    /// no longer (`None`). The tab row of the front Cove window there, if
+    /// it would take the tab, opens a gap for it; every other closes up.
+    pub fn carry_tab(
+        &mut self,
+        id: window::Id,
+        doc: DocId,
+        at: Option<iced::Point>,
+        grab: iced::Vector,
+    ) -> Task<Message> {
+        if self.windows.get(&id).is_some_and(|w| w.fullscreen) {
+            return Task::none();
+        }
+        let screen = at.and_then(|at| self.windows.get(&id)?.on_screen(at));
+        // One hit test for the row, page cards and split rails on this
+        // pointer move. The next tick and the release check again.
+        let under = screen.map_or(Under::Own, |point| self.window_under(point, id));
+        let over = match under {
+            Under::Takes(target, local)
+                if self.locate(doc).is_some_and(|(owner, _)| owner == id)
+                    && self.can_move_tab(doc) =>
+            {
+                Some((target, local.x - grab.x))
+            }
+            _ => None,
+        };
+        let name = self
+            .tab(doc)
+            .map(|tab| tab.content.title())
+            .unwrap_or_default();
+        let preview = self.follow_preview(id, doc, screen, over.is_some());
+        let cards = self.tab_drop_moved(id, doc, screen, under);
+        // Over its own window's page: the card saying it opens in a new
+        // window there, the picture following the pointer faded
+        // so the card shows through it, as over another window's cards.
+        let own = at.is_some_and(|at| {
+            under == Under::Own
+                && self.within_own_page(id, doc, at)
+                && !self.own_thumbnail_target(id, doc, at)
+        });
+        let cards = {
+            let edge = at
+                .filter(|_| own && !self.window_drop.as_ref().is_some_and(|d| d.cancelled))
+                .and_then(|point| self.own_split_edge(id, doc, point));
+            let wake = self.windows.get_mut(&id).map_or_else(Task::none, |win| {
+                win.track_edge(id, edge, Some(doc), self.settings.edge_split_delay)
+            });
+            Task::batch([cards, wake])
+        };
+        if own {
+            self.new_window_card = Some(id);
+            prev::drag_preview_system::set_faded(true);
+        } else {
+            self.end_new_window_card();
+        }
+        for (&window_id, window) in &self.windows {
+            let incoming = over
+                .filter(|&(target, _)| target == window_id)
+                .map(|(_, left)| tabs::Incoming {
+                    doc,
+                    name: name.clone(),
+                    left,
+                    // A tab carried over a row joins it wherever let go
+                    // there.
+                    settled: true,
+                    group: Vec::new(),
+                });
+            if incoming.is_some() || window.strip.incoming().is_some() {
+                window.strip.set_incoming(incoming);
+            }
+        }
+        Task::batch([preview, cards])
+    }
+
+    /// Whether tab `doc` of window `id`, pulled out of its row
+    /// and at `at` (window `id`'s coordinates), is over its own window's
+    /// page, below its tab row, where letting go gives it a window of its
+    /// own. Only with other tabs left in that window, not in full screen,
+    /// not while that window shows a choice, a sheet or a menu, and only
+    /// where that window is the front Cove window.
+    fn over_own_page(&self, id: window::Id, doc: DocId, at: iced::Point) -> bool {
+        self.within_own_page(id, doc, at)
+            && self.windows[&id]
+                .on_screen(at)
+                .is_none_or(|screen| self.window_under(screen, id) == Under::Own)
+    }
+
+    fn within_own_page(&self, id: window::Id, doc: DocId, at: iced::Point) -> bool {
+        let Some(window) = self.windows.get(&id) else {
+            return false;
+        };
+        if window.tabs.len() < 2
+            || window.fullscreen
+            || self.locate(doc).map(|(owner, _)| owner) != Some(id)
+            || !self.can_move_tab(doc)
+            || self.window_busy(id)
+        {
+            return false;
+        }
+        let Some(row) = window.strip.bounds.get() else {
+            return false;
+        };
+        iced::Rectangle::new(iced::Point::ORIGIN, window.size).contains(at)
+            && at.y >= row.y + row.height
+    }
+
+    /// The Open in New Window card goes, and the picture following the
+    /// pointer shows fully again.
+    pub(super) fn end_new_window_card(&mut self) {
+        if self.new_window_card.take().is_some() {
+            prev::drag_preview_system::set_faded(false);
+        }
+    }
+
+    /// Show even a single tab when it can be dragged to another window.
+    pub(super) fn shows_tab_row(&self, id: window::Id) -> bool {
+        self.windows.get(&id).is_some_and(|window| {
+            window.tabs.len() > 1
+                || !window.fullscreen
+                    && self.mergeable(id)
+                    && self
+                        .windows
+                        .keys()
+                        .any(|&other| other != id && self.mergeable(other))
+        })
+    }
+
+    /// The Cove windows, front to back, in the order they last had the
+    /// focus, then any never focused.
+    pub(super) fn front_to_back(&self) -> impl Iterator<Item = window::Id> + '_ {
+        // Focusing a window moves its single entry to the end.
+        self.focus_order
+            .iter()
+            .rev()
+            .filter(|id| self.windows.contains_key(id))
+            .chain(
+                self.windows
+                    .keys()
+                    .filter(|id| !self.focus_order.contains(id)),
+            )
+            .copied()
+    }
+
+    fn mergeable(&self, id: window::Id) -> bool {
+        self.windows
+            .get(&id)
+            .is_some_and(|w| !w.closing_native && w.accepts_tabs())
+    }
+
+    pub fn can_merge_windows(&self) -> bool {
+        self.windows
+            .keys()
+            .filter(|&&id| self.mergeable(id))
+            .nth(1)
+            .is_some()
+    }
+
+    /// Gather movable tabs front to back and keep the chosen window's selection.
+    pub(super) fn merge_all_windows(&mut self, into: window::Id) -> Task<Message> {
+        let windows: Vec<_> = self
+            .front_to_back()
+            .filter(|&id| self.mergeable(id))
+            .collect();
+        let target = if windows.contains(&into) {
+            into
+        } else if let Some(&front) = windows.first() {
+            front
+        } else {
+            return Task::none();
+        };
+        if self.window_busy(target) || self.windows[&target].fullscreen && target != into {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        let shown = self.active(target);
+        for source in windows.into_iter().filter(|&id| id != target) {
+            let docs: Vec<_> = self.windows[&source]
+                .tabs
+                .iter()
+                .map(|tab| tab.id)
+                .collect();
+            for doc in docs {
+                if self.can_move_tab(doc) && !self.window_busy(target) {
+                    tasks.push(self.move_tab(doc, Destination::Window(target, None)));
+                }
+            }
+        }
+        if let Some(shown) = shown
+            && self.active(target) != Some(shown)
+        {
+            tasks.push(self.select(target, shown));
+        }
+        if tasks.is_empty() {
+            return Task::none();
+        }
+        // Each move brings its target forward; the window the command came
+        // from ends in front, as the one being looked at.
+        Task::batch(tasks).chain(tools::bring_forward(into))
+    }
+
+    /// No tab is carried over any window's row any more.
+    pub(super) fn clear_incoming(&mut self) {
+        for window in self.windows.values() {
+            if window.strip.incoming().is_some() {
+                window.strip.set_incoming(None);
+            }
+        }
+    }
+
+    /// Whether tab `doc` may move now: not while it, its window or Cove is
+    /// closing or quitting, while it waits on a choice about unsaved edits,
+    /// while it is being renamed, in full screen or under Settings.
+    pub fn can_move_tab(&self, doc: DocId) -> bool {
+        let Some((id, index)) = self.locate(doc) else {
+            return false;
+        };
+        let window = &self.windows[&id];
+        let customizing_share = window.share_customizer_open;
+        let renaming = match &window.tabs[index].content {
+            Content::Document(Document { pdf: Some(pdf), .. }) => pdf.rename_in_progress(),
+            Content::Document(_) => false,
+            Content::Start(_) => true,
+        };
+        !window.closing_native
+            && !window.fullscreen
+            && !window.settings_open
+            && !customizing_share
+            && !renaming
+            && !self.quit_in_progress()
+            && !self.closing.contains_key(&doc)
+            && !self.close_prompts.contains_key(&doc)
+            && !self.window_closing(id)
+    }
+
+    /// Whether window `id` is waiting to close, or asking first.
+    fn window_closing(&self, id: window::Id) -> bool {
+        self.closing
+            .values()
+            .any(|wait| wait.scope == Scope::Window(id))
+            || self
+                .close_prompts
+                .values()
+                .any(|scope| *scope == Scope::Window(id))
+    }
+
+    /// What is under `screen`, where a tab of window `source`
+    /// is carried or let go: the front Cove window there decides, as it is
+    /// the one in sight; a window behind it never gets the tab. Another
+    /// window takes it only over its tab row. Windows are taken front to
+    /// back in the order they last had the focus; a window in full screen
+    /// takes no tab.
+    pub(super) fn window_under(&self, screen: iced::Point, source: window::Id) -> Under {
+        for id in self.front_to_back() {
+            let window = &self.windows[&id];
+            let Some(local) = window.point_in_window(screen) else {
+                continue;
+            };
+            if window.fullscreen
+                || !window.native_open
+                || !iced::Rectangle::with_size(window.size).contains(local)
+                // A window out of sight (behind another app's, minimized,
+                // or on another desktop) takes no tab either.
+                || (id != source && !self.shown_at_pointer(id, source))
+            {
+                continue;
+            }
+            if id == source {
+                return Under::Own;
+            }
+            if self.window_busy(id) {
+                return Under::Busy;
+            }
+            let takes = self.windows[&source].accepts_tabs()
+                && window.accepts_tabs()
+                && window.strip.contains(local);
+            return if takes {
+                Under::Takes(id, local)
+            } else {
+                Under::Other(id, local)
+            };
+        }
+        Under::Nothing
+    }
+
+    /// Whether window `id` is busy: closing, or showing a choice, a sheet,
+    /// a dialog, a menu or Settings, which a tab arriving in front would
+    /// cover (an unsaved grade's recovery choices among them).
+    pub(super) fn window_busy(&self, id: window::Id) -> bool {
+        self.window_busy_for_split(id, false)
+    }
+
+    pub(super) fn window_busy_for_split(&self, id: window::Id, from_split: bool) -> bool {
+        let Some(window) = self.windows.get(&id) else {
+            return true;
+        };
+        let showing = match &window.active_tab().content {
+            Content::Document(Document { pdf: Some(pdf), .. }) => {
+                pdf.blocks_split_command(from_split)
+            }
+            Content::Document(Document {
+                images: Some(images),
+                ..
+            }) => images.blocks_split_command(from_split),
+            Content::Document(Document {
+                markdown: Some(markdown),
+                ..
+            }) => markdown.blocks_split_command(from_split),
+            _ => false,
+        };
+        window.closing_native
+            || !self.keyboard_layer(id, window).reading()
+            || showing
+            || self.window_closing(id)
+            || window.tabs.iter().any(|tab| {
+                self.closing.contains_key(&tab.id) || self.close_prompts.contains_key(&tab.id)
+            })
+    }
+
+    /// Moves tab `doc` to `destination` and shows it there. The source
+    /// window, if this was its last tab, closes: nothing is left in it to
+    /// write.
+    pub fn move_tab(&mut self, doc: DocId, destination: Destination) -> Task<Message> {
+        if !self.can_move_tab(doc) {
+            return Task::none();
+        }
+        let Some((source, index)) = self.locate(doc) else {
+            return Task::none();
+        };
+        if let Destination::Window(target, _) | Destination::Companion(target) = destination
+            && (target == source || self.window_busy(target))
+        {
+            return Task::none();
+        }
+        // As a switch to another tab does: typing goes into the document,
+        // gestures and popovers end.
+        let settle = self.settle_leaving(doc);
+        let carry = self.carry(doc);
+
+        let window = self.windows.get_mut(&source).unwrap();
+        window.strip.end_drag();
+        let mut tab = window.tabs.remove(index);
+        window.strip.forget(doc);
+        window.confirmed_photo_closes.retain(|kept| *kept != doc);
+        let emptied = window.tabs.is_empty();
+        if !emptied {
+            if index < window.active || index == window.active && index == window.tabs.len() {
+                window.active -= 1;
+            }
+            let active = window.active;
+            let inside = window.pointer_inside;
+            window.tabs[active].set_pointer_inside(inside);
+            window.tabs[active].set_pdf_active(true);
+            window.strip.show_active();
+        }
+        let size = window.size;
+        // A new window shows its page once it knows its title bar; one
+        // that learns it later builds its page afresh, at the top. The
+        // new window's is the same as this one's.
+        let title_bar = window.title_bar;
+        let device_scale = window.device_scale;
+
+        let mut tasks = vec![settle];
+        match destination {
+            Destination::Companion(target) => {
+                let window = self.windows.get_mut(&target).unwrap();
+                tab.set_fullscreen(window.fullscreen);
+                tab.set_pointer_inside(window.pointer_inside);
+                tab.set_pdf_active(true);
+                window.tabs.push(tab);
+                if window.tabs.len() == 2 {
+                    window.strip.reveal();
+                }
+                tasks.push(self.sync_title_bar(target, false));
+                tasks.push(tools::bring_forward(target));
+                if let Some(carry) = carry {
+                    tasks.push(self.return_to(doc, carry));
+                }
+            }
+            Destination::Window(target, at) => {
+                if let Some(old) = self.active(target) {
+                    tasks.push(self.settle_leaving(old));
+                }
+                let window = self.windows.get_mut(&target).unwrap();
+                window.active_tab_mut().set_pdf_active(false);
+                // Replace the Start placeholder with the live tab, including pending edits.
+                if matches!(window.active_tab().content, Content::Start(_)) {
+                    window.kind = Kind::of(&tab.content);
+                    window.tabs.remove(window.active);
+                }
+                let one = window.tabs.len() == 1;
+                let at = at.unwrap_or(window.tabs.len()).min(window.tabs.len());
+                tab.set_fullscreen(window.fullscreen);
+                tab.set_pointer_inside(window.pointer_inside);
+                tab.set_pdf_active(true);
+                window.tabs.insert(at, tab);
+                window.active = at;
+                if one {
+                    window.strip.reveal();
+                } else {
+                    window.strip.show_active();
+                }
+                tasks.push(self.sync_title_bar(target, false));
+                tasks.push(tools::bring_forward(target));
+                if let Some(carry) = carry {
+                    tasks.push(self.return_to(doc, carry));
+                }
+            }
+            Destination::NewWindow(corner) => {
+                tab.set_fullscreen(false);
+                tab.set_pointer_inside(true);
+                tab.set_pdf_active(true);
+                let (_, min_size) = window_sizes(&tab.content, self.recent().len());
+                let mut window = Window::new(tab, size);
+                window.position = corner;
+                window.kept_frame = true;
+                window.focus_on_open = true;
+                window.title_bar = title_bar;
+                window.device_scale = device_scale;
+                let (id, opened) = window::open(window::Settings {
+                    size,
+                    position: corner.map_or_else(window::Position::default, |corner| {
+                        window::Position::Specific(corner)
+                    }),
+                    min_size,
+                    platform_specific: platform_settings(),
+                    // Windows with markup that would be lost ask first.
+                    exit_on_close_request: false,
+                    ..window::Settings::default()
+                });
+                self.windows.insert(id, window);
+                if let Some(carry) = carry {
+                    self.carried.insert(doc, carry);
+                }
+                tasks.push(opened.map(Message::WindowOpened));
+            }
+        }
+        if emptied {
+            tasks.push(self.close_empty_window(source));
+        } else {
+            tasks.push(self.sync_title_bar(source, false));
+        }
+        Task::batch(tasks)
+    }
+
+    /// What the views of tab `doc` keep that its new window's will not,
+    /// noted before it moves. A PDF keeps it itself.
+    pub(super) fn carry(&mut self, doc: DocId) -> Option<Carry> {
+        if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.carry_place();
+            return None;
+        }
+        if let Some(markdown) = self.markdown_mut(doc) {
+            return Some(Carry::Markdown(markdown.scroll_place()));
+        }
+        self.images_mut(doc)
+            .and_then(|images| images.scroll_place())
+            .map(|(x, y)| Carry::Photo(x, y))
+    }
+
+    /// Scrolls tab `doc` back to where it was before it moved.
+    pub(super) fn return_to(&self, doc: DocId, carry: Carry) -> Task<Message> {
+        let Some(Content::Document(document)) = self.tab(doc).map(|tab| &tab.content) else {
+            return Task::none();
+        };
+        match carry {
+            Carry::Markdown(y) => document
+                .markdown
+                .as_ref()
+                .map_or_else(Task::none, |markdown| {
+                    markdown
+                        .return_to(y)
+                        .map(move |message| Message::Markdown(doc, message))
+                }),
+            Carry::Photo(x, y) => document.images.as_ref().map_or_else(Task::none, |images| {
+                images
+                    .return_to(x, y)
+                    .map(move |message| Message::Image(doc, message))
+            }),
+        }
+    }
+
+    /// Window `id` has opened, or learned its title bar: tabs moved into
+    /// it go back to where they were scrolled. Not before the title bar is
+    /// known, as the page is built afresh when it is.
+    pub(super) fn arrived(&mut self, id: window::Id) -> Task<Message> {
+        let Some(window) = self.windows.get(&id) else {
+            return Task::none();
+        };
+        if window.title_bar <= 0.0 {
+            return Task::none();
+        }
+        let docs: Vec<_> = window.tabs.iter().map(|tab| tab.id).collect();
+        Task::batch(docs.into_iter().filter_map(|doc| {
+            let carry = self.carried.remove(&doc)?;
+            Some(self.return_to(doc, carry))
+        }))
+    }
+
+    /// Window `id` has no tab left: Cove lets it go now and closes it,
+    /// with nothing in it to write or ask about.
+    fn close_empty_window(&mut self, id: window::Id) -> Task<Message> {
+        let Some(window) = self.windows.remove(&id) else {
+            return Task::none();
+        };
+        debug_assert!(window.tabs.is_empty());
+        self.focus_order.retain(|&other| other != id);
+        if self.focused == Some(id) {
+            self.focused = self.focus_order.last().copied();
+        }
+        prev_frame_timing::remove(id);
+        if let Some(surface) = window.surface {
+            prev::dnd::clear_file_badge(surface);
+            prev::dnd::set_surface_blocked(surface, false);
+        }
+        window::close(id)
+    }
+}

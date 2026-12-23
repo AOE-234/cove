@@ -1,0 +1,1 @@
+# This crate writes files itself; the rule in ../../clippy.toml is for the others.

@@ -1,0 +1,399 @@
+//! M3 styles for iced's built-in widgets.
+
+use iced::widget::{container, rule, scrollable, slider as slider_widget, text_input, toggler};
+use iced::{Background, Border, Color, Theme, border};
+
+use super::{Scheme, blend, elevation, faded, shape, state_layer};
+
+fn filled(color: Color, content: Color) -> container::Style {
+    container::Style {
+        text_color: Some(content),
+        background: Some(Background::Color(color)),
+        ..container::Style::default()
+    }
+}
+
+pub fn surface(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    filled(scheme.surface, scheme.on_surface)
+}
+
+pub fn surface_container_low(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    filled(scheme.surface_container_low, scheme.on_surface)
+}
+
+pub fn surface_container(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    filled(scheme.surface_container, scheme.on_surface)
+}
+
+/// The window's chrome: toolbars, side panels and the like.
+pub fn chrome(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    filled(scheme.chrome, scheme.on_surface)
+}
+
+/// A Markdown code block: a rounded panel a step above the page.
+pub fn code_block(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        border: iced::border::rounded(super::shape::SMALL),
+        ..filled(scheme.surface_container_high, scheme.on_surface)
+    }
+}
+
+/// A modal dialog.
+pub fn dialog(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        border: border::rounded(shape::surface()),
+        shadow: elevation::shadow(&scheme, 3),
+        ..filled(scheme.chrome, scheme.on_surface)
+    }
+}
+
+/// Dims the window behind a dialog.
+pub fn scrim(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        background: Some(Background::Color(faded(scheme.scrim, 0.32))),
+        ..container::Style::default()
+    }
+}
+
+/// Hover help: a small raised card in the theme's own warm colours, never
+/// an inverted dark card. Light mode lays the title ink on the palest warm
+/// cream, lighter than the bars and warmer than the white page; dark mode
+/// lays the light title ink on the menus' raised tone, a step above the
+/// bars and apart from a hovered button's fill. A faint outline and a soft
+/// shadow lift it off both the page and the bars.
+pub fn tooltip(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    let (fill, ink) = tooltip_colors(&scheme);
+    container::Style {
+        border: border::rounded(shape::EXTRA_SMALL)
+            .width(1.0)
+            .color(tooltip_border(&scheme)),
+        shadow: elevation::shadow(&scheme, 2),
+        ..filled(fill, ink)
+    }
+}
+
+/// The hover-help card's fill and text colours.
+pub fn tooltip_colors(scheme: &Scheme) -> (Color, Color) {
+    let fill = if scheme.dark {
+        scheme.menu
+    } else {
+        scheme.surface_container_low
+    };
+    (fill, scheme.on_surface)
+}
+
+/// The hover-help card's outline: the theme's outline, softened.
+fn tooltip_border(scheme: &Scheme) -> Color {
+    faded(scheme.outline, 0.55)
+}
+
+/// A notice along the bottom of a window, in the theme's own colors, as
+/// dialogs are, rather than inverted.
+pub fn snackbar(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        border: border::rounded(shape::EXTRA_SMALL),
+        shadow: elevation::shadow(&scheme, 3),
+        ..filled(scheme.surface_container_highest, scheme.on_surface)
+    }
+}
+
+/// Corner radius of sidebar thumbnails, which are clipped to it.
+pub const THUMBNAIL_RADIUS: f32 = shape::SMALL;
+/// Space between a thumbnail and the outer edge of its selection ring.
+pub const THUMBNAIL_RING: f32 = 5.0;
+
+/// The frame around a thumbnail; `selected` gets a primary ring that
+/// follows the thumbnail's rounded corners, with a gap inside it.
+pub fn thumbnail(theme: &Theme, selected: bool) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        border: Border {
+            color: if selected {
+                scheme.primary
+            } else {
+                Color::TRANSPARENT
+            },
+            width: 3.0,
+            radius: (THUMBNAIL_RADIUS + THUMBNAIL_RING).into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The thin edge of the chosen row of a list on `page`, around its
+/// `tool_sel` fill: the accent, as soft as still keeps 3:1 or better against
+/// both colours it lies between, the page outside and the fill inside, and
+/// stronger where it would not.
+pub fn picked_outline(scheme: &Scheme, page: Color) -> Color {
+    let over = |top: Color, under: Color| {
+        let mix = |top: f32, under: f32, share: f32| top * share + under * (1.0 - share);
+        Color::from_rgb(
+            mix(top.r, under.r, top.a),
+            mix(top.g, under.g, top.a),
+            mix(top.b, under.b, top.a),
+        )
+    };
+    let fill = over(scheme.tool_sel, page);
+    // The edge lies over the page, not over the fill.
+    let stands_out = |outline: Color| {
+        let drawn = over(outline, page);
+        [page, fill]
+            .into_iter()
+            .all(|beside| super::scheme::contrast_ratio(drawn, beside) >= 3.0)
+    };
+    let mut alpha: f32 = if scheme.dark { 0.55 } else { 0.75 };
+    while alpha < 1.0 && !stands_out(scheme.primary.scale_alpha(alpha)) {
+        alpha = (alpha + 0.05).min(1.0);
+    }
+    let mut outline = scheme.primary.scale_alpha(alpha);
+    // An accent too close to the page at full strength leans toward the
+    // title ink until it stands out.
+    let mut toward: f32 = 0.0;
+    while toward < 1.0 && !stands_out(outline) {
+        toward = (toward + 0.1).min(1.0);
+        let lean = |accent: f32, ink: f32| accent + (ink - accent) * toward;
+        outline = Color::from_rgb(
+            lean(scheme.primary.r, scheme.on_surface.r),
+            lean(scheme.primary.g, scheme.on_surface.g),
+            lean(scheme.primary.b, scheme.on_surface.b),
+        );
+    }
+    outline
+}
+
+/// The drop target outline while files are dragged over a window.
+pub fn drop_target(theme: &Theme) -> container::Style {
+    let scheme = Scheme::of(theme);
+    container::Style {
+        border: Border {
+            color: scheme.primary,
+            width: 3.0,
+            radius: shape::MEDIUM.into(),
+        },
+        background: Some(Background::Color(faded(
+            scheme.primary,
+            state_layer::DRAGGED / 2.0,
+        ))),
+        ..container::Style::default()
+    }
+}
+
+pub fn on_surface_variant(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(Scheme::of(theme).on_surface_variant),
+    }
+}
+
+pub fn primary_text(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(Scheme::of(theme).primary),
+    }
+}
+
+pub fn error_text(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(Scheme::of(theme).error),
+    }
+}
+
+pub fn outlined_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let scheme = Scheme::of(theme);
+    let (color, width) = match status {
+        text_input::Status::Active => (scheme.outline, 1.0),
+        text_input::Status::Hovered => (scheme.on_surface, 1.0),
+        text_input::Status::Focused { .. } => (scheme.primary, 2.0),
+        text_input::Status::Disabled => (faded(scheme.on_surface, 0.12), 1.0),
+    };
+    let disabled = matches!(status, text_input::Status::Disabled);
+    text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border {
+            color,
+            width,
+            radius: shape::EXTRA_SMALL.into(),
+        },
+        placeholder: scheme.on_surface_variant,
+        value: if disabled {
+            faded(scheme.on_surface, 0.38)
+        } else {
+            scheme.on_surface
+        },
+        selection: faded(scheme.primary, 0.4),
+    }
+}
+
+/// The text field inside a search bar, which draws its own container.
+pub fn bare_field(theme: &Theme, _status: text_input::Status) -> text_input::Style {
+    let scheme = Scheme::of(theme);
+    text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        // Muted, so a hint never reads as typed text.
+        placeholder: scheme.outline,
+        value: scheme.on_surface,
+        selection: faded(scheme.primary, 0.4),
+    }
+}
+
+/// The M3 Expressive slider: a thick track and a narrow handle with a gap
+/// on each side. The gap is drawn as a border in `backdrop`, the color
+/// behind the slider.
+pub fn slider(backdrop: Color) -> impl Fn(&Theme, slider_widget::Status) -> slider_widget::Style {
+    move |theme, status| {
+        let scheme = Scheme::of(theme);
+        let handle_width = match status {
+            slider_widget::Status::Dragged => 2,
+            _ => 4,
+        };
+        slider_widget::Style {
+            rail: slider_widget::Rail {
+                backgrounds: (
+                    Background::Color(scheme.primary),
+                    Background::Color(scheme.secondary_container),
+                ),
+                width: SLIDER_TRACK,
+                border: border::rounded(shape::SMALL),
+            },
+            handle: slider_widget::Handle {
+                shape: slider_widget::HandleShape::Rectangle {
+                    width: handle_width + 2 * SLIDER_GAP as u16,
+                    border_radius: (f32::from(handle_width) / 2.0 + SLIDER_GAP).into(),
+                },
+                background: Background::Color(scheme.primary),
+                border_width: SLIDER_GAP,
+                border_color: backdrop,
+            },
+        }
+    }
+}
+
+const SLIDER_TRACK: f32 = 16.0;
+const SLIDER_GAP: f32 = 6.0;
+/// Handle height plus the gap drawn above and below it. M3 uses a 44 px
+/// handle; panels full of sliders use a shorter one at desktop density.
+pub const SLIDER_HEIGHT: f32 = 32.0 + 2.0 * SLIDER_GAP;
+
+pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
+    let scheme = Scheme::of(theme);
+    let (toggled, hovered, disabled) = match status {
+        toggler::Status::Active { is_toggled } => (is_toggled, false, false),
+        toggler::Status::Hovered { is_toggled } => (is_toggled, true, false),
+        toggler::Status::Disabled { is_toggled } => (is_toggled, false, true),
+    };
+    let (track, handle, outline) = if toggled {
+        (scheme.primary, scheme.on_primary, scheme.primary)
+    } else {
+        (scheme.surface_container_highest, scheme.hint, scheme.hint)
+    };
+    let track = if hovered {
+        blend(track, handle, state_layer::HOVERED)
+    } else {
+        track
+    };
+    let fade = |color: Color| if disabled { faded(color, 0.38) } else { color };
+    toggler::Style {
+        background: Background::Color(fade(track)),
+        background_border_width: 2.0,
+        background_border_color: fade(outline),
+        foreground: Background::Color(fade(handle)),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: Some(scheme.on_surface),
+        border_radius: None,
+        // A bigger handle when on, as in M3.
+        padding_ratio: if toggled { 0.125 } else { 0.25 },
+    }
+}
+
+/// Cove's warm scroll bar: a coral thumb on a faint warm rail, the same at
+/// rest, pointed at and dragged, so it never darkens to grey. The rail is the chrome with 12% of its ink; the thumb is the accent
+/// over it at 66% in light schemes and 72% in dark, as the reading bars are.
+pub fn scrollbar(theme: &Theme, _status: scrollable::Status) -> scrollable::Style {
+    let scheme = Scheme::of(theme);
+    let under = blend(scheme.chrome, scheme.on_surface_variant, 0.12);
+    let thumb = blend(under, scheme.primary, if scheme.dark { 0.72 } else { 0.66 });
+    let rail = scrollable::Rail {
+        background: Some(Background::Color(under)),
+        border: border::rounded(shape::FULL),
+        scroller: scrollable::Scroller {
+            background: Background::Color(thumb),
+            border: border::rounded(shape::FULL),
+        },
+    };
+    scrollable::Style {
+        container: container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
+    }
+}
+
+pub fn divider(theme: &Theme) -> rule::Style {
+    rule::Style {
+        color: Scheme::of(theme).outline_variant,
+        ..rule::default(theme)
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::*;
+    use crate::scheme::{CoveTone, contrast_ratio, theme_with_tone};
+
+    /// Hover help is never the inverted near-black card with white text:
+    /// it is a raised warm card, readable (4.5:1 at least) and outlined, in
+    /// light and dark, in Cove's tones and the plain system neutrals.
+    #[test]
+    fn tooltip_is_a_warm_raised_card_with_readable_text() {
+        let seeds = [
+            crate::scheme::DEFAULT_SEED,
+            Color::from_rgb8(0xD9, 0x6A, 0x4F),
+        ];
+        for seed in seeds {
+            for dark in [false, true] {
+                for (cove, tone) in [
+                    (true, CoveTone::WarmCream),
+                    (true, CoveTone::SoftStone),
+                    (false, CoveTone::WarmCream),
+                ] {
+                    let theme = theme_with_tone("t".into(), seed, dark, cove, tone);
+                    let scheme = Scheme::of(&theme);
+                    let style = tooltip(&theme);
+                    let Some(Background::Color(fill)) = style.background else {
+                        panic!("tooltip has a plain fill");
+                    };
+                    let ink = style.text_color.expect("tooltip text colour");
+                    let case = format!("dark {dark} cove {cove} {tone:?}");
+                    assert_eq!((fill, ink), tooltip_colors(&scheme), "{case}");
+                    assert!(contrast_ratio(fill, ink) >= 4.5, "{case}");
+                    assert!(style.border.width >= 1.0, "{case}: outline");
+                    assert!(style.shadow.blur_radius > 0.0, "{case}: shadow");
+                    let lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+                    if dark {
+                        assert!(lum < 0.3, "{case}: a dark card in dark mode");
+                        assert!(
+                            ink.r > 0.8 && ink.g > 0.8 && ink.b > 0.8,
+                            "{case}: light ink"
+                        );
+                    } else {
+                        assert_ne!(fill, scheme.inverse_surface, "{case}: inverted card");
+                        assert!(lum > 0.9, "{case}: a light card in light mode");
+                        assert!(
+                            ink.r < 0.2 && ink.g < 0.2 && ink.b < 0.2,
+                            "{case}: dark ink"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

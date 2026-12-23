@@ -1,0 +1,886 @@
+use super::*;
+
+/// The page in view may be about to take another number.
+const PASTE_WAITS: &str = "Wait for the page change to finish, then paste again.";
+
+fn is_window_action(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Open
+            | Action::CloseWindow
+            | Action::Quit
+            | Action::Settings
+            | Action::ToggleFullscreen
+    )
+}
+
+impl PdfWindow {
+    pub fn step_tool(&self) -> StepTool {
+        self.viewer().map_or_else(
+            || self.pending_tool.unwrap_or(StepTool::pointer(false)),
+            |viewer| StepTool {
+                hand: viewer.hand_active(),
+                markup: self.markup_bar,
+                tool: viewer.edit.tool,
+            },
+        )
+    }
+
+    pub fn carry_tool(&mut self, choice: StepTool) -> Task<Message> {
+        if self.viewer().is_none() {
+            self.pending_tool = Some(choice);
+            return Task::none();
+        }
+        let bar = if choice.markup {
+            self.ensure_markup_bar_open()
+        } else {
+            Task::none()
+        };
+        let tool = if choice.hand {
+            self.tool_shortcut(Action::Pointer(true))
+                .unwrap_or_else(Task::none)
+        } else {
+            self.update(Message::Edit(EditMessage::SetTool(choice.tool)))
+        };
+        Task::batch([bar, tool])
+    }
+
+    /// Handles a shortcut meant for this window. Returns `None` for actions
+    /// that it does not handle.
+    pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if action == Action::Escape && (self.cancel_thumbnail_drag() || self.cancel_note_gesture())
+        {
+            return Some(Task::none());
+        }
+        if self.editing_bookmark.is_some() {
+            return match action {
+                Action::Escape => {
+                    self.cancel_bookmark_rename();
+                    Some(Task::none())
+                }
+                Action::HideSidebar
+                | Action::Thumbnails
+                | Action::Contents
+                | Action::NotesSidebar
+                | Action::BookmarksSidebar
+                | Action::Open
+                | Action::CloseWindow
+                | Action::Quit
+                | Action::Settings => self.dispatch_shortcut(action),
+                _ => Some(Task::none()),
+            };
+        }
+        if self.tips {
+            match action {
+                Action::FirstPage => return self.tips_key(&Key::Named(Named::Home)),
+                Action::LastPage => return self.tips_key(&Key::Named(Named::End)),
+                Action::Escape => {}
+                _ if is_window_action(action) => {}
+                _ => return Some(Task::none()),
+            }
+        }
+        if self.customizing.is_some() {
+            if action == Action::Escape {
+                if self.markup_customizing.take().is_none()
+                    && let Some(state) = &mut self.customizing
+                    && state.escape()
+                {
+                    self.customizing = None;
+                }
+                return Some(Task::none());
+            }
+            if let Some(binding) = crate::shortcuts::binding(action)
+                && !binding.command()
+                && !binding.shift()
+                && !binding.alt()
+                && let Some(named) = binding.named()
+                && let Some(task) = self.customize_key(&Key::Named(named), Modifiers::empty())
+            {
+                return Some(task);
+            }
+            return (!is_window_action(action)).then(Task::none);
+        }
+        if self.redact_confirm.is_some() || self.redact_confirm_pending.is_some() {
+            return match action {
+                Action::Escape => {
+                    self.clear_redact_confirm();
+                    Some(Task::none())
+                }
+                _ if is_window_action(action) => None,
+                _ => Some(Task::none()),
+            };
+        }
+        if self.revert.is_some() {
+            return match action {
+                Action::Escape => Some(self.update(Message::Revert(RevertMessage::Cancel))),
+                _ if is_window_action(action) => None,
+                _ => Some(Task::none()),
+            };
+        }
+        self.dispatch_shortcut(action)
+    }
+
+    fn dispatch_shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if matches!(action, Action::Pointer(_) | Action::Tool(_)) {
+            return self.tool_shortcut(action);
+        }
+        // Marking up an image, the image window handles everything but
+        // editing the markup.
+        if self.image_mode
+            && !matches!(
+                action,
+                Action::Undo
+                    | Action::Redo
+                    | Action::Paste
+                    | Action::Escape
+                    | Action::ShowMarkup
+                    | Action::ZoomIn
+                    | Action::ZoomOut
+                    | Action::ActualSize
+                    | Action::ZoomToFit
+                    | Action::FitWidth
+            )
+        {
+            return None;
+        }
+        let search_dropdown_shown = self.search_drop_down_open();
+        let can_customize = self.can_customize_toolbar();
+        let pill_visible = self.selection_pill_geometry().is_some();
+        let thumbnail_focus = self.thumbnail_focus();
+        let State::Ready(viewer) = &mut self.state else {
+            return None;
+        };
+        let task = match action {
+            Action::Escape => return self.escape_shortcut(pill_visible, search_dropdown_shown),
+            Action::Copy if thumbnail_focus => self.page_action(PageAction::Copy),
+            Action::Paste => self.paste(),
+            Action::Page(action) => self.page_action(action),
+            Action::InsertPagesFromFile => self.page_action(PageAction::InsertFile),
+            Action::InsertBlankPage => self.page_action(PageAction::InsertBlank),
+            Action::SelectAll if thumbnail_focus => self.page_action(PageAction::SelectAll),
+            Action::RotateLeft => self.page_action(PageAction::RotateLeft),
+            Action::RotateRight => self.page_action(PageAction::RotateRight),
+            Action::Crop => self.page_action(PageAction::Crop),
+            Action::Export => self.page_action(PageAction::Export),
+            Action::RecognizeText => {
+                let page = viewer.current;
+                self.viewer_update(PdfMessage::RecognizePageText(page))
+            }
+            Action::Save => self.save_everything(),
+            Action::Rename => self.update(Message::ToggleNamePopover),
+            Action::ShowInExplorer => self.update(Message::ShowInExplorer),
+            Action::RevertTo => self.update(Message::Revert(RevertMessage::Open)),
+            Action::CustomizeToolbar if can_customize => {
+                self.update(Message::Customize(Customize::Open))
+            }
+            Action::Tips if !self.image_mode => self.update(Message::Tips(true)),
+            Action::Inspector => self.toggle_inspector(),
+            Action::Copy => match viewer.copy_area() {
+                Some(task) => task.map(Message::Viewer),
+                None => viewer.copy_selection().map(Message::Viewer),
+            },
+            Action::SelectAll => {
+                viewer.select_all();
+                Task::none()
+            }
+            Action::Find => {
+                if self.search_compact.get() || self.rename_in_progress() {
+                    return Some(self.search_dropdown(true));
+                }
+                self.focus_search()
+            }
+            Action::ShowAllResults if self.slideshow.is_none() => self.show_results(),
+            Action::FindNext => self.viewer_update(PdfMessage::NextMatch),
+            Action::FindPrevious => self.viewer_update(PdfMessage::PreviousMatch),
+            Action::ZoomIn => self.viewer_update(PdfMessage::Zoom(Zoom::In)),
+            Action::ZoomOut => self.viewer_update(PdfMessage::Zoom(Zoom::Out)),
+            Action::ActualSize => self.viewer_update(PdfMessage::Zoom(Zoom::ActualSize)),
+            Action::ZoomToFit => self.viewer_update(PdfMessage::Zoom(Zoom::FitPage)),
+            Action::FitWidth => self.viewer_update(PdfMessage::Zoom(Zoom::FitWidth)),
+            Action::HideSidebar => self.update(Message::ShowSidebar(None)),
+            Action::Thumbnails => self.update(Message::ShowSidebar(Some(Sidebar::Thumbnails))),
+            Action::Contents => self.update(Message::ShowSidebar(Some(Sidebar::Contents))),
+            Action::BookmarksSidebar => self.update(Message::ShowSidebar(Some(Sidebar::Bookmarks))),
+            Action::NotesSidebar => self.update(Message::ShowSidebar(Some(Sidebar::Notes))),
+            Action::ShowMarkup => self.update(Message::ToggleMarkupBar),
+            Action::Undo => self.update(Message::Edit(EditMessage::Undo)),
+            Action::Redo => self.update(Message::Edit(EditMessage::Redo)),
+            Action::ToggleBookmark => {
+                let page = viewer.current;
+                self.update(Message::ToggleBookmark(page))
+            }
+            Action::GoToPage => {
+                self.search_focused = false;
+                self.page_input = Some(String::new());
+                self.page_input_from = Some((viewer.current, viewer.view));
+                Task::batch([
+                    operation::focus(self.page_input_id.clone()),
+                    operation::select_all(self.page_input_id.clone()),
+                ])
+            }
+            Action::NextPage => self.viewer_update(PdfMessage::NextPage),
+            Action::PreviousPage => self.viewer_update(PdfMessage::PreviousPage),
+            Action::Back => self.viewer_update(PdfMessage::Back),
+            Action::Forward => self.viewer_update(PdfMessage::Forward),
+            Action::FirstPage => self.viewer_update(PdfMessage::GoTo {
+                page: 0,
+                point: None,
+            }),
+            Action::LastPage => {
+                let last = viewer.page_count() - 1;
+                self.viewer_update(PdfMessage::GoTo {
+                    page: last,
+                    point: None,
+                })
+            }
+            Action::Print => self.update(Message::Print),
+            Action::Slideshow => self.toggle_slideshow(),
+            Action::Paper(mode) if !self.image_mode => self.set_paper(mode),
+            Action::Layout(layout) if !self.image_mode => {
+                use crate::ui::reading::controls::Layout;
+                match layout {
+                    Layout::OnePage => {
+                        self.update(Message::ModeSelected(ModeChoice(ViewMode::Continuous)))
+                    }
+                    Layout::TwoPages => {
+                        self.update(Message::ModeSelected(ModeChoice(ViewMode::TwoPages)))
+                    }
+                    Layout::Margins(choice) => Task::done(Message::WidthMarginsChosen(choice)),
+                }
+            }
+            Action::LinkScrolling if self.split_viewer.is_some() => {
+                self.update(Message::LinkScrolling)
+            }
+            Action::ToggleSplitView if !self.image_mode => self.update(Message::ToggleSplitView),
+            Action::LaserPointer if !self.image_mode => {
+                self.update(Message::Laser(laser::Event::Toggle))
+            }
+            _ => return None,
+        };
+        Some(task)
+    }
+
+    fn escape_shortcut(
+        &mut self,
+        pill_visible: bool,
+        search_dropdown_shown: bool,
+    ) -> Option<Task<Message>> {
+        if self.canvas_drop_hover.is_some() || self.drop_hover.is_some() {
+            self.drag_over(None);
+            return Some(Task::none());
+        }
+        if pill_visible {
+            self.pill_dismissed = true;
+            return Some(Task::none());
+        }
+        if self.export_dialog.take().is_some() {
+            return Some(Task::none());
+        }
+        if std::mem::take(&mut self.unsaved_prompt) {
+            return Some(Task::none());
+        }
+        if self.name_popover.is_some() {
+            return Some(self.update(Message::CloseNamePopover));
+        }
+        if std::mem::take(&mut self.shell.reading.split_options) {
+            return Some(Task::none());
+        }
+        if self.shell.laser.options_open {
+            return Some(self.update(Message::Laser(laser::Event::CloseOptions)));
+        }
+        if self.slideshow.is_some() {
+            return Some(self.toggle_slideshow());
+        }
+        if self.signature_dialog.is_some() {
+            return Some(self.update(Message::CancelSignature));
+        }
+        if self.shell.overflow.is_some() {
+            return Some(self.update(Message::Overflow(None)));
+        }
+        if self.viewer().is_some_and(|v| v.edit.open.colors_open) {
+            return Some(self.update(Message::Edit(EditMessage::ToggleNoteColors)));
+        }
+        if self.menu.is_some() {
+            return Some(self.update(Message::Menu(None)));
+        }
+        if self.shell.tips {
+            return Some(self.show_tips(false));
+        }
+        if search_dropdown_shown || self.sidebar == Some(Sidebar::Search) || self.search_focused {
+            return Some(self.update(Message::DismissSearchInput));
+        }
+        if self.shell.laser.active {
+            return Some(self.update(Message::Laser(laser::Event::SetActive(false))));
+        }
+        if self.viewer().is_some_and(|v| v.edit.open.menu.is_some()) {
+            return Some(self.update(Message::Edit(EditMessage::TextMenu(None))));
+        }
+        let has_edit = self.viewer().is_some_and(|v| {
+            v.edit.text.is_some()
+                || v.edit.field.is_some()
+                || v.edit.pending_tab.is_some()
+                || v.edit.selected.is_some()
+                || v.edit.tool != super::super::markup::Tool::Select
+        });
+        if has_edit {
+            // With a note card open, Escape finishes only that card and
+            // Add Note stays on; the next Escape turns it off.
+            if self
+                .viewer()
+                .is_some_and(|v| v.edit.tool == super::super::markup::Tool::Note)
+                && self.editing_note()
+            {
+                return Some(self.update(Message::Edit(EditMessage::CommitText)));
+            }
+            let return_ptr = self.note_return_pointer.take();
+            let task = self.update(Message::Edit(EditMessage::Deselect));
+            if let Some(prev) = return_ptr
+                && let Some(viewer) = self.viewer()
+            {
+                viewer.reading_pointer.set(prev);
+            }
+            return Some(task);
+        }
+        let State::Ready(viewer) = &mut self.state else {
+            return None;
+        };
+        if viewer.hand_active() {
+            viewer.release_hand();
+            return Some(Task::none());
+        }
+        if !viewer.search.query.is_empty() {
+            return Some(self.update(Message::DismissSearchInput));
+        }
+        viewer.replace_selection(None)?;
+        Some(Task::none())
+    }
+
+    pub(super) fn search_accepts_keys(&self) -> bool {
+        self.menu.is_none()
+            && self.overflow.is_none()
+            && self.page_input.is_none()
+            && self.editing_bookmark.is_none()
+            && self.editing_note_folder.is_none()
+            && !self.is_typing_pdf_edit()
+            && self.signature_dialog.is_none()
+            && self.export_dialog.is_none()
+            && self.redact_confirm.is_none()
+            && self.revert.is_none()
+            && !self.unsaved_prompt
+            && self.slideshow.is_none()
+            && self.name_popover.is_none()
+            && self.customizing.is_none()
+            && self.markup_customizing.is_none()
+            && !self.tips
+            && self
+                .viewer()
+                .is_some_and(|viewer| !viewer.edit.open.colors_open)
+    }
+
+    pub(super) fn search_keys(&self) -> ui::text_field::SearchKeys<Message> {
+        ui::text_field::SearchKeys {
+            next: Message::SearchReturn { previous: false },
+            previous: Message::SearchReturn { previous: true },
+            dismiss: Message::DismissSearchInput,
+            enabled: self.search_accepts_keys(),
+        }
+    }
+
+    fn focus_search(&mut self) -> Task<Message> {
+        let State::Ready(viewer) = &mut self.state else {
+            return Task::none();
+        };
+        self.search_focused = true;
+        self.pages_focus = false;
+        viewer.clear_page_selection();
+        Task::batch([
+            operation::focus(self.search_id.clone()),
+            operation::select_all(self.search_id.clone()),
+        ])
+    }
+
+    /// Whether the narrow bar's Search drop-down shows, so the tab row
+    /// holds back its hover labels, which would cover it.
+    pub fn search_drop_down_open(&self) -> bool {
+        self.search_compact.get() && (self.search_open.get() || self.search_focused)
+    }
+
+    pub(super) fn search_dropdown(&mut self, open: bool) -> Task<Message> {
+        if open {
+            if self.rename_in_progress() || self.customizing.is_some() || self.tips {
+                return Task::none();
+            }
+            self.close_overflow();
+            self.menu = None;
+            self.name_popover = None;
+            self.search_open.set(true);
+            self.focus_search()
+        } else {
+            self.search_open.set(false);
+            if std::mem::take(&mut self.search_focused) {
+                unfocus_widget(self.search_id.clone())
+            } else {
+                Task::none()
+            }
+        }
+    }
+
+    fn thumbnail_focus(&self) -> bool {
+        self.pages_focus && self.sidebar == Some(Sidebar::Thumbnails)
+    }
+
+    /// Pastes the latest thing copied, whatever tool is chosen: an image
+    /// or text onto the current page, or pages copied in prev after the
+    /// selected page. Pages copied before something else are Paste Pages'
+    /// alone, so they never end up in a document by surprise.
+    pub(super) fn paste(&mut self) -> Task<Message> {
+        if self.page_commands_wait() {
+            self.notice = Some(PASTE_WAITS.into());
+            return Task::none();
+        }
+        self.read_markup_clipboard().map(Message::Pasted)
+    }
+
+    pub(super) fn read_markup_clipboard(&mut self) -> Task<Result<crate::paste::Clip, String>> {
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.search.cancel_pending_jump();
+        }
+        Task::perform(spawn(crate::paste::read), |result| {
+            result.unwrap_or_else(|_| Err(crate::fl!("pdf-pasting-stopped")))
+        })
+    }
+
+    pub(super) fn pasted(&mut self, result: Result<crate::paste::Clip, String>) -> Task<Message> {
+        if self.page_commands_wait() {
+            self.notice = Some(PASTE_WAITS.into());
+            return Task::none();
+        }
+        use crate::paste::Clip;
+        match result {
+            Ok(Clip::Image(image)) => self.viewer_update(PdfMessage::Editing(
+                EditMessage::PasteImage(Arc::new(image), None),
+            )),
+            Ok(Clip::Text(text)) => {
+                self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, None)))
+            }
+            Ok(Clip::Pages) if !self.image_mode && pages_ui::has_copied_pages() => {
+                self.page_action(PageAction::Paste)
+            }
+            Ok(_) => {
+                self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
+                Task::none()
+            }
+            // Another program holds the clipboard, for one.
+            Err(error) => {
+                self.notice = Some(error);
+                Task::none()
+            }
+        }
+    }
+
+    fn toggle_slideshow(&mut self) -> Task<Message> {
+        let State::Ready(viewer) = &mut self.state else {
+            return Task::none();
+        };
+        let (mode, zoom) = match self.slideshow.take() {
+            Some((mode, fit)) => {
+                viewer.placement = if self.image_mode {
+                    Placement::Centered
+                } else {
+                    Placement::reading(self.width_margins)
+                };
+                self.effects.push(Effect::LeaveFullscreen);
+                let zoom = match fit {
+                    Fit::Width => Zoom::FitWidth,
+                    Fit::Page => Zoom::FitPage,
+                    Fit::Zoom(zoom) => Zoom::By {
+                        factor: zoom / viewer.layout.zoom,
+                        anchor: (0.0, 0.0),
+                    },
+                };
+                (mode, zoom)
+            }
+            None => {
+                viewer.placement = Placement::Centered;
+                viewer
+                    .reading_pointer
+                    .set(super::super::viewer::ReadingPointer::Hidden);
+                self.slideshow = Some((viewer.mode, viewer.fit));
+                self.effects.push(Effect::EnterFullscreen);
+                (ViewMode::SinglePage, Zoom::FitPage)
+            }
+        };
+        Task::batch([
+            self.viewer_update(PdfMessage::SetMode(mode)),
+            self.viewer_update(PdfMessage::Zoom(zoom)),
+        ])
+    }
+
+    /// Navigation and deletion keys.
+    pub fn customize_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        if self.markup_customizing.is_some() {
+            return None;
+        }
+        let state = self.customizing.as_ref()?;
+        if matches!(key.as_ref(), Key::Named(Named::Enter)) && !self.is_typing() {
+            return Some(self.customize(Customize::Done));
+        }
+        if modifiers.shift() && key.as_ref() == Key::Named(Named::Tab) {
+            return Some(self.customize(Customize::BackTab));
+        }
+        state
+            .takes_key(key)
+            .then(|| self.customize(Customize::Key(key.clone())))
+    }
+
+    /// Turns Add Note on without opening the Markup bar. It stays on, one
+    /// note per page click, until it is turned off.
+    pub(super) fn activate_reading_note(&mut self) -> Task<Message> {
+        self.laser.deactivate();
+        self.close_tool_palette();
+        self.viewer_update(PdfMessage::Editing(EditMessage::SetTool(
+            super::super::markup::Tool::Note,
+        )))
+    }
+
+    /// Turns Add Note off if it is on, as when the window moves to another
+    /// document or the Laser takes over.
+    pub fn end_note_tool(&mut self) -> Task<Message> {
+        if self
+            .viewer()
+            .is_some_and(|v| v.edit.tool == super::super::markup::Tool::Note)
+        {
+            self.stop_reading_note()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Leaves Add Note and restores the previous reading pointer.
+    pub(super) fn stop_reading_note(&mut self) -> Task<Message> {
+        self.close_tool_palette();
+        let return_ptr = self.note_return_pointer.take();
+        let task = self.viewer_update(PdfMessage::Editing(EditMessage::SetTool(
+            super::super::markup::Tool::Select,
+        )));
+        if let Some(prev) = return_ptr
+            && let Some(viewer) = self.viewer()
+        {
+            viewer.reading_pointer.set(prev);
+        }
+        task
+    }
+
+    fn ensure_markup_bar_open(&mut self) -> Task<Message> {
+        if self.markup_bar {
+            Task::none()
+        } else {
+            self.update(Message::ToggleMarkupBar)
+        }
+    }
+
+    /// The app checks this before sending on any printable key, even one
+    /// rebound to a window command like New Tab.
+    pub fn blocks_shortcut_input(&self) -> bool {
+        self.blocks_folder_keys() || self.viewer().is_none()
+    }
+
+    pub(super) fn menu_or_sheet_open(&self) -> bool {
+        self.is_customizing()
+            || self.tips
+            || self.name_popover.is_some()
+            || self.search_drop_down_open()
+            || self.editing_bookmark.is_some()
+            || self.search_focused
+            || self.page_input.is_some()
+            || self.editing_note_folder.is_some()
+            || self.signature_dialog.is_some()
+            || self.export_dialog.is_some()
+            || self.redact_confirm.is_some()
+            || self.revert.is_some()
+            || self.unsaved_prompt
+            || self.color_picker.is_some()
+            || self.note_custom_picker.is_some()
+            || self.menu.is_some()
+            || self.overflow.is_some()
+            || self.laser.options_open
+            || self.reading.split_options
+            || self.viewer().is_some_and(|v| v.edit.open.colors_open)
+    }
+
+    pub fn field_key(&self, key: &Key, modifiers: Modifiers) -> Option<Message> {
+        use prev_pdf::annotation::FieldKind;
+        let viewer = self.viewer()?;
+        if !matches!(key, Key::Named(_))
+            || self.menu_or_sheet_open()
+            || self.image_mode
+            || self.slideshow.is_some()
+            || viewer.edit.text.is_some()
+            || viewer.page_change_pending()
+            || viewer.page_count() == 0
+        {
+            return None;
+        }
+        if *key == Key::Named(Named::Tab)
+            && (modifiers.is_empty() || modifiers == Modifiers::SHIFT)
+            && (viewer.info.has_form || viewer.edit.field.is_some())
+            && !self.thumbnail_focus()
+            && viewer.edit.tool == super::super::markup::Tool::Select
+        {
+            return Some(Message::Edit(EditMessage::TabField(modifiers.shift())));
+        }
+        if !modifiers.is_empty() {
+            return None;
+        }
+        let edit = viewer.edit.field.as_ref()?;
+        let command = match (key.as_ref(), &edit.field.kind) {
+            (Key::Named(Named::Escape), _) => EditMessage::CommitField,
+            (
+                Key::Named(Named::Space),
+                FieldKind::Checkbox
+                | FieldKind::Radio
+                | FieldKind::Choice {
+                    editable: false, ..
+                },
+            ) => EditMessage::ToggleField,
+            (Key::Named(n @ (Named::ArrowDown | Named::ArrowUp)), FieldKind::Choice { .. }) => {
+                EditMessage::StepChoice(n == Named::ArrowUp)
+            }
+            (Key::Named(Named::Enter), FieldKind::Choice { .. }) => EditMessage::CommitField,
+            _ => return None,
+        };
+        Some(Message::Edit(command))
+    }
+
+    fn tool_shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        use super::super::markup::Tool;
+        use super::super::viewer::editing::ToolSetting;
+        use crate::shortcuts::ToolKey;
+        use prev_pdf::annotation::TextMarkup;
+        use prev_store::settings::EraserMode;
+        if self.blocks_shortcut_input() || self.slideshow.is_some() {
+            return Some(Task::none());
+        }
+        match action {
+            Action::Pointer(false) => {
+                self.laser.deactivate();
+                if let Some(viewer) = self.viewer() {
+                    viewer.release_hand();
+                }
+                Some(self.update(Message::Edit(EditMessage::SetTool(Tool::Select))))
+            }
+            Action::Pointer(true) => {
+                self.laser.deactivate();
+                let select_task = if self.viewer().is_some_and(|v| v.edit.tool != Tool::Select) {
+                    self.update(Message::Edit(EditMessage::SetTool(Tool::Select)))
+                } else {
+                    self.menu = None;
+                    Task::none()
+                };
+                if let Some(viewer) = self.viewer() {
+                    viewer
+                        .reading_pointer
+                        .set(super::super::viewer::ReadingPointer::KeyHand);
+                }
+                Some(select_task)
+            }
+            Action::Tool(ToolKey::Note) if !self.image_mode => Some(if self.markup_bar {
+                self.update(Message::Edit(EditMessage::SetTool(Tool::Note)))
+            } else {
+                self.activate_reading_note()
+            }),
+            Action::Tool(tool) if !self.image_mode || tool.photo() => {
+                self.laser.deactivate();
+                let open = self.ensure_markup_bar_open();
+                let message = match tool {
+                    ToolKey::Eraser | ToolKey::StrokeEraser => {
+                        let mode = if tool == ToolKey::Eraser {
+                            EraserMode::Circle
+                        } else {
+                            EraserMode::Object
+                        };
+                        Message::Edit(EditMessage::ToolSetting(
+                            ToolSetting::EraserMode(mode),
+                            true,
+                        ))
+                    }
+                    ToolKey::Signature => Message::Menu(Some(Menu::Signatures)),
+                    ToolKey::Stamp => {
+                        let viewer = self.viewer()?;
+                        let (page, edits) = (viewer.current, viewer.edits_sent());
+                        let stamp = self
+                            .read_markup_clipboard()
+                            .map(move |result| Message::ImageStamp(page, edits, result));
+                        return Some(Task::batch([open, stamp]));
+                    }
+                    _ => Message::Edit(EditMessage::SetTool(match tool {
+                        ToolKey::Pen => Tool::Draw,
+                        ToolKey::Highlight => Tool::Highlight(TextMarkup::Highlight),
+                        ToolKey::Underline => Tool::Highlight(TextMarkup::Underline),
+                        ToolKey::Strike => Tool::Highlight(TextMarkup::StrikeOut),
+                        ToolKey::Squiggly => Tool::Highlight(TextMarkup::Squiggly),
+                        ToolKey::Text => Tool::TextBox,
+                        ToolKey::Shape => Tool::Shape(self.last_shape),
+                        ToolKey::Draw(shape) => Tool::Shape(shape),
+                        ToolKey::Redact => Tool::Redact,
+                        ToolKey::Area => Tool::Area,
+                        _ => unreachable!(),
+                    })),
+                };
+                Some(Task::batch([open, self.update(message)]))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        use prev_store::settings::{CircleSize, EraserMode};
+        if self.editing_note()
+            && key.as_ref() == Key::Named(Named::Enter)
+            && modifiers == Modifiers::COMMAND
+        {
+            return Some(self.update(Message::Edit(EditMessage::CommitText)));
+        }
+        if self.editing_bookmark.is_some() {
+            return Some(Task::none());
+        }
+        if self.tips {
+            return self.tips_key(key);
+        }
+        if let Some(task) = self.customize_key(key, modifiers) {
+            return Some(task);
+        }
+        if self.is_customizing() {
+            return Some(Task::none());
+        }
+        let (has_selected, no_text, is_circle_eraser, eraser_size, view_mode, view_height) = {
+            let State::Ready(viewer) = &self.state else {
+                return None;
+            };
+            (
+                viewer.edit.selected.is_some(),
+                viewer.edit.text.is_none(),
+                viewer.edit.tool == super::super::markup::Tool::Eraser
+                    && viewer.edit.tools.eraser_mode == EraserMode::Circle,
+                viewer.edit.tools.eraser_size,
+                viewer.mode,
+                viewer.view.height,
+            )
+        };
+        if self.name_popover.is_some() {
+            return Some(Task::none());
+        }
+        if self.blocks_shortcut_input() {
+            return None;
+        }
+        let deletes = matches!(key.as_ref(), Key::Named(Named::Delete | Named::Backspace));
+        if deletes
+            && modifiers.command()
+            && !modifiers.alt()
+            && !modifiers.shift()
+            && self.thumbnail_focus()
+        {
+            return Some(self.page_action(PageAction::Delete));
+        }
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        if deletes && !modifiers.shift() && has_selected && no_text {
+            return Some(self.update(Message::Edit(EditMessage::Delete)));
+        }
+        if !modifiers.shift()
+            && is_circle_eraser
+            && let Key::Character(bracket @ ("[" | "]")) = key.as_ref()
+        {
+            let next = match (bracket, eraser_size) {
+                ("[", CircleSize::Large) | ("]", CircleSize::Small) => CircleSize::Medium,
+                ("[", _) => CircleSize::Small,
+                _ => CircleSize::Large,
+            };
+            return Some(self.update(Message::Edit(EditMessage::ToolSetting(
+                super::super::viewer::editing::ToolSetting::EraserSize(next),
+                false,
+            ))));
+        }
+        if self.image_mode {
+            return None;
+        }
+        let paged = self.slideshow.is_some() || view_mode != ViewMode::Continuous;
+        let page_height = view_height * 0.9;
+        let scroll = |dx, dy| PdfMessage::ScrollBy { dx, dy };
+        let message = match key.as_ref() {
+            Key::Named(Named::ArrowDown) if self.slideshow.is_some() => PdfMessage::NextPage,
+            Key::Named(Named::ArrowUp) if self.slideshow.is_some() => PdfMessage::PreviousPage,
+            Key::Named(Named::ArrowRight | Named::PageDown) if paged => PdfMessage::NextPage,
+            Key::Named(Named::ArrowLeft | Named::PageUp) if paged => PdfMessage::PreviousPage,
+            Key::Named(Named::Space) if paged => {
+                if modifiers.shift() {
+                    PdfMessage::PreviousPage
+                } else {
+                    PdfMessage::NextPage
+                }
+            }
+            Key::Named(Named::ArrowDown) => scroll(0.0, LINE_SCROLL),
+            Key::Named(Named::ArrowUp) => scroll(0.0, -LINE_SCROLL),
+            Key::Named(Named::ArrowRight) => scroll(LINE_SCROLL, 0.0),
+            Key::Named(Named::ArrowLeft) => scroll(-LINE_SCROLL, 0.0),
+            Key::Named(Named::PageDown) => scroll(0.0, page_height),
+            Key::Named(Named::PageUp) => scroll(0.0, -page_height),
+            Key::Named(Named::Space) => scroll(
+                0.0,
+                if modifiers.shift() {
+                    -page_height
+                } else {
+                    page_height
+                },
+            ),
+            _ => return None,
+        };
+        Some(self.viewer_update(message))
+    }
+}
+
+#[cfg(test)]
+mod modal_key_tests {
+    use super::*;
+
+    #[test]
+    fn backspace_does_not_delete_selected_annotation_while_export_dialog_is_open() {
+        let (_dir, mut pdf) = super::tests::open_test_pdf();
+        let pasted = pdf.update(Message::Edit(EditMessage::PasteText(
+            "Grade: A".into(),
+            None,
+        )));
+        for msg in super::tests::all_outputs(pasted) {
+            let _ = pdf.update(msg);
+        }
+        assert!(
+            pdf.viewer().unwrap().edit.selected.is_some(),
+            "pasted text box should be selected"
+        );
+
+        let _ = pdf.update(Message::PageAction(PageAction::Export));
+        assert!(pdf.blocks_shortcut_input());
+        assert!(
+            pdf.key(&Key::Named(Named::Backspace), Modifiers::empty())
+                .is_none(),
+            "Backspace behind Export dialog must not delete the selected annotation"
+        );
+        assert!(
+            pdf.key(&Key::Named(Named::ArrowDown), Modifiers::empty())
+                .is_none(),
+            "Arrow keys behind Export dialog must not scroll the document"
+        );
+
+        let _ = pdf.update(Message::Export(ExportMessage::Cancel));
+        assert!(!pdf.blocks_shortcut_input());
+        assert!(
+            pdf.key(&Key::Named(Named::Backspace), Modifiers::empty())
+                .is_some(),
+            "Backspace deletes the selected annotation once the dialog closes"
+        );
+    }
+}

@@ -1,0 +1,246 @@
+use crate::core::{Color, Rectangle};
+use crate::graphics::compositor::{self, Information};
+use crate::graphics::damage;
+use crate::graphics::error::{self, Error};
+use crate::graphics::{self, Shell, Viewport};
+use crate::{Layer, Renderer};
+
+use std::collections::VecDeque;
+use std::num::NonZeroU32;
+
+pub struct Compositor {
+    context: softbuffer::Context<Box<dyn compositor::Display>>,
+    settings: graphics::Settings,
+}
+
+pub struct Surface {
+    window: softbuffer::Surface<
+        Box<dyn compositor::Display>,
+        Box<dyn compositor::Window>,
+    >,
+    clip_mask: tiny_skia::Mask,
+    layer_stack: VecDeque<Vec<Layer>>,
+    background_color: Color,
+    max_age: u8,
+}
+
+impl crate::graphics::Compositor for Compositor {
+    type Renderer = Renderer;
+    type Surface = Surface;
+
+    async fn with_backend(
+        settings: graphics::Settings,
+        display: impl compositor::Display,
+        _compatible_window: impl compositor::Window,
+        _shell: Shell,
+        backend: Option<&str>,
+    ) -> Result<Self, Error> {
+        if let Some(backend) = backend
+            && backend != "tiny-skia"
+        {
+            return Err(Error::GraphicsAdapterNotFound {
+                backend: "tiny-skia",
+                reason: error::Reason::DidNotMatch {
+                    preferred_backend: backend.to_owned(),
+                },
+            });
+        }
+
+        let context = softbuffer::Context::new(Box::new(display) as _)
+            .expect("Create softbuffer context");
+
+        Ok(Self { context, settings })
+    }
+
+    fn create_renderer(&self) -> Self::Renderer {
+        Renderer::new(
+            self.settings.default_font,
+            self.settings.default_text_size,
+        )
+    }
+
+    fn create_surface<W: compositor::Window + Clone>(
+        &mut self,
+        window: W,
+        width: u32,
+        height: u32,
+    ) -> Self::Surface {
+        let window = softbuffer::Surface::new(
+            &self.context,
+            Box::new(window.clone()) as _,
+        )
+        .expect("Create softbuffer surface for window");
+
+        let mut surface = Surface {
+            window,
+            clip_mask: tiny_skia::Mask::new(1, 1).expect("Create clip mask"),
+            layer_stack: VecDeque::new(),
+            background_color: Color::BLACK,
+            max_age: 0,
+        };
+
+        if width > 0 && height > 0 {
+            self.configure_surface(&mut surface, width, height);
+        }
+
+        surface
+    }
+
+    fn configure_surface(
+        &mut self,
+        surface: &mut Self::Surface,
+        width: u32,
+        height: u32,
+    ) {
+        surface
+            .window
+            .resize(
+                NonZeroU32::new(width).expect("Non-zero width"),
+                NonZeroU32::new(height).expect("Non-zero height"),
+            )
+            .expect("Resize surface");
+
+        surface.clip_mask =
+            tiny_skia::Mask::new(width, height).expect("Create clip mask");
+        surface.layer_stack.clear();
+    }
+
+    fn information(&self) -> Information {
+        Information {
+            adapter: String::from("CPU"),
+            backend: String::from("tiny-skia"),
+        }
+    }
+
+    fn present(
+        &mut self,
+        renderer: &mut Self::Renderer,
+        surface: &mut Self::Surface,
+        viewport: &Viewport,
+        background_color: Color,
+        on_pre_present: impl FnOnce(),
+    ) -> Result<(), compositor::SurfaceError> {
+        present(
+            renderer,
+            surface,
+            viewport,
+            background_color,
+            on_pre_present,
+        )
+    }
+
+    fn screenshot(
+        &mut self,
+        renderer: &mut Self::Renderer,
+        viewport: &Viewport,
+        background_color: Color,
+    ) -> Vec<u8> {
+        screenshot(renderer, viewport, background_color)
+    }
+}
+
+fn present(
+    renderer: &mut Renderer,
+    surface: &mut Surface,
+    viewport: &Viewport,
+    background_color: Color,
+    on_pre_present: impl FnOnce(),
+) -> Result<(), compositor::SurfaceError> {
+    let physical_size = viewport.physical_size();
+
+    let mut buffer = surface
+        .window
+        .buffer_mut()
+        .map_err(|_| compositor::SurfaceError::Lost)?;
+
+    let last_layers = {
+        let age = buffer.age();
+
+        surface.max_age = surface.max_age.max(age);
+        surface.layer_stack.truncate(surface.max_age as usize);
+
+        if age > 0 {
+            surface.layer_stack.get(age as usize - 1)
+        } else {
+            None
+        }
+    };
+
+    let damage = last_layers
+        .and_then(|last_layers| {
+            (surface.background_color == background_color).then(|| {
+                damage::diff(
+                    last_layers,
+                    renderer.layers(),
+                    |layer| vec![layer.bounds],
+                    Layer::damage,
+                )
+            })
+        })
+        .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
+
+    if damage.is_empty() {
+        if let Some(last_layers) = last_layers {
+            surface.layer_stack.push_front(last_layers.clone());
+        }
+    } else {
+        surface.layer_stack.push_front(renderer.layers().to_vec());
+        surface.background_color = background_color;
+
+        let damage = damage::group(
+            damage,
+            Rectangle::with_size(viewport.logical_size()),
+        );
+
+        let mut pixels = tiny_skia::PixmapMut::from_bytes(
+            bytemuck::cast_slice_mut(&mut buffer),
+            physical_size.width,
+            physical_size.height,
+        )
+        .expect("Create pixel map");
+
+        renderer.draw(
+            &mut pixels,
+            &mut surface.clip_mask,
+            viewport,
+            &damage,
+            background_color,
+        );
+    }
+
+    on_pre_present();
+    buffer.present().map_err(|_| compositor::SurfaceError::Lost)
+}
+
+pub(crate) fn screenshot(
+    renderer: &mut Renderer,
+    viewport: &Viewport,
+    background_color: Color,
+) -> Vec<u8> {
+    let size = viewport.physical_size();
+
+    let mut picture = vec![0; size.width as usize * size.height as usize * 4];
+
+    let mut clip_mask = tiny_skia::Mask::new(size.width, size.height)
+        .expect("Create clip mask");
+
+    renderer.draw(
+        &mut tiny_skia::PixmapMut::from_bytes(
+            &mut picture,
+            size.width,
+            size.height,
+        )
+        .expect("Create offscreen pixel map"),
+        &mut clip_mask,
+        viewport,
+        &[Rectangle::with_size(viewport.logical_size())],
+        background_color,
+    );
+
+    // It is drawn as Windows takes it, blue first.
+    for pixel in picture.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+
+    picture
+}

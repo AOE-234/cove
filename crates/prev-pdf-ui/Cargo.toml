@@ -1,0 +1,43 @@
+[package]
+name = "prev-pdf-ui"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# What only the app's headless tests ask a PDF window.
+test-support = []
+
+[dependencies]
+prev-chrome.workspace = true
+prev-frame-timing = { path = "../prev-frame-timing" }
+iced.workspace = true
+iced_runtime = "0.14"
+scramble-ui.workspace = true
+i18n-embed-fl = "0.10"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+tempfile = "3"
+tiff = { version = "0.11", default-features = false, features = ["lzw"] }
+tiny-skia = "0.11"
+usvg = "0.46"
+resvg = "0.46"
+unicode-segmentation = "1"
+winit = { version = "0.30", default-features = false }
+prev-windows.workspace = true
+
+[dev-dependencies]
+prev-chrome = { workspace = true, features = ["test-support"] }
+# Tests keep every file Cove makes in a folder of their own, never in the
+# person's real Cove folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+sha2 = "0.11"
+mupdf = "0.8"

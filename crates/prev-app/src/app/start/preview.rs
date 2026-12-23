@@ -1,0 +1,301 @@
+//! Start keeps at most 50 small pictures and gives one visible row at a time
+//! to a worker. Every completion picks the next row from the current view.
+use std::collections::{HashSet, VecDeque};
+use std::fs::Metadata;
+use std::future::Future;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use iced::widget::image::Handle;
+use prev::filetype;
+
+pub mod render;
+pub use render::thumbnail;
+
+pub const MOST_WIDE: u32 = 344;
+pub const MOST_HIGH: u32 = 244;
+pub const KEPT: usize = 50;
+/// The largest PDF or photo read for a small picture: all of it is.
+const MOST_BYTES: u64 = 64 * 1024 * 1024;
+pub const MOST_SVG_BYTES: u64 = 16 * 1024 * 1024;
+pub const RECHECK: Duration = Duration::from_secs(2);
+pub type Cancel = Arc<AtomicBool>;
+
+#[cfg(headless)]
+thread_local! {
+    pub static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub path: PathBuf,
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+    /// When it was made. Windows tells the file itself only once it is
+    /// opened, which a list of many does not wait for; a file put in
+    /// another's place was mostly made at another time. Windows can hand the
+    /// old one's date on for 15 seconds. Two files of one length and time are
+    /// then told apart only as they open, and the small picture is the old
+    /// one's until then.
+    pub made: u64,
+}
+
+impl Key {
+    /// Only use metadata the listing already obtained off the UI thread.
+    pub fn of(path: &Path, metadata: &Metadata) -> Option<Self> {
+        // Never request a download for a cloud-only file.
+        if in_the_cloud(metadata) {
+            return None;
+        }
+        (metadata.is_file() && metadata.len() > 0 && worth_trying(path, metadata.len())).then(
+            || Self {
+                path: path.to_owned(),
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                made: metadata.creation_time(),
+            },
+        )
+    }
+
+    pub fn now(path: &Path) -> Option<Self> {
+        Self::of(path, &path.symlink_metadata().ok()?)
+    }
+
+    #[cfg(headless)]
+    pub fn at(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            len: 0,
+            modified: None,
+            made: 0,
+        }
+    }
+}
+
+use prev_windows::files::cloud_only as in_the_cloud;
+
+pub fn worth_trying(path: &Path, len: u64) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        // Larger ones are tried, and found too large to read, when a page is drawn.
+        "pdf" => true,
+        "svg" | "svgz" => len <= MOST_SVG_BYTES,
+        ext if filetype::MARKDOWN_EXTENSIONS.contains(&ext) => len <= render::MOST_TEXT_BYTES,
+        ext => filetype::EXTENSIONS.contains(&ext) && len <= MOST_BYTES,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub handle: Handle,
+    pub pages: u32,
+}
+
+#[derive(Debug)]
+pub struct Entry {
+    key: Key,
+    picture: Option<Picture>,
+    attempts: u8,
+    pub at: Instant,
+}
+
+#[derive(Debug, Default)]
+pub struct Previews {
+    pub entries: VecDeque<Entry>,
+    visible: Vec<Key>,
+    running: Option<(Key, Cancel)>,
+}
+
+impl prev::memory_budget::Cache for Previews {
+    fn inventory(&self, pictures: &mut prev::memory_budget::Inventory, _: bool) {
+        for (rank, entry) in self.entries.iter().enumerate() {
+            if let Some(pic) = &entry.picture {
+                if self.visible.contains(&entry.key) {
+                    pictures.keep(&pic.handle);
+                } else {
+                    pictures.add(
+                        &pic.handle,
+                        prev::memory_budget::Priority::Preview,
+                        rank as u64,
+                    );
+                }
+            }
+        }
+    }
+
+    fn release(&mut self, victims: &HashSet<iced::advanced::image::Id>) {
+        self.entries.retain(|entry| {
+            entry
+                .picture
+                .as_ref()
+                .is_none_or(|p| !victims.contains(&p.handle.id()))
+        });
+    }
+}
+
+impl Previews {
+    pub fn get(&self, key: &Key) -> Option<&Picture> {
+        self.entries
+            .iter()
+            .find(|e| e.key == *key)?
+            .picture
+            .as_ref()
+    }
+
+    /// A worker must compare the revision again before displaying this.
+    pub(in crate::app) fn candidate(&self, path: &Path) -> Option<(Key, Picture)> {
+        let entry = self.entries.iter().rev().find(|e| e.key.path == path)?;
+        Some((entry.key.clone(), entry.picture.clone()?))
+    }
+
+    pub fn switch_off(&mut self) {
+        self.entries.clear();
+        let _ = self.want([]);
+    }
+
+    pub(in crate::app) fn forget(&mut self, path: &Path) {
+        self.entries.retain(|e| e.key.path != path);
+        if let Some((key, stop)) = &self.running
+            && key.path == path
+        {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn want(&mut self, wanted: impl IntoIterator<Item = Key>) -> Option<(Key, Cancel)> {
+        self.visible.clear();
+        for key in wanted {
+            if !self.visible.contains(&key) {
+                self.visible.push(key);
+                if self.visible.len() == KEPT {
+                    break;
+                }
+            }
+        }
+        if let Some((key, stop)) = &self.running {
+            if !self.visible.contains(key) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            // Even a cancelled worker owns its slot until it returns.
+            return None;
+        }
+        let key = self.visible.iter().find(|key| {
+            self.entries
+                .iter()
+                .find(|e| e.key == **key)
+                .is_none_or(|e| {
+                    e.picture.is_none()
+                        && e.attempts < 3
+                        && e.at.elapsed() >= Duration::from_secs(30)
+                })
+        })?;
+        self.running = Some((key.clone(), Arc::new(AtomicBool::new(false))));
+        self.running.clone()
+    }
+
+    pub fn finish(&mut self, key: Key, job: &Cancel, picture: Option<Picture>) {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|(k, current)| k == &key && Arc::ptr_eq(current, job))
+        {
+            self.running = None;
+            if !job.load(Ordering::Relaxed) && self.visible.contains(&key) {
+                self.insert(key, picture);
+            }
+        }
+    }
+
+    pub fn insert(&mut self, key: Key, picture: Option<Picture>) {
+        let picture = picture.filter(|p| {
+            matches!(&p.handle, Handle::Rgba { width, height, pixels, .. }
+                if (1..=MOST_WIDE).contains(width) && (1..=MOST_HIGH).contains(height)
+                    && pixels.len() == (width * height * 4) as usize)
+        });
+        if let Some(Picture {
+            handle: Handle::Rgba { pixels, .. },
+            ..
+        }) = &picture
+        {
+            prev::memory_budget::incoming(pixels.len());
+        }
+        let old = self
+            .entries
+            .iter()
+            .position(|e| e.key == key)
+            .and_then(|i| self.entries.remove(i));
+        let attempts = old.map_or(1, |e| e.attempts.saturating_add(1));
+        if self.entries.len() == KEPT {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(Entry {
+            key,
+            picture,
+            attempts,
+            at: Instant::now(),
+        });
+    }
+
+    #[cfg(headless)]
+    pub fn running(&self) -> Vec<(Key, bool)> {
+        self.running
+            .iter()
+            .map(|(key, stop)| (key.clone(), stop.load(Ordering::Relaxed)))
+            .collect()
+    }
+
+    #[cfg(headless)]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.running.is_none()
+    }
+}
+
+fn worker<T: Default + Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl Future<Output = T> + Send {
+    #[cfg(headless)]
+    LOOKS.with(|looks| looks.set(looks.get() + 1));
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    let _ = std::thread::Builder::new()
+        .name("prev-start-preview".into())
+        .spawn(move || {
+            let _ = tx.send(work());
+        });
+    async move { rx.await.unwrap_or_default() }
+}
+
+pub(in crate::app) fn spawn(
+    key: Key,
+    stop: Cancel,
+) -> impl Future<Output = Option<Picture>> + Send {
+    worker(move || {
+        if stop.load(Ordering::Relaxed) || Key::now(&key.path).as_ref() != Some(&key) {
+            return None;
+        }
+        let picture = thumbnail(&key.path)?;
+        (Key::now(&key.path).as_ref() == Some(&key)).then_some(picture)
+    })
+}
+
+pub fn recheck(
+    paths: Vec<PathBuf>,
+    stop: Cancel,
+) -> impl Future<Output = Vec<(PathBuf, Option<Key>)>> + Send {
+    worker(move || {
+        paths
+            .into_iter()
+            .take_while(|_| !stop.load(Ordering::Relaxed))
+            .map(|path| {
+                let key = Key::now(&path);
+                (path, key)
+            })
+            .collect()
+    })
+}

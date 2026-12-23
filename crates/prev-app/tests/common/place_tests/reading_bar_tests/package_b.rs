@@ -1,0 +1,676 @@
+//! Package B workflows through the real widgets and document worker.
+
+use super::*;
+use prev::pdf::markup::Tool;
+use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
+use prev_pdf::annotation::{Annotation, Kind};
+use prev_pdf::engine::Engine;
+use prev_store::settings::AssistantMode;
+
+fn survey(path: &Path) {
+    let objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [6 0 R] /Resources << /Font << /F1 5 0 R >> /XObject << /Im 7 0 R >> >> >>".to_vec(),
+        pdf_fixtures::stream_object("", b"
+0.22 0.25 0.28 rg
+BT /F1 29 Tf 64 690 Td (Coastal survey) Tj ET
+BT /F1 12 Tf 64 658 Td (Field notes for the north shore transect) Tj ET
+BT /F1 11 Tf 64 555 Td (Observations) Tj 17 TL T* (The upper shore was dry at the start of the survey.) Tj T* (Wave exposure increased toward the end of the transect.) Tj T* (The samples reflect conditions at low tide.) Tj ET
+q 485 0 0 30 64 618 cm /Im Do Q
+"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Link /Rect [64 618 550 648] /Border [0 0 0] /Dest [3 0 R /Fit] >>".to_vec(),
+        pdf_fixtures::stream_object(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+            &[39, 56, 62, 71, 100, 103, 111, 144, 139, 159, 182, 173],
+        ),
+    ];
+    std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
+}
+
+fn survey_window(width: f32) -> App {
+    pdf_fixture_with(width, "Coastal survey.pdf", survey)
+}
+
+fn tool(app: &mut App, tool: Tool) {
+    app.send_pdf(pdf_window::Message::Edit(EditMessage::SetTool(tool)));
+}
+
+fn add_agent_annotations(app: &mut App, items: impl IntoIterator<Item = Annotation>) {
+    for annotation in items {
+        app.send_pdf(pdf_window::Message::Edit(EditMessage::Agent(Box::new(
+            AgentEdit::Add {
+                page: 0,
+                annotation,
+            },
+        ))));
+    }
+    finish(app);
+}
+
+fn wait_disk<T>(app: &mut App, label: &str, mut ready: impl FnMut(&Path) -> Option<T>) -> T {
+    let path = document_path(app);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(value) = ready(&path) {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{label}");
+        finish(app);
+    }
+}
+
+fn page_position(app: &mut App, point: Point) -> iced::Point {
+    page_point(app, 0, point.x, point.y)
+}
+
+fn note_at(app: &mut App, x: f32, y: f32) {
+    tool(app, Tool::Note);
+    let at = page_position(app, Point::new(x, y));
+    toolbar_click(app, at);
+    assert!(app.viewer().edit.text.is_some());
+}
+
+fn press_key(app: &mut App, named: keyboard::key::Named, modifiers: Modifiers) {
+    let mut event = named_key(named);
+    if let Event::Keyboard(keyboard::Event::KeyPressed { modifiers: m, .. }) = &mut event {
+        *m = modifiers;
+    }
+    app.settle(vec![event]);
+}
+
+fn document_path(app: &App) -> PathBuf {
+    let Content::Document(document) = &app.window().active_tab().content else {
+        panic!("no document")
+    };
+    document.path.clone()
+}
+
+fn annotations(app: &App) -> &[Annotation] {
+    &app.viewer().markup[&0].annotations
+}
+
+fn annot_ids(app: &App) -> Vec<&str> {
+    annotations(app).iter().map(|a| a.id.as_str()).collect()
+}
+
+#[test]
+fn note_ctrl_enter_closes_and_autosaves_with_multiline_undo_redo() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_note_ctrl_enter_closes_and_autosaves_with_multiline_undo_redo,
+    );
+}
+
+fn check_note_ctrl_enter_closes_and_autosaves_with_multiline_undo_redo() {
+    let mut app = fixture(1000.);
+    let path = document_path(&app);
+    note_at(&mut app, 135., 160.);
+    type_text_in_app(&mut app, "First line");
+    press_key(&mut app, keyboard::key::Named::Enter, Modifiers::empty());
+    type_text_in_app(&mut app, "Second line");
+    assert_eq!(
+        app.viewer()
+            .edit
+            .text
+            .as_ref()
+            .unwrap()
+            .content
+            .text()
+            .trim_end_matches('\n'),
+        "First line\nSecond line"
+    );
+    press_key(&mut app, keyboard::key::Named::Enter, Modifiers::CTRL);
+    assert!(app.viewer().edit.text.is_none());
+    finish(&mut app);
+    let expected = "First line\nSecond line";
+    assert_eq!(annotations(&app)[0].contents, expected);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !super::super::super::save_tests::notes_on_disk(&path)
+        .iter()
+        .any(|note| note == expected)
+    {
+        assert!(Instant::now() < deadline, "note did not autosave");
+        finish(&mut app);
+    }
+
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert!(annotations(&app).is_empty());
+    app.shortcut(Action::Redo);
+    finish(&mut app);
+    assert_eq!(annotations(&app)[0].contents, expected);
+}
+
+#[test]
+fn note_escape_done_delete_and_outside_click_discard_blank_drafts_or_keep_text() {
+    use keyboard::key::Named::Escape;
+    let mut app = fixture(1000.);
+    let outside = page_position(&mut app, Point::new(72., 105.));
+    for close in ["escape", "done", "outside", "delete"] {
+        note_at(&mut app, 135., 160.);
+        if close == "delete" {
+            type_text_in_app(&mut app, "Do not keep this");
+        }
+        match close {
+            "escape" => press_key(&mut app, Escape, Modifiers::empty()),
+            "done" => toolbar_click_label(&mut app, "Done"),
+            "outside" => toolbar_click(&mut app, outside),
+            _ => {
+                let done = label_bounds(&mut app, "Done").unwrap();
+                let trash = iced::Point::new(done.x + done.width - 1., done.y - 134.);
+                toolbar_click(&mut app, trash);
+            }
+        }
+        let viewer = app.viewer();
+        assert!(viewer.edit.text.is_none(), "{close}");
+        assert!(
+            viewer.edit.history.labels().undo.is_none(),
+            "{close} added history"
+        );
+        assert!(annotations(&app).is_empty(), "{close}");
+    }
+    for (close, x) in [("outside", 135.), ("escape", 210.), ("done", 285.)] {
+        note_at(&mut app, x, 160.);
+        type_text_in_app(&mut app, close);
+        match close {
+            "outside" => toolbar_click(&mut app, outside),
+            "escape" => press_key(&mut app, Escape, Modifiers::empty()),
+            _ => toolbar_click_label(&mut app, "Done"),
+        }
+        finish(&mut app);
+        assert!(app.viewer().edit.text.is_none());
+        assert!(annotations(&app).iter().any(|note| note.contents == close));
+    }
+}
+
+#[test]
+fn eraser_clicks_and_sweeps_live_with_undo_and_redo() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_clicks_and_sweeps_live_with_undo_and_redo,
+    );
+}
+
+fn check_eraser_clicks_and_sweeps_live_with_undo_and_redo() {
+    let mut app = survey_window(1100.);
+    let disk = prev_pdf::mupdf_engine::MupdfEngine
+        .open(&document_path(&app))
+        .unwrap();
+    let baseline = disk.display(0).unwrap();
+    let links = disk.links(0).unwrap();
+    assert_eq!(links.len(), 1);
+    let stroke = |id, x| {
+        let top = Point::new(x, 130.);
+        let bottom = Point::new(x + 20., 190.);
+        Annotation::new(
+            id,
+            Kind::Ink(vec![vec![top, bottom]]),
+            Rect::new(top.x, top.y, bottom.x, bottom.y),
+        )
+    };
+    let mark = Annotation::new("redaction", Kind::Redact, Rect::new(320., 140., 345., 180.));
+    let note = Annotation::new("sticky", Kind::Note, Rect::new(440., 153., 454., 167.));
+    add_agent_annotations(
+        &mut app,
+        [stroke("click", 120.), stroke("swipe", 220.), mark, note],
+    );
+    let before = annotations(&app).to_vec();
+    assert_eq!(before.len(), 4);
+    wait_disk(&mut app, "original markup did not autosave", |path| {
+        let disk = prev_pdf::mupdf_engine::MupdfEngine.open(path).unwrap();
+        (disk.annotations(0).unwrap().len() == 4).then_some(())
+    });
+    let selected_point = page_position(&mut app, Point::new(130., 160.));
+    tool(&mut app, Tool::Eraser);
+    move_pointer(&mut app, selected_point);
+    let hover = reading_image(&mut app, false);
+    app.pointer = mouse::Cursor::Unavailable;
+    let idle = reading_image(&mut app, false);
+    assert_ne!(hover, idle, "eraser hover has no outline");
+
+    toolbar_click(&mut app, selected_point);
+    finish(&mut app);
+    assert!(!annotations(&app).iter().any(|a| a.id == "click"));
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert!(annotations(&app).contains(&before[0]));
+    app.shortcut(Action::Redo);
+    finish(&mut app);
+    assert!(!annotations(&app).iter().any(|a| a.id == "click"));
+
+    let start = page_position(&mut app, Point::new(165., 160.));
+    let end = page_position(&mut app, Point::new(470., 160.));
+    move_pointer(&mut app, start);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    move_pointer(&mut app, end);
+    // The worker receives the sweep before button release.
+    finish(&mut app);
+    assert!(annotations(&app).is_empty());
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    for _ in 0..3 {
+        app.shortcut(Action::Undo);
+        finish(&mut app);
+    }
+    assert_eq!(annotations(&app).len(), 3);
+    assert!(
+        before
+            .iter()
+            .filter(|a| a.id != "click")
+            .all(|a| annotations(&app).contains(a))
+    );
+    for _ in 0..3 {
+        app.shortcut(Action::Redo);
+        finish(&mut app);
+    }
+    assert!(annotations(&app).is_empty());
+    let disk = wait_disk(&mut app, "erasures did not autosave", |path| {
+        let read = prev_pdf::mupdf_engine::MupdfEngine.open(path).unwrap();
+        (!read
+            .annotations(0)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind.is_editable()))
+        .then_some(read)
+    });
+    assert_eq!(disk.links(0).unwrap(), links);
+    let area = prev_pdf::geometry::PixelRect {
+        x: 0,
+        y: 0,
+        width: 612,
+        height: 792,
+    };
+    assert_eq!(
+        disk.display(0).unwrap().render(1., area).unwrap().pixels,
+        baseline.render(1., area).unwrap().pixels
+    );
+}
+
+#[test]
+fn eraser_undo_preserves_annotation_stacking_order() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_undo_preserves_annotation_stacking_order,
+    );
+}
+
+fn check_eraser_undo_preserves_annotation_stacking_order() {
+    let mut app = survey_window(1100.);
+    let mut white_box =
+        Annotation::new("white-box", Kind::Square, Rect::new(100., 120., 260., 220.));
+    white_box.style.color = Some(prev_pdf::annotation::Rgb::new(0.8, 0.8, 0.8));
+    white_box.style.fill = Some(prev_pdf::annotation::Rgb::new(1., 1., 1.));
+    white_box.style.line_width = 1.;
+
+    let mut red_check = Annotation::new(
+        "red-check",
+        Kind::Ink(vec![vec![
+            Point::new(150., 170.),
+            Point::new(175., 195.),
+            Point::new(215., 145.),
+        ]]),
+        Rect::new(150., 145., 215., 195.),
+    );
+    red_check.style.color = Some(prev_pdf::annotation::Rgb::new(1., 0., 0.));
+    red_check.style.line_width = 4.;
+
+    add_agent_annotations(&mut app, [white_box, red_check]);
+    assert_eq!(annot_ids(&app), ["white-box", "red-check"]);
+
+    tool(&mut app, Tool::Eraser);
+    let corner = page_position(&mut app, Point::new(112., 132.));
+    toolbar_click(&mut app, corner);
+    finish(&mut app);
+    assert_eq!(annot_ids(&app), ["red-check"]);
+    wait_disk(&mut app, "erase did not autosave", |path| {
+        let read = prev_pdf::mupdf_engine::MupdfEngine.open(path).unwrap();
+        let ids: Vec<_> = read
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        (ids == ["red-check"]).then_some(())
+    });
+
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert_eq!(annot_ids(&app), ["white-box", "red-check"]);
+    let disk = wait_disk(&mut app, "undo did not autosave", |path| {
+        let read = prev_pdf::mupdf_engine::MupdfEngine.open(path).unwrap();
+        let ids: Vec<_> = read
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        (ids == ["white-box", "red-check"]).then_some(read)
+    });
+    let area = prev_pdf::geometry::PixelRect {
+        x: 140,
+        y: 135,
+        width: 85,
+        height: 70,
+    };
+    let rendered = disk.display(0).unwrap().render(1., area).unwrap();
+    let red_pixels = rendered
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 180 && px[1] < 90 && px[2] < 90)
+        .count();
+    assert!(
+        red_pixels > 100,
+        "red check hidden behind restored rectangle: {red_pixels}"
+    );
+}
+
+#[test]
+fn eraser_undo_on_sticky_note_restores_popup_entry() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_undo_on_sticky_note_restores_popup_entry,
+    );
+}
+
+fn check_eraser_undo_on_sticky_note_restores_popup_entry() {
+    let page_annots = |path: &std::path::Path| -> Vec<(i32, String)> {
+        let bytes = std::fs::read(path).unwrap();
+        let raw = mupdf::pdf::PdfDocument::from_bytes(&bytes).unwrap();
+        let page = raw.load_pdf_page(0).unwrap();
+        let Some(annots) = page.object().get_dict("Annots").unwrap() else {
+            return Vec::new();
+        };
+        (0..annots.len().unwrap() as i32)
+            .map(|i| {
+                let entry = annots.get_array(i).unwrap().unwrap();
+                let subtype = String::from_utf8(
+                    entry
+                        .get_dict("Subtype")
+                        .unwrap()
+                        .unwrap()
+                        .as_name()
+                        .unwrap(),
+                )
+                .unwrap();
+                (entry.as_indirect().unwrap(), subtype)
+            })
+            .collect()
+    };
+
+    let mut app = survey_window(1100.);
+    note_at(&mut app, 180., 160.);
+    type_text_in_app(&mut app, "Score 8/10");
+    press_key(&mut app, keyboard::key::Named::Enter, Modifiers::empty());
+    type_text_in_app(&mut app, "Show units.");
+    press_key(&mut app, keyboard::key::Named::Enter, Modifiers::CTRL);
+    finish(&mut app);
+    let before = wait_disk(&mut app, "note did not autosave", |path| {
+        let entries = page_annots(path);
+        entries
+            .iter()
+            .any(|(_, kind)| kind == "Text")
+            .then_some(entries)
+    });
+    let subtypes: Vec<_> = before.iter().map(|(_, s)| s.as_str()).collect();
+    assert_eq!(subtypes, vec!["Link", "Text", "Popup"]);
+
+    let pin = annotations(&app)
+        .iter()
+        .find(|a| a.kind == Kind::Note)
+        .unwrap()
+        .rect;
+    let pin_center = page_position(
+        &mut app,
+        Point::new((pin.x0 + pin.x1) * 0.5, (pin.y0 + pin.y1) * 0.5),
+    );
+    tool(&mut app, Tool::Eraser);
+    toolbar_click(&mut app, pin_center);
+    finish(&mut app);
+    wait_disk(&mut app, "erase did not autosave", |path| {
+        let entries = page_annots(path);
+        (entries.len() == 1 && entries[0].1 == "Link").then_some(())
+    });
+
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    let after_undo = wait_disk(&mut app, "undo did not autosave", |path| {
+        let entries = page_annots(path);
+        (entries.len() == before.len()).then_some(entries)
+    });
+    assert_eq!(after_undo, before);
+
+    app.shortcut(Action::Redo);
+    finish(&mut app);
+    wait_disk(&mut app, "redo did not autosave", |path| {
+        let entries = page_annots(path);
+        (entries.len() == 1 && entries[0].1 == "Link").then_some(())
+    });
+}
+
+fn preferences(app: &mut App) {
+    app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
+}
+
+fn settings_tab(app: &mut App, tab: settings_view::SettingsTab) {
+    app.prev.windows.get_mut(&app.id).unwrap().settings_open = true;
+    app.prev.settings_tab = tab;
+    app.settle(vec![]);
+}
+
+#[test]
+fn settings_show_only_the_controls_of_the_chosen_assistant() {
+    use settings_view::SettingsTab;
+    let mut app = fixture(950.);
+    preferences(&mut app);
+    app.prev.model_form.found = assistant::Found::NoServer;
+    settings_tab(&mut app, SettingsTab::Appearance);
+    for label in [
+        "System",
+        "Light",
+        "Dark",
+        "Cove",
+        "System Accent",
+        "Custom",
+        "Animations",
+        "Show previews of recent files",
+    ] {
+        assert!(label_bounds(&mut app, label).is_some(), "{label}");
+    }
+    settings_tab(&mut app, SettingsTab::Assistant);
+    for label in [
+        "External AI app",
+        "Built-in side panel",
+        "No app chosen",
+        "Choose…",
+    ] {
+        assert!(label_bounds(&mut app, label).is_some(), "{label}");
+    }
+    assert!(label_bounds(&mut app, "Add a Model").is_none());
+    assert!(label_bounds(&mut app, "Clear").is_none());
+    app.prev.settings.reading_assistant_app = Some(r"C:\Program Files\Helper\Helper.exe".into());
+    assert!(label_bounds(&mut app, "Helper").is_some());
+    toolbar_click_label(&mut app, "Clear");
+    assert!(app.prev.settings.reading_assistant_app.is_none());
+
+    toolbar_click_label(&mut app, "Built-in side panel");
+    assert_eq!(app.prev.settings.assistant_mode, AssistantMode::SidePanel);
+    assert!(label_bounds(&mut app, "Add a Model").is_some());
+    assert!(label_bounds(&mut app, "No app chosen").is_none());
+    assert!(label_bounds(&mut app, "Choose…").is_none());
+    toolbar_click_label(&mut app, "External AI app");
+    assert_eq!(app.prev.settings.assistant_mode, AssistantMode::ExternalApp);
+    assert!(label_bounds(&mut app, "Add a Model").is_none());
+}
+
+fn assistant_open(app: &App) -> bool {
+    app.window()
+        .active_tab()
+        .assistant
+        .as_ref()
+        .is_some_and(|panel| panel.open)
+}
+
+fn coral_count(image: &::image::RgbaImage, region: Rectangle, dark: bool) -> usize {
+    let expected = if dark {
+        [60, 56, 52, 255]
+    } else {
+        [230, 223, 213, 255]
+    };
+    let mut count = 0;
+    for y in (2.0 * region.y) as u32..(2.0 * region.y + 2.0 * region.height) as u32 {
+        for x in (2.0 * region.x) as u32..(2.0 * region.x + 2.0 * region.width) as u32 {
+            count += usize::from(image.get_pixel(x, y).0 == expected);
+        }
+    }
+    count
+}
+
+#[test]
+fn assistant_routes_each_document_type_and_paints_coral_only_for_open_panel() {
+    type AssistantRoute = (&'static str, fn(&Path), fn(DocId) -> Message);
+    let routes: [AssistantRoute; 3] = [
+        ("Reading.pdf", five_pages, |id| {
+            Message::Pdf(id, pdf_window::Message::OpenReadingAssistant)
+        }),
+        (
+            "Image.png",
+            |p| {
+                ::image::RgbaImage::from_pixel(320, 320, ::image::Rgba([230, 230, 230, 255]))
+                    .save(p)
+                    .unwrap()
+            },
+            |id| Message::Image(id, image_window::Message::OpenReadingAssistant),
+        ),
+        ("Notes.md", essay_with_code, |id| {
+            Message::Markdown(id, markdown::Message::OpenReadingAssistant)
+        }),
+    ];
+    for (name, write, assistant) in routes {
+        let mut app = App::open(name, write);
+        app.frame(TITLE_BAR, Size::new(1300., 700.), false);
+        preferences(&mut app);
+        let id = app.doc();
+        let region = Rectangle::new(iced::Point::ORIGIN, Size::new(1300., 56.));
+        // Receive the toolbar command without polling the native app picker.
+        let picker = app.prev.update(assistant(id));
+        assert!(iced_runtime::task::into_stream(picker).is_some(), "{name}");
+        assert!(
+            app.prev.reading_app_picker && !assistant_open(&app),
+            "{name}"
+        );
+        app.prev.reading_app_picker = false;
+        for dark in [false, true] {
+            let inactive = reading_image(&mut app, dark);
+            app.deliver(vec![
+                Message::AssistantModeSelected(AssistantMode::SidePanel),
+                assistant(id),
+            ]);
+            app.settle(vec![]);
+            assert!(assistant_open(&app), "{name}");
+            let active = reading_image(&mut app, dark);
+            let active_tiles = coral_count(&active, region, dark);
+            let inactive_tiles = coral_count(&inactive, region, dark);
+            assert!(active_tiles > inactive_tiles, "{name}, dark={dark}");
+            app.deliver(vec![assistant(id)]);
+            assert!(!assistant_open(&app), "{name}");
+            app.deliver(vec![
+                assistant(id),
+                Message::AssistantModeSelected(AssistantMode::ExternalApp),
+            ]);
+            app.settle(vec![]);
+            assert!(!assistant_open(&app), "{name}");
+            assert_eq!(
+                coral_count(&reading_image(&mut app, dark), region, dark),
+                coral_count(&inactive, region, dark),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn assistant_tile_in_more_tracks_the_panel() {
+    use pdf_window::{Bar, Message as Pdf};
+    let mut app = fixture(560.);
+    preferences(&mut app);
+    app.send_pdf(Pdf::Overflow(Some(Bar::Main)));
+    let tools_row = |app: &mut App| {
+        let menu = label_bounds(app, "Tools").expect("overflow Tools row");
+        Rectangle::new(
+            iced::Point::new(menu.x, menu.y + menu.height),
+            Size::new(222., 50.),
+        )
+    };
+    let closed_row = tools_row(&mut app);
+    let closed = reading_image(&mut app, false);
+    app.deliver(vec![Message::AssistantModeSelected(
+        AssistantMode::SidePanel,
+    )]);
+    app.send_pdf(Pdf::OpenReadingAssistant);
+    assert!(assistant_open(&app));
+    assert!(
+        label_bounds(&mut app, "Tools").is_some(),
+        "toggling a side panel leaves More available"
+    );
+    let open_row = tools_row(&mut app);
+    let open = reading_image(&mut app, false);
+    let closed_coral = coral_count(&closed, closed_row, false);
+    let open_coral = coral_count(&open, open_row, false);
+    assert!(
+        open_coral > closed_coral,
+        "{open_row:?} {open_coral} vs {closed_row:?} {closed_coral}"
+    );
+}
+
+#[test]
+fn marking_strip_exposes_its_tools_and_the_active_tools_colors() {
+    let mut app = fixture(1200.);
+    app.send_pdf(pdf_window::Message::ToggleMarkupBar);
+    let marks = [
+        "Pen",
+        "Eraser",
+        "Highlight",
+        "Text",
+        "Shape",
+        "Sign",
+        "Redact",
+    ];
+    let bounds =
+        marks.map(|mark| label_bounds(&mut app, mark).unwrap_or_else(|| panic!("missing {mark}")));
+    assert!(bounds.windows(2).all(|pair| pair[0].x < pair[1].x));
+    toolbar_click_label(&mut app, "Eraser");
+    assert_eq!(app.viewer().edit.tool, Tool::Eraser);
+    let tile = Rectangle::new(
+        iced::Point::new(bounds[1].x - 23., bounds[1].y - 6.),
+        Size::new(62., 26.),
+    );
+    for dark in [false, true] {
+        app.pointer = mouse::Cursor::Unavailable;
+        assert!(coral_count(&reading_image(&mut app, dark), tile, dark) > 20);
+    }
+    let strip_y = (2. * (bounds[0].y - 12.)) as u32;
+    let dots_of = |app: &mut App, rgb: [u8; 3]| {
+        let image = reading_image(app, false);
+        ::image::imageops::crop_imm(&image, 0, strip_y, image.width(), 80)
+            .to_image()
+            .pixels()
+            .filter(|pixel| pixel.0[..3] == rgb)
+            .count()
+    };
+    // Default markup strip omits mystery floating QuickColors dots; colors
+    // live cleanly inside each tool's option popover instead.
+    assert_eq!(dots_of(&mut app, [47, 95, 191]), 0);
+    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
+    tool(&mut app, Tool::Note);
+    assert_eq!(dots_of(&mut app, [47, 95, 191]), 0);
+    tool(&mut app, Tool::Draw);
+    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
+
+    app.frame(TITLE_BAR, Size::new(270., 700.), false);
+    // Extra tools remain reachable at narrow width, with their labels.
+    app.send_pdf(pdf_window::Message::Overflow(Some(pdf_window::Bar::Markup)));
+    assert!(label_bounds(&mut app, "Redact").is_some());
+}

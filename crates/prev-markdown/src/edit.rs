@@ -1,0 +1,559 @@
+//! Markdown Edit Mode: Source / Split / Preview editing with syntax
+//! highlighting, Undo/Redo, and Cove's atomic external-change-safe save. See
+//! docs/decisions/0009-markdown-edit-and-selection-pill.md.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::advanced::text::highlighter::{Format, Highlighter};
+use iced::widget::text_editor;
+use iced::{Font, Theme};
+use prev_store::atomic::{self, FileIdentity};
+
+use crate::ui::Scheme;
+
+/// The byte order mark Notepad and PowerShell may begin a file with. It is
+/// kept in the file and out of the text.
+pub(super) const MARK: &str = "\u{feff}";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditPane {
+    Source,
+    Split,
+    Preview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingLeave {
+    Close,
+    FollowLink {
+        path: PathBuf,
+        section: Option<String>,
+    },
+    HistoryBack,
+    HistoryForward,
+    JumpHistory(bool, usize),
+}
+
+#[derive(Debug, Clone)]
+pub enum SaveOutcome {
+    Saved {
+        saved_text: String,
+        identity: FileIdentity,
+        /// The [`EditState::load`] the save was begun in.
+        load: Option<u64>,
+    },
+    ExternalConflict,
+    Failed(String),
+    /// A save that did not succeed, with its file and the
+    /// [`EditState::load`] it was begun in.
+    NotSaved {
+        path: PathBuf,
+        load: u64,
+        why: Box<SaveOutcome>,
+    },
+}
+
+impl SaveOutcome {
+    /// Marks which file, and which reading of it, this save was for: the
+    /// window may show another by the time it ends.
+    pub(super) fn begun_in(self, path: PathBuf, load: u64) -> Self {
+        match self {
+            SaveOutcome::Saved {
+                saved_text,
+                identity,
+                ..
+            } => SaveOutcome::Saved {
+                saved_text,
+                identity,
+                load: Some(load),
+            },
+            why => SaveOutcome::NotSaved {
+                path,
+                load,
+                why: Box::new(why),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum SaveCopyOutcome {
+    Saved(PathBuf),
+    Failed(String),
+}
+
+/// The editor and the words in it. Reading them out copies the whole file,
+/// so that is done once per change, and the rest of the window shares them.
+pub struct Buffer {
+    pub editor: text_editor::Content,
+    text: Arc<String>,
+}
+
+impl Buffer {
+    pub(super) fn holding(text: &Arc<String>) -> Self {
+        let editor = text_editor::Content::with_text(text);
+        let read = editor.text();
+        let text = if read == **text {
+            Arc::clone(text)
+        } else {
+            Arc::new(read)
+        };
+        Self { editor, text }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        (Arc::clone(&self.text), self.editor.cursor())
+    }
+}
+
+type Snapshot = (Arc<String>, text_editor::Cursor);
+
+/// New lines end as the file's do. The editor ends its own with a line feed
+/// alone and the clipboard with a carriage return as well, so a file would
+/// hold both. A file of one line has no ending to follow.
+fn ended_alike(editor: &text_editor::Content, action: text_editor::Action) -> text_editor::Action {
+    use text_editor::{Action, Edit, LineEnding};
+    let ending = match editor.line_ending() {
+        Some(ending) if ending != LineEnding::None => ending.as_str(),
+        _ => return action,
+    };
+    match action {
+        Action::Edit(Edit::Enter) => Action::Edit(Edit::Paste(Arc::new(ending.to_owned()))),
+        Action::Edit(Edit::Paste(text)) if text.contains(['\r', '\n']) => {
+            let plain = text.replace("\r\n", "\n").replace('\r', "\n");
+            Action::Edit(Edit::Paste(Arc::new(plain.replace('\n', ending))))
+        }
+        action => action,
+    }
+}
+
+pub struct EditState {
+    pub active: bool,
+    pub pane: EditPane,
+    /// Only created on entering Edit. Keep it across Done, including any
+    /// unsaved changes and the selection to return to.
+    pub content: Option<Buffer>,
+    pub editor_id: iced::widget::Id,
+    pub sheet_id: iced::widget::Id,
+    /// Exact text last loaded from or saved to disk.
+    pub saved_text: Arc<String>,
+    /// Counts the texts read into this window. A save begun in an earlier
+    /// one says nothing about the text shown now.
+    pub(super) load: u64,
+    /// File identity recorded when `saved_text` was loaded or written.
+    pub disk_identity: Option<FileIdentity>,
+    /// Whether an atomic save is currently running on the worker thread.
+    pub saving: bool,
+    /// Set when the file watcher sees the file change on disk while the buffer has unsaved edits.
+    pub external_change: bool,
+    /// True while showing the external-conflict sheet (`Save as Copy…` / `Show Their Version` / `Cancel`).
+    pub conflict_sheet: bool,
+    /// True while confirming discard of edits before reloading the external version.
+    pub confirm_show_theirs: bool,
+    /// Pending close / link navigation waiting on the 3-button `Save / Don't Save / Cancel` sheet.
+    pub pending_leave: Option<PendingLeave>,
+    /// True once the user chose `Save` in `pending_leave` and we are awaiting save completion.
+    pub finish_leave_after_save: bool,
+    /// True when the user explicitly chose `Don't Save` to close without saving.
+    pub discarded_for_close: bool,
+    /// True when the last save attempt failed or hit an external replacement conflict.
+    pub last_save_failed: bool,
+    /// The notice a failed save showed, taken down when a later save
+    /// succeeds while it still shows.
+    pub save_failed_notice: Option<String>,
+    /// Simple undo/redo snapshots for Source edits (supports Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y).
+    pub(super) undo_stack: Vec<Snapshot>,
+    pub(super) redo_stack: Vec<Snapshot>,
+    pub(super) typing: Option<Instant>,
+}
+
+impl Default for EditState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pane: EditPane::Source,
+            content: None,
+            editor_id: iced::widget::Id::unique(),
+            sheet_id: iced::widget::Id::unique(),
+            saved_text: Arc::default(),
+            load: 0,
+            disk_identity: None,
+            saving: false,
+            external_change: false,
+            conflict_sheet: false,
+            confirm_show_theirs: false,
+            pending_leave: None,
+            finish_leave_after_save: false,
+            discarded_for_close: false,
+            last_save_failed: false,
+            save_failed_notice: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            typing: None,
+        }
+    }
+}
+
+impl EditState {
+    pub fn reset_from_disk(&mut self, text: Arc<String>, identity: Option<FileIdentity>) {
+        self.load += 1;
+        self.saved_text = text;
+        self.disk_identity = identity;
+        self.content = None;
+        if self.active {
+            self.buffer();
+        }
+        self.external_change = false;
+        self.conflict_sheet = false;
+        self.confirm_show_theirs = false;
+        self.saving = false;
+        self.last_save_failed = false;
+        self.typing = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    fn buffer(&mut self) -> &mut Buffer {
+        self.content
+            .get_or_insert_with(|| Buffer::holding(&self.saved_text))
+    }
+
+    /// For the cursor and selection only. Words change in `perform` and
+    /// `replay`, which keep the shared copy of them in step.
+    pub(super) fn editor_mut(&mut self) -> &mut text_editor::Content {
+        &mut self.buffer().editor
+    }
+
+    pub(super) fn text(&self) -> &Arc<String> {
+        self.content.as_ref().map_or(&self.saved_text, |buffer| {
+            debug_assert_eq!(*buffer.text, buffer.editor.text());
+            &buffer.text
+        })
+    }
+
+    pub fn current_text(&self) -> &str {
+        self.text()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        *self.text() != self.saved_text
+    }
+
+    /// The file now holds `text`, which the buffer may have moved on from.
+    pub(super) fn saved(&mut self, text: String, identity: FileIdentity) {
+        self.saved_text = if text == **self.text() {
+            Arc::clone(self.text())
+        } else {
+            Arc::new(text)
+        };
+        self.disk_identity = Some(identity);
+    }
+
+    pub fn perform(&mut self, action: text_editor::Action) -> bool {
+        use text_editor::{Action, Edit};
+        let last = self.typing.take();
+        let now = Instant::now();
+        let edit = action.is_edit();
+        let insert = matches!(action, Action::Edit(Edit::Insert(_)));
+        let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
+        let buffer = self.buffer();
+        let before = buffer.snapshot();
+        let action = ended_alike(&buffer.editor, action);
+        buffer.editor.perform(action);
+        if !edit {
+            return false;
+        }
+        let text = buffer.editor.text();
+        if text == *before.0 {
+            return false;
+        }
+        buffer.text = Arc::new(text);
+        // The space ends the preceding word. Movement, paste and deletion break a run.
+        if !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+            self.undo_stack.push(before);
+            if self.undo_stack.len() > 200 {
+                self.undo_stack.remove(0);
+            }
+        }
+        self.typing = word.then_some(now);
+        self.redo_stack.clear();
+        self.last_save_failed = false;
+        self.discarded_for_close = false;
+        true
+    }
+
+    pub(super) fn replay(&mut self, redo: bool) {
+        self.typing = None;
+        let now = self.buffer().snapshot();
+        let (from, to) = if redo {
+            (&mut self.redo_stack, &mut self.undo_stack)
+        } else {
+            (&mut self.undo_stack, &mut self.redo_stack)
+        };
+        if let Some((text, cursor)) = from.pop() {
+            to.push(now);
+            let mut buffer = Buffer::holding(&text);
+            buffer.editor.move_to(cursor);
+            self.content = Some(buffer);
+        }
+    }
+}
+
+/// Writes `contents` to `path` using Cove's atomic external-change-safe writer:
+/// 1. Refuses if the file's identity or exact on-disk bytes no longer match what was loaded/last saved,
+///    but for a byte order mark, which it writes again.
+/// 2. Writes to a sibling temporary file in the same folder and calls `sync_all()`.
+/// 3. Reads the sibling temporary file back and verifies its exact bytes match `contents`.
+/// 4. Checks the target revision both before and after the atomic exchange.
+pub fn atomic_save_markdown(
+    path: &Path,
+    contents: &str,
+    expected_identity: Option<&FileIdentity>,
+    expected_saved_text: &str,
+) -> SaveOutcome {
+    let mut marked = false;
+    if let Some(expected) = expected_identity {
+        match expected.read_current(path) {
+            Ok(bytes) if bytes == expected_saved_text.as_bytes() => {}
+            Ok(bytes)
+                if bytes.strip_prefix(MARK.as_bytes()) == Some(expected_saved_text.as_bytes()) =>
+            {
+                marked = true;
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return SaveOutcome::Failed(crate::saving::save_error(path, e));
+            }
+            _ => return SaveOutcome::ExternalConflict,
+        }
+    }
+
+    let bytes = if marked {
+        std::borrow::Cow::Owned([MARK, contents].concat())
+    } else {
+        contents.into()
+    };
+    match atomic::write_if_unchanged(path, bytes.as_bytes(), expected_identity) {
+        Ok(identity) => SaveOutcome::Saved {
+            saved_text: contents.to_owned(),
+            identity,
+            load: None,
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            SaveOutcome::ExternalConflict
+        }
+        // A file locked in File Explorer. Ctrl+S tries again, so
+        // unlocking it is the way on.
+        Err(err) if crate::saving::refused_as_locked(path, &err) => {
+            SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))
+        }
+        Err(err) => SaveOutcome::Failed(crate::saving::save_error(path, err)),
+    }
+}
+
+/// Converts a Markdown heading title into a GitHub/GFM-style `#anchor` slug.
+pub fn slugify_heading(title: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in title.trim().chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                slug.push(lower);
+            }
+            last_dash = false;
+        } else if (ch.is_whitespace() || ch == '-') && !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    slug.trim_end_matches('-').to_owned()
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum TokenKind {
+    Heading,
+    Marker,
+    Link,
+    Code,
+    Quote,
+}
+
+/// Lightweight per-line Markdown syntax highlighter for `iced::widget::text_editor`.
+pub struct MarkdownHighlighter {
+    /// Whether each line coloured so far, and the next one, starts inside a
+    /// code block. An edit colours again from its own line, not the top.
+    fenced: Vec<bool>,
+}
+
+impl Highlighter for MarkdownHighlighter {
+    /// The colours in use. The editor goes by the theme's name, which is
+    /// the same in light and dark.
+    type Settings = Scheme;
+    type Highlight = TokenKind;
+    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Self::Highlight)>;
+
+    fn new(_: &Self::Settings) -> Self {
+        Self {
+            fenced: vec![false],
+        }
+    }
+
+    fn update(&mut self, _: &Self::Settings) {
+        self.change_line(0);
+    }
+
+    fn change_line(&mut self, line: usize) {
+        self.fenced.truncate(line + 1);
+    }
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        let mut spans = Vec::new();
+        let in_fence = self.fenced.last() == Some(&true);
+        let trimmed = line.trim_start();
+        let lead = line.len() - trimmed.len();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            self.fenced.push(!in_fence);
+            spans.push((0..line.len(), TokenKind::Marker));
+            return spans.into_iter();
+        }
+        self.fenced.push(in_fence);
+        if in_fence {
+            spans.push((0..line.len(), TokenKind::Code));
+            return spans.into_iter();
+        }
+        if trimmed.starts_with('#') {
+            let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+            if hashes <= 6
+                && trimmed
+                    .as_bytes()
+                    .get(hashes)
+                    .is_none_or(|&b| b == b' ' || b == b'\t')
+            {
+                let marker_end = (lead + hashes + 1).min(line.len());
+                spans.push((lead..marker_end, TokenKind::Marker));
+                if marker_end < line.len() {
+                    spans.push((marker_end..line.len(), TokenKind::Heading));
+                }
+                return spans.into_iter();
+            }
+        }
+        if trimmed.starts_with('>') {
+            spans.push((lead..(lead + 1).min(line.len()), TokenKind::Marker));
+            if lead + 1 < line.len() {
+                spans.push((lead + 1..line.len(), TokenKind::Quote));
+            }
+            return spans.into_iter();
+        }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+            spans.push((lead..lead + 2, TokenKind::Marker));
+        }
+        // Highlight inline code (`...`) and markdown links ([text](url))
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                if let Some(rel_end) = line[i + 1..].find('`') {
+                    let end = i + 1 + rel_end + 1;
+                    spans.push((i..end, TokenKind::Code));
+                    i = end;
+                    continue;
+                }
+            } else if bytes[i] == b'['
+                && let Some(close_bracket) = line[i + 1..].find("](")
+            {
+                let paren_start = i + 1 + close_bracket + 2;
+                if let Some(close_paren) = line[paren_start..].find(')') {
+                    let end = paren_start + close_paren + 1;
+                    spans.push((i..end, TokenKind::Link));
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        spans.into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        self.fenced.len() - 1
+    }
+}
+
+pub fn format_token(token: &TokenKind, theme: &Theme) -> Format<Font> {
+    let s = Scheme::of(theme);
+    match token {
+        TokenKind::Heading => Format {
+            color: Some(s.on_surface),
+            font: Some(Font {
+                weight: iced::font::Weight::Semibold,
+                ..Font::MONOSPACE
+            }),
+        },
+        TokenKind::Marker => Format {
+            color: Some(s.hint),
+            font: None,
+        },
+        TokenKind::Link => Format {
+            color: Some(s.primary),
+            font: None,
+        },
+        TokenKind::Code => Format {
+            color: Some(s.on_surface),
+            font: Some(Font::MONOSPACE),
+        },
+        TokenKind::Quote => Format {
+            color: Some(s.on_surface_variant),
+            font: None,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_save_writes_and_refuses_external_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "# Original\nHello").unwrap();
+        let id1 = FileIdentity::of_path(&path).unwrap();
+
+        // Normal save succeeds and updates disk + identity.
+        let id2 = match atomic_save_markdown(
+            &path,
+            "# Updated\nWorld",
+            Some(&id1),
+            "# Original\nHello",
+        ) {
+            SaveOutcome::Saved { identity, .. } => identity,
+            other => panic!("expected Saved, got {other:?}"),
+        };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Updated\nWorld");
+
+        // Another program replaces the file on disk -> Cove MUST refuse to overwrite it.
+        std::fs::write(&path, "# External Edit\nKeep this!").unwrap();
+        let outcome =
+            atomic_save_markdown(&path, "# Stale Cove Edit", Some(&id2), "# Updated\nWorld");
+        assert!(
+            matches!(outcome, SaveOutcome::ExternalConflict),
+            "must refuse to overwrite externally changed file, got {outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# External Edit\nKeep this!",
+            "externally written file must remain untouched"
+        );
+    }
+
+    #[test]
+    fn slugify_heading_handles_punctuation_and_spaces() {
+        assert_eq!(
+            slugify_heading("Week 1: Getting Started!"),
+            "week-1-getting-started"
+        );
+        assert_eq!(slugify_heading("A — B  C"), "a-b-c");
+    }
+}

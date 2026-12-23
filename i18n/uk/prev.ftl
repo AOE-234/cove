@@ -1,0 +1,727 @@
+# The English, i18n/en/prev.ftl, says what each message is for. What is missing here shows in English.
+
+## Language
+
+language-name = Українська
+
+## Common
+
+common-cancel = Скасувати
+common-close = Закрити
+common-save = Зберегти
+
+## Settings
+
+settings-title = Параметри
+settings-appearance = Оформлення
+settings-colors = Кольори
+settings-windows = Вікна
+settings-default-app = Застосунок за замовчуванням
+settings-default-app-label = Відкривати файли в Cove
+settings-default-app-note = У Windows застосунки за замовчуванням вибирають лише в її власних параметрах. Кнопка відкриває там сторінку Cove.
+settings-default-app-status = Типи файлів, що відкриваються в Cove: { $set } з { $total }.
+settings-default-app-button = Зробити за замовчуванням
+settings-default-app-failed = Не вдалося зробити Cove застосунком за замовчуванням: { $error }
+settings-storage = Зберігання
+settings-version = Cove { $version } ({ $build })
+
+## Markup toolbar
+
+markup-tool-select = Вибір
+markup-tool-area = Прямокутне виділення
+markup-tool-highlight = Маркер
+markup-tool-note = Нотатка
+markup-tool-sign = Підписати
+markup-tool-redact = Зачорнити
+markup-apply-redactions = Застосувати зачорнення
+markup-shape-style = Стиль фігури
+markup-border-color = Колір межі
+markup-fill-color = Колір заливки
+markup-text-style = Стиль тексту
+markup-text-bold = Жирний
+markup-text-italic = Курсив
+markup-text-box-color = Колір поля
+markup-delete = Видалити
+markup-undo = Відмінити
+markup-redo = Повторити
+
+## Markup menus
+
+markup-shape-rectangle = Прямокутник
+markup-shape-rounded-rectangle = Заокруглений прямокутник
+markup-shape-oval = Овал
+markup-shape-line = Лінія
+markup-shape-arrow = Стрілка
+markup-shape-star = Зірка
+markup-shape-polygon = Багатокутник
+markup-shape-speech-bubble = Виноска
+markup-shape-loupe = Лупа
+markup-shape-mask = Маска
+markup-style-highlight = Виділення кольором
+markup-style-underline = Підкреслення
+markup-style-strikethrough = Закреслення
+markup-style-squiggly = Хвиляста лінія
+markup-menu-color = Колір
+markup-menu-font = Шрифт
+markup-menu-size = Розмір
+markup-menu-alignment = Вирівнювання
+markup-line-width = { $width } пт
+markup-dashed = Пунктир
+
+## Notes
+
+markup-kind-note = Нотатка
+markup-kind-text-box = Текстове поле
+markup-kind-stamp = Штамп
+markup-kind-redaction = Зачорнення
+markup-kind-shape = Фігура
+markup-note-done = Готово
+markup-note-placeholder = Введіть нотатку
+markup-notes-empty = Немає виділень і нотаток
+markup-notes-empty-hint = Тут з’являться виділення, нотатки й текстові поля.
+markup-notes-page = Сторінка { $page }
+
+## Markup errors
+
+markup-change-failed = Не вдалося змінити документ: { $error }
+markup-copy-area-failed = Не вдалося скопіювати область: { $error }
+markup-document-closed = документ закрито
+markup-render-area-failed = не вдалося відобразити область
+markup-copy-stopped = копіювання перервано
+
+## Signatures
+
+signature-menu-empty = Підписів ще немає.
+signature-delete = Видалити підпис
+signature-create = Створити підпис…
+signature-dialog-title = Створення підпису
+signature-tab-draw = Намалювати
+signature-tab-type = Ввести
+signature-tab-image = Зображення
+signature-draw-hint = Розпишіться на лінії мишею, пером або трекпадом.
+signature-your-name = Ваше ім’я
+signature-image-hint = Виберіть фото або скан свого підпису на білому папері.
+signature-choose-image = Вибрати зображення…
+signature-description = Опис, наприклад «Повне ім’я» чи «Ініціали»
+signature-clear = Очистити
+signature-ink = Чорнило
+signature-thickness = Товщина
+signature-sign-first = Спершу розпишіться, потім збережіть.
+signature-default-name = Підпис { $number }
+signature-change-failed = Не вдалося змінити підписи: { $error }
+signature-removing-stopped = видалення перервано
+signature-saving-stopped = збереження перервано
+signature-reading-stopped = читання перервано
+signature-not-an-image = Cove не може прочитати цей файл як зображення
+signature-no-frames = у зображенні немає кадрів
+signature-not-found = у зображенні не знайдено підпису
+
+## Dragging
+
+drag-pages-need-document = Сторінки можна перетягнути в документ.
+drag-image-unsupported = Cove не може відкрити це зображення.
+drag-area-failed = Не вдалося перетягнути область: { $error }
+drag-pages-failed = Не вдалося перетягнути сторінки: { $error }
+drag-start-failed = Не вдалося почати перетягування.
+drag-file-pages = Сторінки
+drag-file-one-page = { $name } (с. { $page })
+drag-file-page-range = { $name } (с. { $first }–{ $last })
+drag-file-image = Зображення
+
+## PDF window
+
+pdf-opening = Відкриття…
+pdf-open-failed = Cove не може відкрити цей документ
+pdf-no-pages = У документі немає сторінок.
+pdf-document-closed = документ закрито
+pdf-keep-original-failed = не вдалося зберегти початкову версію: { $error }
+pdf-save-failed = Не вдалося зберегти: { $error }
+pdf-nothing-to-paste = Нічого вставляти.
+pdf-pasting-stopped = вставлення перервано
+pdf-file-dialog-failed = Не вдалося показати вікно вибору файлу: { $error }
+pdf-bookmarks-save-failed = Не вдалося зберегти закладки: { $error }
+pdf-bookmark-page = Сторінка { $page }
+pdf-password-protected = Файл «{ $name }» захищено паролем
+pdf-password = Пароль
+pdf-password-wrong = Неправильний пароль. Спробуйте ще раз.
+pdf-unlock = Розблокувати
+pdf-sidebar = Бічна панель
+pdf-page-of = з { $count }
+pdf-fit-page = За розміром сторінки
+pdf-fit-width = За шириною
+pdf-view-two-pages = Дві сторінки
+pdf-undo = Відмінити
+pdf-redo = Повторити
+pdf-rotate-left = Повернути ліворуч
+pdf-rotate-right = Повернути праворуч
+pdf-inspector = Інспектор
+pdf-markup = Розмітка
+pdf-search = Пошук
+pdf-searching = Пошук…
+pdf-search-match = { $current } з { $total }
+pdf-search-match-more = { $current } з { $total }+
+pdf-inspector-file = Файл
+pdf-inspector-document = Документ
+pdf-inspector-pages = Сторінки
+pdf-inspector-title = Назва
+pdf-inspector-author = Автор
+pdf-inspector-subject = Тема
+pdf-inspector-keywords = Ключові слова
+pdf-inspector-created = Створено
+pdf-inspector-modified = Змінено
+pdf-inspector-application = Програма
+pdf-inspector-producer = Виробник PDF
+pdf-inspector-version = Версія
+pdf-inspector-security = Захист
+pdf-inspector-not-encrypted = Не зашифровано
+pdf-inspector-encrypted = Зашифровано ({ $method })
+pdf-inspector-page-count = { $count ->
+    [one] { $count } сторінка
+    [few] { $count } сторінки
+    [many] { $count } сторінок
+   *[other] { $count } сторінки
+}
+pdf-inspector-page-size = Розмір сторінки
+pdf-inspector-page-size-value = { $width_mm } × { $height_mm } мм ({ $width_in } × { $height_in } дюйм.)
+pdf-loading = Завантаження…
+pdf-tab-pages = Сторінки
+pdf-tab-contents = Зміст
+pdf-tab-notes = Виділення й нотатки
+pdf-tab-bookmarks = Закладки
+pdf-no-outline = Немає змісту
+pdf-no-outline-detail = Цей документ не має змісту.
+pdf-no-bookmarks = Немає закладок
+pdf-no-bookmarks-detail = Натисніть { $keys }, щоб додати закладку.
+pdf-no-bookmarks-detail-unbound = Тут з’являться сторінки із закладками.
+pdf-remove-bookmark = Видалити закладку
+
+## Page editing
+
+pages-insert-blank = Вставити порожню сторінку
+pages-insert-file = Вставити з файлу…
+pages-copy = { $count ->
+    [1] Скопіювати сторінку
+    [one] Скопіювати сторінки
+    [few] Скопіювати сторінки
+    [many] Скопіювати сторінки
+   *[other] Скопіювати сторінки
+}
+pages-paste = { $count ->
+    [1] Вставити сторінку
+    [one] Вставити { $count } сторінку
+    [few] Вставити { $count } сторінки
+    [many] Вставити { $count } сторінок
+   *[other] Вставити { $count } сторінки
+}
+pages-crop = Обтяти за виділенням
+pages-select-all = Вибрати всі сторінки
+pages-delete = { $count ->
+    [1] Видалити сторінку
+    [one] Видалити сторінки
+    [few] Видалити сторінки
+    [many] Видалити сторінки
+   *[other] Видалити сторінки
+}
+pages-apply-redactions = Застосувати зачорнення…
+pages-no-copied = Немає скопійованих сторінок для вставлення.
+pages-copied = { $count ->
+    [one] Скопійовано { $count } сторінку.
+    [few] Скопійовано { $count } сторінки.
+    [many] Скопійовано { $count } сторінок.
+   *[other] Скопійовано { $count } сторінки.
+}
+pages-copy-failed = Не вдалося скопіювати сторінки: { $error }
+pages-reading-stopped = читання перервано
+pages-read-failed = Не вдалося прочитати файл: { $error }
+pages-at-least-one = У документі має бути хоча б одна сторінка.
+pages-crop-needs-area = Спершу виберіть область інструментом прямокутного виділення.
+pages-change-failed = Не вдалося змінити сторінки: { $error }
+pages-no-redactions = Немає зачорнень для застосування.
+pages-redactions-applied = { $count ->
+    [one] Застосовано { $count } зачорнення.
+    [few] Застосовано { $count } зачорнення.
+    [many] Застосовано { $count } зачорнень.
+   *[other] Застосовано { $count } зачорнення.
+}
+pages-forget-versions-failed = Не вдалося видалити попередні версії: { $error }
+pages-redact-title = Застосувати зачорнення?
+pages-redact-body = { $count ->
+    [1] Текст, зображення й малюнки під позначкою буде назавжди видалено з документа, а позначка стане чорним прямокутником. Цю дію не можна відмінити. Попередні версії цього файлу, які зберігає Cove, теж буде видалено.
+    [one] Текст, зображення й малюнки під { $count } позначкою буде назавжди видалено з документа, а позначки стануть чорними прямокутниками. Цю дію не можна відмінити. Попередні версії цього файлу, які зберігає Cove, теж буде видалено.
+    [few] Текст, зображення й малюнки під { $count } позначками буде назавжди видалено з документа, а позначки стануть чорними прямокутниками. Цю дію не можна відмінити. Попередні версії цього файлу, які зберігає Cove, теж буде видалено.
+    [many] Текст, зображення й малюнки під { $count } позначками буде назавжди видалено з документа, а позначки стануть чорними прямокутниками. Цю дію не можна відмінити. Попередні версії цього файлу, які зберігає Cove, теж буде видалено.
+   *[other] Текст, зображення й малюнки під { $count } позначками буде назавжди видалено з документа, а позначки стануть чорними прямокутниками. Цю дію не можна відмінити. Попередні версії цього файлу, які зберігає Cove, теж буде видалено.
+}
+pages-redact-apply = Застосувати
+
+## PDF export
+
+pages-export-title = Експорт
+pages-export-format = Формат
+pages-export-reduce = Зменшити розмір файлу (зображення 150 dpi)
+pages-export-flatten = Звести анотації та поля форм
+pages-export-flatten-detail = Розмітка й заповнені поля стануть частиною сторінок, і їх більше не можна буде змінити. Незастосовані зачорнення не ввійдуть у файл.
+pages-export-encrypt = Зашифрувати паролем
+pages-export-password = Пароль
+pages-export-verify-password = Підтвердження пароля
+pages-export-resolution = Роздільність
+pages-export-dpi = { $dpi } dpi
+pages-export-quality = Якість
+pages-export-quality-low = Низька
+pages-export-quality-medium = Середня
+pages-export-quality-high = Висока
+pages-export-quality-best = Найкраща
+pages-export-one-file = Усі сторінки потраплять в один файл.
+pages-export-file-per-page = Кожну сторінку буде збережено в окремий файл із номером після вибраної назви.
+pages-export-selected-only = { $count ->
+    [1] Лише вибрана сторінка
+    [one] Лише { $count } вибрана сторінка
+    [few] Лише { $count } вибрані сторінки
+    [many] Лише { $count } вибраних сторінок
+   *[other] Лише { $count } вибраної сторінки
+}
+pages-export-choose = Експортувати…
+pages-export-no-password = Введіть пароль.
+pages-export-password-mismatch = Паролі не збігаються.
+pages-export-file-name = { $name } (експорт)
+pages-export-untitled = документ
+pages-export-same-file = Експортуйте в новий файл: цей документ зберігається сам.
+pages-export-exporting = Експорт «{ $name }»…
+pages-export-done = Файл «{ $name }» експортовано.
+pages-export-done-images = Експортовано зображень: { $count }.
+pages-export-failed = Не вдалося експортувати: { $error }
+pages-export-stopped = експорт перервано
+
+## Start window
+
+app-start-open = Відкрити…
+app-viewer-missing = { $kind }: цей переглядач ще не готовий.
+app-cannot-open = Cove не може відкривати файли цього типу.
+app-cannot-read = Cove не може прочитати цей файл: { $error }
+app-kind-pdf = Документ PDF
+app-kind-image = Зображення { $format }
+app-kind-svg = Малюнок SVG
+app-kind-markdown = Документ Markdown
+app-file-dialog-failed = Не вдалося показати вікно вибору файлу: { $error }
+
+## Actions
+
+action-open = Відкрити
+action-settings = Параметри
+
+## Toolbar
+
+app-toolbar-more = Ще
+
+## File facts
+
+app-fact-name = Назва
+app-fact-folder = Папка
+app-fact-size = Розмір
+app-fact-modified = Змінено
+app-size-bytes = { $count ->
+    [one] { $count } байт
+    [few] { $count } байти
+    [many] { $count } байтів
+   *[other] { $count } байта
+}
+app-size-kb = { $size } КБ
+app-size-mb = { $size } МБ
+app-size-gb = { $size } ГБ
+app-size-tb = { $size } ТБ
+
+## Links and clipboard
+
+app-link-open-failed = Не вдалося відкрити { $uri }: { $error }
+app-copy-no-pixels = в області немає пікселів
+app-clipboard-open-failed = Не вдалося відкрити буфер обміну: { $error }
+
+## Printing
+
+print-failed = Не вдалося надрукувати: { $error }
+print-stopped = Друк перервано
+print-no-window = Не вдалося надрукувати: немає вікна для діалогу друку
+print-dialog-failed = Не вдалося показати діалог друку: { $error }
+print-job-not-started = принтер не почав завдання
+print-printer-stopped = принтер зупинився
+
+## File dialogs
+
+dialog-open = Відкрити
+dialog-filter-all = Усі підтримувані файли
+dialog-filter-pdf = Документи PDF
+dialog-filter-images = Зображення
+dialog-filter-svg = Малюнки SVG
+dialog-filter-markdown = Markdown
+dialog-choose-signatures = Виберіть папку для підписів
+dialog-choose-versions = Виберіть папку для історії версій
+
+## Settings, continued
+
+settings-language = Мова
+settings-language-system = Як у системі: { $language }
+settings-input-language = Мова введення
+settings-input-language-system = За розкладкою клавіатури
+settings-input-language-note = Визначає, з якого боку починається порожнє текстове поле. Введений текст зберігає свій напрямок.
+settings-appearance-system = Як у системі
+settings-appearance-light = Світле
+settings-appearance-dark = Темне
+settings-system-accent-note = Кольори побудовано на основі акцентного кольору системи.
+settings-accent-chosen-note = Кольори побудовано на основі кольору, вибраного нижче.
+settings-animations = Анімація
+settings-animations-note = Висувні панелі, плавний рух сторінок і м’яка поява меню та діалогів.
+settings-animations-reduced = Вимкнено, поки в системі ввімкнено зменшення руху.
+settings-recent-previews = Показувати мініатюри недавніх файлів
+settings-recent-previews-note = Маленьке зображення кожного недавнього PDF або зображення у стартовому вікні. Якщо вимкнено, рядки показують плитку свого типу і недавні файли не читаються.
+settings-storage-signatures = Папка підписів
+settings-storage-versions = Папка історії версій
+settings-storage-bookmarks = Файл закладок
+settings-storage-apply = Застосувати
+settings-storage-choose = Вибрати…
+settings-storage-note = Файли, що вже зберігаються в старому місці, залишаються там; перенесіть їх, щоб і далі ними користуватися. Параметри Cove зберігаються в { $file }.
+settings-save-failed = Не вдалося зберегти параметри: { $error }
+settings-full-path = Вкажіть повний шлях, наприклад C:\Cove.
+settings-path-is-folder = { $path } — це папка, а не файл.
+settings-folder-missing = Папки { $path } немає. Спершу створіть її або виберіть іншу.
+settings-path-is-file = { $path } — це файл, а не папка.
+settings-cannot-write = Cove не може записувати в { $path }: { $error }.
+
+## Export dialog
+
+export-title = Експорт
+export-format = Формат
+export-quality = Якість
+export-size = Розмір
+export-choose = Експортувати…
+export-menu-export = Експортувати…
+export-menu-print = Друкувати…
+export-format-webp = WebP (без втрат)
+export-format-unknown = зображення
+export-quality-low = Низька
+export-quality-medium = Середня
+export-quality-high = Висока
+export-quality-best = Найкраща
+export-size-actual = Справжній розмір
+export-size-scale = { $scale }×
+export-size-pixels = { $width } × { $height } пікс.
+export-dialog-failed = Не вдалося показати вікно збереження: { $error }
+export-done = Експортовано: { $path }
+export-failed = Не вдалося експортувати: { $error }
+export-stopped = експорт перервано
+
+## Image window
+
+image-marked-no-edit = Зображення з розміткою не можна редагувати. Експортуйте зображення, щоб зберегти розмітку, або видаліть її та закрийте панель розмітки.
+image-loading-stopped = завантаження перервано
+image-reverting-stopped = повернення версії перервано
+image-rendering-stopped = відображення перервано
+image-saving-stopped = збереження перервано
+image-markup-stopped = розмітку перервано
+image-no-version-store = Немає де зберігати версії
+image-revert-failed = Не вдалося повернути версію: { $error }
+image-read-failed = Не вдалося прочитати { $path }: { $error }
+image-keep-original-failed = Не вдалося зберегти початкову версію: { $error }
+image-save-failed = Не вдалося зберегти { $path }: { $error }
+image-markup-start-failed = Не вдалося запустити розмітку: { $error }
+image-cannot-edit = Анімації та малюнки SVG не можна редагувати.
+image-mark-up-wait = Дочекайтеся завершення редагування, потім розмічайте.
+image-crop-needs-selection = Спершу виділіть область (інструмент «Вибір»), потім обтинайте.
+image-size-needed = Введіть ширину й висоту в пікселях.
+image-cannot-save-format = Зміни у файлі «{ $name }» не можна зберегти в його форматі. Скористайтеся експортом ({ $keys }).
+image-cannot-save-format-unbound = Зміни у файлі «{ $name }» не можна зберегти в його форматі. Скористайтеся експортом.
+image-cannot-export-animation = Анімації поки не можна експортувати.
+image-drop-pages = Сторінки можна перетягнути в документ.
+image-drag-failed = Не вдалося почати перетягування.
+image-picture-save-failed = Не вдалося зберегти зображення в папку «Завантаження».
+image-open-failed = Cove не може відкрити це зображення
+image-opening = Відкриття…
+image-name-mismatch-title = Назва не відповідає формату
+image-name-mismatch = Файл «{ $name }» буде збережено у форматі { $format }, але його назва закінчується на .{ $extension }. Інші програми можуть його не відкрити.
+image-name-mismatch-no-extension = Файл «{ $name }» буде збережено у форматі { $format }, але його назва не має розширення. Інші програми можуть його не відкрити.
+image-choose-again = Вибрати знову
+image-save-as-is = Зберегти як є
+image-dimensions = { $width } × { $height }
+image-frame-position = кадр { $current } з { $total }
+image-position = { $current } з { $total }
+image-fit = За розміром вікна
+image-undo = Відмінити
+image-redo = Повторити
+image-inspector = Інспектор
+image-adjust-color = Налаштування кольору
+image-adjust-size = Зміна розміру
+image-exposure = Експозиція
+image-contrast = Контраст
+image-saturation = Насиченість
+image-temperature = Температура
+image-tint = Відтінок
+image-sepia = Сепія
+image-sharpness = Різкість
+image-levels = Рівні
+image-black-point = Точка чорного
+image-midtones = Середні тони
+image-white-point = Точка білого
+image-reset-all = Скинути все
+image-current-size = Поточний розмір: { $width } × { $height } пікс.
+image-width = Ширина
+image-height = Висота
+image-scale-proportionally = Масштабувати пропорційно
+image-resize = Змінити розмір
+image-inspector-loading = Завантаження…
+image-file = Файл
+image-format = Формат
+image-dimensions-label = Розміри
+image-pixels = { $width } × { $height } пікс.
+image-no-camera = Немає даних про камеру.
+image-location = Розташування
+image-remove-location = Видалити дані про розташування
+image-no-location = Немає даних про розташування.
+image-keywords-description = Ключові слова й опис
+image-keywords-hint = Ключові слова через кому
+image-description = Опис
+image-keywords-unsupported = Ключові слова можна зберегти у файлах JPEG, PNG і WebP.
+image-revert-to = Повернути до версії
+image-no-versions = Попередніх версій немає.
+image-revert = Повернути
+image-close-title = Закрити, не експортувавши розмітку?
+image-close-body = { $count ->
+    [1] Розмітка на зображенні існує, лише поки відкрите його вікно. Щоб зберегти її, експортуйте зображення: розмітку буде намальовано на збереженій копії.
+    [one] Розмітка на зображеннях існує, лише поки відкриті їхні вікна. Щоб зберегти її, експортуйте кожне зображення: розмітку буде намальовано на збереженій копії.
+    [few] Розмітка на зображеннях існує, лише поки відкриті їхні вікна. Щоб зберегти її, експортуйте кожне зображення: розмітку буде намальовано на збереженій копії.
+    [many] Розмітка на зображеннях існує, лише поки відкриті їхні вікна. Щоб зберегти її, експортуйте кожне зображення: розмітку буде намальовано на збереженій копії.
+   *[other] Розмітка на зображеннях існує, лише поки відкриті їхні вікна. Щоб зберегти її, експортуйте кожне зображення: розмітку буде намальовано на збереженій копії.
+}
+image-close-anyway = Усе одно закрити
+
+## Markdown
+
+markdown-reading-stopped = читання перервано
+markdown-read-failed = Cove не може прочитати цей файл
+markdown-draw-failed = Не вдалося відобразити документ
+markdown-export-size = Увесь документ, { $width } × { $height } пікс.
+markdown-match = { $current } з { $total }
+markdown-search = Пошук
+markdown-inspector = Інспектор
+markdown-file = Файл
+markdown-document = Документ
+markdown-words = Слова
+markdown-lines = Рядки
+markdown-pictures = Малюнки
+
+## Image details
+
+image-meta-camera = Камера
+image-meta-exposure = Експозиція
+image-meta-image = Зображення
+image-meta-make = Виробник
+image-meta-model = Модель
+image-meta-lens = Об’єктив
+image-meta-exposure-time = Витримка
+image-meta-f-number = Діафрагма
+image-meta-iso = ISO
+image-meta-focal-length = Фокусна відстань
+image-meta-exposure-bias = Експокорекція
+image-meta-flash = Спалах
+image-meta-date-taken = Дата зйомки
+image-meta-orientation = Орієнтація
+image-meta-color-space = Колірний простір
+image-meta-software = Програма
+image-meta-artist = Автор
+image-meta-copyright = Авторські права
+image-meta-seconds = { $value } с
+image-meta-millimeters = { $value } мм
+image-meta-ev = { $value } EV
+image-meta-orientation-value = { $value ->
+    [1] Звичайна
+    [2] Віддзеркалено горизонтально
+    [3] Повернуто на 180°
+    [4] Віддзеркалено вертикально
+    [5] Віддзеркалено горизонтально, повернуто на 90° проти годинникової стрілки
+    [6] Повернуто на 90° за годинниковою стрілкою
+    [7] Віддзеркалено горизонтально, повернуто на 90° за годинниковою стрілкою
+    [8] Повернуто на 90° проти годинникової стрілки
+   *[other] Невідомо ({ $value })
+}
+image-meta-flash-value = { $fired ->
+    [yes] Спрацював
+   *[no] Не спрацював
+}{ $mode ->
+    [on] , примусово
+    [off] , вимкнено
+    [auto] , авто
+   *[unknown] {""}
+}{ $redeye ->
+    [yes] , усунення червоних очей
+   *[no] {""}
+}
+image-meta-color-space-value = { $space ->
+    [srgb] sRGB
+    [adobe] Adobe RGB
+    [uncalibrated] Без калібрування
+   *[other] Інший ({ $code })
+}
+
+## Errors
+
+error-pdf-open = не вдається відкрити документ: { $detail }
+error-pdf-page-out-of-range = сторінки { $page } не існує
+error-pdf-password-protected = документ захищено паролем; відкрийте його та скопіюйте сторінки звідти
+error-pdf-no-pages = немає сторінок для видобування
+error-pdf-crop-outside = область обтинання поза межами сторінки
+error-pdf-closed = документ закрито
+error-pdf-saved-unreadable = збережений документ більше не відкривається
+error-image-read = не вдається прочитати файл: { $detail }
+error-image-invalid = зображення пошкоджене або недійсне: { $detail }
+error-image-unsupported = зображення { $format } поки не підтримуються
+error-image-encode = не вдається закодувати зображення: { $detail }
+error-exif-malformed = дані EXIF пошкоджено
+error-settings-read = не вдається прочитати параметри: { $detail }
+error-settings-invalid = недійсні параметри: { $detail }
+error-remove-location = не вдалося видалити розташування: { $error }
+error-location-unsupported = дані про розташування можна видалити з файлів JPEG, PNG, WebP і TIFF
+error-xmp-unsupported = ключові слова й описи можна зберегти лише у файлах JPEG, PNG і WebP
+
+## Formats
+
+format-camera-raw = RAW камери
+
+## The menu
+
+menu-about = Про Cove
+menu-settings = Параметри…
+menu-quit = Вихід
+menu-file = Файл
+menu-open = Відкрити…
+menu-clear-recent = Очистити меню
+menu-close = Закрити вікно
+menu-export = Експортувати…
+menu-share = Поширити
+menu-print = Друкувати…
+menu-edit = Редагування
+menu-undo = Скасувати
+menu-redo = Повторити
+menu-cut = Вирізати
+menu-copy = Копіювати
+menu-paste = Вставити
+menu-select-all = Вибрати все
+menu-find = Знайти
+menu-find-next = Знайти наступне
+menu-find-previous = Знайти попереднє
+menu-view = Вигляд
+menu-hide-sidebar = Сховати бічну панель
+menu-thumbnails = Мініатюри
+menu-contents = Зміст
+menu-notes = Виділення й нотатки
+menu-bookmarks = Закладки
+menu-zoom-in = Збільшити
+menu-zoom-out = Зменшити
+menu-actual-size = Справжній розмір
+menu-zoom-to-fit = За розміром вікна
+menu-inspector = Показати інспектор
+menu-slideshow = Слайд-шоу
+menu-full-screen = На весь екран
+menu-go = Перейти
+menu-next-page = Наступна сторінка
+menu-previous-page = Попередня сторінка
+menu-go-to-page = Перейти до сторінки…
+menu-bookmark = Додати закладку
+menu-tools = Інструменти
+menu-markup = Показати панель розмітки
+menu-rotate-left = Повернути ліворуч
+menu-rotate-right = Повернути праворуч
+menu-crop = Обтяти
+menu-adjust-color = Налаштувати колір…
+menu-window = Вікно
+menu-minimize = Згорнути
+menu-zoom = Розгорнути
+
+## Outside control
+
+settings-tab-general = Загальні
+settings-tab-agents = Агенти
+settings-allow-outside-control = Дозволити зовнішнє керування
+settings-allow-outside-control-note = ШІ-агенти можуть читати й змінювати ваші файли в Cove через Cove --mcp. Cove питає перед кожним новим агентом.
+settings-allowed-agents = Дозволено: { $agents }
+settings-forget-agents = Забути
+agent-prompt-title = Дозволити агентові { $agent } керувати Cove?
+agent-prompt-body = { $agent } просить доступ до зовнішнього керування Cove, щоб читати ваші відкриті файли та змінювати їх. Зовнішнє керування можна вимкнути в параметрах.
+agent-prompt-allow = Дозволити
+agent-prompt-deny = Не дозволяти
+settings-ask-before-note = Питати, перш ніж агент:
+settings-ask-reading = Прочитає файл
+settings-ask-viewing = Змінить вигляд або вікно
+settings-ask-marking-up = Додасть розмітку до файлу
+agent-ask-read = Дозволити агентові { $agent } прочитати цей файл?
+agent-ask-view = Дозволити агентові { $agent } змінити вигляд?
+agent-ask-markup = Дозволити агентові { $agent } додати розмітку до цього файлу?
+agent-ask-body = { $agent } просить використати «{ $tool }». У параметрах можна вибрати, про що питає Cove.
+
+## The assistant
+
+settings-tab-assistant = Асистент
+settings-assistant-none = Моделей ще немає. Додайте модель нижче: локальна модель, наприклад в Ollama, залишається на цьому комп’ютері; хмарній моделі потрібен ключ API від її постачальника.
+settings-assistant-in-use = Використовується
+settings-assistant-use = Використати
+settings-assistant-remove = Видалити
+settings-assistant-add = Додати модель
+settings-assistant-compatible = Сервер, сумісний з OpenAI
+settings-assistant-model = Модель, наприклад { $example }
+settings-assistant-key = Ключ API
+settings-assistant-address = Адреса, наприклад { $example }
+settings-assistant-context = Контекст
+settings-assistant-context-size = { $thousands } тис. токенів
+settings-assistant-context-note = Що більший контекст, то більшу частину файлу асистент зможе прочитати в одному чаті, але модель займе більше пам’яті й може відповідати повільніше.
+settings-assistant-add-button = Додати
+settings-assistant-use-key = Продовжити
+settings-assistant-key-where = Створіть ключ на сайті постачальника { $provider } і вставте його сюди.
+settings-assistant-get-key = Отримати ключ API
+settings-assistant-key-kept = Ваш ключ для постачальника { $provider } зберігається в системній в’язці ключів.
+settings-assistant-change-key = Змінити ключ
+settings-assistant-key-refused = Постачальник { $provider } відхилив цей ключ. Перевірте, чи його скопійовано повністю і з потрібного облікового запису.
+settings-assistant-found-at = Сервер { $provider } працює за адресою { $address }.
+settings-assistant-no-server = На цьому комп’ютері не знайдено запущеного сервера { $provider }. Запустіть його або вкажіть його адресу нижче.
+settings-assistant-get-server = Завантажити { $provider }
+settings-assistant-look-again = Шукати знову
+settings-assistant-other-address = Використати іншу адресу
+settings-assistant-looking = Пошук моделей…
+settings-assistant-found-none = На сервері { $provider } ще немає моделей. Завантажте модель за його допомогою і пошукайте знову.
+settings-assistant-recommended = Рекомендовано
+settings-assistant-uses-tools = Використовує інструменти
+settings-assistant-sees = Бачить зображення
+settings-assistant-no-tools = Не вміє використовувати інструменти, потрібні асистентові
+settings-assistant-added-tag = Додано
+settings-assistant-trying = Перевірка…
+settings-assistant-fix-it = Відкрити сторінку
+settings-assistant-added = Модель { $model } відповіла й додана.
+settings-assistant-key-needed = Цій моделі потрібен ключ API.
+settings-assistant-key-failed = Не вдалося зберегти ключ у в’язці ключів: { $error }
+assistant-title = Асистент
+assistant-new-chat = Новий чат
+assistant-ask = Запитайте про цей файл
+assistant-send = Надіслати
+assistant-stop = Зупинити
+assistant-thinking = Думає…
+assistant-thoughts = Міркування
+assistant-running = Виконується…
+assistant-stopped = Зупинено.
+assistant-compacting = Підсумовується початок чату
+assistant-compacted = Чат ставав задовгим, щоб { $model } міг прочитати його повністю, тож його початок підсумовано. Помічник може перечитати деякі сторінки.
+assistant-shortened = Чат був задовгим, щоб { $model } міг прочитати його повністю, тож попередні результати інструментів пропущено. Помічник може перечитати деякі сторінки.
+assistant-no-model = Спершу додайте модель у параметрах.
+assistant-add-model = Асистентові потрібна модель: хмарна модель із ключем API або локальна модель.
+assistant-open-settings = Додати модель
+assistant-switched = Тепер ви спілкуєтеся з моделлю { $model }.
+assistant-add-another = Додати модель…
+assistant-group-local = { $provider } на цьому комп’ютері
+assistant-group-remote = { $provider } за адресою { $host }
+assistant-problem-context = Розмова більше не вміщується в обсяг, який модель { $model } може прочитати за раз. Почніть новий чат або виберіть модель, яка читає більше.
+assistant-problem-key = Постачальник { $provider } відхилив ключ API. Перевірте його в параметрах.
+assistant-problem-rate = Постачальник { $provider } просить зменшити частоту запитів. Спробуйте ще раз трохи згодом.
+assistant-problem-rate-said = Постачальник { $provider } просить зменшити частоту запитів: { $message }
+assistant-problem-credit = Постачальник { $provider } повідомляє, що на балансі облікового запису немає коштів. Для нового облікового запису спершу потрібно поповнити баланс на сайті постачальника { $provider }, лише тоді ключ запрацює; потім спробуйте ще раз.
+assistant-problem-model = Постачальник { $provider } не має моделі з назвою { $model }. Перевірте її назву в параметрах.
+assistant-problem-unavailable = Постачальник { $provider } перевантажений або має проблеми. Спробуйте ще раз трохи згодом.
+assistant-problem-unreachable = Cove не вдалося зв’язатися з постачальником { $provider }. Перевірте підключення або чи працює сервер.
+assistant-problem-refused = Модель { $model } відмовилася відповідати.
+assistant-problem-other = Модель { $model } не відповіла: { $message }
+pdf-look-up = Знайти «{ $text }» у словнику (Google)
+pdf-open-link = Відкрити посилання

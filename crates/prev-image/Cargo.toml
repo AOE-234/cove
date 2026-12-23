@@ -1,0 +1,27 @@
+[package]
+name = "prev-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+bytes = "1"
+img-parts = "0.4"
+kamadak-exif = "0.6"
+resvg = "0.46"
+roxmltree = "0.21"
+tiny-skia = "0.11"
+tiff = "0.11"
+usvg = "0.46"
+mupdf = "0.8"
+flate2 = "1"
+moxcms = "0.8"
+prev-heif.workspace = true
+prev-windows.workspace = true
+rawler = "0.8"

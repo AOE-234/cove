@@ -1,0 +1,25 @@
+# Draws Cove's window without a graphics card, and every picture its tests look
+# at. Taken from iced_tiny_skia 0.14.1; what differs is described in
+# ../PATCHES.md.
+[package]
+name = "iced_tiny_skia"
+version = "0.14.1"
+edition = "2024"
+license = "MIT"
+
+# iced asks for these by name. They are always on.
+[features]
+geometry = []
+image = []
+
+[dependencies]
+bytemuck = "1.0"
+cosmic-text = "0.15"
+iced_graphics = "0.14.0"
+rustc-hash = "2.0"
+softbuffer = { version = "0.4", default-features = false }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_results = "deny"

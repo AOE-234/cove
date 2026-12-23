@@ -1,0 +1,33 @@
+# The shapes, text and pictures both of Cove's renderers draw. Taken from
+# iced_graphics 0.14.0; what differs is described in ../PATCHES.md.
+[package]
+name = "iced_graphics"
+version = "0.14.0"
+edition = "2024"
+license = "MIT"
+
+# iced asks for these by name. They are always on, but for the font, which its
+# test tool asks for and nothing here has.
+[features]
+fira-sans = []
+geometry = []
+image = []
+web-colors = []
+
+[dependencies]
+bytemuck = { version = "1.0", features = ["derive"] }
+cosmic-text = "0.15"
+half = "2.2"
+iced_core = "0.14.0"
+iced_futures = "0.14.0"
+image = { version = "0.25", default-features = false }
+log = "0.4"
+lyon_path = "1.0"
+raw-window-handle = "0.6"
+rustc-hash = "2.0"
+thiserror = "2"
+unicode-segmentation = "1.0"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_results = "deny"

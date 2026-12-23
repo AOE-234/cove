@@ -1,0 +1,30 @@
+# The buttons, lists, text boxes, scrolling and Markdown pieces of Cove's
+# windows. Taken from iced_widget 0.14.2; what differs is described in
+# ../PATCHES.md.
+[package]
+name = "iced_widget"
+version = "0.14.2"
+edition = "2024"
+license = "MIT"
+
+# iced asks for these by name. They are always on.
+[features]
+advanced = []
+canvas = []
+crisp = []
+image = []
+lazy = []
+markdown = []
+wgpu = []
+
+[dependencies]
+iced_renderer = { version = "0.14.0", features = ["geometry", "image", "wgpu-bare"] }
+num-traits = "0.2"
+ouroboros = "0.18"
+pulldown-cmark = "0.12"
+rustc-hash = "2.0"
+unicode-segmentation = "1.0"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_results = "deny"
