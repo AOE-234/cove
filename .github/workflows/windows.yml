@@ -19,10 +19,12 @@ concurrency:
   group: cove-windows-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
+# GitHub has far too few of its newer Macs at times, and jobs for them are
+# dropped after a quarter of an hour. Its Intel ones are free as well.
 jobs:
   program:
     name: Build the program
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +51,7 @@ jobs:
 
   tests:
     name: Make the samples and build the tests
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

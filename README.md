@@ -43,8 +43,9 @@ SVG is kept only if you export or save a copy.
 - How fast it is on Windows is not proven. There are only single measurements, from rented machines without a graphics
   card, with nothing before them to compare. Nobody has measured how smoothly it scrolls on a real screen.
 - It has not been tried with a real printer, a real touch screen or pen, or a real memory stick. The tests imitate those.
-- On a memory stick, replacing a file takes two steps. If you pull the stick out at that moment, the old file may be left
-  beside the new one.
+- On a memory stick, replacing a file takes two steps. If you pull the stick out at that moment, the file can seem to be
+  missing. The old and the new version are then beside it, with names that start with a dot and end in `.tmp`. Copy both
+  before you rename one back.
 - Saving an edited HEIC photo leaves out its extra brightness and depth layers. The original stays in Revert To.
 - Settings offers 38 languages. In most of them more than half the words are still English.
 - It needs a 64-bit processor from Intel (about 2009 or later) or AMD (about 2012 or later). It has not been tried on

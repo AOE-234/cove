@@ -2,7 +2,7 @@
 
 - **First test version for Windows.** Nearly everything Cove does on a Mac works here now, with a few things done Windows’ own way. Keep a copy of files that matter while you try it, and tell us what goes wrong at github.com/AOE-234/cove/issues. Where this page calls something faster, that was measured on a Mac.
 - **Every word of a Markdown file shows.** Paragraphs indented with spaces or a tab, words inside HTML tags, words beside a picture and line breaks in a table no longer go missing. A long indented line wraps, so it prints and exports whole. Formulas inside a sentence and emphasized words look the way they should.
-- **Big PDFs export much sooner.** Exporting a long textbook no longer holds Cove up, and pages saved as pictures are drawn by every core.
+- **Big PDFs export much sooner.** Exporting a long textbook no longer holds Cove up, and pages saved as pictures are drawn several at a time.
 - **Less waiting everywhere.** Find keeps up as you type in a long scan, Sharpen finishes sooner on large photos, Start appears without pausing, and long Markdown notes stay smooth while you type and scroll.
 - **Marks land where you click.** Clicking right after turning a mouse wheel stops the page at once, so a grade or pen mark no longer lands below the question you meant.
 - **Closing keeps your edits.** If Cove cannot save as you close a window, your edits are kept so you can try once more or export a copy.
@@ -12,7 +12,7 @@
 
 ## Cove 0.14.29
 
-- **Pages look sharp sooner.** Every core of the processor draws a PDF’s pages, so opening, scrolling and zooming show sharp text sooner.
+- **Pages look sharp sooner.** Several cores of the processor draw a PDF’s pages, so opening, scrolling and zooming show sharp text sooner.
 - **Marking keeps up with you.** Pen, highlighter, shapes and both erasers settle on the page sooner, most of all when a page already has a lot of markup.
 - **Touch screens and pens.** Swipe to scroll, use two fingers to zoom, and hold for the right-click menu. A pen writes on the page like the mouse, and with a markup tool chosen so does a finger.
 - **What you are typing is saved.** A grade, text box or note is saved after a short pause, even while you are still in it.

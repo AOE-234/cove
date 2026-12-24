@@ -2,7 +2,7 @@
 
 It passes its tests on GitHub's machines, which run Windows Server 2022 and 2025. We have not tried it on Windows 10 or 11 itself, and know of nobody who has used it on a PC of their own yet. **Keep a copy of every file that matters while you try it.**
 
-Changes to a PDF are saved by themselves into the file you opened. Save Markdown with **Ctrl+S**. Markup on a photo or an SVG is kept only if you export or save a copy.
+Changes to a PDF, and turning, cropping or color changes to most photos, are saved by themselves into the file you opened. **File > Revert To** brings back earlier versions. Save Markdown with **Ctrl+S**. Markup on a photo or an SVG is kept only if you export or save a copy.
 
 How fast it is on Windows is not proven: there are only single measurements, from machines without a graphics card. Tell us how it feels on yours.
 

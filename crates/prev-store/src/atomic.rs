@@ -216,21 +216,29 @@ impl std::ops::Deref for ExportTarget {
 
 impl ExportTarget {
     pub fn capture(path: PathBuf) -> Self {
-        // On a stick only all it holds tells the file agreed to from one put
-        // there while the export is made. So the first look at it is at the
-        // file held open: no other program can change it, or put another in
-        // its place, until it has been read. Whoever writes waits for that,
-        // not the window.
+        // One look decides: what comes to this name after it was never agreed
+        // to. While the file is held, no other program can change it or put
+        // another in its place.
         let held = prev_windows::files::open_steady(&path);
         #[cfg(test)]
         if let Some(meanwhile) = tests::ONCE_HELD.take() {
             meanwhile(&path);
         }
-        let held = match held {
-            Ok(file)
-                if !prev_windows::files::numbers_files(&file)
-                    && file.metadata().is_ok_and(|meta| meta.is_file()) =>
-            {
+        let not_a_file = || {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Choose a regular file for the export.",
+            )
+        };
+        let agreed: Agreed = match held {
+            Ok(file) if !file.metadata().is_ok_and(|meta| meta.is_file()) => Err(not_a_file()),
+            Ok(file) if prev_windows::files::numbers_files(&file) => {
+                FileIdentity::of_file(&file).map(Some)
+            }
+            // On a stick only all it holds tells the file from another. It
+            // stays held until it has been read. Whoever writes waits for
+            // that, not the window.
+            Ok(file) => {
                 let read = std::thread::spawn(move || FileIdentity::of_file(&file).map(Some));
                 let expected = Box::new(move || {
                     read.join()
@@ -241,28 +249,19 @@ impl ExportTarget {
                     expected: LazyLock::new(expected),
                 };
             }
-            held => held.err(),
-        };
-        let expected: Box<dyn FnOnce() -> Agreed + Send> = match FileIdentity::seen(&path) {
-            // It is there and could not be held.
-            Ok((meta, seen)) if meta.is_file() && seen.dev == 0 => {
-                let error = held.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into());
-                let error = in_use(&path, error);
-                Box::new(|| Err(error))
-            }
-            Ok((meta, seen)) if meta.is_file() => Box::new(|| Ok(Some(seen))),
-            Ok(_) => Box::new(|| {
-                Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "Choose a regular file for the export.",
-                ))
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Box::new(|| Ok(None)),
-            Err(error) => Box::new(|| Err(error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            // Another program has it open, or it is a folder.
+            Err(error) => match FileIdentity::seen(&path) {
+                Ok((meta, _)) if !meta.is_file() => Err(not_a_file()),
+                Ok((_, seen)) if seen.dev == 0 => Err(in_use(&path, error)),
+                Ok((_, seen)) => Ok(Some(seen)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            },
         };
         Self {
             path,
-            expected: LazyLock::new(expected),
+            expected: LazyLock::new(Box::new(|| agreed)),
         }
     }
 
@@ -618,6 +617,16 @@ mod tests {
             .unwrap();
         assert!(ONCE_HELD.take().is_none(), "it was looked at unheld");
         assert_eq!(fs::read(&path).unwrap(), b"export");
+    }
+
+    #[test]
+    fn an_export_to_a_new_name_leaves_a_file_that_comes_there_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quiz.pdf");
+        ONCE_HELD.set(Some(|path| fs::write(path, b"other work").unwrap()));
+        let export = ExportTarget::capture(path.clone()).write(b"export");
+        assert_eq!(export.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"other work");
     }
 
     #[test]

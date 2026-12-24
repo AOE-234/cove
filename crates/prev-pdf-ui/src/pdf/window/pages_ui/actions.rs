@@ -334,15 +334,9 @@ impl PdfWindow {
         if pending_change {
             return Task::none();
         }
-        let mut moved = Task::none();
+        let mut moved = None;
         if let Some(active) = self.active_insert.take() {
             let delta = new_count.saturating_sub(active.pages_before);
-            if inserted == Some(active.gap)
-                && let Some(mut source) = active.source
-            {
-                source.inserted(active.gap);
-                moved = self.finish_sidebar_move(&source);
-            }
             for pending in &mut self.pending_inserts {
                 if pending.base_map == active.base_map {
                     if let Some(gap) = pending.gap.as_mut()
@@ -353,7 +347,16 @@ impl PdfWindow {
                     pending.base_map = new_map;
                 }
             }
+            if inserted == Some(active.gap)
+                && let Some(mut source) = active.source
+            {
+                source.inserted(active.gap);
+                moved = Some(source);
+            }
         }
+        // Finishing a move starts the next insertion too, so those waiting
+        // know their new places by now.
+        let moved = moved.map_or_else(Task::none, |source| self.finish_sidebar_move(&source));
         Task::batch([moved, self.drain_pending_inserts()])
     }
 
