@@ -44,7 +44,7 @@ SVG is kept only if you export or save a copy.
   card, with nothing before them to compare. Nobody has measured how smoothly it scrolls on a real screen.
 - It has not been tried with a real printer, a real touch screen or pen, or a real memory stick. The tests imitate those.
 - On a memory stick, replacing a file takes two steps. If you pull the stick out at that moment, the file can seem to be
-  missing. The old and the new version are then beside it, with names that start with a dot and end in `.tmp`. Copy both
+  missing. The old and the new version may then be beside it, with names that start with a dot and end in `.tmp`. Copy both
   before you rename one back.
 - Saving an edited HEIC photo leaves out its extra brightness and depth layers. The original stays in Revert To.
 - Settings offers 38 languages. In most of them more than half the words are still English.

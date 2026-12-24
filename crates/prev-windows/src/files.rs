@@ -54,13 +54,23 @@ fn by_handle(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
 /// Whether the drive gives a file one number for life. NTFS, ReFS and most
 /// servers do. A FAT stick numbers a file by its place in the folder list,
 /// so the number changes with the name.
-pub fn numbers_files(file: &File) -> bool {
+fn numbers_files(file: &File) -> bool {
     let mut flags = 0u32;
     // SAFETY: the open file outlives the call, which fills the local number.
     let asked = unsafe {
         GetVolumeInformationByHandleW(handle(file), None, None, None, Some(&raw mut flags), None)
     };
     asked.is_ok() && flags & FILE_SUPPORTS_OPEN_BY_FILE_ID != 0
+}
+
+/// Whether the drive a folder is on numbers its files, a link followed. This
+/// says nothing about any file there, so it does not count as a look at one.
+pub fn folder_numbers_files(folder: &Path) -> bool {
+    OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(folder)
+        .is_ok_and(|folder| numbers_files(&folder))
 }
 
 /// The same file, wherever its name points by now, opened again to read.

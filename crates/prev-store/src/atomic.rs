@@ -207,6 +207,12 @@ pub struct ExportTarget {
 
 type Agreed = io::Result<Option<FileIdentity>>;
 
+/// The one look at the file an export may replace.
+enum Look {
+    Seen(io::Result<(fs::Metadata, FileIdentity)>),
+    Held(io::Result<fs::File>),
+}
+
 impl std::ops::Deref for ExportTarget {
     type Target = Path;
     fn deref(&self) -> &Path {
@@ -217,28 +223,26 @@ impl std::ops::Deref for ExportTarget {
 impl ExportTarget {
     pub fn capture(path: PathBuf) -> Self {
         // One look decides: what comes to this name after it was never agreed
-        // to. While the file is held, no other program can change it or put
-        // another in its place.
-        let held = prev_windows::files::open_steady(&path);
+        // to. A number tells a file from any other. On a stick only all it
+        // holds does, so there the look is at the file held open: no other
+        // program can change it or put another in its place meanwhile.
+        let numbered = path
+            .parent()
+            .is_some_and(prev_windows::files::folder_numbers_files);
+        let look = if numbered {
+            Look::Seen(FileIdentity::seen(&path))
+        } else {
+            Look::Held(prev_windows::files::open_steady(&path))
+        };
         #[cfg(test)]
-        if let Some(meanwhile) = tests::ONCE_HELD.take() {
+        if let Some(meanwhile) = tests::ONCE_LOOKED.take() {
             meanwhile(&path);
         }
-        let not_a_file = || {
-            io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "Choose a regular file for the export.",
-            )
-        };
-        let agreed: Agreed = match held {
-            Ok(file) if !file.metadata().is_ok_and(|meta| meta.is_file()) => Err(not_a_file()),
-            Ok(file) if prev_windows::files::numbers_files(&file) => {
-                FileIdentity::of_file(&file).map(Some)
-            }
-            // On a stick only all it holds tells the file from another. It
-            // stays held until it has been read. Whoever writes waits for
+        let agreed: Agreed = match look {
+            Look::Seen(Ok((meta, seen))) if meta.is_file() && seen.dev != 0 => Ok(Some(seen)),
+            // It stays held until it has been read. Whoever writes waits for
             // that, not the window.
-            Ok(file) => {
+            Look::Held(Ok(file)) if file.metadata().is_ok_and(|meta| meta.is_file()) => {
                 let read = std::thread::spawn(move || FileIdentity::of_file(&file).map(Some));
                 let expected = Box::new(move || {
                     read.join()
@@ -249,15 +253,17 @@ impl ExportTarget {
                     expected: LazyLock::new(expected),
                 };
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            // Another program has it open, or it is a folder.
-            Err(error) => match FileIdentity::seen(&path) {
-                Ok((meta, _)) if !meta.is_file() => Err(not_a_file()),
-                Ok((_, seen)) if seen.dev == 0 => Err(in_use(&path, error)),
-                Ok((_, seen)) => Ok(Some(seen)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error),
-            },
+            Look::Seen(Ok(_)) | Look::Held(Ok(_)) => Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Choose a regular file for the export.",
+            )),
+            Look::Seen(Err(error)) | Look::Held(Err(error))
+                if error.kind() == io::ErrorKind::NotFound =>
+            {
+                Ok(None)
+            }
+            Look::Seen(Err(error)) => Err(error),
+            Look::Held(Err(error)) => Err(in_use(&path, error)),
         };
         Self {
             path,
@@ -545,8 +551,8 @@ mod tests {
 
     thread_local! {
         pub(super) static BEFORE_PUBLISH: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
-        /// Runs as soon as Cove has first looked at the file agreed to.
-        pub(super) static ONCE_HELD: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+        /// Runs as soon as Cove has looked at the file agreed to.
+        pub(super) static ONCE_LOOKED: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
     }
 
     #[test]
@@ -602,28 +608,58 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"export");
     }
 
-    /// One alike but for its middle would pass for it on a stick.
+    /// Held from the look on where the drive does not number files, and told
+    /// from the other by its number where it does.
     #[test]
-    fn from_the_first_look_on_nobody_can_swap_the_file_an_export_replaces() {
+    fn an_export_leaves_a_file_swapped_in_right_after_the_look_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quiz.pdf");
-        fs::write(&path, b"quiz").unwrap();
-        ONCE_HELD.set(Some(|path| {
-            let moved = fs::rename(path, path.with_file_name("kept.pdf"));
-            assert!(prev_windows::files::shut(&moved.unwrap_err()));
+        fs::write(&path, b"quiz 81").unwrap();
+        let numbered = prev_windows::files::folder_numbers_files(dir.path());
+        ONCE_LOOKED.set(Some(|path| {
+            match fs::rename(path, path.with_file_name("kept.pdf")) {
+                Ok(()) => fs::write(path, b"quiz 99").unwrap(),
+                Err(error) => assert!(prev_windows::files::shut(&error), "{error}"),
+            }
         }));
-        ExportTarget::capture(path.clone())
-            .write(b"export")
-            .unwrap();
-        assert!(ONCE_HELD.take().is_none(), "it was looked at unheld");
-        assert_eq!(fs::read(&path).unwrap(), b"export");
+        let export = ExportTarget::capture(path.clone()).write(b"export");
+        assert_eq!(dir.path().join("kept.pdf").exists(), numbered);
+        let left: &[u8] = if numbered { b"quiz 99" } else { b"export" };
+        assert_eq!(fs::read(&path).unwrap(), left);
+        assert_eq!(export.is_err(), numbered);
+    }
+
+    /// Another program that has the file to itself can put another in its
+    /// place as it lets go.
+    #[test]
+    fn an_export_leaves_a_file_swapped_in_behind_a_lock_alone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        thread_local! {
+            static LOCK: std::cell::Cell<Option<fs::File>> = const { std::cell::Cell::new(None) };
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quiz.pdf");
+        fs::write(&path, b"quiz 81").unwrap();
+        let alone = fs::File::options().read(true).share_mode(0).open(&path);
+        LOCK.set(Some(alone.unwrap()));
+        ONCE_LOOKED.set(Some(|path| {
+            drop(LOCK.take());
+            fs::rename(path, path.with_file_name("kept.pdf")).unwrap();
+            fs::write(path, b"quiz 99").unwrap();
+        }));
+        assert!(
+            ExportTarget::capture(path.clone())
+                .write(b"export")
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"quiz 99");
     }
 
     #[test]
     fn an_export_to_a_new_name_leaves_a_file_that_comes_there_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quiz.pdf");
-        ONCE_HELD.set(Some(|path| fs::write(path, b"other work").unwrap()));
+        ONCE_LOOKED.set(Some(|path| fs::write(path, b"other work").unwrap()));
         let export = ExportTarget::capture(path.clone()).write(b"export");
         assert_eq!(export.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&path).unwrap(), b"other work");
