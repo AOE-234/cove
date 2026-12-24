@@ -23,6 +23,44 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  practice-tests:
+    if: ${{ !github.event.deleted && startsWith(github.ref, 'refs/heads/release-candidate/') }}
+    runs-on: macos-26
+    permissions:
+      contents: read
+    # No environment, so no signing keys: that is why this test-only job may use a cache.
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Install build tools and test utilities
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          rustup toolchain install stable --profile minimal
+          brew install cmake ninja qpdf poppler libheif pdftk-java
+
+      - name: Cache Cargo artifacts (test-only job)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mac
+
+      - name: Test the locked workspace
+        env:
+          RUST_TEST_THREADS: '4'
+        run: |
+          mkdir -p /private/tmp/cove-ci-tmp
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
+          both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
+          cargo test "${both[@]}" --test save_safety update_311
+          cargo test "${both[@]}" --test menu_macos
+          ruby crates/prev-app/updater/tests/run.rb
+          ruby tools/tests/release.rb
+
   release:
     if: ${{ !github.event.deleted }}
     runs-on: macos-26
@@ -94,14 +132,15 @@ jobs:
           echo "Passing practice run: ${practice:-none found, so the tests run here}"
 
       - name: Test the locked workspace
-        if: ${{ env.PRACTICE == '' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.PRACTICE == '' }}
         env:
           RUST_TEST_THREADS: '4'
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
-          cargo test --locked -p prev-app --features public-updates --test save_safety update_311
-          cargo test --locked -p prev --features public-updates --test menu_macos
+          both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
+          cargo test "${both[@]}" --test save_safety update_311
+          cargo test "${both[@]}" --test menu_macos
           ruby crates/prev-app/updater/tests/run.rb
           ruby tools/tests/release.rb
           cargo clean --profile dev
