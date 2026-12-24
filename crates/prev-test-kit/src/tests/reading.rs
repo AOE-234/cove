@@ -74,7 +74,9 @@ pub fn finish(app: &mut App) {
                                     || (v.search.finished && v.search.ocr_scanning.is_none())
                             })
                     }) || doc.images.as_ref().is_some_and(|p| {
+                        // Markup still opening ignores a stroke.
                         p.shown_image().is_some()
+                            && p.markup_shown() == p.markup_ready_shown()
                             && p.save_state() != prev::saving::SaveState::Saving
                     }) || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
                 }
