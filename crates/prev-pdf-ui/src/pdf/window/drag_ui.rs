@@ -5,6 +5,7 @@
 mod canvas_drop;
 mod overlay;
 mod sidebar_drag;
+mod sidebar_stamp;
 
 #[cfg(test)]
 use overlay::DropCard;
@@ -13,6 +14,7 @@ pub use overlay::{
     NEW_WINDOW_TITLE, drop_card_bounds, join_card, join_card_bounds, join_overlay,
     new_window_overlay,
 };
+pub use sidebar_stamp::SidebarStamp;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -243,6 +245,33 @@ impl PageOrder {
     /// A reload or a closed view cancels the ticket, and ends the order too.
     fn still_in(&self, viewer: &PdfViewer) -> bool {
         !self.viewer.is_cancelled() && self.map == viewer.page_map()
+    }
+}
+
+/// The spot on a page a picture file was dropped on. The view can move and
+/// zoom while the file is read; the spot stays.
+#[derive(Debug, Clone)]
+pub struct Landing {
+    order: PageOrder,
+    page: usize,
+    point: prev_pdf::geometry::Point,
+}
+
+impl Landing {
+    fn at(viewer: &PdfViewer, (x, y): (f32, f32)) -> Option<Self> {
+        let (page, point) = viewer.layout.hit(x, y)?;
+        Some(Self {
+            order: PageOrder::of(viewer),
+            page,
+            point,
+        })
+    }
+
+    /// Where the spot is now, in document space.
+    fn now_in(&self, viewer: &PdfViewer) -> Option<(f32, f32)> {
+        self.order
+            .still_in(viewer)
+            .then(|| viewer.layout.to_document(self.page, self.point))?
     }
 }
 

@@ -302,7 +302,14 @@ impl VersionStore {
             if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
                 self.forget_locked(new_path, &[])?;
             }
-            return Ok(());
+            // Copies whose list is lost or unreadable are still there: only
+            // an error keeps their place on record for a redaction to clear.
+            return match std::fs::read_dir(&old_folder).map(|mut files| files.next().is_none()) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(io::Error::other("the list of kept versions is unreadable")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            };
         };
         if index.path != old_path {
             return Err(io::Error::other(
@@ -679,5 +686,25 @@ mod tests {
         store.relocate(&old, &new).unwrap();
         assert!(store.list(&old).is_empty());
         assert!(store.list(&new).is_empty());
+    }
+
+    /// A redaction clears the places on record, so a rename may not call
+    /// copies moved that it could not account for.
+    #[test]
+    fn relocate_reports_copies_whose_list_is_lost() {
+        let (dir, store, old) = setup();
+        let new = dir.path().join("renamed.jpg");
+        store.keep(&old).unwrap();
+        let list = store.folder(&old).join(INDEX);
+        std::fs::write(&list, "not a list").unwrap();
+        assert!(store.relocate(&old, &new).is_err());
+        std::fs::remove_file(&list).unwrap();
+        assert!(store.relocate(&old, &new).is_err());
+
+        store
+            .forget_after_rename(&old, std::slice::from_ref(&old))
+            .unwrap();
+        assert!(!store.folder(&old).exists());
+        store.relocate(&old, &new).unwrap();
     }
 }

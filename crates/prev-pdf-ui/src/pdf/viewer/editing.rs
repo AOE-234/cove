@@ -253,7 +253,7 @@ pub struct Editing {
     /// Entries sent and not yet shown, by the object that holds the value.
     pending_fields: HashMap<i32, (u64, String)>,
     /// The page and field left last, where Tab carries on.
-    last_field: Option<(usize, i32)>,
+    pub(super) last_field: Option<(usize, i32)>,
     pub(in crate::pdf) field_content: text_editor::Content,
     pub(in crate::pdf) field_size: f32,
     pub(in crate::pdf) choice_open: bool,

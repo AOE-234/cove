@@ -1,12 +1,16 @@
 **A first test version of Cove for Windows.** It opens PDFs, photos, SVG drawings and Markdown on 64-bit Windows 10 and 11, and lets you mark them up. For the Mac app, see the [latest release](https://github.com/AOE-234/cove/releases/latest).
 
-It passes its tests on GitHub's rented Windows machines, but we know of nobody who has used it on a PC of their own yet. **Keep a copy of every file that matters while you try it.**
+It passes its tests on GitHub's machines, which run Windows Server 2022 and 2025. We have not tried it on Windows 10 or 11 itself, and know of nobody who has used it on a PC of their own yet. **Keep a copy of every file that matters while you try it.**
+
+Changes to a PDF are saved by themselves into the file you opened. Save Markdown with **Ctrl+S**. Markup on a photo or an SVG is kept only if you export or save a copy.
+
+How fast it is on Windows is not proven: there are only single measurements, from machines without a graphics card. Tell us how it feels on yours.
 
 ### Install it
 
 1. Download **Cove.Setup.exe** below and open it.
 2. Windows does not know the program yet, because it has no paid signature. If it says **Windows protected your PC**, choose **More info**, then **Run anyway**.
-3. Choose **Install**. Cove needs no administrator. Windows' **Settings > Apps > Installed apps** (**Apps & features** on Windows 10) removes it.
+3. Choose **Install**. Cove needs no administrator. Windows' **Settings > Apps > Installed apps** (**Apps & features** on Windows 10) removes it. Your settings, signatures and earlier versions of edited files stay; the [README](https://github.com/AOE-234/cove/tree/windows#privacy) says how to delete them.
 
 ### Tell us how it goes
 

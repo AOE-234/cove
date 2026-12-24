@@ -216,26 +216,39 @@ impl std::ops::Deref for ExportTarget {
 
 impl ExportTarget {
     pub fn capture(path: PathBuf) -> Self {
-        let expected: Box<dyn FnOnce() -> Agreed + Send> = match FileIdentity::seen(&path) {
-            // On a stick only all it holds tells the file agreed to from one
-            // put there while the export is made. It is opened here, and must
-            // be the one just seen: no other program can change it, or put
-            // another in its place, until it has been read. Whoever writes
-            // waits for that, not the window.
-            Ok((meta, seen)) if meta.is_file() && seen.dev == 0 => {
-                let read = prev_windows::files::open_steady(&path)
-                    .map(|file| {
-                        std::thread::spawn(move || {
-                            seen.require(FileIdentity::of_file(&file)?)?;
-                            Ok(Some(seen))
-                        })
-                    })
-                    .map_err(|error| in_use(&path, error));
-                Box::new(move || {
-                    read?
-                        .join()
+        // On a stick only all it holds tells the file agreed to from one put
+        // there while the export is made. So the first look at it is at the
+        // file held open: no other program can change it, or put another in
+        // its place, until it has been read. Whoever writes waits for that,
+        // not the window.
+        let held = prev_windows::files::open_steady(&path);
+        #[cfg(test)]
+        if let Some(meanwhile) = tests::ONCE_HELD.take() {
+            meanwhile(&path);
+        }
+        let held = match held {
+            Ok(file)
+                if !prev_windows::files::numbers_files(&file)
+                    && file.metadata().is_ok_and(|meta| meta.is_file()) =>
+            {
+                let read = std::thread::spawn(move || FileIdentity::of_file(&file).map(Some));
+                let expected = Box::new(move || {
+                    read.join()
                         .map_err(|_| io::Error::other("The file could not be read."))?
-                })
+                });
+                return Self {
+                    path,
+                    expected: LazyLock::new(expected),
+                };
+            }
+            held => held.err(),
+        };
+        let expected: Box<dyn FnOnce() -> Agreed + Send> = match FileIdentity::seen(&path) {
+            // It is there and could not be held.
+            Ok((meta, seen)) if meta.is_file() && seen.dev == 0 => {
+                let error = held.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into());
+                let error = in_use(&path, error);
+                Box::new(|| Err(error))
             }
             Ok((meta, seen)) if meta.is_file() => Box::new(|| Ok(Some(seen))),
             Ok(_) => Box::new(|| {
@@ -533,6 +546,8 @@ mod tests {
 
     thread_local! {
         pub(super) static BEFORE_PUBLISH: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+        /// Runs as soon as Cove has first looked at the file agreed to.
+        pub(super) static ONCE_HELD: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
     }
 
     #[test]
@@ -585,6 +600,23 @@ mod tests {
         ExportTarget::capture(path.clone())
             .write(b"export")
             .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"export");
+    }
+
+    /// One alike but for its middle would pass for it on a stick.
+    #[test]
+    fn from_the_first_look_on_nobody_can_swap_the_file_an_export_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quiz.pdf");
+        fs::write(&path, b"quiz").unwrap();
+        ONCE_HELD.set(Some(|path| {
+            let moved = fs::rename(path, path.with_file_name("kept.pdf"));
+            assert!(prev_windows::files::shut(&moved.unwrap_err()));
+        }));
+        ExportTarget::capture(path.clone())
+            .write(b"export")
+            .unwrap();
+        assert!(ONCE_HELD.take().is_none(), "it was looked at unheld");
         assert_eq!(fs::read(&path).unwrap(), b"export");
     }
 

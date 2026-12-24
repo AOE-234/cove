@@ -908,9 +908,10 @@ impl PdfWindow {
             Message::ApplyConfirmedRedactions(ticket) => self.apply_confirmed_redactions(ticket),
             Message::Revert(message) => self.revert_update(message),
             Message::Unsaved(choice) => self.unsaved_choice(choice),
-            Message::AnnotationRendered(result, gap, page, id, moving) => {
-                self.annotation_rendered(result, gap, page, id, moving)
+            Message::AnnotationRendered(result, gap, source, moving) => {
+                self.annotation_rendered(result, gap, source, moving)
             }
+            Message::SidebarSaved(source) => self.finish_sidebar_move(&source),
             Message::ToggleInspector => self.toggle_inspector(),
             Message::MetadataLoaded(metadata) => {
                 if let Some(inspector) = self.inspector.as_mut() {

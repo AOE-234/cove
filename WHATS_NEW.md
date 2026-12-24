@@ -1,6 +1,6 @@
 ## Cove 0.14.30
 
-- **First test version for Windows.** Nearly everything Cove does on a Mac works here now, with a few things done Windows’ own way. Keep a copy of files that matter while you try it, and tell us what goes wrong at github.com/AOE-234/cove/issues.
+- **First test version for Windows.** Nearly everything Cove does on a Mac works here now, with a few things done Windows’ own way. Keep a copy of files that matter while you try it, and tell us what goes wrong at github.com/AOE-234/cove/issues. Where this page calls something faster, that was measured on a Mac.
 - **Every word of a Markdown file shows.** Paragraphs indented with spaces or a tab, words inside HTML tags, words beside a picture and line breaks in a table no longer go missing. A long indented line wraps, so it prints and exports whole. Formulas inside a sentence and emphasized words look the way they should.
 - **Big PDFs export much sooner.** Exporting a long textbook no longer holds Cove up, and pages saved as pictures are drawn by every core.
 - **Less waiting everywhere.** Find keeps up as you type in a long scan, Sharpen finishes sooner on large photos, Start appears without pausing, and long Markdown notes stay smooth while you type and scroll.

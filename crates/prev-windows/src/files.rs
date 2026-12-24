@@ -54,7 +54,7 @@ fn by_handle(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
 /// Whether the drive gives a file one number for life. NTFS, ReFS and most
 /// servers do. A FAT stick numbers a file by its place in the folder list,
 /// so the number changes with the name.
-fn numbers_files(file: &File) -> bool {
+pub fn numbers_files(file: &File) -> bool {
     let mut flags = 0u32;
     // SAFETY: the open file outlives the call, which fills the local number.
     let asked = unsafe {

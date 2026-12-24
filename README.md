@@ -8,8 +8,9 @@ Windows 10 and 11.
 [Tell us what went wrong](https://github.com/AOE-234/cove/issues/new?title=Windows%3A%20) ·
 [Ask or suggest something](https://github.com/AOE-234/cove/discussions)
 
-> **This is the first test version.** It passes its tests on GitHub's rented Windows machines, but we know
-> of nobody who has used it on a PC of their own yet. Keep a copy of every file that matters while you try it.
+> **This is the first test version.** It passes its tests on GitHub's machines, which run Windows Server 2022 and 2025.
+> We have not tried it on Windows 10 or 11 itself, and know of nobody who has used it on a PC of their own yet. Keep a
+> copy of every file that matters while you try it.
 
 ## Start using it
 
@@ -19,7 +20,8 @@ Windows 10 and 11.
 3. Choose **Install**. Cove goes into your own account and needs no administrator.
 
 To make Cove the program that opens your PDFs, right-click a PDF, choose **Open with > Choose another app**, then
-**Cove** and **Always**. To remove Cove, use Windows' own **Settings > Apps > Installed apps** (**Apps & features** on Windows 10).
+**Cove** and **Always**. To remove Cove, use Windows' own **Settings > Apps > Installed apps** (**Apps & features** on
+Windows 10).
 
 ## What it does
 
@@ -31,13 +33,15 @@ To make Cove the program that opens your PDFs, right-click a PDF, choose **Open 
 - Tabs, Split View, the Folder Bar, earlier versions of a file (Revert To), a finger or a pen on the screen, and an
   optional assistant that uses a model of your own ([how it works](docs/ASSISTANT.md)).
 
-What you change is saved by itself, and only into the file you opened it from
-([how](docs/decisions/0002-atomic-save-and-identity.md)).
+Changes to a PDF, and turning, cropping or color changes to most photos, are saved by themselves into the file you
+opened ([how](docs/decisions/0002-atomic-save-and-identity.md)). Save Markdown with **Ctrl+S**. Markup on a photo or an
+SVG is kept only if you export or save a copy.
 
 ## Known limits
 
 - It does not update itself. Look at the [releases](https://github.com/AOE-234/cove/releases) for newer test versions.
-- Nobody has measured how smoothly it scrolls on a real screen: the rented machines have no graphics card.
+- How fast it is on Windows is not proven. There are only single measurements, from rented machines without a graphics
+  card, with nothing before them to compare. Nobody has measured how smoothly it scrolls on a real screen.
 - It has not been tried with a real printer, a real touch screen or pen, or a real memory stick. The tests imitate those.
 - On a memory stick, replacing a file takes two steps. If you pull the stick out at that moment, the old file may be left
   beside the new one.

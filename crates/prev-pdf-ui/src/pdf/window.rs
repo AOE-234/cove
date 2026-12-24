@@ -51,6 +51,7 @@ mod linked;
 mod paired;
 pub use paired::{Comparison, PaneAction};
 mod drag_ui;
+pub use drag_ui::SidebarStamp;
 pub use drag_ui::{
     CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
     NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, WindowCards,
@@ -505,14 +506,15 @@ pub enum Message {
         Result<prev_pdf::worker::DocumentAnnotations, String>,
     ),
     /// An image annotation let go over the sidebar, rendered: where among
-    /// the pages it goes, its page and id, and whether it moves there.
+    /// the pages it goes, the mark itself, and whether it moves there.
     AnnotationRendered(
         Result<prev_pdf::engine::Bitmap, String>,
         usize,
-        usize,
-        String,
+        Box<SidebarStamp>,
         bool,
     ),
+    /// The picture of a stamp that moves has joined the photos.
+    SidebarSaved(Box<SidebarStamp>),
     ApplyRedactions,
     ApplyConfirmedRedactions(u64),
     /// Opens the settings window; the app handles it.
@@ -534,7 +536,7 @@ pub enum Message {
     /// Pages dragged out of the window, as a PDF.
     PagesDragReady(Vec<usize>, Result<drag_ui::PagesDragFile, String>),
     /// An image file dropped on a page, decoded, and where it goes.
-    DroppedImage(Option<prev_pdf::engine::Bitmap>, Option<(f32, f32)>),
+    DroppedImage(Option<prev_pdf::engine::Bitmap>, Option<drag_ui::Landing>),
     /// Dragging the document title in the reading bar starts a native file drag.
     DragDocumentTitle,
     /// On-disk PDF watcher saw the file identity change.
@@ -576,11 +578,11 @@ pub struct Pairing {
 
 /// Changes the app applies to the window itself, files it opens, or, for
 /// an image's markup, a picture for the image window's sidebar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Effect {
     EnterFullscreen,
     LeaveFullscreen,
-    ToSidebar(prev_pdf::engine::Bitmap),
+    ToSidebar(prev_pdf::engine::Bitmap, Option<Box<SidebarStamp>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -18,7 +18,7 @@ use iced::{Element, Fill, Point, Task};
 use prev_pdf::engine::{ExportOptions, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
-use super::drag_ui::{PageOrder, PagesDragFile};
+use super::drag_ui::{PageOrder, PagesDragFile, SidebarStamp};
 use super::{Message, PdfWindow, State, THUMBNAIL_SPACING, thumbnail_height};
 use crate::bg::spawn;
 use crate::dialog;
@@ -169,6 +169,7 @@ impl ThumbnailRows {
 
 /// A single accepted file/image page-insertion request with its own target gap.
 pub(super) struct PendingInsert {
+    source: Option<Box<SidebarStamp>>,
     id: u64,
     base_map: u64,
     gap: Option<usize>,
@@ -177,6 +178,7 @@ pub(super) struct PendingInsert {
 
 /// An insertion currently running on the PDF worker thread.
 pub(super) struct ActiveInsert {
+    source: Option<Box<SidebarStamp>>,
     id: u64,
     gap: usize,
     pages_before: usize,

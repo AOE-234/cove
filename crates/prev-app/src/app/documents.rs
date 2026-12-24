@@ -264,7 +264,7 @@ impl Prev {
             .map(|effect| match effect {
                 Effect::EnterFullscreen => self.set_fullscreen(window, Some(true)),
                 Effect::LeaveFullscreen => self.set_fullscreen(window, Some(false)),
-                Effect::ToSidebar(_) => Task::none(),
+                Effect::ToSidebar(..) => Task::none(),
             })
             .collect();
         let place = place.map_or_else(Task::none, |place| self.schedule_place(id, place));

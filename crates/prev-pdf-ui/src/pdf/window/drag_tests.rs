@@ -10,6 +10,8 @@ use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, flatten};
 use std::path::Path;
 
+mod sidebar_move_tests;
+
 const SOURCE_PAGES: usize = 9;
 const PDF_DRAG: crate::dnd::DragPayloadInfo = crate::dnd::DragPayloadInfo {
     file_count: 1,
@@ -957,4 +959,71 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
             assert!(pdf.canvas_drop_hover.is_none() && pdf.sidebar_drop_gap().is_none());
         }
     }
+}
+
+/// Reading a photo takes a moment, and the view can zoom or the pages change
+/// before it goes onto the page.
+#[test]
+fn a_dropped_photo_goes_on_the_page_it_was_dropped_on() {
+    use crate::pdf::viewer::Zoom;
+    crate::pdf::window::save_tests::isolate_stores();
+    let (dir, mut w) = open_form(0);
+    let photo = dir.path().join("photo.png");
+    ::image::RgbaImage::from_pixel(5, 5, ::image::Rgba([41, 49, 61, 255]))
+        .save(&photo)
+        .unwrap();
+    w.sidebar = None;
+    w.markup_bar = true;
+    w.canvas_bounds.set(iced::Rectangle::new(
+        Point::ORIGIN,
+        iced::Size::new(4000., 4000.),
+    ));
+    let spot = prev_pdf::geometry::Point::new(300., 700.);
+    let drop_photo = |w: &mut PdfWindow| {
+        let viewer = w.viewer_mut().unwrap();
+        let _ = viewer.update(PdfMessage::Zoom(Zoom::To(1.)));
+        let (x, y) = viewer.layout.to_document(0, spot).unwrap();
+        let (left, top) = (viewer.view.x, viewer.view.y);
+        let (read, others, taken) = w.drop_in_checked(
+            x - left,
+            y - top,
+            Dropped::Files(vec![photo.clone()]),
+            Action::Copy,
+            false,
+        );
+        assert!(taken && others.is_empty());
+        (test_output(read), (x, y))
+    };
+
+    let (read, (x, y)) = drop_photo(&mut w);
+    let viewer = w.viewer_mut().unwrap();
+    let _ = viewer.update(PdfMessage::Zoom(Zoom::To(0.2)));
+    let there_now = viewer.layout.hit_nearest(x, y).unwrap().0;
+    assert_ne!(there_now, 0, "another page lies there after the zoom");
+    let placed = w.update(read);
+    deliver_once(&mut w, placed, None);
+    let (page, picture) = w.viewer().unwrap().selected_annotation().unwrap();
+    let rect = picture.rect;
+    assert_eq!(page, 0);
+    assert!(rect.x0 < spot.x && spot.x < rect.x1 && rect.y0 < spot.y && spot.y < rect.y1);
+
+    let (read, _) = drop_photo(&mut w);
+    let more = Arc::new(std::fs::read(w.path()).unwrap());
+    let grown = w.viewer_mut().unwrap().insert_document(0, more);
+    let grown = w.viewer_task(grown);
+    drain_tasks(&mut w, grown);
+    let marks = |w: &PdfWindow| {
+        let all = flatten(block_on(w.viewer().unwrap().handle.all_annotations())).unwrap();
+        format!("{all:?}")
+    };
+    let before = marks(&w);
+    w.notice = None;
+    let refused = w.update(read);
+    drain_tasks(&mut w, refused);
+    assert_eq!(
+        marks(&w),
+        before,
+        "no page gets a picture meant for another"
+    );
+    assert!(w.notice.is_some());
 }

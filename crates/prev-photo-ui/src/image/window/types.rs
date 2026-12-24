@@ -292,8 +292,13 @@ pub enum Message {
     SidebarPressed(usize),
     SidebarMoved(iced::Point),
     SidebarReleased,
-    /// A picture from the markup was saved to join the images.
-    PictureSaved(Option<PathBuf>),
+    /// A picture from the markup was saved to join the images: where, whose
+    /// markup it is from, and the stamp that moves with it.
+    PictureSaved(
+        Option<PathBuf>,
+        usize,
+        Option<Box<pdf_window::SidebarStamp>>,
+    ),
     /// Toggles same-document Photo/SVG Split View in the current orientation.
     ToggleSplitView,
     LinkScrolling,

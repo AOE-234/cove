@@ -58,17 +58,19 @@ impl PdfViewer {
                 self.display_enhancements(owner.enhancements.clone())
             };
         }
+        // The other pane has no old-to-new page map. Drop all that is known
+        // by its page, such as words and links from before a redaction.
+        self.remap(&[], &HashSet::new());
         self.epoch = owner.epoch;
+        self.pinned_page = None;
+        self.peek = None;
+        self.result_highlights.clear();
+        let _ = self.start_search(String::new(), false);
         self.enhancements.clone_from(&owner.enhancements);
         self.thumbnails_waiting.clear();
         self.edits_shown.clone_from(&owner.edits_shown);
         self.info.clone_from(&owner.info);
         self.clear_pictures();
-        self.cancel_text_requests();
-        self.displays.clear();
-        self.display_use.clear();
-        self.markup.clear();
-        self.thumbnail_pages.clear();
         if self.info.page_sizes.is_empty() {
             return Task::none();
         }

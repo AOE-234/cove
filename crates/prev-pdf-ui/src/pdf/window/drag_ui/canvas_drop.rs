@@ -562,10 +562,7 @@ impl PdfWindow {
                 if !explicit_open_tab
                     && self.markup_bar
                     && paths.len() == 1
-                    && at.is_some_and(|(x, y)| {
-                        self.viewer()
-                            .is_some_and(|viewer| viewer.layout.hit(x, y).is_some())
-                    }) =>
+                    && let Some(landing) = at.and_then(|at| Landing::at(self.viewer()?, at)) =>
             {
                 let path = paths[0].clone();
                 let Ok(Some(crate::filetype::FileKind::Image(format))) =
@@ -580,7 +577,7 @@ impl PdfWindow {
                                 .ok()
                                 .and_then(|bytes| crate::paste::decode(&bytes, format))
                         }),
-                        move |result| Message::DroppedImage(result.ok().flatten(), at),
+                        move |result| Message::DroppedImage(result.ok().flatten(), Some(landing)),
                     ),
                     Vec::new(),
                     true,

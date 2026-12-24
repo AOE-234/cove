@@ -253,6 +253,20 @@ impl PdfWindow {
         })
     }
 
+    pub(in crate::pdf::window) fn insert_sidebar_image(
+        &mut self,
+        image: prev_pdf::engine::Bitmap,
+        gap: usize,
+        source: Option<Box<SidebarStamp>>,
+    ) -> Task<Message> {
+        let before = self.pending_inserts.len();
+        let task = self.insert_images_at(vec![image], Some(gap));
+        if let Some(pending) = self.pending_inserts.get_mut(before) {
+            pending.source = source;
+        }
+        task
+    }
+
     pub(in crate::pdf::window) fn queue_pending_insert(
         &mut self,
         base_map: u64,
@@ -266,6 +280,7 @@ impl PdfWindow {
             base_map,
             gap,
             ready: None,
+            source: None,
         });
         id
     }
@@ -302,7 +317,11 @@ impl PdfWindow {
 
     /// Reconciles queued insertion gaps after a worker page change finishes,
     /// then starts the next ready insertion if any.
-    pub(in crate::pdf::window) fn after_viewer_update(&mut self) -> Task<Message> {
+    /// `inserted` is where the document says it has just put one page.
+    pub(in crate::pdf::window) fn after_viewer_update(
+        &mut self,
+        inserted: Option<usize>,
+    ) -> Task<Message> {
         let Some((pending_change, new_count, new_map)) = self.viewer().map(|viewer| {
             (
                 viewer.page_change_pending(),
@@ -315,8 +334,15 @@ impl PdfWindow {
         if pending_change {
             return Task::none();
         }
+        let mut moved = Task::none();
         if let Some(active) = self.active_insert.take() {
             let delta = new_count.saturating_sub(active.pages_before);
+            if inserted == Some(active.gap)
+                && let Some(mut source) = active.source
+            {
+                source.inserted(active.gap);
+                moved = self.finish_sidebar_move(&source);
+            }
             for pending in &mut self.pending_inserts {
                 if pending.base_map == active.base_map {
                     if let Some(gap) = pending.gap.as_mut()
@@ -328,7 +354,7 @@ impl PdfWindow {
                 }
             }
         }
-        self.drain_pending_inserts()
+        Task::batch([moved, self.drain_pending_inserts()])
     }
 
     fn drain_pending_inserts(&mut self) -> Task<Message> {
@@ -353,6 +379,14 @@ impl PdfWindow {
             let pending = self.pending_inserts.remove(pos);
             if self.pending_inserts.is_empty() {
                 self.insert_at = None;
+            }
+            if pending
+                .source
+                .as_ref()
+                .is_some_and(|source| !source.matches(self.viewer().unwrap()))
+            {
+                self.notice = Some(crate::fl!("pages-insert-cancelled"));
+                continue;
             }
             let result = pending.ready.expect("checked ready");
             let documents = match result {
@@ -379,6 +413,7 @@ impl PdfWindow {
             };
             self.active_insert = Some(ActiveInsert {
                 id: pending.id,
+                source: pending.source,
                 gap: at,
                 pages_before,
                 base_map,

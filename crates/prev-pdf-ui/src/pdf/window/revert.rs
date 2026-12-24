@@ -146,8 +146,15 @@ fn put_back(path: &Path, version: &Version, expected: FileIdentity) -> Result<()
     let bytes = store
         .offered_contents(path, version)
         .map_err(|error| failed(error.to_string()))?;
-    engine()
+    let document = engine()
         .open_bytes(&bytes)
         .map_err(|error| failed(error.describe()))?;
+    // One that opens only once mended may lack pages or marks.
+    if document.was_repaired() {
+        return Err(failed(crate::fl!("pdf-open-failed")));
+    }
     crate::saving::picture::Revision::new(expected).write(path, true, None, |_| Ok(bytes))
 }
+
+#[cfg(test)]
+mod tests;

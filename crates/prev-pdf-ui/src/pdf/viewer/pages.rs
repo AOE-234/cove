@@ -870,6 +870,10 @@ impl PdfViewer {
         }
         self.edit.field = None;
         self.edit.pending_tab = None;
+        self.edit.last_field = self
+            .edit
+            .last_field
+            .and_then(|(page, id)| Some((keep(&page)?, id)));
         self.selected_pages = self
             .selected_pages
             .iter()

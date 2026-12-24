@@ -7,6 +7,8 @@ use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{Opened, flatten};
 use tempfile::TempDir;
 
+mod stale_pages;
+
 fn reply(task: Task<PdfMessage>) -> PdfMessage {
     let mut stream = iced_runtime::task::into_stream(task).expect("an edit was sent");
     while let Some(action) = block_on(stream.next()) {

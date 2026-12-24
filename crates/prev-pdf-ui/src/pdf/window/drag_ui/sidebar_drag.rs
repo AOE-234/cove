@@ -291,52 +291,29 @@ impl PdfWindow {
             .map(|(page, annotation)| (page, annotation.clone()))?;
         viewer.cancel_move();
         let render = viewer.render_annotation(page, &annotation);
-        let id = annotation.id;
+        let source = Box::new(SidebarStamp {
+            order: PageOrder::of(viewer),
+            page,
+            mark: annotation,
+        });
         Some(Task::perform(render, move |result| {
-            Message::AnnotationRendered(result, gap, page, id.clone(), moving)
+            Message::AnnotationRendered(result, gap, source.clone(), moving)
         }))
-    }
-
-    pub(in crate::pdf::window) fn annotation_rendered(
-        &mut self,
-        result: Result<Bitmap, String>,
-        gap: usize,
-        page: usize,
-        id: String,
-        moving: bool,
-    ) -> Task<Message> {
-        let image = match result {
-            Ok(image) => image,
-            Err(error) => {
-                self.notice = Some(error);
-                return Task::none();
-            }
-        };
-        let added = if self.image_mode {
-            self.effects.push(super::super::Effect::ToSidebar(image));
-            Task::none()
-        } else {
-            self.insert_images_at(vec![image], Some(gap))
-        };
-        if !moving {
-            return added;
-        }
-        let Some(viewer) = self.viewer_mut() else {
-            return added;
-        };
-        if viewer.annotation(page, &id).is_none() {
-            return added;
-        }
-        let removed = viewer.remove_annotation(page, &id);
-        Task::batch([added, self.viewer_task(removed)])
     }
 
     pub(in crate::pdf::window) fn dropped_image(
         &mut self,
         image: Option<Bitmap>,
-        at: Option<(f32, f32)>,
+        landing: Option<Landing>,
     ) -> Task<Message> {
+        let at = landing
+            .as_ref()
+            .and_then(|landing| landing.now_in(self.viewer()?));
         match image {
+            Some(_) if landing.is_some() && at.is_none() => {
+                self.notice = Some(crate::fl!("pages-insert-cancelled"));
+                Task::none()
+            }
             Some(image) => self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
                 Arc::new(image),
                 at,
