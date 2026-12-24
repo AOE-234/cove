@@ -129,7 +129,7 @@ fn reading_bar_clicks_send_the_installed_commands_to_the_clicked_document() {
     check!(780., P::ToggleInspector);
     check!(821., P::ShowShareMenu);
     check!(868., P::Overflow(Some(pdf_window::Bar::Main)));
-    // A press on Rotate cannot turn into a choice from More after narrowing.
+    // A press on Rotate stays one after More takes it in.
     app.pointer = mouse::Cursor::Available(iced::Point::new(698., y));
     app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,
@@ -398,7 +398,7 @@ fn reading_bar_hit_areas_minimum_search_width_and_fullscreen_bar_height() {
         assert!(hits.len() >= 54 && hits.windows(2).all(|p| p[1] == p[0] + 1) && hits[0] >= 72);
     }
 
-    // 2. Empty search label fits at minimum windowed field width (613 pt).
+    // 2. Empty search label fits the narrowest field (613 pt).
     app.frame(TITLE_BAR, Size::new(613., 680.), false);
     let search = text_inputs(&mut app)
         .into_iter()
@@ -417,7 +417,7 @@ fn reading_bar_hit_areas_minimum_search_width_and_fullscreen_bar_height() {
         .width;
     assert!(search.width >= measured);
 
-    // 3. Bar and hit areas keep 54 pt height entering and leaving full screen.
+    // 3. Bar and hit areas stay 54 pt high entering and leaving full screen.
     for fullscreen in [false, true, false] {
         app.frame(
             if fullscreen { 0. } else { TITLE_BAR },
@@ -885,6 +885,7 @@ fn fullscreen_hand_pans_over_a_form_without_editing_it_or_stealing_its_keyboard(
 
 #[test]
 fn wide_bar_commands_reach_the_same_document_as_the_menu() {
+    let _file = bookmark_file_lock();
     use pdf_window::{Message as P, ModeChoice, PageAction};
     for full in [true, false] {
         let mut app = reading_pointer_app(five_pages);
@@ -1269,7 +1270,7 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
             .any(|m| matches!(m, P::Overflow(None)))
     );
 
-    // 2. Standard and overflow rows share exact 26 pt / 33 pt divider pitch.
+    // 2. Standard and overflow rows share a 26 pt / 33 pt pitch.
     app.frame(TITLE_BAR, Size::new(420., 700.), false);
     app.send_pdf(P::Overflow(Some(Bar::Main)));
     let (customize, tips) = (prev::fl!("toolbar-customize"), prev::fl!("reading-tips"));

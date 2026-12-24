@@ -42,6 +42,18 @@ over a zoomable view scrolled instead of zooming.
 - `iced_widget/src/text_input.rs` and `src/text_editor.rs`: a focused field
   keeps text input on while another window has the keyboard, so the emoji
   panel can insert into it.
+- `iced_widget/src/text_input.rs` and `src/text_editor.rs`: a key that types
+  several characters (an accent and its letter) inserts them all. In a single
+  line field, pasted line breaks become spaces, a paste without text or a cut
+  without a selection changes nothing, and a double click takes one word.
+- `iced_widget/src/slider.rs`: a change by arrow key, wheel or Command-click
+  sends `on_release` too, since no release follows it.
+- `iced_graphics/src/text.rs` slants Roboto Flex for italics, which the font
+  has no letters for. `src/text/editor.rs` finds the caret and selection by
+  glyph position, so a right to left line may begin with a number.
+- `iced_graphics/src/text/paragraph.rs`: `hit_test` counts the lines before
+  the one hit. `highlights`, with `highlights` in `iced_widget`'s
+  `src/text/rich.rs`, draws marks on text already laid out.
 - `iced_widget/src/pick_list.rs` and `src/overlay/menu.rs`: a
   `right_to_left` option puts a pick list's text and its menu's options
   on the right and the handle on the left. The text is measured and

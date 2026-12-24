@@ -2,10 +2,13 @@ use super::*;
 use crate::pdf::test_fixtures as fixture;
 use editing::{AgentEdit, EditMessage};
 use iced::futures::{StreamExt, executor::block_on};
+use iced::widget::text_editor::{Action, Edit};
 use prev_pdf::annotation::{Annotation, Field, Kind, StampContent};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{Opened, flatten};
 use tempfile::TempDir;
+
+mod stale_pages;
 
 fn reply(task: Task<PdfMessage>) -> PdfMessage {
     let mut stream = iced_runtime::task::into_stream(task).expect("an edit was sent");
@@ -33,6 +36,10 @@ fn deliver(viewer: &mut PdfViewer, reply: PdfMessage) -> usize {
 fn step(viewer: &mut PdfViewer, command: EditMessage) {
     let message = reply(viewer.update(PdfMessage::Editing(command)));
     assert_eq!(deliver(viewer, message), 1);
+}
+
+fn pasted(words: &str) -> Action {
+    Action::Edit(Edit::Paste(Arc::new(words.into())))
 }
 
 fn saved(viewer: &PdfViewer, dir: &TempDir) -> DocumentHandle {
@@ -469,14 +476,12 @@ fn cove_05_pkg_b_clear_context_text_and_paste_order() {
         let edit = viewer.edit.text.as_ref().unwrap();
         assert!(edit.page == 0 && edit.annotation.rect.center() == pt);
         let note_id = edit.annotation.id.clone();
-        let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitle(
-            "Iron\n filings".into(),
-        )));
-        let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
-            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(
-                Arc::new("Add units".into()),
-            )),
-        )));
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitleAction(pasted(
+            "Iron\n filings",
+        ))));
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(pasted(
+            "Add units",
+        ))));
         step(&mut viewer, EditMessage::CommitText);
         assert_eq!(viewer.edit.tool, crate::pdf::markup::Tool::Note);
         let read = |h: &DocumentHandle| {
@@ -494,7 +499,9 @@ fn cove_05_pkg_b_clear_context_text_and_paste_order() {
                 && saved_note.named
         );
         viewer.open_text(0, &saved_note);
-        let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitle(String::new())));
+        for action in [Action::SelectAll, Action::Edit(Edit::Backspace)] {
+            let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitleAction(action)));
+        }
         step(&mut viewer, EditMessage::CommitText);
         let cleared_note = read(&saved(&viewer, &dir));
         assert!(
@@ -515,11 +522,7 @@ fn cove_05_pkg_b_clear_context_text_and_paste_order() {
                 && (text.annotation.rect.x0, text.annotation.rect.y0) == (pt.x, pt.y)
                 && text.fresh
         );
-        let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
-            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(
-                Arc::new("B+".into()),
-            )),
-        )));
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(pasted("B+"))));
         step(&mut viewer, EditMessage::CommitText);
         step(&mut viewer, EditMessage::Undo);
         assert_eq!(
@@ -673,7 +676,6 @@ fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history
 
 #[test]
 fn narrowed_text_box_keeps_its_width_after_typing_and_reopening() {
-    use iced::widget::text_editor::{Action, Edit};
     let (dir, mut viewer) = super::tests::navigation_pdf();
     let mut mark = Annotation::new(
         "feedback",
@@ -705,7 +707,6 @@ fn narrowed_text_box_keeps_its_width_after_typing_and_reopening() {
 #[test]
 fn each_typing_handle_resizes_and_one_undo_restores_the_typed_box() {
     use crate::pdf::markup::{handle_point, handle_positions};
-    use iced::widget::text_editor::{Action, Edit};
     for (hx, hy) in handle_positions() {
         let (_dir, mut viewer) = super::tests::navigation_pdf();
         let mut mark = Annotation::new(
@@ -752,7 +753,6 @@ fn each_typing_handle_resizes_and_one_undo_restores_the_typed_box() {
 #[test]
 fn one_box_write_preserves_each_gesture_and_rejects_all_steps_on_failure() {
     use editing::StyleChange;
-    use iced::widget::text_editor::{Action, Edit};
     use prev_pdf::annotation::Font;
     for missing in [false, true] {
         let (_dir, mut viewer) = super::tests::navigation_pdf();
@@ -817,13 +817,12 @@ fn one_box_write_preserves_each_gesture_and_rejects_all_steps_on_failure() {
 }
 
 fn paste(words: &str) -> EditMessage {
-    use iced::widget::text_editor::{Action, Edit};
     EditMessage::TextAction(Action::Edit(Edit::Paste(Arc::new(words.into()))))
 }
 
 #[test]
 fn bold_words_typed_while_a_handle_is_held_are_saved() {
-    use iced::widget::text_editor::{Action, Motion};
+    use iced::widget::text_editor::Motion;
     let (dir, mut viewer) = super::tests::navigation_pdf();
     for edit in [
         EditMessage::CreateContextText {
@@ -1080,7 +1079,6 @@ fn a_color_chosen_with_nothing_selected_is_for_the_whole_box() {
 
 #[test]
 fn text_box_undo_restores_styled_selection_and_discards_replaced_redo() {
-    use iced::widget::text_editor::{Action, Edit};
     let (dir, mut viewer) = super::tests::navigation_pdf();
     for message in [
         EditMessage::CreateContextText {
@@ -1171,7 +1169,6 @@ fn text_box_eraser_protects_clicks_and_swipes_until_enabled_in_pdf_and_photo() {
 
 #[test]
 fn undone_text_box_formatting_stays_out_of_the_saved_page_and_its_history() {
-    use iced::widget::text_editor::Action;
     let (dir, mut viewer) = super::tests::navigation_pdf();
     for message in [
         EditMessage::CreateContextText {

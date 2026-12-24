@@ -4,7 +4,7 @@
 //! order they were made.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,7 @@ impl SignatureStore {
         // Before anything is made, even the folder.
         paths::refuse_real_folder_in_tests(&self.folder);
         std::fs::create_dir_all(&self.folder)?;
+        let _lock = crate::catalog_lock(&self.folder.join(INDEX))?;
         let mut index = self.read_index_for_update()?;
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -102,6 +103,7 @@ impl SignatureStore {
 
     pub fn remove(&self, signature: &Signature) -> io::Result<()> {
         paths::refuse_real_folder_in_tests(&self.folder);
+        let _lock = crate::catalog_lock(&self.folder.join(INDEX))?;
         let mut index = self.read_index_for_update()?;
         index.signatures.retain(|kept| kept.file != signature.file);
         self.save_index(&index)?;
@@ -109,10 +111,6 @@ impl SignatureStore {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
-    }
-
-    pub fn folder(&self) -> &Path {
-        &self.folder
     }
 }
 

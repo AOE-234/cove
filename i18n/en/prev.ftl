@@ -793,7 +793,6 @@ error-image-read = cannot read the file: { $detail }
 error-image-invalid = the image is damaged or invalid: { $detail }
 error-image-too-large = this image is too large to open in Cove (over the 512 MB memory limit)
 # $library is a program name, such as libheif.
-error-image-missing-library = opening this format needs { $library }, which is not installed
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format } images are not supported yet
 error-image-encode = cannot encode the image: { $detail }

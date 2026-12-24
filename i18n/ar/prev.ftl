@@ -749,7 +749,6 @@ error-pdf-saved-unreadable = لم يعد المستند المحفوظ يُفت�
 error-image-read = لا يمكن قراءة الملف: { $detail }
 error-image-invalid = الصورة تالفة أو غير صالحة: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = يتطلب فتح هذا التنسيق { $library }، وهو غير مثبّت
 # $format is an image format name, such as HEIC.
 error-image-unsupported = صور { $format } غير مدعومة بعد
 error-image-encode = لا يمكن ترميز الصورة: { $detail }

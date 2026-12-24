@@ -10,6 +10,7 @@ fn drive_find(viewer: &mut PdfViewer, task: Task<PdfMessage>) {
     while let Some(action) = iced::futures::executor::block_on(stream.next()) {
         if let iced_runtime::Action::Output(
             message @ (PdfMessage::SearchEvent(..)
+            | PdfMessage::CachedHits(..)
             | PdfMessage::SearchOcrPage { .. }
             | PdfMessage::SearchOcrFinished(..)
             | PdfMessage::Fresh(..)),

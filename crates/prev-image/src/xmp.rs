@@ -11,6 +11,7 @@ use img_parts::riff::{RiffChunk, RiffContent};
 use img_parts::webp::{CHUNK_EXIF, CHUNK_ICCP, CHUNK_VP8L, CHUNK_VP8X, CHUNK_XMP, WebP};
 
 const JPEG_XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+const JPEG_MORE_XMP: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 /// The most one JPEG segment holds, after the two bytes of its length.
 pub(crate) const JPEG_SEGMENT: usize = 65_533;
 const PNG_XMP_NAME: &[u8] = b"XML:com.adobe.xmp\0";
@@ -97,6 +98,40 @@ pub(crate) fn checked_packet(image: &DynImage) -> Result<Option<Vec<u8>>, ()> {
             .map(|c| c.content().data().map(|d| d.to_vec()).ok_or(()))
             .transpose(),
     }
+}
+
+/// The packet a JPEG carries on in more segments. `Err` unless it is whole.
+pub(crate) fn further_on(image: &DynImage) -> Result<Vec<u8>, ()> {
+    let DynImage::Jpeg(jpeg) = image else {
+        return Ok(Vec::new());
+    };
+    let mut parts = Vec::new();
+    for segment in jpeg
+        .segments()
+        .iter()
+        .filter(|s| s.marker() == markers::APP1)
+    {
+        if let Some(part) = segment.contents().strip_prefix(JPEG_MORE_XMP) {
+            if part.len() <= 40 {
+                return Err(());
+            }
+            parts.push(part);
+        }
+    }
+    let Some(&first) = parts.first() else {
+        return Ok(Vec::new());
+    };
+    let size = u32::from_be_bytes(first[32..36].try_into().unwrap()) as usize;
+    parts.sort_unstable_by_key(|part| &part[36..40]);
+    let mut packet = Vec::new();
+    for part in parts {
+        let at = u32::from_be_bytes(part[36..40].try_into().unwrap()) as usize;
+        if part[..36] != first[..36] || at != packet.len() {
+            return Err(());
+        }
+        packet.extend_from_slice(&part[40..]);
+    }
+    (packet.len() == size).then_some(packet).ok_or(())
 }
 
 /// Replaces or adds the XMP packet. False, and nothing changed, when the
@@ -345,5 +380,43 @@ mod tests {
         let file = png.encoder().bytes().to_vec();
         assert!(crate::metadata::remove_location(file.clone()).is_err());
         assert!(crate::metadata::set_description_and_keywords(file, None, &["x".into()]).is_err());
+    }
+
+    #[test]
+    fn a_location_in_notes_that_go_on_is_not_called_gone() {
+        let with_more = |parts: [&str; 2]| {
+            let Some(DynImage::Jpeg(mut jpeg)) = open(encoded(image::ImageFormat::Jpeg)) else {
+                panic!("not a JPEG")
+            };
+            for (part, at) in [(parts[0], 0), (parts[1], parts[0].len() as u32)] {
+                let whole = (parts.concat().len() as u32).to_be_bytes();
+                let place = [&[b'0'; 32][..], &whole, &at.to_be_bytes()].concat();
+                let contents = [JPEG_MORE_XMP, &place, part.as_bytes()].concat();
+                let part = JpegSegment::new_with_contents(markers::APP1, contents.into());
+                jpeg.segments_mut().insert(1, part);
+            }
+            jpeg.encoder().bytes().to_vec()
+        };
+        let depth = with_more(["<Data>AGPSb", "GPS=</Data>"]);
+        assert_eq!(crate::metadata::read(&depth).location, None);
+        assert_eq!(
+            crate::metadata::remove_location(depth.clone()).unwrap(),
+            depth
+        );
+        let place = with_more([
+            "<m xmlns:exif='http://ns.adobe.com/exif/1.0/'><exif:GPSLongitude>13,24.0E</exif:GPSLongitude><exif:GP",
+            "SLatitude>52,30.0S</exif:GPSLatitude></m>",
+        ]);
+        assert_eq!(crate::metadata::read(&place).location, Some((-52.5, 13.4)));
+        assert!(crate::metadata::remove_location(place).is_err());
+        for (start, end) in [
+            (
+                "<GPSLatitude xmlns='http://ns.adobe.com/exif/1.0/'>",
+                "52,30.0N</GPSLatitude>",
+            ),
+            ("<Data>", "52,30.0N"),
+        ] {
+            assert!(crate::metadata::remove_location(with_more([start, end])).is_err());
+        }
     }
 }

@@ -28,6 +28,57 @@ struct Internal {
 }
 
 impl Paragraph {
+    /// Marked UTF-8 ranges on existing glyphs. Soft wraps keep their
+    /// logical line offset. Hard line endings count only once.
+    pub fn highlights(
+        &self,
+        marks: &[(std::ops::Range<usize>, core::text::Highlight)],
+    ) -> Vec<(Rectangle, core::text::Highlight)> {
+        let mut result: Vec<(Rectangle, core::text::Highlight)> = Vec::new();
+        if marks.is_empty() {
+            return result;
+        }
+        let buffer = self.buffer();
+        let mut line = 0;
+        let mut offset = 0;
+        for run in buffer.layout_runs() {
+            while line < run.line_i {
+                let previous = &buffer.lines[line];
+                offset +=
+                    previous.text().len() + previous.ending().as_str().len();
+                line += 1;
+            }
+            let mut last = None;
+            for glyph in run.glyphs {
+                let index = marks.partition_point(|(range, _)| {
+                    range.end <= offset + glyph.start
+                });
+                let Some((range, mark)) = marks.get(index) else {
+                    continue;
+                };
+                if range.start >= offset + glyph.end {
+                    last = None;
+                    continue;
+                }
+                let rect = Rectangle::new(
+                    Point::new(glyph.x, run.line_top + glyph.y),
+                    Size::new(
+                        glyph.w,
+                        glyph.line_height_opt.unwrap_or(run.line_height),
+                    ),
+                );
+                if last == Some(index) {
+                    let (bounds, _) = result.last_mut().unwrap();
+                    *bounds = bounds.union(&rect);
+                } else {
+                    result.push((rect, *mark));
+                }
+                last = Some(index);
+            }
+        }
+        result
+    }
+
     /// Creates a new empty [`Paragraph`].
     pub fn new() -> Self {
         Self::default()
@@ -260,9 +311,18 @@ impl core::text::Paragraph for Paragraph {
     }
 
     fn hit_test(&self, point: Point) -> Option<Hit> {
-        let cursor = self.internal().buffer.hit(point.x, point.y)?;
+        let buffer = &self.internal().buffer;
+        let cursor = buffer.hit(point.x, point.y)?;
 
-        Some(Hit::CharOffset(cursor.index))
+        // The buffer counts from the start of a line, and drops its end.
+        let before: usize = buffer
+            .lines
+            .iter()
+            .take(cursor.line)
+            .map(|line| line.text().len() + line.ending().as_str().len())
+            .sum();
+
+        Some(Hit::CharOffset(before + cursor.index))
     }
 
     fn hit_span(&self, point: Point) -> Option<usize> {

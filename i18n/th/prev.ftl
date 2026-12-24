@@ -577,7 +577,6 @@ error-pdf-closed = เอกสารถูกปิดแล้ว
 error-pdf-saved-unreadable = เอกสารที่บันทึกไว้เปิดไม่ได้อีกต่อไป
 error-image-read = อ่านไฟล์ไม่ได้: { $detail }
 error-image-invalid = รูปภาพเสียหายหรือไม่ถูกต้อง: { $detail }
-error-image-missing-library = การเปิดรูปแบบนี้ต้องใช้ { $library } ซึ่งยังไม่ได้ติดตั้ง
 error-image-unsupported = ยังไม่รองรับรูปภาพ { $format }
 error-image-encode = เข้ารหัสรูปภาพไม่ได้: { $detail }
 error-exif-malformed = ข้อมูล EXIF มีรูปแบบไม่ถูกต้อง

@@ -66,21 +66,27 @@ pub fn finish(app: &mut App) {
         if pump(app) {
             quiet = Instant::now();
         }
-        // A new tab ignores what it is told until its page is drawn.
+        // Either pane may be saving. Only the active tab needs to be drawn.
         let ready = app.prev.share_wait.is_none()
             && app.prev.folder_hold(app.id).is_none()
+            && app
+                .prev
+                .windows
+                .values()
+                .flat_map(|window| &window.tabs)
+                .all(|tab| app.prev.save_state(tab.id) != prev::saving::SaveState::Saving)
             && match &app.window().active_tab().content {
                 Content::Document(doc) => {
                     doc.pdf.as_ref().is_some_and(|p| {
-                        p.save_state() != prev::saving::SaveState::Saving
-                            && p.viewer().is_some_and(|v| {
-                                v.search.query.is_empty()
-                                    || (v.search.finished && v.search.ocr_scanning.is_none())
-                            })
-                    }) || doc.images.as_ref().is_some_and(|p| {
-                        p.shown_image().is_some()
-                            && p.save_state() != prev::saving::SaveState::Saving
-                    }) || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
+                        p.viewer().is_some_and(|v| {
+                            v.search.query.is_empty()
+                                || (v.search.finished && v.search.ocr_scanning.is_none())
+                        })
+                    }) || doc
+                        .images
+                        .as_ref()
+                        .is_some_and(|p| p.shown_image().is_some())
+                        || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
                 }
                 _ => false,
             };

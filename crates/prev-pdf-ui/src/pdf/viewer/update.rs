@@ -344,26 +344,6 @@ impl PdfViewer {
             PdfMessage::Back => self.travel(true),
             PdfMessage::Forward => self.travel(false),
             PdfMessage::Show { page, point, fit } => self.show(page, point, fit),
-            PdfMessage::PointAt {
-                page,
-                rect,
-                id,
-                seconds,
-            } => {
-                self.pointed = Some((page, rect, id));
-                self.reveal(page, rect);
-                let shown = Task::perform(
-                    crate::bg::delay(Duration::from_secs_f32(seconds)),
-                    move |()| PdfMessage::PointDone(id),
-                );
-                Task::batch([self.schedule(), shown])
-            }
-            PdfMessage::PointDone(id) => {
-                if self.pointed.is_some_and(|(_, _, pointed)| pointed == id) {
-                    self.pointed = None;
-                }
-                Task::none()
-            }
             PdfMessage::NextPage => self.step_page(1),
             PdfMessage::PreviousPage => self.step_page(-1),
             PdfMessage::ScrollBy { dx, dy } | PdfMessage::Pan { dx, dy } => {
@@ -432,6 +412,14 @@ impl PdfViewer {
             PdfMessage::Edited(sent, result) => self.edited(sent, result),
             PdfMessage::Editing(message) => self.editing(message),
             PdfMessage::SearchChanged(query) => self.start_search(query, true),
+            PdfMessage::CachedHits(generation, hits) => {
+                if generation == self.search.generation {
+                    for hit in hits {
+                        self.append_cached(hit);
+                    }
+                }
+                Task::none()
+            }
             PdfMessage::SearchEvent(generation, event) => self.search_event(generation, event),
             PdfMessage::ChooseMatch {
                 generation,

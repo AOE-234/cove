@@ -20,16 +20,21 @@ impl PdfWindow {
         std::cell::Ref::map(self.bookmarks.borrow(), |b| b.rows.as_slice())
     }
 
-    pub(super) fn bookmark_store(&mut self, path: &Path) -> Option<BookmarkStore> {
+    pub(super) fn bookmark_store(
+        &mut self,
+        path: &Path,
+    ) -> Option<(Option<prev_store::StoreLock>, BookmarkStore)> {
         if self.bookmarks.borrow().pending_order.is_some() {
             let mut store = BookmarkStore::default();
             store.replace(&self.path, &self.bookmarks());
-            return Some(store);
+            return Some((None, store));
         }
-        match BookmarkStore::read_for_update(path) {
-            Ok(mut store) => {
+        match prev_store::catalog_lock(path)
+            .and_then(|lock| Ok((lock, BookmarkStore::read_for_update(path)?)))
+        {
+            Ok((lock, mut store)) => {
                 store.replace(&self.path, &self.bookmarks());
-                Some(store)
+                Some((Some(lock), store))
             }
             Err(error) => {
                 self.notice = Some(crate::fl!(
@@ -94,7 +99,8 @@ impl PdfWindow {
         let Some(path) = bookmarks::default_path() else {
             return;
         };
-        let result = BookmarkStore::read_for_update(&path).and_then(|mut store| {
+        let result = prev_store::catalog_lock(&path).and_then(|_lock| {
+            let mut store = BookmarkStore::read_for_update(&path)?;
             if store.get(&self.path) == rows {
                 return Ok(());
             }
@@ -121,7 +127,7 @@ impl PdfWindow {
         if self.viewer().is_none_or(|v| page >= v.page_count()) {
             return Task::none();
         }
-        let Some(mut store) = self.bookmark_store(store_path) else {
+        let Some((_lock, mut store)) = self.bookmark_store(store_path) else {
             return Task::none();
         };
         self.bookmarks.borrow_mut().titles.remove(&page);
@@ -233,7 +239,7 @@ impl PdfWindow {
         {
             return;
         }
-        let Some(mut store) = self.bookmark_store(store_path) else {
+        let Some((_lock, mut store)) = self.bookmark_store(store_path) else {
             return;
         };
         if store.rename(&self.path, page, title) {

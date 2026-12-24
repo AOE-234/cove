@@ -721,7 +721,6 @@ error-pdf-saved-unreadable = सहेजा गया दस्तावेज�
 error-image-read = फ़ाइल नहीं पढ़ी जा सकती: { $detail }
 error-image-invalid = छवि क्षतिग्रस्त या अमान्य है: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = इस फ़ॉर्मेट को खोलने के लिए { $library } चाहिए, जो इंस्टॉल नहीं है
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format } छवियाँ अभी समर्थित नहीं हैं
 error-image-encode = छवि एन्कोड नहीं की जा सकती: { $detail }

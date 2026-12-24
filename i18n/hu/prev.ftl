@@ -587,7 +587,6 @@ error-pdf-closed = a dokumentum bezárult
 error-pdf-saved-unreadable = a mentett dokumentum már nem nyitható meg
 error-image-read = a fájl nem olvasható: { $detail }
 error-image-invalid = a kép sérült vagy érvénytelen: { $detail }
-error-image-missing-library = a formátum megnyitásához szükséges könyvtár nincs telepítve: { $library }
 error-image-unsupported = ez a képformátum még nem támogatott: { $format }
 error-image-encode = a kép nem kódolható: { $detail }
 error-exif-malformed = az EXIF-adatok hibásak

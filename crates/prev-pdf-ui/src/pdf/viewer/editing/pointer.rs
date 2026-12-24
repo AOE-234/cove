@@ -792,15 +792,6 @@ impl PdfViewer {
             return None;
         };
         let task = match drag {
-            // A click on the selection: it goes, as any click clears it.
-            Drag::Out {
-                out: Outgoing::Text(_),
-                ..
-            } => {
-                self.press = None;
-                self.replace_selection(None);
-                Task::none()
-            }
             Drag::Out { .. } | Drag::Area { .. } => Task::none(),
             Drag::Erase { last } => self.erase_segment(last, Point::new(x, y)),
             Drag::Stroke {

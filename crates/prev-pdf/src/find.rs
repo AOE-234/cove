@@ -58,7 +58,7 @@ fn fold_any(ch: char, out: &mut impl FnMut(char)) {
 
 /// `text` folded, without the spaces and hyphens a match may pass over. Text
 /// that does not hold a query's letters has no match of it.
-pub(crate) fn letters(text: impl Iterator<Item = char>) -> String {
+pub fn letters(text: impl Iterator<Item = char>) -> String {
     let mut letters = String::new();
     for ch in text {
         fold(ch, &mut |folded| {
@@ -165,21 +165,27 @@ pub fn find_in(text: &str, query: &str) -> Vec<Range<usize>> {
     let Some(pattern) = Pattern::new(query) else {
         return Vec::new();
     };
-    let mut units = Vec::with_capacity(text.len());
-    for (offset, ch) in text.char_indices() {
-        let end = offset + ch.len_utf8();
-        fold(ch, &mut |folded| {
-            units.push(Unit {
-                ch: folded,
-                source: offset..end,
-                joiner: false,
-            })
-        });
+    pattern.ranges(text)
+}
+
+impl Pattern {
+    pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
+        let mut units = Vec::with_capacity(text.len());
+        for (offset, ch) in text.char_indices() {
+            let end = offset + ch.len_utf8();
+            fold(ch, &mut |folded| {
+                units.push(Unit {
+                    ch: folded,
+                    source: offset..end,
+                    joiner: false,
+                })
+            });
+        }
+        find(&units, self)
+            .into_iter()
+            .map(|range| units[range.start].source.start..units[range.end - 1].source.end)
+            .collect()
     }
-    find(&units, &pattern)
-        .into_iter()
-        .map(|range| units[range.start].source.start..units[range.end - 1].source.end)
-        .collect()
 }
 
 #[cfg(test)]

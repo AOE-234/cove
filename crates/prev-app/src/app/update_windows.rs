@@ -310,6 +310,17 @@ impl Prev {
                 self.invalidate_saved_picture(pdf.path());
                 self.pending_saves.insert(doc, tab);
                 saves.push(write.map(move |reply| Message::FinalSaveDone(doc, reply)));
+            } else if !window.closing_native
+                && let Content::Document(document) = &tab.content
+                && (document.save_state() != SaveState::Saved
+                    || document
+                        .images
+                        .as_ref()
+                        .is_some_and(|images| images.has_unexported_markup()))
+            {
+                // A requested close already asked about discarding markup.
+                // An unexpected native close never gave the reader that choice.
+                saves.push(self.recover_closed_tab(tab));
             }
         }
         self.submit_places();

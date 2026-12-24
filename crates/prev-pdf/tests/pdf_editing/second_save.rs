@@ -1,14 +1,16 @@
 //! IPad-made PDFs with dangling structure-tree references (or `null`
 //! entries left after Cove's first save) save cleanly across repeated edits.
 
-use crate::common::stream_object;
-use crate::harness::{edit_doc, open_handle, page_edit, qpdf_check, save_handle, set_field};
+use crate::common::{navigation_fixture, stream_object};
+use crate::harness::{
+    edit_doc, export_handle, note, open_handle, page_edit, qpdf_check, save_handle, set_field,
+};
 
 use std::path::Path;
 use std::sync::Arc;
 
 use prev_pdf::annotation::{Annotation, Kind, new_id};
-use prev_pdf::engine::Engine;
+use prev_pdf::engine::{Engine, ExportOptions};
 use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, Edit, PageEdit};
@@ -192,4 +194,27 @@ fn an_ipad_homework_saved_once_loses_and_gains_pages_and_saves() {
             Size::new(792., 612.)
         ]
     );
+}
+
+#[test]
+fn a_flattened_locked_export_leaves_the_original_editable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(&dir, "original.pdf", &navigation_fixture());
+    edit_doc(&handle, 0, Edit::Add(note("First", 30.0), None));
+    let copy = dir.path().join("locked.pdf");
+    let options = ExportOptions {
+        password: Some("pw".into()),
+        flatten: true,
+        ..Default::default()
+    };
+    export_handle(&handle, options, &copy);
+    let mut locked = MupdfEngine.open(&copy).unwrap();
+    assert!(locked.needs_password() && locked.authenticate("pw"));
+    assert!(locked.annotations(0).unwrap().is_empty());
+    edit_doc(&handle, 1, Edit::Add(note("Second", 30.0), None));
+    save_handle(&handle, &path);
+    let original = MupdfEngine.open(&path).unwrap();
+    assert!(!original.was_repaired() && !original.needs_password());
+    assert_eq!(original.annotations(0).unwrap()[0].contents, "First");
+    assert_eq!(original.annotations(1).unwrap()[0].contents, "Second");
 }

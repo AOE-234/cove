@@ -3,22 +3,6 @@ use super::*;
 use iced::widget::column;
 
 impl MarkdownWindow {
-    /// Keep unchanged paragraphs in the same lazy widgets from the first
-    /// search frame. A match can cross links and formatting boundaries.
-    pub(super) fn index_paragraphs(&mut self) {
-        let query = self.query.trim();
-        self.unmatched.clear();
-        if !query.is_empty() {
-            self.unmatched
-                .extend(self.items.iter().map(|item| match item {
-                    markdown::Item::Paragraph(text) | markdown::Item::Heading(_, text) => {
-                        find::find_all(&text.plain_text(), query).is_empty()
-                    }
-                    _ => false,
-                }));
-        }
-    }
-
     /// The rendered document, with the matches of `query` marked.
     pub(super) fn rendered<'a>(
         &'a self,
@@ -58,6 +42,7 @@ impl MarkdownWindow {
                     ),
                 ),
             )
+            .indexed((query.trim() == self.query.trim()).then_some(&self.matches))
             .in_pane(
                 if interactive {
                     self.scroll_id.clone()
@@ -75,7 +60,6 @@ impl MarkdownWindow {
             title: bar::title(theme),
             table_width: width,
             table_header: false,
-            match_ink: bar::search_match_ink(theme),
             code_hover: interactive.then_some(self.chrome.hover_code).flatten(),
             copied: interactive && self.chrome.copied_code,
             code_index: std::rc::Rc::new(Cell::new(0)),
@@ -88,7 +72,6 @@ impl MarkdownWindow {
                 .flatten(),
             selection_fill: bar::selection_fill(theme),
             interactive,
-            cache: interactive && query.trim().is_empty(),
         };
         let preferences = settings(theme, f32::from(self.font_size));
         if interactive {
@@ -98,22 +81,7 @@ impl MarkdownWindow {
                     .zip(&self.blocks)
                     .enumerate()
                     .map(|(i, (item, id))| {
-                        let block = if !viewer.cache
-                            && query.trim() == self.query.trim()
-                            && self.unmatched.get(i) == Some(&true)
-                        {
-                            markdown::item(
-                                &Viewer {
-                                    cache: true,
-                                    ..viewer.clone()
-                                },
-                                preferences,
-                                item,
-                                i,
-                            )
-                        } else {
-                            markdown::item(&viewer, preferences, item, i)
-                        };
+                        let block = markdown::item(&viewer, preferences, item, i);
                         container(block).id(id.clone()).width(Fill).into()
                     }),
             )
@@ -140,7 +108,6 @@ struct Viewer<'a> {
     title: iced::Color,
     table_width: f32,
     table_header: bool,
-    match_ink: iced::Color,
     code_index: std::rc::Rc<Cell<usize>>,
     text_index: std::rc::Rc<Cell<usize>>,
     selected: Option<&'a chrome::Selection>,
@@ -149,7 +116,6 @@ struct Viewer<'a> {
     code_hover: Option<usize>,
     copied: bool,
     interactive: bool,
-    cache: bool,
 }
 
 fn floating_pill_style(
@@ -202,13 +168,11 @@ impl<'a> Viewer<'a> {
         };
         let lines = column(lines.iter().map(|line| {
             let first = self.finder.count();
-            let (mut spans, _) = self.finder.mark(line);
-            for span in &mut spans {
-                if self.finder.current_highlight(span) {
-                    span.color = Some(self.match_ink);
-                }
-            }
-            let text = rich_text(spans)
+            let marks = self.finder.mark(line);
+            let text = rich_text(line.clone())
+                .highlights(move |p: &iced::advanced::graphics::text::Paragraph| {
+                    p.highlights(&marks)
+                })
                 .font(font)
                 .size(settings.code_size)
                 .line_height(text::LineHeight::Relative(1.6))
@@ -576,8 +540,12 @@ impl<'a> Viewer<'a> {
         weight: Option<iced::font::Weight>,
     ) -> Element<'a, Message> {
         let block = self.next_text_block();
-        if !self.cache {
-            return self.draw_text(block, &spans, size, weight);
+        let first = self.finder.count();
+        let marks = self.finder.mark(&spans);
+        if !self.interactive {
+            return self
+                .finder
+                .track(first, self.draw_text(block, &spans, size, weight, marks));
         }
         // Hash the formatted words, including the destination of a link
         // whose label stayed the same. Edits elsewhere don't invalidate it.
@@ -595,6 +563,14 @@ impl<'a> Viewer<'a> {
             )
                 .hash(&mut hash);
         }
+        for (range, mark) in &marks {
+            range.hash(&mut hash);
+            mark.border.color.into_rgba8().hash(&mut hash);
+            mark.border.width.to_bits().hash(&mut hash);
+            if let iced::Background::Color(color) = mark.background {
+                color.into_rgba8().hash(&mut hash);
+            }
+        }
         let key = (
             block,
             hash.finish(),
@@ -609,7 +585,10 @@ impl<'a> Viewer<'a> {
             self.hovered_link.filter(|(at, _)| *at == block),
         );
         let viewer = self.clone();
-        iced::widget::lazy(key, move |_| viewer.draw_text(block, &spans, size, weight)).into()
+        let content = iced::widget::lazy(key, move |_| {
+            viewer.draw_text(block, &spans, size, weight, marks.clone())
+        });
+        self.finder.track(first, content)
     }
 
     fn draw_text(
@@ -618,17 +597,15 @@ impl<'a> Viewer<'a> {
         spans: &[text::Span<'static, markdown::Uri>],
         size: iced::Pixels,
         weight: Option<iced::font::Weight>,
+        marks: find::Marks,
     ) -> Element<'static, Message> {
-        let first = self.finder.count();
         #[cfg(test)]
         TEXT_BUILDS.set(TEXT_BUILDS.get() + 1);
-        let (mut spans, _) = self.finder.mark(spans);
+        let mut spans = spans.to_vec();
         let mut has_links = false;
         for span in &mut spans {
             has_links |= span.link.is_some();
-            if self.finder.current_highlight(span) {
-                span.color = Some(self.match_ink);
-            } else if span.color.is_none() {
+            if span.color.is_none() {
                 span.color = Some(self.foreground);
             }
             if let Some(weight) = weight {
@@ -645,6 +622,7 @@ impl<'a> Viewer<'a> {
             spans = chrome::highlight_selection(spans, &selected.range, self.selection_fill);
         }
         let text = rich_text(spans)
+            .highlights(move |p: &iced::advanced::graphics::text::Paragraph| p.highlights(&marks))
             .size(size)
             .line_height(text::LineHeight::Relative(1.6))
             .on_link_click(Message::LinkClicked);
@@ -683,7 +661,7 @@ impl<'a> Viewer<'a> {
             text
         };
         let text = links::pointing(text);
-        let text = if self.interactive && has_links {
+        if self.interactive && has_links {
             // Keep the text at the same place in the widget tree. A hover can
             // arrive with mouse-down; wrapping the text then loses the press
             // before mouse-up. The passive hint never handles the click.
@@ -695,8 +673,7 @@ impl<'a> Viewer<'a> {
             .into()
         } else {
             text
-        };
-        self.finder.track(first, text)
+        }
     }
 }
 
@@ -771,24 +748,31 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         if rich::is_math_fence(language, code) {
             return self.render_display_math(code);
         }
-        if self.cache {
-            let hovered = self.code_hover == Some(index);
-            let key = (
-                index,
-                language,
-                code,
-                self.dark,
-                self.font_size,
-                hovered,
-                hovered && self.copied,
-            );
-            let viewer = self.clone();
-            return iced::widget::lazy(key, move |_| {
-                viewer.ordinary_code(settings, language, code, index)
-            })
-            .into();
+        if !self.interactive {
+            return self.ordinary_code(settings, language, code, index);
         }
-        self.ordinary_code(settings, language, code, index)
+        let first = self.finder.count();
+        let hovered = self.code_hover == Some(index);
+        let key = (
+            index,
+            language,
+            code,
+            self.dark,
+            self.font_size,
+            hovered,
+            hovered && self.copied,
+            self.finder.code_key(code),
+        );
+        let viewer = self.clone();
+        iced::widget::lazy(key, move |_| {
+            let count = Cell::new(first);
+            let replay = Viewer {
+                finder: viewer.finder.replay(&count),
+                ..viewer.clone()
+            };
+            replay.ordinary_code(settings, language, code, index)
+        })
+        .into()
     }
 
     fn display_math(&self, _settings: markdown::Settings, source: &'a str) -> Element<'a, Message> {

@@ -39,8 +39,8 @@ pub fn identity(path: &Path) -> Option<FileIdentity> {
     FileIdentity::of_path(path).ok()
 }
 
-/// Moves the file at `path` to the Trash, if it is still `expected` (when
-/// given). Gives where it went in the Trash, when the system says.
+/// Moves the file at `path` to the Trash, if it is still `expected`.
+/// A missing snapshot never authorizes moving a later arrival.
 pub fn move_to_trash(
     path: &Path,
     expected: Option<&FileIdentity>,
@@ -49,7 +49,7 @@ pub fn move_to_trash(
     let Ok(found) = FileIdentity::of_path(path) else {
         return Err(Refusal::Missing);
     };
-    if expected.is_some_and(|expected| *expected != found) {
+    if *expected.ok_or(Refusal::Missing)? != found {
         return Err(Refusal::Replaced);
     }
     system_trash(path)
@@ -131,6 +131,10 @@ mod tests {
     fn a_missing_file_is_refused_without_touching_anything() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("gone.txt");
-        assert_eq!(move_to_trash(&path, None), Err(Refusal::Missing));
+        let asked = identity(&path);
+        assert_eq!(move_to_trash(&path, asked.as_ref()), Err(Refusal::Missing));
+        std::fs::write(&path, "another file").unwrap();
+        assert_eq!(move_to_trash(&path, asked.as_ref()), Err(Refusal::Missing));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "another file");
     }
 }

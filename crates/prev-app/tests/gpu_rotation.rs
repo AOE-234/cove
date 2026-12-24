@@ -101,3 +101,42 @@ fn metal_matches_software_at_each_quarter_turn() {
         }
     }
 }
+
+#[test]
+fn metal_keeps_ink_at_the_pointer_through_clip_and_resize() {
+    use iced::advanced::graphics::geometry::Renderer as _;
+    use iced::widget::canvas::{Frame, Path, Stroke};
+    let mut renderer =
+        iced::futures::executor::block_on(Renderer::new(Font::DEFAULT, Pixels(16.), Some("wgpu")))
+            .unwrap();
+    assert_eq!(renderer.name(), "wgpu");
+    let size = Size::new(640., 420.);
+    for (area, start, end, y) in [
+        ("small", 45., 90., 40.),
+        ("grown", 10., 620., 215.),
+        ("small and far from the first", 490., 570., 365.),
+    ] {
+        renderer.reset(Rectangle::with_size(size));
+        let mut frame = Frame::new(&renderer, size);
+        frame.stroke(
+            &Path::line(Point::new(start - 8., y), Point::new(end + 8., y)),
+            Stroke::default().with_width(4.).with_color(Color::BLACK),
+        );
+        let clip = Rectangle::new(Point::new(start, y - 8.), Size::new(end - start, 16.));
+        renderer.with_layer(clip, |renderer| {
+            renderer.draw_geometry(frame.into_geometry())
+        });
+        let actual = renderer.screenshot(Size::new(1280, 840), 2., Color::WHITE);
+        assert_eq!(actual.len(), 1280 * 840 * 4);
+        for (i, pixel) in actual.as_chunks::<4>().0.iter().enumerate() {
+            let x = (i % 1280) as f32 * 0.5;
+            let row = (i / 1280) as f32 * 0.5;
+            let marked = (start..end).contains(&x) && (y - 2.0..y + 2.0).contains(&row);
+            let expected = if marked { 0 } else { 255 };
+            assert!(
+                pixel[..3].iter().all(|&c| c.abs_diff(expected) <= 1),
+                "{area} area at ({x},{row}): {pixel:?}"
+            );
+        }
+    }
+}

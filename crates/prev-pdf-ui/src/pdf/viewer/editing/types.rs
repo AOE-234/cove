@@ -66,7 +66,6 @@ pub enum EditMessage {
         id: String,
         color: Rgb,
     },
-    NoteTitle(String),
     NoteTitleAction(text_editor::Action),
     CreateContextText {
         page: usize,

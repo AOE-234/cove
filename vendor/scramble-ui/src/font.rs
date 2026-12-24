@@ -249,6 +249,45 @@ mod cursor_tests {
         }
     }
 
+    #[test]
+    fn emphasized_letters_lean() {
+        use iced::advanced::graphics::text::{cosmic_text, font_system};
+
+        let mut fonts = font_system().write().unwrap();
+        super::files().for_each(|file| fonts.load_font(file));
+        drop(fonts);
+
+        let top_right_of_foot = |style| {
+            let letter = Paragraph::with_text(text::Text {
+                content: "l",
+                bounds: iced::Size::INFINITE,
+                size: iced::Pixels(64.0),
+                line_height: text::LineHeight::default(),
+                font: iced::Font {
+                    style,
+                    ..super::TEXT
+                },
+                align_x: text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: text::Shaping::Advanced,
+                wrapping: text::Wrapping::None,
+            });
+            let glyph =
+                letter.buffer().layout_runs().next().unwrap().glyphs[0].physical((0.0, 0.0), 1.0);
+            let image = cosmic_text::SwashCache::new()
+                .get_image_uncached(font_system().write().unwrap().raw(), glyph.cache_key)
+                .unwrap();
+            let first_ink = |row: &[u8]| row.iter().position(|ink| *ink > 127);
+            let mut rows = image.data.chunks(image.placement.width as usize);
+            let top = rows.find_map(first_ink).unwrap();
+            let foot = rows.rev().find_map(first_ink).unwrap();
+            top as i32 - foot as i32
+        };
+
+        assert_eq!(top_right_of_foot(iced::font::Style::Normal), 0);
+        assert!(top_right_of_foot(iced::font::Style::Italic) > 5);
+    }
+
     /// Right to left text in unbounded width, as a canvas draws it, keeps
     /// its glyphs within its own width however it is aligned
     /// (vendor/PATCHES.md).

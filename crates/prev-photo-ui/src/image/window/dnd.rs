@@ -9,6 +9,7 @@ use iced::{Point, Task};
 use super::{ImageWindow, Item, ItemState, Message, Source};
 use crate::drag::{self, Action, Dropped};
 use crate::filetype::{self, FileKind};
+use crate::pdf::window::{self as pdf_window, SidebarStamp};
 
 /// How far the pointer moves on a sidebar image before it drags.
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -126,6 +127,27 @@ impl ImageWindow {
         }
         self.sidebar = true;
         self.select(first)
+    }
+
+    /// A picture from the markup, saved, joins the images; or could not be.
+    /// The stamp it came from goes only once it has.
+    pub(super) fn picture_saved(
+        &mut self,
+        path: Option<PathBuf>,
+        index: usize,
+        source: Option<Box<SidebarStamp>>,
+    ) -> Task<Message> {
+        let Some(path) = path else {
+            self.notice = Some(crate::fl!("image-picture-save-failed"));
+            return Task::none();
+        };
+        let before = self.items.len();
+        let added = self.add_images(vec![path]);
+        let Some(source) = source.filter(|_| self.items.len() > before) else {
+            return added;
+        };
+        let removed = self.markup_message(index, pdf_window::Message::SidebarSaved(source));
+        Task::batch([added, removed])
     }
 
     pub(super) fn sidebar_pressed(&mut self, index: usize) -> Task<Message> {

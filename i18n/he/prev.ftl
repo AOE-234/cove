@@ -590,7 +590,6 @@ error-pdf-closed = המסמך נסגר
 error-pdf-saved-unreadable = המסמך שנשמר כבר לא נפתח
 error-image-read = לא ניתן לקרוא את הקובץ: { $detail }
 error-image-invalid = התמונה פגומה או לא תקינה: { $detail }
-error-image-missing-library = פתיחת הפורמט הזה דורשת את { $library }, שאינו מותקן
 error-image-unsupported = תמונות { $format } עדיין לא נתמכות
 error-image-encode = לא ניתן לקודד את התמונה: { $detail }
 error-exif-malformed = נתוני ה-EXIF פגומים

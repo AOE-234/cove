@@ -585,7 +585,6 @@ error-pdf-closed = asiakirja on suljettu
 error-pdf-saved-unreadable = tallennettu asiakirja ei enää avaudu
 error-image-read = tiedostoa ei voi lukea: { $detail }
 error-image-invalid = kuva on vioittunut tai virheellinen: { $detail }
-error-image-missing-library = tämän muodon avaamiseen tarvitaan { $library }, jota ei ole asennettu
 error-image-unsupported = { $format }-kuvia ei vielä tueta
 error-image-encode = kuvan koodaaminen epäonnistui: { $detail }
 error-exif-malformed = EXIF-tiedot ovat virheellisiä

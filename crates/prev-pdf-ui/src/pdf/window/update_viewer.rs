@@ -87,6 +87,13 @@ impl PdfWindow {
             self.pages_focus = false;
             self.search_focused = false;
         }
+        let inserted = match &message {
+            PdfMessage::Restructured(_, Ok(change)) => match &change.outcome {
+                prev_pdf::worker::PageOutcome::Inserted { at, count: 1 } => Some(*at),
+                _ => None,
+            },
+            _ => None,
+        };
         let page_before = viewer.current;
         let view_before = viewer.view;
         let text_before = viewer.edit.text.is_some();
@@ -124,10 +131,7 @@ impl PdfWindow {
                 | EditMessage::NoteTitleAction(a),
             ) => a.is_edit(),
             PdfMessage::Editing(
-                EditMessage::FieldInput(_)
-                | EditMessage::NoteTitle(_)
-                | EditMessage::Undo
-                | EditMessage::Redo,
+                EditMessage::FieldInput(_) | EditMessage::Undo | EditMessage::Redo,
             ) => true,
             _ => false,
         };
@@ -232,7 +236,7 @@ impl PdfWindow {
             .into_iter()
             .map(|request| self.perform_request_with_page(request, changed_page))
             .collect();
-        let next_insert = self.after_viewer_update();
+        let next_insert = self.after_viewer_update(inserted);
         let results = if open_results
             && self
                 .viewer()

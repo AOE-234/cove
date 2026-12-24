@@ -584,7 +584,6 @@ error-pdf-closed = dokumentet er lukket
 error-pdf-saved-unreadable = det lagrede dokumentet kan ikke lenger åpnes
 error-image-read = kan ikke lese filen: { $detail }
 error-image-invalid = bildet er skadet eller ugyldig: { $detail }
-error-image-missing-library = dette formatet krever { $library }, som ikke er installert
 error-image-unsupported = { $format }-bilder støttes ikke ennå
 error-image-encode = kan ikke kode bildet: { $detail }
 error-exif-malformed = EXIF-dataene er feilformaterte

@@ -610,7 +610,6 @@ error-pdf-closed = dokument byl zavřen
 error-pdf-saved-unreadable = uložený dokument už nejde otevřít
 error-image-read = soubor nelze přečíst: { $detail }
 error-image-invalid = obrázek je poškozený nebo neplatný: { $detail }
-error-image-missing-library = otevření tohoto formátu vyžaduje knihovnu { $library }, která není nainstalována
 error-image-unsupported = obrázky { $format } zatím nejsou podporovány
 error-image-encode = obrázek nelze zakódovat: { $detail }
 error-exif-malformed = data EXIF jsou poškozená

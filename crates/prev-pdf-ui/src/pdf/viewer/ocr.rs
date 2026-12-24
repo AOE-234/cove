@@ -1,6 +1,105 @@
 use super::*;
 
+use std::sync::{OnceLock, Weak};
+
+/// A recognized page's letters, kept as long as its layout. Native text has
+/// its own index on the document's worker.
+#[derive(Default)]
+pub(super) struct IndexedWords {
+    text: Weak<TextLayout>,
+    letters: Arc<OnceLock<String>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedHit {
+    page: usize,
+    patch: bool,
+    text: Arc<TextLayout>,
+    hits: Vec<Hit>,
+}
+
+type Unsearched = (usize, bool, Arc<TextLayout>, Arc<OnceLock<String>>);
+
+/// Searches the recognized pages out of view, off the main thread.
+pub(super) fn search_later(
+    mut later: Vec<Unsearched>,
+    query: &str,
+    ticket: &Ticket,
+) -> Vec<CachedHit> {
+    let needle = prev_pdf::find::letters(query.chars());
+    later.sort_unstable_by_key(|(page, patch, ..)| (*page, *patch));
+    later
+        .into_iter()
+        .take_while(|_| !ticket.is_cancelled())
+        .filter(|(.., text, letters)| letters.get_or_init(|| text.letters()).contains(&needle))
+        .map(|(page, patch, text, _)| CachedHit {
+            page,
+            patch,
+            hits: text.search(query),
+            text,
+        })
+        .filter(|found| !found.hits.is_empty())
+        .collect()
+}
+
 impl PdfViewer {
+    /// Matches recognized pages in view at once, and gives back the others.
+    pub(super) fn search_visible_ocr(&mut self, query: &str) -> Vec<Unsearched> {
+        let visible = self.layout.visible_pages(&self.view);
+        let (mut now, mut later) = (Vec::new(), Vec::new());
+        self.ocr_index
+            .retain(|_, index| index.text.strong_count() != 0);
+        let pages = self
+            .ocr_pages
+            .iter()
+            .filter_map(|&p| Some((p, false, self.texts.get(&p)?)))
+            .chain(self.ocr_patches.iter().map(|(&p, text)| (p, true, text)));
+        for (page, patch, text) in pages {
+            if visible.contains(&page) || page == self.search.origin_page {
+                now.push(CachedHit {
+                    page,
+                    patch,
+                    text: text.clone(),
+                    hits: text.search(query),
+                });
+                continue;
+            }
+            let index = self.ocr_index.entry((page, patch)).or_default();
+            let weak = Arc::downgrade(text);
+            if !index.text.ptr_eq(&weak) {
+                *index = IndexedWords {
+                    text: weak,
+                    ..Default::default()
+                };
+            }
+            later.push((page, patch, text.clone(), index.letters.clone()));
+        }
+        for found in now {
+            self.append_cached(found);
+        }
+        later
+    }
+
+    pub(super) fn append_cached(&mut self, found: CachedHit) {
+        let CachedHit { page, patch, .. } = found;
+        let kept = if patch {
+            &self.ocr_patches
+        } else {
+            &self.texts
+        };
+        if !kept
+            .get(&page)
+            .is_some_and(|text| Arc::ptr_eq(text, &found.text))
+        {
+            return;
+        }
+        if patch {
+            self.append_patch_matches(page, found.hits);
+        } else if self.ocr_pages.contains(&page) && !self.search.matched_pages.contains(&page) {
+            self.append_recognized_matches(page, found.hits);
+        }
+    }
+
     pub(super) fn cancel_text_requests(&mut self) {
         for (_, ticket) in self.texts_requested.drain() {
             ticket.cancel();

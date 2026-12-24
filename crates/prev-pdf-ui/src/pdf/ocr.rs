@@ -40,13 +40,18 @@ fn with_second_try<T>(
     })
 }
 
-/// Test programs start by the dozen, and Apple's reader fails them all when
-/// they first use it together. They take turns.
-#[cfg(any(test, feature = "test-support"))]
-fn my_turn() -> std::fs::File {
-    let turns = std::fs::File::open(std::env::temp_dir()).expect("open the temporary folder");
-    turns.lock().expect("wait for a turn");
-    turns
+/// Apple's reader fails if several uses start together, so threads take
+/// turns, and so do test runs.
+fn my_turn() -> impl Sized {
+    static VISION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let here = VISION.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(any(test, feature = "test-support"))]
+    let here = {
+        let all = std::fs::File::open(std::env::temp_dir()).unwrap();
+        all.lock().unwrap();
+        (here, all)
+    };
+    here
 }
 
 /// True when `layout` has too little embedded text to treat the page as
@@ -374,10 +379,8 @@ mod macos {
                 let req_ref: &AnyObject = &req;
                 let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
                 let mut err: *mut NSError = ptr::null_mut();
-                #[cfg(any(test, feature = "test-support"))]
                 let turn = super::my_turn();
                 let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
-                #[cfg(any(test, feature = "test-support"))]
                 drop(turn);
                 if !ok.as_bool() {
                     let msg = NonNull::new(err)

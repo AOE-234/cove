@@ -38,6 +38,8 @@ const MOST_PAINTS: usize = 150_000;
 const MOST_GLYPHS: usize = 200_000;
 /// Side of the squares paints are filed in, in points.
 const CELL: f32 = 24.0;
+const MAX_CELLS_PER_SHAPE: i64 = 4_096;
+const MAX_GRID_ENTRIES: i64 = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bounds {
@@ -702,6 +704,12 @@ fn cell_range(bounds: Bounds, page: Bounds) -> Option<(i32, i32, i32, i32)> {
     ))
 }
 
+fn cell_count((x0, y0, x1, y1): (i32, i32, i32, i32)) -> i64 {
+    let width = i64::from(x1) - i64::from(x0) + 1;
+    let height = i64::from(y1) - i64::from(y0) + 1;
+    width.saturating_mul(height)
+}
+
 impl Visibility {
     /// Replays `list` to learn what can be seen. `None` keeps every letter
     /// when the page needs no filtering or cannot be checked reliably.
@@ -733,8 +741,16 @@ impl Visibility {
             y1: page.y1 + CELL,
         };
         let mut cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut remaining = MAX_GRID_ENTRIES;
         for (index, paint) in recorder.paints.iter().enumerate() {
-            if let Some((x0, y0, x1, y1)) = cell_range(paint.bounds, page) {
+            if let Some(range @ (x0, y0, x1, y1)) = cell_range(paint.bounds, page) {
+                // A poster or many overlapping layers can exhaust the grid
+                // with very few paints. Never filter text with a partial index.
+                let count = cell_count(range);
+                if count > MAX_CELLS_PER_SHAPE || count > remaining {
+                    return None;
+                }
+                remaining -= count;
                 for x in x0..=x1 {
                     for y in y0..=y1 {
                         cells.entry((x, y)).or_default().push(index);
@@ -775,11 +791,8 @@ impl Visibility {
     /// Paint indices near the glyph, possibly repeated across adjacent
     /// cells. The callers need only existence or the last drawing index.
     fn touching(&self, bounds: Bounds, seq: u32) -> impl Iterator<Item = usize> + '_ {
-        let cells = cell_range(bounds, bounds).filter(|&(x0, y0, x1, y1)| {
-            let width = i64::from(x1) - i64::from(x0) + 1;
-            let height = i64::from(y1) - i64::from(y0) + 1;
-            width.saturating_mul(height) <= 4_096
-        });
+        let cells =
+            cell_range(bounds, bounds).filter(|&range| cell_count(range) <= MAX_CELLS_PER_SHAPE);
         cells
             .into_iter()
             .flat_map(|(x0, y0, x1, y1)| {

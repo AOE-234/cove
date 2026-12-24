@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use futures::executor::block_on;
-use prev_pdf::engine::{ExportOptions, RemovedPage};
+use prev_pdf::engine::{Engine, ExportOptions, RemovedPage};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, Edit, Opened, PageEdit, PageOutcome, flatten};
 
@@ -377,4 +377,13 @@ fn a_protected_form_stays_protected_and_clean() {
     assert!(text.contains("Ada Lovelace"));
     page_edit(&handle, PageEdit::Restore(removed));
     assert_eq!(cove_fields(&handle, 1).len(), 2);
+    save_handle(&handle, &path);
+    assert!(!read("wrong").status.success());
+    let restored = read("pw");
+    assert!(restored.status.success());
+    let text = String::from_utf8_lossy(&restored.stdout);
+    assert!(text.contains("Total-4242") && text.contains("Ada Lovelace"));
+    let mut reopened = MupdfEngine.open(&path).unwrap();
+    assert!(reopened.needs_password() && reopened.authenticate("pw"));
+    assert_eq!(reopened.fields(1).unwrap().len(), 2);
 }

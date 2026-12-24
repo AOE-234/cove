@@ -183,7 +183,6 @@ impl Cache {
 
                 log::debug!("allocating {id} {width}x{height}");
 
-                let _ = self.svg_hits.insert(id);
                 let _ = self.rasterized_hits.insert(key);
                 let _ = self.rasterized.insert(key, allocation);
 

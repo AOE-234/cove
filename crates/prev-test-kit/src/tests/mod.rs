@@ -14,6 +14,7 @@ pub mod drop_window;
 pub mod place;
 pub use place::AppHarness;
 pub mod formats;
+pub mod numbered;
 pub mod reading;
 
 /// Give test documents the same spelling as paths returned by the open

@@ -261,7 +261,19 @@ pub fn to_attributes(font: Font) -> cosmic_text::Attrs<'static> {
         .weight(to_weight(font.weight))
         .stretch(to_stretch(font.stretch))
         .style(to_style(font.style))
+        .cache_key_flags(
+            if font.style != font::Style::Normal && font.family == UPRIGHT_ONLY
+            {
+                cosmic_text::CacheKeyFlags::FAKE_ITALIC
+            } else {
+                cosmic_text::CacheKeyFlags::empty()
+            },
+        )
 }
+
+/// The app's own letters. They come without slanted ones, so those are made
+/// from the upright.
+const UPRIGHT_ONLY: font::Family = font::Family::Name("Roboto Flex");
 
 fn to_family(family: font::Family) -> cosmic_text::Family<'static> {
     match family {

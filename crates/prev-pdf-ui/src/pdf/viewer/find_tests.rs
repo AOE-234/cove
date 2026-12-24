@@ -26,6 +26,7 @@ fn deliver_search(viewer: &mut PdfViewer, task: Task<PdfMessage>) {
         if matches!(
             msg,
             PdfMessage::SearchEvent(..)
+                | PdfMessage::CachedHits(..)
                 | PdfMessage::SearchOcrPage { .. }
                 | PdfMessage::SearchOcrPatch { .. }
                 | PdfMessage::SearchOcrFinished(..)
@@ -290,7 +291,7 @@ fn find_274_streaming_results_pending_scans_and_ocr_progress() {
         );
     }
 
-    // 3. Stepping across a pending scan preserves exact chosen word when OCR arrives.
+    // 3. Stepping past a pending scan keeps the chosen word when OCR arrives.
     let (_d2, mut v) = glycogen_pdf();
     let _ = v.set_live_text_enabled(true);
     let _ = v.update(PdfMessage::SearchChanged("page".into()));
@@ -357,7 +358,7 @@ fn find_274_streaming_results_pending_scans_and_ocr_progress() {
     );
     assert_eq!((v.view, v.search.focused_at, v.back.clone()), before);
 
-    // 4. OCR worker reports skips and failed display lookups before finishing.
+    // 4. OCR worker reports skips and failed lookups before finishing.
     let (_d3, mut v) = glycogen_pdf();
     let _ = v.set_live_text_enabled(true);
     let _ = v.update(PdfMessage::SearchChanged("missing".into()));
@@ -515,7 +516,7 @@ fn pending_find_superseding_steps_wrap_and_cancellation() {
     let _ = v.update(done);
     assert_eq!((v.current, v.search.current), (1, Some(1)));
 
-    // 2. Page choices, text drag, reader scrolling, and macOS context text supersede pending Find.
+    // 2. Page choices, text drag, scrolling and context text supersede pending Find.
     for choice in ["click", "extend", "go to", "select all", "initial"] {
         let (_d, mut v) = navigation_pdf();
         let rem = pending_find(&mut v, 0, usize::from(choice != "initial"));
@@ -727,7 +728,7 @@ fn pending_find_superseding_steps_wrap_and_cancellation() {
 
 #[test]
 fn match_ordering_multiline_marks_focus_and_forward_wrap_behavior() {
-    // 1. Earlier hit settles before page 1; native origin hit survives OCR above it; multiline counts once.
+    // 1. Earlier hit settles first; native origin hit survives OCR above it; multiline counts once.
     let (_d1, mut v) = navigation_pdf();
     let _ = v.update(PdfMessage::GoTo {
         page: 2,
@@ -1288,7 +1289,7 @@ fn unnamed_type3_ocr_find_counter_rotation_and_turn_races() {
     deliver_search(&mut v, t);
     assert_eq!((v.search.matches.len(), v.search.current), (2, Some(0)));
 
-    // 6. Held OCR landing after another page turns still counts, and re-parsed page 2 still counts.
+    // 6. Held OCR landing after another page turns counts, as does a re-parsed page 2.
     let (_d6, mut v) = unnamed_letters_pdf_after(
         "Readable words about glycogen",
         Some("A first page about protein"),

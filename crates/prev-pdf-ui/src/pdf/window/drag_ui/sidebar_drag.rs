@@ -291,55 +291,35 @@ impl PdfWindow {
             .map(|(page, annotation)| (page, annotation.clone()))?;
         viewer.cancel_move();
         let render = viewer.render_annotation(page, &annotation);
-        let id = annotation.id;
+        let source = Box::new(SidebarStamp {
+            order: PageOrder::of(viewer),
+            page,
+            mark: annotation,
+        });
         Some(Task::perform(render, move |result| {
-            Message::AnnotationRendered(result, gap, page, id.clone(), moving)
+            Message::AnnotationRendered(result, gap, source.clone(), moving)
         }))
-    }
-
-    pub(in crate::pdf::window) fn annotation_rendered(
-        &mut self,
-        result: Result<Bitmap, String>,
-        gap: usize,
-        page: usize,
-        id: String,
-        moving: bool,
-    ) -> Task<Message> {
-        let image = match result {
-            Ok(image) => image,
-            Err(error) => {
-                self.notice = Some(error);
-                return Task::none();
-            }
-        };
-        let added = if self.image_mode {
-            self.effects.push(super::super::Effect::ToSidebar(image));
-            Task::none()
-        } else {
-            self.insert_images_at(vec![image], Some(gap))
-        };
-        if !moving {
-            return added;
-        }
-        let Some(viewer) = self.viewer_mut() else {
-            return added;
-        };
-        if viewer.annotation(page, &id).is_none() {
-            return added;
-        }
-        let removed = viewer.remove_annotation(page, &id);
-        Task::batch([added, self.viewer_task(removed)])
     }
 
     pub(in crate::pdf::window) fn dropped_image(
         &mut self,
         image: Option<Bitmap>,
-        at: Option<(f32, f32)>,
+        target: ImageDrop,
     ) -> Task<Message> {
+        // Map back through today's layout so normal image placement still
+        // keeps the whole stamp on the sheet, including near an edge.
+        let Some(at) = self
+            .viewer()
+            .filter(|v| target.order.viewer.is(&v.alive) && target.order.still_in(v))
+            .and_then(|v| v.layout.to_document(target.page, target.point))
+        else {
+            self.notice = Some(crate::fl!("pages-insert-cancelled"));
+            return Task::none();
+        };
         match image {
             Some(image) => self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
                 Arc::new(image),
-                at,
+                Some(at),
             ))),
             None => {
                 self.notice = Some(crate::fl!("drag-image-unsupported"));
@@ -348,13 +328,9 @@ impl PdfWindow {
         }
     }
 
-    /// Starts dragging selected text or an area out of the document.
+    /// Starts dragging an area out of the document.
     pub(in crate::pdf::window) fn drag_out(&mut self, out: Outgoing) -> Task<Message> {
         match out {
-            Outgoing::Text(text) => {
-                self.start_drag(drag::text_data(&text), None, false);
-                Task::none()
-            }
             Outgoing::Area(page, rect) => {
                 let State::Ready(viewer) = &self.state else {
                     return Task::none();

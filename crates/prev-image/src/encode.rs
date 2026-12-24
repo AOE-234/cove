@@ -102,8 +102,7 @@ fn flatten_onto(pixels: &[u8], matte: [u8; 3]) -> Vec<u8> {
 
 /// Rows of a JPEG strip: whole 8x8 blocks, and no more of them than a
 /// restart interval can count.
-fn strip_rows(width: u32, height: u32) -> u32 {
-    let threads = crate::threads_for(width as usize * height as usize) as u32;
+fn strip_rows(width: u32, height: u32, threads: u32) -> u32 {
     let most = 65_535 / width.div_ceil(8).max(1);
     height.div_ceil(8 * threads).clamp(1, most.max(1)) * 8
 }
@@ -111,18 +110,21 @@ fn strip_rows(width: u32, height: u32) -> u32 {
 /// Encodes strips of a large photo side by side. A restart marker between
 /// them makes each independent, as the format allows, so the file decodes
 /// to the same pixels as one encoded in a single pass.
-fn encode_jpeg(image: &Pixels<'_>, quality: u8, matte: [u8; 3]) -> Result<Vec<u8>, EncodeError> {
+fn encode_jpeg(
+    image: &Pixels<'_>,
+    quality: u8,
+    matte: [u8; 3],
+    threads: usize,
+) -> Result<Vec<u8>, EncodeError> {
+    let threads = threads.min(crate::threads_for(image.len() / 4));
     let (width, height) = image.dimensions();
-    let rows = strip_rows(width, height);
+    let rows = strip_rows(width, height, threads as u32);
     let strips: Vec<&[u8]> = image
         .chunks((width as usize * rows as usize).max(1) * 4)
         .collect();
     let mut parts: Vec<Result<Vec<u8>, EncodeError>> = Vec::new();
     parts.resize_with(strips.len(), || Ok(Vec::new()));
-    let each = strips
-        .len()
-        .div_ceil(crate::threads_for(image.len() / 4))
-        .max(1);
+    let each = strips.len().div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         for (strips, parts) in strips.chunks(each).zip(parts.chunks_mut(each)) {
             scope.spawn(move || {
@@ -190,16 +192,32 @@ pub fn encode(frame: &Frame, format: SaveFormat) -> Result<Vec<u8>, EncodeError>
     encode_with_matte(frame, format, [255, 255, 255])
 }
 
+/// As [`encode`], using no more than `threads`, for pages side by side.
+pub fn encode_page(
+    frame: &Frame,
+    format: SaveFormat,
+    threads: usize,
+) -> Result<Vec<u8>, EncodeError> {
+    match format {
+        SaveFormat::Jpeg { quality } => encode_jpeg(&pixels_of(frame)?, quality, [255; 3], threads),
+        _ => encode(frame, format),
+    }
+}
+
+fn pixels_of(frame: &Frame) -> Result<Pixels<'_>, EncodeError> {
+    Pixels::from_raw(frame.width, frame.height, &frame.pixels)
+        .ok_or_else(|| EncodeError("frame pixels do not match its size".into()))
+}
+
 pub fn encode_with_matte(
     frame: &Frame,
     format: SaveFormat,
     matte: [u8; 3],
 ) -> Result<Vec<u8>, EncodeError> {
-    let image = Pixels::from_raw(frame.width, frame.height, &frame.pixels)
-        .ok_or_else(|| EncodeError("frame pixels do not match its size".into()))?;
+    let image = pixels_of(frame)?;
     let mut out = Vec::new();
     match format {
-        SaveFormat::Jpeg { quality } => return encode_jpeg(&image, quality, matte),
+        SaveFormat::Jpeg { quality } => return encode_jpeg(&image, quality, matte, usize::MAX),
         SaveFormat::Heic => return crate::apple::encode_heic(frame, None),
         SaveFormat::WebP => image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?,
         SaveFormat::Png => image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)?,
@@ -603,58 +621,30 @@ mod tests {
         use exif::experimental::Writer;
         use exif::{Context, Field, In, Tag, Value};
 
+        let field = |tag, value| Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value,
+        };
         let make_tiff = |with_profile: bool| {
             let pixels = vec![120u8; 4 * 3 * 3];
             let mut fields = vec![
-                Field {
-                    tag: Tag::ImageWidth,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Long(vec![4]),
-                },
-                Field {
-                    tag: Tag::ImageLength,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Long(vec![3]),
-                },
-                Field {
-                    tag: Tag::BitsPerSample,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Short(vec![8, 8, 8]),
-                },
-                Field {
-                    tag: Tag::Compression,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Short(vec![1]),
-                },
-                Field {
-                    tag: Tag::PhotometricInterpretation,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Short(vec![2]),
-                },
-                Field {
-                    tag: Tag::SamplesPerPixel,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Short(vec![3]),
-                },
-                Field {
-                    tag: Tag::RowsPerStrip,
-                    ifd_num: In::PRIMARY,
-                    value: Value::Long(vec![3]),
-                },
-                Field {
-                    tag: Tag(Context::Tiff, 700),
-                    ifd_num: In::PRIMARY,
-                    value: Value::Byte(b"<x:xmpmeta>student note</x:xmpmeta>".to_vec()),
-                },
+                field(Tag::ImageWidth, Value::Long(vec![4])),
+                field(Tag::ImageLength, Value::Long(vec![3])),
+                field(Tag::BitsPerSample, Value::Short(vec![8, 8, 8])),
+                field(Tag::Compression, Value::Short(vec![1])),
+                field(Tag::PhotometricInterpretation, Value::Short(vec![2])),
+                field(Tag::SamplesPerPixel, Value::Short(vec![3])),
+                field(Tag::RowsPerStrip, Value::Long(vec![3])),
+                field(
+                    Tag(Context::Tiff, 700),
+                    Value::Byte(b"<x:xmpmeta>student note</x:xmpmeta>".to_vec()),
+                ),
             ];
             if with_profile {
                 let icc =
                     std::fs::read("/System/Library/ColorSync/Profiles/sRGB Profile.icc").unwrap();
-                fields.push(Field {
-                    tag: Tag(Context::Tiff, 34675),
-                    ifd_num: In::PRIMARY,
-                    value: Value::Undefined(icc, 0),
-                });
+                fields.push(field(Tag(Context::Tiff, 34675), Value::Undefined(icc, 0)));
             }
             let strips: [&[u8]; 1] = [&pixels];
             let mut writer = Writer::new();

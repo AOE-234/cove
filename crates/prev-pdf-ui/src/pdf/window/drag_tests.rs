@@ -10,6 +10,8 @@ use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, flatten};
 use std::path::Path;
 
+mod sidebar_move_tests;
+
 const SOURCE_PAGES: usize = 9;
 const PDF_DRAG: crate::dnd::DragPayloadInfo = crate::dnd::DragPayloadInfo {
     file_count: 1,
@@ -475,7 +477,7 @@ fn thumbnail_reorder_intent_escape_and_sidebar_photo_and_overlay_drops() {
         if markup {
             assert!(others.is_empty());
             let decoded = test_output(task);
-            assert!(matches!(decoded, Message::DroppedImage(Some(_), Some(_))));
+            assert!(matches!(decoded, Message::DroppedImage(Some(_), _)));
             let edit = w.update(decoded);
             deliver_once(&mut w, edit, None);
             assert!(w.viewer().unwrap().selected_annotation().is_some());
@@ -719,7 +721,7 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
     deliver_once(&mut w, undo, None);
     assert_eq!(page_widths(&w), [200, 220, 240, 260]);
 
-    // 2. Smooth 60-page sidebar edge scroll scaling without mutating thumbnails_view.0.
+    // 2. A 60-page sidebar's edge scroll scales without moving thumbnails_view.0.
     let sixty = dir.path().join("sixty.pdf");
     make_sized_pdf(&sixty, &[(612.0, 792.0); 60]);
     let mut sw = open_scroll_window(sixty);
@@ -846,7 +848,7 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
     let _ = pdf.window_drag_over(None, WindowCards::BOTH, false, 0.);
     assert!(!pdf.wants_thumb_drag_scroll() && pdf.dragging_gap().is_none());
 
-    // 4. Held sidebar edge acceleration, reset on middle/reversal, noop gaps, limits, and card clearing.
+    // 4. Held edge acceleration, its resets and limits, noop gaps, and card clearing.
     {
         let _guard = THUMBNAIL_DRAG.lock().unwrap();
         for page in [false, true] {
@@ -983,4 +985,95 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
             assert!(pdf.canvas_drop_hover.is_none() && pdf.sidebar_drop_gap().is_none());
         }
     }
+}
+
+fn pending_image_drop() -> (tempfile::TempDir, PdfWindow, Message) {
+    use crate::pdf::viewer::Zoom;
+    let (dir, mut w) = open_form(2);
+    let image = dir.path().join("grade.png");
+    ::image::RgbaImage::from_pixel(20, 20, ::image::Rgba([255, 0, 0, 255]))
+        .save(&image)
+        .unwrap();
+    w.markup_bar = true;
+    w.sidebar = None;
+    w.canvas_bounds.set(iced::Rectangle::new(
+        Point::ORIGIN,
+        iced::Size::new(1200., 1200.),
+    ));
+    let _ = w.update(Message::Viewer(PdfMessage::Zoom(Zoom::To(1.))));
+    let viewer = w.viewer().unwrap();
+    let (x, y) = viewer
+        .layout
+        .to_document(0, prev_pdf::geometry::Point::new(200., 600.))
+        .unwrap();
+    let (decode, others, accepted) = w.drop_in_checked(
+        x - viewer.view.x,
+        y - viewer.view.y,
+        Dropped::Files(vec![image]),
+        Action::Copy,
+        false,
+    );
+    assert!(accepted && others.is_empty());
+    (dir, w, test_output(decode))
+}
+
+#[test]
+fn decoded_image_keeps_its_page_and_position_across_zoom() {
+    use crate::pdf::viewer::Zoom;
+    let (_dir, mut w, decoded) = pending_image_drop();
+    let _ = w.update(Message::Viewer(PdfMessage::Zoom(Zoom::To(0.5))));
+    let edit = w.update(decoded);
+    deliver_once(&mut w, edit, Some("stamp"));
+    let save = w.save_everything();
+    deliver_once(&mut w, save, Some("save"));
+    let doc = MupdfEngine.open(w.path()).unwrap();
+    assert!(
+        doc.annotations(1).unwrap().is_empty(),
+        "stamp landed on page two"
+    );
+    let marks = doc.annotations(0).unwrap();
+    assert_eq!(marks.len(), 1);
+    let center = marks[0].rect.center();
+    assert!(
+        (center.x - 200.).abs() < 0.001 && (center.y - 600.).abs() < 0.001,
+        "{center:?}"
+    );
+}
+
+#[test]
+fn decoded_image_rejects_reordered_pages_and_other_viewers() {
+    for reorder in [true, false] {
+        let (_dir, mut w, decoded) = pending_image_drop();
+        let (_other, mut other) = open_form(2);
+        let receiver = if reorder {
+            let change = w.viewer_mut().unwrap().move_pages(&[0], 2);
+            deliver_once(&mut w, change.map(Message::Viewer), Some("page move"));
+            &mut w
+        } else {
+            &mut other
+        };
+        let edit = receiver.update(decoded);
+        deliver_once(receiver, edit, None);
+        assert!(receiver.viewer().unwrap().selected_annotation().is_none());
+        assert_eq!(
+            receiver.shown_notice(),
+            Some(crate::fl!("pages-insert-cancelled").as_str())
+        );
+    }
+}
+
+#[test]
+fn direct_card_release_keeps_an_exit_overlay() {
+    let (_dir, mut w) = open_form(0);
+    let canvas = iced::Rectangle::new(Point::new(80., 68.), iced::Size::new(940., 548.));
+    w.canvas_bounds.set(canvas);
+    let (_, open) = drop_card_bounds(canvas);
+    let at = (open.center_x(), open.center_y());
+    let _ = w.window_drag_over(Some(at), WindowCards::BOTH, true, 1.);
+    assert_eq!(
+        w.window_drop_target(at.0, at.1),
+        Some(DropTarget::OpenInNewTab)
+    );
+    assert!(!w.has_canvas_drop_overlay());
+    assert!(w.drop_overlay().is_some());
 }

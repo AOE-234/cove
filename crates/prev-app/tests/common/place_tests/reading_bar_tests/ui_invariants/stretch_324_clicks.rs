@@ -183,8 +183,22 @@ fn ui_invariant_324_a_grade_typed_during_a_stretch_reaches_the_question_drawn_un
         stage.frame(vec![]);
         let mut app = stage.app;
         app.shortcut(Action::Save);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         while app.pdf().save_state() != prev::saving::SaveState::Saved {
-            finish(&mut app);
+            assert_ne!(
+                app.pdf().save_state(),
+                prev::saving::SaveState::Failed,
+                "{}",
+                case.name
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "save timed out for {}",
+                case.name
+            );
+            if !prev_test_kit::reading::pump(&mut app) {
+                std::thread::yield_now();
+            }
         }
         set_touch(Touch::Wheel);
         let filled: Vec<(String, u64, String)> = qpdf_fields(&path)

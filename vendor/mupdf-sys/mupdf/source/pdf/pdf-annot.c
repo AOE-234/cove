@@ -4309,12 +4309,17 @@ pdf_set_annot_appearance(fz_context *ctx, pdf_annot *annot, const char *appearan
 	fz_try(ctx)
 	{
 		ap = pdf_dict_get(ctx, annot->obj, PDF_NAME(AP));
-		if (!ap)
+		if (!pdf_is_dict(ctx, ap))
 			ap = pdf_dict_put_dict(ctx, annot->obj, PDF_NAME(AP), 1);
+		else if (pdf_is_indirect(ctx, ap))
+		{
+			/* Cove: annotations on several pages can share this dictionary
+			 * too. Put into it, a grade typed on one page showed on all. */
+			ap = pdf_copy_dict(ctx, ap);
+			pdf_dict_put_drop(ctx, annot->obj, PDF_NAME(AP), ap);
+		}
 
-		if (!state)
-			form = pdf_keep_obj(ctx, pdf_dict_gets(ctx, ap, appearance));
-		else
+		if (state)
 		{
 			if (strcmp(appearance, "N") && strcmp(appearance, "R") && strcmp(appearance, "D"))
 				fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unknown annotation appearance");
@@ -4323,28 +4328,12 @@ pdf_set_annot_appearance(fz_context *ctx, pdf_annot *annot, const char *appearan
 			app = pdf_dict_get(ctx, ap, app_name);
 			if (!app)
 				app = pdf_dict_put_dict(ctx, ap, app_name, 2);
-			form = pdf_keep_obj(ctx, pdf_dict_gets(ctx, ap, appearance));
 		}
-		/* Care required here. Some files have multiple annotations, which share
-		 * appearance streams. As such, we must NOT reuse such appearance streams.
-		 * On the other hand, we cannot afford to always recreate appearance
-		 * streams, as this can lead to leakage of partial edits into the document.
-		 * Any appearance we generate will be in the incremental section, and we
-		 * will never generate shared appearances. As such, we can reuse an
-		 * appearance object only if it is in the incremental section. */
-		if (!pdf_obj_is_incremental(ctx, form))
-		{
-			pdf_drop_obj(ctx, form);
-			form = NULL;
-		}
-		if (!pdf_is_dict(ctx, form))
-		{
-			pdf_drop_obj(ctx, form);
-			form = NULL;
-			form = pdf_new_xobject(ctx, annot->page->doc, bbox, ctm, res, contents);
-		}
-		else
-			pdf_update_xobject(ctx, annot->page->doc, form, bbox, ctm, res, contents);
+		/* Some files have multiple annotations, which share appearance
+		 * streams. As such, we must NOT reuse such appearance streams.
+		 * Cove: nor one added since the file was opened. Inserted pages share
+		 * those too. Cove writes the file whole, without the ones left over. */
+		form = pdf_new_xobject(ctx, annot->page->doc, bbox, ctm, res, contents);
 
 		if (!state)
 			pdf_dict_puts(ctx, ap, appearance, form);

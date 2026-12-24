@@ -2,6 +2,20 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.31 (2026-12-23)
+
+If you have 0.14.30 (or 0.14.24–0.14.29), Cove downloads this update for you.
+
+### Improvements
+
+- **Faster Find, smoother pen, quicker exports.** Find in long Markdown notes and scanned PDFs stays more responsive as you type, live pen drawing is smoother on your Mac, page-range PDF exports avoid writing the file twice, and Find guards against very large pages.
+
+### Bug fixes
+
+- **Grades stay on their own page.** In earlier versions, form boxes that shared a hidden drawing inside a PDF, export, or inserted page could make a typed grade appear on another student's page. Cove now separates those drawings on save, export, and page insert. If you already graded or exported form PDFs in an earlier version, check those files. Note: exporting the exact same page twice in one editable export still links its form boxes.
+- **Safer Split View, drags, exports, renames, redactions, and Trash.** Split View's second pane clears old words and links after a page change or redaction. Exporting pages as pictures refuses to overwrite the open PDF even under different letter casing. Move to Trash checks the open Markdown or PDF revision before closing. If Cove can't move a file's earlier versions when you rename it, it tells you and remembers them, so a later redaction tries to delete them too. Partial redactions still save a clean copy of the PDF without leaving old text behind. Dropped photos stay on the page you aimed at even if you zoom, unexpected window closes rescue unsaved Markdown and photo markup, and whole-copy rescue export works with Sharpen active.
+- **Better typing, Markdown emphasis, see-through layers, and photo controls.** Markdown `*emphasis*` slants cleanly, selecting words after a line break in Markdown lands on the right letters, pasting an image into a text box keeps selected text, extracted and inserted PDF pages preserve see-through layers, and arrow keys or Control-wheel on photo sliders save their changes.
+
 ## 0.14.30 (2026-12-23)
 
 If you have 0.14.29 (or 0.14.24–0.14.28), Cove downloads this update for you.

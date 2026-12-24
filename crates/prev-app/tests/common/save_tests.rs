@@ -97,7 +97,7 @@ fn a_failed_save_at_close_or_quit_keeps_window_open_and_requires_choice() {
         assert!(driver.prev.windows.contains_key(&id));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         if !quit {
-            // Closing again writes nothing and asks; Cancel keeps; Discard closes cleanly.
+            // Closing again writes nothing and asks; Cancel keeps; Discard closes.
             driver.send(Message::CloseRequested(id));
             driver.run_for(Duration::from_millis(200));
             assert!(!driver.closed.contains(&id));
@@ -373,7 +373,7 @@ fn protected_original_keeps_password_across_whole_exports() {
 
 #[test]
 fn share_right_after_edits_writes_first_and_stops_on_replacement() {
-    // PDF: form + note + rotation flushed before Share permits.
+    // PDF: every edit is written before Share.
     let (_dir, path) = form_in_folder();
     let (mut driver, id) = Driver::new().with_file(&path);
     driver.send(Message::WindowFocused(id));
@@ -395,7 +395,7 @@ fn share_right_after_edits_writes_first_and_stops_on_replacement() {
     let size = MupdfEngine.open(&path).unwrap().page_size(0).unwrap();
     assert_eq!((size.width, size.height), (792.0, 612.0));
 
-    // Replacement during the save gate stops Share and leaves replacement untouched.
+    // A file replaced during the save stops Share and stays untouched.
     let (_dir, path) = form_in_folder();
     let (mut driver, id) = Driver::new().with_file(&path);
     driver.send(Message::WindowFocused(id));
@@ -408,7 +408,7 @@ fn share_right_after_edits_writes_first_and_stops_on_replacement() {
     assert_eq!(prev::share_macos::take_settled(), Some(false));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    // A whole export leaves subsequent edits saveable and shareable.
+    // After a whole export, edits still save and share.
     let (dir, path) = form_in_folder();
     let (mut driver, id) = Driver::timed(25).with_file(&path);
     driver.send(Message::WindowFocused(id));
@@ -777,7 +777,7 @@ fn pdfkit_renders_saved_ink_and_rectangle_in_color() {
     assert_eq!(std::fs::read(&other).unwrap(), untouched);
     assert!(notes_on_disk(&other).is_empty());
 
-    // PDFKit reports the correct colors even when the drawing is blank or black.
+    // PDFKit reports the right colors even for a blank or black drawing.
     for file in [&path, &copy] {
         let png = file.with_extension("png");
         assert!(
@@ -817,8 +817,7 @@ fn perform_save_writes_grade_immediately_to_intended_same_named_pdf() {
     std::fs::write(&path_b, fixture::form_fixture()).unwrap();
     let b_before = std::fs::read(&path_b).unwrap();
 
-    // Long autosave delay (60 s): Message::Perform(Action::Save) must write immediately,
-    // not sit silently until autosave fires.
+    // Save writes at once, however long until the next autosave.
     let mut driver = Driver::timed(60_000);
     let win_a = driver.open(&path_a);
     let _win_b = driver.open(&path_b);
@@ -988,6 +987,8 @@ fn print_and_link_replies_preserve_a_real_save_failure() {
     let doc = d.prev.doc(w);
     d.send_pdf(doc, OpenUriFinished(Err("Link failed".into())));
     assert_eq!(d.pdf(w).unwrap().notice(), Some("Link failed"));
+    d.send_pdf(doc, PrintFinished(Err("Print failed".into())));
+    assert_eq!(d.pdf(w).unwrap().notice(), Some("Print failed"));
     d.send_pdf(doc, pdf_window::Message::DismissNotice);
     let _guard = ReadOnlyFolder::lock_parent(&path);
     d.edit(w, fill(&path, "Grade A"));

@@ -283,12 +283,10 @@ impl PdfWindow {
         let over_open = shown && cards.tabs > 0 && self.open_card_rect(cards).contains(point);
         let on_pages = chosen && cards.add && self.drops_on_pages(x, y);
         let opened_sidebar = self.drag_prev_sidebar;
+        let hover = self.canvas_drop_hover;
         let target = self.take_drop_target(x, y, false);
         // The cards go where they are, fading out.
-        if let Some(hover) = self
-            .canvas_drop_hover
-            .or(self.drop_leaving.map(|(hover, ..)| hover))
-        {
+        if let Some(hover) = hover.or(self.drop_leaving.map(|(hover, ..)| hover)) {
             let now = std::time::Instant::now();
             let from = self.drop_fade_in.map_or(1.0, |fade| fade.at(now));
             self.drop_leaving = Some((hover, Some(cards), Fade::new(now, from, 0.0, Fade::OUT)));
@@ -559,15 +557,18 @@ impl PdfWindow {
             }
             // A photo dropped on the canvas is an edit only during markup
             // (and never when the user explicitly chose Open in New Tab).
-            Dropped::Files(paths)
-                if !explicit_open_tab
-                    && self.markup_bar
-                    && paths.len() == 1
-                    && at.is_some_and(|(x, y)| {
-                        self.viewer()
-                            .is_some_and(|viewer| viewer.layout.hit(x, y).is_some())
-                    }) =>
-            {
+            Dropped::Files(paths) if !explicit_open_tab && self.markup_bar && paths.len() == 1 => {
+                let Some(target) = at.and_then(|(x, y)| {
+                    let viewer = self.viewer()?;
+                    let (page, point) = viewer.layout.hit(x, y)?;
+                    Some(ImageDrop {
+                        order: PageOrder::of(viewer),
+                        page,
+                        point,
+                    })
+                }) else {
+                    return (Task::none(), paths, true);
+                };
                 let path = paths[0].clone();
                 let Ok(Some(crate::filetype::FileKind::Image(format))) =
                     crate::filetype::detect_path(&path)
@@ -581,7 +582,7 @@ impl PdfWindow {
                                 .ok()
                                 .and_then(|bytes| crate::paste::decode(&bytes, format))
                         }),
-                        move |result| Message::DroppedImage(result.ok().flatten(), at),
+                        move |result| Message::DroppedImage(result.ok().flatten(), target.clone()),
                     ),
                     Vec::new(),
                     true,

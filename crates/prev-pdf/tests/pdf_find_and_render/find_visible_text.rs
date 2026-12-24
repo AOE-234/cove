@@ -306,3 +306,19 @@ fn visible_white_outline_ocr_grades_and_rotated_reading_order() {
         }
     }
 }
+
+#[test]
+fn find_keeps_text_when_a_poster_or_many_layers_exceed_the_grid_budget() {
+    // The usual visibility pass removes the covered word. At either
+    // limit Find should fall back to the unfiltered text, not a partial grid.
+    for (scale, layers, expected) in [(1, 1, 0), (4, 1, 1), (1, 1300, 1)] {
+        let mut content = b"BT /F1 12 Tf 60 500 Td (keyword) Tj ET\n".to_vec();
+        content.extend(b"1 g 0 0 612 792 re f\n".repeat(layers));
+        let bytes = page_pdf(&content, &format!("/UserUnit {scale}"), vec![]);
+        assert_eq!(
+            found(&bytes, "keyword").len(),
+            expected,
+            "scale {scale}, layers {layers}"
+        );
+    }
+}

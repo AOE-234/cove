@@ -164,7 +164,7 @@ pub fn write_if_unchanged(
 /// any file already exists at `path` (including one created concurrently after
 /// a Save dialog choice).
 pub fn write_create_new(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
-    create_new(path, contents, None)
+    create_new(path, contents, None, true)
 }
 
 /// Reopen and validate the synced sibling before exclusively publishing
@@ -174,7 +174,13 @@ pub fn write_validated_new(
     contents: &[u8],
     validate: impl Fn(&[u8]) -> io::Result<()>,
 ) -> io::Result<FileIdentity> {
-    create_new(path, contents, Some(&validate))
+    create_new(path, contents, Some(&validate), true)
+}
+
+/// As [`write_create_new`], for one of several files going into a folder.
+/// Call [`sync_parent`] once after the last, even if one failed.
+pub fn write_one_of_several(path: &Path, contents: &[u8]) -> io::Result<()> {
+    create_new(path, contents, None, false).map(drop)
 }
 
 type Validator<'a> = &'a dyn Fn(&[u8]) -> io::Result<()>;
@@ -182,18 +188,12 @@ fn create_new(
     path: &Path,
     contents: &[u8],
     validate: Option<Validator<'_>>,
+    sync: bool,
 ) -> io::Result<FileIdentity> {
     crate::paths::refuse_real_folder_in_tests(path);
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let temp_path = temp_sibling(path);
     // Only enter cleanup after we actually acquired this temporary name.
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-    let mut file = options.open(&temp_path)?;
+    let mut file = create_temp(&temp_path)?;
     let result = (|| {
         file.write_all(contents)?;
         file.sync_all()?;
@@ -209,13 +209,22 @@ fn create_new(
         }
         let published = publish_new(path, contents, identity, fs::hard_link(&temp_path, path))?;
         let _ = fs::remove_file(&temp_path);
-        sync_folder(parent);
+        if sync {
+            sync_parent(path);
+        }
         Ok(published)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
     }
     result
+}
+
+fn create_temp(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    options.open(path)
 }
 
 fn publish_new(
@@ -270,20 +279,13 @@ fn write_with(
     if let Some(expected) = expected {
         expected.require_at(path)?;
     }
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let existing_mode = fs::symlink_metadata(path)
         .ok()
         .filter(|metadata| !metadata.is_symlink())
         .map(|metadata| metadata.permissions());
     let temp_path = temp_sibling(path);
 
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-    let mut file = options.open(&temp_path)?;
+    let mut file = create_temp(&temp_path)?;
     let mut cleanup = true;
     let result = (|| {
         file.write_all(contents)?;
@@ -308,11 +310,10 @@ fn write_with(
             identity.require_at(&temp_path)?;
             cleanup = false;
             exchange_revision(&temp_path, path, expected, &identity)?;
-            sync_folder(parent);
-            return Ok(identity);
+        } else {
+            fs::rename(&temp_path, path)?;
         }
-        fs::rename(&temp_path, path)?;
-        sync_folder(parent);
+        sync_parent(path);
         Ok(identity)
     })();
     if result.is_err() && cleanup {
@@ -418,8 +419,8 @@ fn exchange_revision(
 
 /// The name has already been committed. A volume that cannot sync a
 /// directory must not make us report failure and retain the old identity.
-fn sync_folder(folder: &Path) {
-    let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+pub fn sync_parent(path: &Path) {
+    let _ = fs::File::open(path.with_file_name(".")).and_then(|folder| folder.sync_all());
 }
 
 /// A name of its own beside `path`. macOS allows 255 characters, so a long

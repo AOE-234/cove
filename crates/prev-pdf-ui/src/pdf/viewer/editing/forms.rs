@@ -106,7 +106,9 @@ impl PdfViewer {
                 let scan = self.current(
                     async move {
                         for (page, after) in std::iter::once((p, from)).chain(pages) {
-                            let markup = handle.markup(page).await.ok()?.ok()?;
+                            let Ok(markup) = handle.markup(page).await.ok()? else {
+                                continue;
+                            };
                             if let Some(field) = next(&markup.fields, after, back) {
                                 return Some(Box::new((page, field.clone())));
                             }

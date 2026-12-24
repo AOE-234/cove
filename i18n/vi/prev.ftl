@@ -578,7 +578,6 @@ error-pdf-closed = tài liệu đã đóng
 error-pdf-saved-unreadable = tài liệu đã lưu không còn mở được
 error-image-read = không thể đọc tệp: { $detail }
 error-image-invalid = hình ảnh bị hỏng hoặc không hợp lệ: { $detail }
-error-image-missing-library = để mở định dạng này cần có { $library }, nhưng thư viện này chưa được cài đặt
 error-image-unsupported = hình ảnh { $format } chưa được hỗ trợ
 error-image-encode = không thể mã hóa hình ảnh: { $detail }
 error-exif-malformed = dữ liệu EXIF bị lỗi

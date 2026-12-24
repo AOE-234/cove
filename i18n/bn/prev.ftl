@@ -588,7 +588,6 @@ error-pdf-closed = নথি বন্ধ হয়ে গেছে
 error-pdf-saved-unreadable = সংরক্ষিত নথিটি আর খোলে না
 error-image-read = ফাইলটি পড়া যায় না: { $detail }
 error-image-invalid = ছবিটি ক্ষতিগ্রস্ত বা অবৈধ: { $detail }
-error-image-missing-library = এই ফরম্যাট খুলতে { $library } দরকার, যা ইনস্টল করা নেই
 error-image-unsupported = { $format } ছবি এখনও সমর্থিত নয়
 error-image-encode = ছবিটি এনকোড করা যায় না: { $detail }
 error-exif-malformed = EXIF ডেটা ত্রুটিপূর্ণ

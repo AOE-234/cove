@@ -590,7 +590,6 @@ error-pdf-closed = دستاویز بند ہو گئی
 error-pdf-saved-unreadable = محفوظ کی گئی دستاویز اب نہیں کھلتی
 error-image-read = فائل نہیں پڑھی جا سکتی: { $detail }
 error-image-invalid = تصویر خراب یا غلط ہے: { $detail }
-error-image-missing-library = اس فارمیٹ کو کھولنے کے لیے { $library } درکار ہے، جو انسٹال نہیں ہے
 error-image-unsupported = { $format } تصاویر ابھی معاون نہیں ہیں
 error-image-encode = تصویر انکوڈ نہیں کی جا سکتی: { $detail }
 error-exif-malformed = EXIF ڈیٹا خراب ہے

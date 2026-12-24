@@ -219,9 +219,12 @@ impl Prev {
         };
         // Use the same snapshot for this check and the eventual move.
         // A password prompt (or a delayed file watcher) can still name
-        // the old PDF after something else has taken its place.
+        // the old document after something else has taken its place.
         for (path, observed) in &question.files {
             let changed = all_showing(&self.windows, path).into_iter().any(|doc| {
+                if let Some(md) = self.markdown_mut(doc) {
+                    return md.file_identity() != observed.as_ref();
+                }
                 self.pdf_mut(doc)
                     .and_then(|pdf| pdf.file_stamp())
                     .is_some_and(|stamp| Some(&pdf_file_identity(stamp)) != observed.as_ref())
@@ -275,29 +278,19 @@ impl Prev {
         }
     }
 
-    /// Tab `doc` has just written its file. A warning still waiting on
-    /// that file now takes it as Cove wrote it, so Cove's own autosave
-    /// while the warning is up does not count as another app's change; a
-    /// change by another app after this still keeps the file where it is.
-    /// Cove's save refuses a file another app replaced, so this only ever
-    /// follows a write of Cove's own.
-    pub(super) fn trash_question_saw_own_save(&mut self, doc: DocId) {
-        if self.trash_questions.is_empty() {
-            return;
-        }
-        let Some(pdf) = self.pdf_mut(doc) else {
-            return;
-        };
-        let path = pdf.path().to_path_buf();
-        let Some(stamp) = pdf.file_stamp() else {
-            return;
-        };
-        let written = pdf_file_identity(stamp);
+    /// Only a revision returned by Cove's own write can replace the one
+    /// observed at the prompt. Never adopt whatever is now at the path.
+    pub(super) fn trash_saw_save(&mut self, path: &Path, written: FileIdentity) {
         for question in self.trash_questions.values_mut() {
             for (file, identity) in &mut question.files {
-                if *file == path && identity.is_some() {
+                if file == path && identity.is_some() {
                     *identity = Some(written.clone());
                 }
+            }
+        }
+        for file in self.trash_batches.iter_mut().flat_map(|b| &mut b.waiting) {
+            if file.path == path && file.identity.is_some() {
+                file.identity = Some(written.clone());
             }
         }
     }
@@ -339,14 +332,10 @@ impl Prev {
         let mut batch = Batch::default();
         for (path, identity) in question.files {
             let docs = all_showing(&self.windows, &path);
-            // The file is checked against how it was when Cove asked, when
-            // it moves. Only a tab that will write its edits first changes
-            // it; Cove's own save then refuses a file another app replaced
-            // (an open file with nothing to save is checked too).
-            let writes = docs
-                .iter()
-                .any(|doc| self.save_state(*doc) != SaveState::Saved);
-            let identity = if writes { None } else { identity };
+            if identity.is_none() {
+                batch.stayed.push((path, refusal_words(&Refusal::Missing)));
+                continue;
+            }
             for doc in docs {
                 // The person agreed to move the file: typing in a Markdown
                 // file is saved into it without asking again. A photo's

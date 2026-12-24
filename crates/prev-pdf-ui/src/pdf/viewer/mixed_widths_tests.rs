@@ -112,6 +112,12 @@ fn portrait_and_wide_scroll_centring_and_queued_scroll_reports() {
     // 2. Scrolling through the entire mixed book keeps portrait x steady and centres wide pages.
     go_to(&mut v, 0);
     let (mut portrait_x, mut with_wide, mut without_wide) = (None::<f32>, 0, 0);
+    let (_dir, mut restored) = mixed_pdf();
+    let _ = restored.restore_live_place(v.live_place());
+    assert_eq!(
+        (restored.current, restored.layout.zoom, restored.view),
+        (v.current, zoom, v.view)
+    );
     let bottom = v.layout.content.height - v.view.height;
     while v.view.y < bottom {
         let _ = v.update(PdfMessage::CanvasView(Area {

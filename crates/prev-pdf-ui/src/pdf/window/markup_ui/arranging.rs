@@ -186,14 +186,6 @@ impl Fit {
     }
 }
 
-/// Compatibility for automation that already opens the markup catalog.
-/// Both messages use the same state and view as Customize Toolbar.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Change {
-    Open,
-    Done,
-}
-
 /// Pure single-source-of-truth geometry for one card in the catalog body.
 #[derive(Clone, Copy, Debug)]
 struct CardBox {

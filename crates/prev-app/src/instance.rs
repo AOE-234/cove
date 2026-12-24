@@ -42,6 +42,13 @@ pub fn claim_or_forward(socket: &Path, paths: &[PathBuf]) -> io::Result<Role> {
             .mode(0o700)
             .create(dir)?;
     }
+    // Another starter waits here, then finds the socket of the first.
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(socket.with_extension("lock"))?;
+    lock.lock()?;
     for _ in 0..2 {
         match UnixListener::bind(socket) {
             Ok(listener) => {
@@ -168,8 +175,7 @@ mod tests {
 
     const STALE_SOCKET: &str = "PREV_STALE_SOCKET";
 
-    /// Run by `stale_socket_is_replaced` in its own process: binds the socket
-    /// and exits, leaving the file behind with nothing listening.
+    /// Binds the socket and exits, leaving the file with nothing listening.
     #[test]
     #[ignore = "helper process for stale_socket_is_replaced"]
     fn bind_stale_socket_helper() {
@@ -198,10 +204,28 @@ mod tests {
             .unwrap();
         assert!(status.success());
         assert!(socket.exists(), "socket file outlives its listener");
-        assert!(matches!(
-            claim_or_forward(&socket, &[]).unwrap(),
-            Role::Primary(_)
-        ));
+        let barrier = std::sync::Barrier::new(2);
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            for name in ["/a.pdf", "/b.pdf"] {
+                let (send, socket, barrier) = (send.clone(), &socket, &barrier);
+                scope.spawn(move || {
+                    let paths = vec![PathBuf::from(name)];
+                    barrier.wait();
+                    if let Role::Primary(listener) = claim_or_forward(socket, &paths).unwrap() {
+                        send.send((true, paths)).unwrap();
+                        listener.spawn(move |request| send.send((false, request)).unwrap());
+                    }
+                });
+            }
+        });
+        let mut received = [(); 2].map(|_| receive.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert_ne!(received[0].0, received[1].0);
+        received.sort_by_key(|(_, paths)| paths.clone());
+        assert_eq!(
+            received.map(|(_, paths)| paths),
+            [["/a.pdf"], ["/b.pdf"]].map(|p| p.map(PathBuf::from))
+        );
     }
 
     #[test]

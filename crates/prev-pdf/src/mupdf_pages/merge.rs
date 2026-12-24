@@ -8,19 +8,20 @@ use super::*;
 /// nowhere, as a `null` does.
 type Content = (Vec<u8>, Vec<i32>);
 
-/// In `copy`, a document about to be written whole: points every reference
-/// to one of several equal objects at the first of them, so writing leaves
-/// the others out. Pages and streams stay apart. MuPDF merges the same
-/// objects at clean-up level 3, but by comparing each with every other: ten
-/// seconds for a tagged textbook.
+/// Deduplicates equal indirect objects in `copy`, keeping streams, pages, and
+/// page annotations (with their owned sub-objects) separate.
 pub(super) fn merge_equal_objects(copy: &PdfDocument) -> Result<()> {
-    let mut pages = HashSet::new();
+    let mut apart = HashSet::new();
     for index in 0..page_count(copy)? {
-        pages.insert(copy.find_page(index as i32)?.as_indirect().unwrap_or(0));
+        let page = copy.find_page(index as i32)?;
+        apart.insert(page.as_indirect().unwrap_or(0));
+        if let Some(marks) = page.get_dict("Annots")? {
+            keep_apart(&marks, &mut apart, 0)?;
+        }
     }
     let mut contents = BTreeMap::new();
     let found = walk_objects(copy, |number, object| {
-        if !pages.contains(&number)
+        if !apart.contains(&number)
             && !is_page_node(object)?
             && !copy.new_indirect(number, 0)?.is_stream()?
         {
@@ -78,6 +79,30 @@ pub(super) fn merge_equal_objects(copy: &PdfDocument) -> Result<()> {
         }
     }
     redirect(copy, copy.trailer()?, &to, 0)
+}
+
+fn keep_apart(value: &PdfObject, apart: &mut HashSet<i32>, depth: u32) -> Result<()> {
+    const AWAY: [&[u8]; 6] = [b"P", b"Popup", b"IRT", b"Dest", b"A", b"AA"];
+    let known = value.is_indirect()? && !apart.insert(value.as_indirect()?);
+    if known || depth > FIELD_DEPTH || value.is_stream()? {
+        return Ok(());
+    }
+    if value.is_array()? {
+        for index in 0..value.len()? {
+            if let Some(item) = value.get_array(index as i32)? {
+                keep_apart(&item, apart, depth + 1)?;
+            }
+        }
+    } else if value.is_dict()? {
+        for (key, item) in dict_entries(value)? {
+            if let Some(item) = item
+                && !AWAY.contains(&&key[..])
+            {
+                keep_apart(&item, apart, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn refer(to: i32, content: &mut Content) {

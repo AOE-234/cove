@@ -578,7 +578,6 @@ error-pdf-closed = dokumen ditutup
 error-pdf-saved-unreadable = dokumen yang disimpan tidak dapat dibuka lagi
 error-image-read = tidak dapat membaca berkas: { $detail }
 error-image-invalid = gambar rusak atau tidak valid: { $detail }
-error-image-missing-library = membuka format ini memerlukan { $library }, yang belum terpasang
 error-image-unsupported = gambar { $format } belum didukung
 error-image-encode = tidak dapat mengodekan gambar: { $detail }
 error-exif-malformed = data EXIF rusak

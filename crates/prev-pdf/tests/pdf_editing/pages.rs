@@ -1220,7 +1220,7 @@ fn layered_selection_and_print_copy_keep_hidden_layers_and_drop_omitted_pages() 
 fn export_before_autosave_signed_saves_and_rollback_safety() {
     let dir = tempfile::tempdir().unwrap();
 
-    // 1. Export before autosave preserves the grade in both the exported copy and saved original.
+    // 1. A grade not yet saved reaches both the export and the saved original.
     let (handle, _, path) = open_handle(&dir, "grade.pdf", &common::navigation_fixture());
     edit_doc(&handle, 0, Edit::Add(note("Grade B", 10.0), None));
     let copy = dir.path().join("exported.pdf");
@@ -1237,7 +1237,7 @@ fn export_before_autosave_signed_saves_and_rollback_safety() {
         );
     }
 
-    // 2. Normal save preserves signed PDF prefix bytes (and passes pdfsig if installed).
+    // 2. Neither an export nor a save changes the signed bytes.
     let signed = include_bytes!("../common/signed.pdf");
     let (handle, _, path) = open_handle(&dir, "signed.pdf", signed);
     page_edit(
@@ -1247,6 +1247,7 @@ fn export_before_autosave_signed_saves_and_rollback_safety() {
             quarter_turns: 1,
         },
     );
+    export_handle(&handle, ExportOptions::default(), &copy);
     save_handle(&handle, &path);
     assert!(std::fs::read(&path).unwrap().starts_with(signed));
     assert_eq!(
@@ -1265,7 +1266,7 @@ fn export_before_autosave_signed_saves_and_rollback_safety() {
         );
     }
 
-    // 3. Invalid multi-page edits and failed restores roll back cleanly without breaking retry.
+    // 3. Invalid page edits and failed restores roll back and can be retried.
     let (handle, info, _) = open_handle(&dir, "rollback.pdf", &common::navigation_fixture());
     for change in [
         PageEdit::Rotate {
@@ -1375,4 +1376,40 @@ fn opening_snapshot_protects_signed_original_and_rejects_short_reads() {
         result,
         Err(mupdf::Error::Io(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof
     ));
+}
+
+#[test]
+fn page_group_survives_extract_insert_and_range_export() {
+    let bytes = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Group 4 0 R >>".to_vec(),
+        b"<< /S /Transparency /CS /DeviceRGB /I true >>".to_vec(),
+    ]);
+    let mut doc = MupdfEngine.open_bytes(&bytes).unwrap();
+    let extracted = doc.extract_pages(&[0]).unwrap();
+    let exported = doc
+        .export(&ExportOptions {
+            pages: Some(vec![0]),
+            ..Default::default()
+        })
+        .unwrap();
+    doc.insert_document(1, &bytes).unwrap();
+    for (copy, page) in [(extracted, 0), (exported, 0), (doc.save().unwrap(), 1)] {
+        let pdf = mupdf::pdf::PdfDocument::from_bytes(&copy).unwrap();
+        let group = pdf
+            .find_page(page)
+            .unwrap()
+            .get_dict("Group")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            group.get_dict("S").unwrap().unwrap().as_name().unwrap(),
+            b"Transparency"
+        );
+        assert_eq!(
+            group.get_dict("CS").unwrap().unwrap().as_name().unwrap(),
+            b"DeviceRGB"
+        );
+    }
 }

@@ -3,9 +3,9 @@
 //! current match.
 
 use crate::bar::results::{List, Snippet};
+use crate::ui::reading::search::Pattern;
 use iced::widget::text_editor::{Cursor, Position};
 use std::any::Any;
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
@@ -139,13 +139,25 @@ impl Look {
 pub const MARK_RADIUS: f32 = 3.0;
 pub const RING_WIDTH: f32 = 1.0;
 
+#[derive(Default)]
+pub struct Index(RefCell<std::collections::HashMap<String, Arc<[Range<usize>]>>>);
+
+impl Index {
+    pub fn clear(&mut self) {
+        self.0.get_mut().clear();
+    }
+}
+
+pub type Marks = Vec<(Range<usize>, Highlight)>;
+
 /// The search as the document is drawn: what to find, which match is the
 /// current one, and a count of the matches drawn so far, which numbers
 /// them in document order. The count lives with the window, so it can be
 /// read once the document is drawn.
 #[derive(Clone)]
 pub struct Finder<'a> {
-    query: &'a str,
+    pattern: Option<Pattern>,
+    index: Option<&'a Index>,
     current: Option<usize>,
     count: &'a Cell<usize>,
     look: Look,
@@ -157,7 +169,8 @@ impl<'a> Finder<'a> {
     pub fn new(query: &'a str, current: Option<usize>, count: &'a Cell<usize>, look: Look) -> Self {
         count.set(0);
         Self {
-            query: query.trim(),
+            pattern: Pattern::new(query),
+            index: None,
             current,
             count,
             look,
@@ -175,10 +188,34 @@ impl<'a> Finder<'a> {
         self
     }
 
-    /// Whether `span` is (part of) the current match: only it has a ring.
-    pub fn current_highlight(&self, span: &Span<'_, Uri>) -> bool {
-        span.highlight
-            .is_some_and(|highlight| highlight.border.width > 0.0)
+    pub fn indexed(mut self, index: Option<&'a Index>) -> Self {
+        self.index = index;
+        self
+    }
+
+    /// Count code lines even when the widget itself is reused. Replay
+    /// without recording the results a second time when it needs rebuilding.
+    pub fn code_key(&self, source: &str) -> Option<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        self.pattern.as_ref()?;
+        let first = self.count();
+        let colors = [self.look.current_color, self.look.ring].map(iced::Color::into_rgba8);
+        let mut hash = DefaultHasher::new();
+        (first, self.current, colors).hash(&mut hash);
+        for (line, text) in source.lines().enumerate() {
+            for (range, _) in self.mark_text(text) {
+                (line, range).hash(&mut hash);
+            }
+        }
+        (self.count() != first).then(|| hash.finish())
+    }
+
+    pub fn replay<'b>(&'b self, count: &'b Cell<usize>) -> Finder<'b> {
+        Finder {
+            count,
+            lines: None,
+            ..self.clone()
+        }
     }
 
     /// How many matches were drawn.
@@ -190,10 +227,10 @@ impl<'a> Finder<'a> {
     /// diagram or display equation) so Find includes its source text and
     /// scrolls to the current match.
     pub fn count_block(&self, source: &str) -> (bool, bool) {
-        if self.query.is_empty() {
+        let Some(pattern) = &self.pattern else {
             return (false, false);
-        }
-        let found = find_all(source, self.query);
+        };
+        let found = pattern.ranges(source);
         if let Some(lines) = self.lines {
             record(&mut lines.borrow_mut(), 0, source, &found);
         }
@@ -208,73 +245,60 @@ impl<'a> Finder<'a> {
         (true, current)
     }
 
-    /// `spans` with the matches highlighted, and whether the current match
-    /// is among them.
-    pub fn mark(&self, spans: &[Span<'static, Uri>]) -> (Spans, bool) {
-        if self.query.is_empty() {
-            return (spans.to_vec(), false);
+    pub fn mark(&self, spans: &[Span<'static, Uri>]) -> Marks {
+        if self.pattern.is_none() {
+            return Vec::new();
         }
         let text: String = spans.iter().map(|span| span.text.as_ref()).collect();
-        let found = find_all(&text, self.query);
+        self.mark_text(&text)
+    }
+
+    pub fn mark_text(&self, text: &str) -> Marks {
+        let Some(pattern) = &self.pattern else {
+            return Vec::new();
+        };
+        let found: Arc<[Range<usize>]> = if let Some(index) = self.index {
+            let mut cache = index.0.borrow_mut();
+            cache.get(text).cloned().unwrap_or_else(|| {
+                let ranges: Arc<[_]> = pattern.ranges(text).into();
+                cache.insert(text.to_owned(), ranges.clone());
+                ranges
+            })
+        } else {
+            pattern.ranges(text).into()
+        };
         if let Some(lines) = self.lines {
-            record(&mut lines.borrow_mut(), 0, &text, &found);
-        }
-        if found.is_empty() {
-            return (spans.to_vec(), false);
+            record(&mut lines.borrow_mut(), 0, text, &found);
         }
         let first = self.count.get();
         self.count.set(first + found.len());
-        let current = self
-            .current
-            .filter(|current| (first..first + found.len()).contains(current))
-            .map(|current| current - first);
-
-        let mut marked = Vec::with_capacity(spans.len() + found.len() * 2);
-        let mut start = 0;
-        for span in spans {
-            let end = start + span.text.len();
-            // Cut the span where matches start and end inside it.
-            let mut cuts = vec![start, end];
-            for range in &found {
-                for cut in [range.start, range.end] {
-                    if cut > start && cut < end {
-                        cuts.push(cut);
-                    }
-                }
-            }
-            cuts.sort_unstable();
-            cuts.dedup();
-            for piece in cuts.windows(2) {
-                let (from, to) = (piece[0], piece[1]);
-                let mut part = span.clone();
-                part.text = Cow::Owned(text[from..to].to_owned());
-                if let Some(index) = found
-                    .iter()
-                    .position(|range| range.start <= from && to <= range.end)
-                {
-                    part.highlight = Some(if Some(index) == current {
-                        Highlight {
-                            background: self.look.current_color.into(),
-                            border: border::rounded(MARK_RADIUS)
-                                .width(RING_WIDTH)
-                                .color(self.look.ring),
-                        }
+        found
+            .iter()
+            .enumerate()
+            .map(|(i, range)| {
+                let current = self.current == Some(first + i);
+                let highlight = Highlight {
+                    background: if current {
+                        self.look.current_color
                     } else {
-                        Highlight {
-                            background: self.look.match_color.into(),
-                            border: border::rounded(MARK_RADIUS),
-                        }
-                    });
-                }
-                marked.push(part);
-            }
-            start = end;
-        }
-        (marked, current.is_some())
+                        self.look.match_color
+                    }
+                    .into(),
+                    border: if current {
+                        border::rounded(MARK_RADIUS)
+                            .width(RING_WIDTH)
+                            .color(self.look.ring)
+                    } else {
+                        border::rounded(MARK_RADIUS)
+                    },
+                };
+                (range.clone(), highlight)
+            })
+            .collect()
     }
 }
 
-/// Where `needle` occurs in `haystack`, without overlaps, matched as Find
+/// Where `needle` occurs/// Where `needle` occurs in `haystack`, without overlaps, matched as Find
 /// matches everywhere in Cove: ignoring case and accents, with curly and
 /// straight quotes alike and any run of spaces matching a space.
 pub fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
@@ -298,9 +322,6 @@ impl Finder<'_> {
         let content = content.into();
         // Keep matched blocks in the same widget tree when stepping. Removing
         // their wrappers would discard text layout throughout the document.
-        if hits.is_empty() {
-            return content;
-        }
         Element::new(Current {
             content,
             hits,
@@ -384,7 +405,7 @@ impl Operation<Target> for Reveal {
         else {
             return;
         };
-        if self.current.is_some_and(|i| !hits.contains(&i)) {
+        if hits.is_empty() || self.current.is_some_and(|i| !hits.contains(&i)) {
             return;
         }
         let top = content.y + offset.y;
@@ -450,13 +471,11 @@ mod tests {
         let count = Cell::new(0);
         let finder = Finder::new("ld te", None, &count, look());
         let spans: Spans = vec![Span::new("bold"), Span::new(" text")];
-        let (marked, current) = finder.mark(&spans);
-        let texts: Vec<&str> = marked.iter().map(|span| span.text.as_ref()).collect();
-        assert_eq!(texts, ["bo", "ld", " te", "xt"]);
-        assert!(marked[1].highlight.is_some() && marked[2].highlight.is_some());
-        assert!(marked[0].highlight.is_none() && marked[3].highlight.is_none());
+        let marked = finder.mark(&spans);
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].0, 2..7);
+        assert_eq!(marked[0].1.border.width, 0.);
         assert_eq!(finder.count(), 1);
-        assert!(!current);
     }
 
     #[test]
@@ -495,8 +514,13 @@ mod tests {
         let finder = Finder::new("a", Some(2), &count, look());
         let one: Spans = vec![Span::new("a a")];
         let two: Spans = vec![Span::new("a")];
-        assert!(!finder.mark(&one).1);
-        assert!(finder.mark(&two).1);
+        assert!(
+            finder
+                .mark(&one)
+                .iter()
+                .all(|(_, mark)| mark.border.width == 0.)
+        );
+        assert_eq!(finder.mark(&two)[0].1.border.width, RING_WIDTH);
         assert_eq!(finder.count(), 3);
     }
 }

@@ -488,7 +488,7 @@ impl TextLayout {
     }
 
     /// The page's words as [`crate::find::letters`] gives them.
-    pub(crate) fn letters(&self) -> String {
+    pub fn letters(&self) -> String {
         let chars = self.lines.iter().flat_map(|line| &line.chars);
         crate::find::letters(chars.map(|ch| ch.character))
     }

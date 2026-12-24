@@ -165,6 +165,12 @@ pub struct Style {
     pub wrap_width: Option<f32>,
 }
 
+impl Style {
+    pub fn dash_length(&self) -> f32 {
+        (self.line_width * 3.0).max(3.0)
+    }
+}
+
 impl Default for Style {
     fn default() -> Self {
         Self {

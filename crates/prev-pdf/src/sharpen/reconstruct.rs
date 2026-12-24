@@ -510,7 +510,6 @@ mod tests {
                 }
                 let min = peaks.iter().copied().min().unwrap();
                 let max = peaks.iter().copied().max().unwrap();
-                eprintln!("{strength:?} opacity={opacity} diagonal peaks {min}..{max}");
                 assert!(min >= 130 && max - min < 35);
             }
         }

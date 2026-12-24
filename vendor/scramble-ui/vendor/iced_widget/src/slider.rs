@@ -320,11 +320,23 @@ where
                 T::from_f64(new_value)
             };
 
+            let discrete = matches!(
+                event,
+                Event::Keyboard(_)
+                    | Event::Mouse(mouse::Event::WheelScrolled { .. })
+            ) || state.keyboard_modifiers.command()
+                && matches!(
+                    event,
+                    Event::Mouse(mouse::Event::ButtonPressed(_))
+                );
             let change = |new_value: T| {
                 if (self.value.into() - new_value.into()).abs() > f64::EPSILON {
                     shell.publish((self.on_change)(new_value));
 
                     self.value = new_value;
+                    if discrete && let Some(release) = self.on_release.clone() {
+                        shell.publish(release);
+                    }
                 }
             };
 
@@ -378,7 +390,7 @@ where
 
                         if *delta < 0.0 {
                             let _ = decrement(current_value).map(change);
-                        } else {
+                        } else if *delta > 0.0 {
                             let _ = increment(current_value).map(change);
                         }
 

@@ -1,5 +1,4 @@
-//! Headless speed measurements for prev, on made-up files only. Not part
-//! of the app and never installed.
+//! Headless speed measurements on made-up files. Never installed.
 //!
 //! ```text
 //! prev-speed open-sample FILE         macOS open ms, sampled peak and retained heap MiB
@@ -29,17 +28,19 @@
 //! prev-speed laser                    laser pointer drawing
 //! prev-speed markdown DIR [ROUNDS]    Markdown parsing and diagrams
 //! prev-speed find-bench DIR [ROUNDS]  Find in PDF and Markdown
+//! prev-speed gap DIR       exports, OCR typing and long Markdown
 //! prev-speed save-bench DIR OUT [ROUNDS]  repeated saves
-//! prev-speed fonts                    time to read the system font list (once per process)
-//! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
+//! prev-speed fonts                    reading the system font list, once a process
+//! prev-speed save DIR OUT             edits and exports, written to OUT
 //! ```
 //!
-//! The screen is a 16-inch MacBook Pro's: 3456 × 2234 pixels at 2× (1728 × 1117
-//! points), a full-screen window whose page area is about 1728 × 1070.
+//! The screen is the user's MacBook's at 2×: 1728 × 1117 points, full screen,
+//! the page area about 1728 × 1070.
 
 mod find_bench;
 mod fixtures;
 mod folder_bench;
+mod gap;
 mod markup_bench;
 mod media_bench;
 mod open_sample;
@@ -64,7 +65,7 @@ use prev_pdf::worker::{DocumentHandle, DocumentInfo, Opened, RenderPool, Ticket,
 const VIEW: (f32, f32) = (1728.0, 1070.0);
 const DEVICE_SCALE: f32 = 2.0;
 const THREADS: [usize; 6] = [6, 8, 12, 14, 16, 18];
-/// Text extraction's priority before this build, and now.
+/// Text extraction's old and new priority.
 const TEXT_BEFORE: u32 = 8;
 const TEXT_AFTER: u32 = 1024;
 
@@ -90,6 +91,7 @@ fn main() {
         Some("photo-open") => photo_bench::photo_open(&dir(), rounds(2, 5)),
         Some("split-photo") => photo_bench::split_photo(&dir(), rounds(2, 5)),
         Some("find-bench") => find_bench::run(&dir(), rounds(2, 5)),
+        Some("gap") => gap::run(&dir()),
         Some("media") => media_bench::run(&dir(), args.get(2).map_or("", String::as_str)),
         Some("folder-step") => folder_bench::run(&dir(), rounds(2, 5)),
         Some("save-bench") => save::save_bench(

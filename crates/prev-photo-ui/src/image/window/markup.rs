@@ -416,24 +416,13 @@ impl ImageWindow {
         let task = task.map(wrap(index));
         // An image annotation let go over the sidebar joins the images.
         let saved = effects.into_iter().filter_map(|effect| match effect {
-            pdf_window::Effect::ToSidebar(picture) => Some(Task::perform(
+            pdf_window::Effect::ToSidebar(picture, source) => Some(Task::perform(
                 spawn(move || crate::drag::save_picture(&crate::fl!("drag-file-image"), &picture)),
-                |path| Message::PictureSaved(path.ok().flatten()),
+                move |path| Message::PictureSaved(path.ok().flatten(), index, source.clone()),
             )),
             _ => None,
         });
         Task::batch(std::iter::once(task).chain(saved))
-    }
-
-    /// A picture from the markup, saved, joins the images; or could not be.
-    pub(super) fn picture_saved(&mut self, path: Option<PathBuf>) -> Task<Message> {
-        match path {
-            Some(path) => self.add_images(vec![path]),
-            None => {
-                self.notice = Some(crate::fl!("image-picture-save-failed"));
-                Task::none()
-            }
-        }
     }
 
     /// Passes the keys held to the markup, where Shift moves annotations.

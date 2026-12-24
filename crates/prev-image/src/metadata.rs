@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 use bytes::Bytes;
-use img_parts::ImageEXIF;
+use img_parts::{DynImage, ImageEXIF};
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -193,7 +193,12 @@ pub fn read(file: &[u8]) -> Details {
             .get_field(exif::Tag::ImageDescription, exif::In::PRIMARY)
             .and_then(text_of);
     }
-    if let Some(packet) = crate::xmp::extract(file)
+    let image = crate::xmp::open(Bytes::copy_from_slice(file));
+    let packet = match &image {
+        Some(image) => crate::xmp::packet(image),
+        None => crate::xmp::extract(file),
+    };
+    if let Some(packet) = packet
         && let Ok(text) = std::str::from_utf8(&packet)
         && let Ok(document) = roxmltree::Document::parse(text)
     {
@@ -204,6 +209,14 @@ pub fn read(file: &[u8]) -> Details {
         if details.location.is_none() {
             details.location = xmp_location(&document);
         }
+    }
+    if details.location.is_none()
+        && let Some(image) = image
+        && let Ok(further) = crate::xmp::further_on(&image)
+        && let Ok(text) = str::from_utf8(&further)
+        && let Ok(document) = roxmltree::Document::parse(text)
+    {
+        details.location = xmp_location(&document);
     }
     details
 }
@@ -308,12 +321,12 @@ impl std::error::Error for MetadataError {}
 
 /// Whether keywords and descriptions can be written to this file.
 pub fn supports_xmp(file: Vec<u8>) -> bool {
-    crate::xmp::open(file).is_some_and(|image| crate::xmp::checked_packet(&image).is_ok())
+    crate::xmp::open(file).is_some_and(|image| packet_with(&image, "").is_some())
 }
 
 /// Removes GPS data from EXIF (overwriting it) and from XMP.
 pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
-    let failed = MetadataError::RemoveLocation;
+    let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
     let file = Bytes::from(file);
     let Some(mut image) = crate::xmp::open(file.clone()) else {
         if !crate::tiff_meta::is_tiff(&file) {
@@ -324,8 +337,11 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
         strip_tiff_location(&mut tiff)?;
         return Ok(tiff);
     };
-    let packet =
-        crate::xmp::checked_packet(&image).map_err(|_| failed(crate::exif_edit::ExifError))?;
+    let packet = crate::xmp::checked_packet(&image).map_err(|()| failed())?;
+    let further = crate::xmp::further_on(&image).map_err(|()| failed())?;
+    if !further.is_empty() && without_location(&further)?.is_some() {
+        return Err(failed());
+    }
     let mut changed = false;
     if let Some(exif) = image.exif() {
         let mut exif = exif.to_vec();
@@ -338,7 +354,7 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
         && let Some(cleaned) = without_location(&packet)?
     {
         if !crate::xmp::set_packet(&mut image, cleaned.as_bytes()) {
-            return Err(failed(crate::exif_edit::ExifError));
+            return Err(failed());
         }
         changed = true;
     }
@@ -373,8 +389,7 @@ fn without_location(packet: &[u8]) -> Result<Option<String>, MetadataError> {
     Ok((cleaned != text).then_some(cleaned))
 }
 
-/// Deletes properties of namespace `namespace` whose local name matches,
-/// whether written as elements or as attributes, leaving the rest intact.
+/// Cuts the matching properties of `namespace`, elements and attributes.
 pub(crate) fn remove_properties(
     text: &str,
     namespace: &str,
@@ -395,8 +410,7 @@ pub(crate) fn remove_properties(
             }
         }
     }
-    // A parent property may contain properties of its own. Keep the
-    // outermost cut so none of the parent's text survives.
+    // Cut the outermost of nested properties, so none of its text survives.
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     for cut in cuts {
@@ -460,20 +474,23 @@ pub fn set_description_and_keywords(
     keywords: &[String],
 ) -> Result<Vec<u8>, MetadataError> {
     let mut image = crate::xmp::open(file).ok_or(MetadataError::XmpUnsupported)?;
-    let elements = dc_elements(description, keywords);
-    let packet =
-        match crate::xmp::checked_packet(&image).map_err(|_| MetadataError::XmpUnsupported)? {
-            Some(existing) => std::str::from_utf8(&existing)
-                .ok()
-                .and_then(|text| update_packet(text, &elements))
-                .ok_or(MetadataError::XmpUnsupported)?,
-            None => new_packet(&elements),
-        };
-
+    let packet = packet_with(&image, &dc_elements(description, keywords))
+        .ok_or(MetadataError::XmpUnsupported)?;
     if !crate::xmp::set_packet(&mut image, packet.as_bytes()) {
         return Err(MetadataError::XmpUnsupported);
     }
     Ok(crate::xmp::into_bytes(image))
+}
+
+/// The file's packet, or a new one, with `elements`. `None` if unreadable.
+fn packet_with(image: &DynImage, elements: &str) -> Option<String> {
+    match crate::xmp::checked_packet(image).ok()? {
+        Some(existing) => {
+            let text = std::str::from_utf8(&existing).ok()?;
+            update_packet(text.trim_end_matches('\0'), elements)
+        }
+        None => Some(new_packet(elements)),
+    }
 }
 
 fn new_packet(elements: &str) -> String {
@@ -533,125 +550,4 @@ fn update_packet(existing: &str, elements: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::decode::Frame;
-    use crate::encode::{SaveFormat, encode};
-    use std::time::Duration;
-
-    fn jpeg() -> Vec<u8> {
-        let frame = Frame {
-            width: 4,
-            height: 4,
-            pixels: vec![128; 64],
-            delay: Duration::ZERO,
-        };
-        encode(&frame, SaveFormat::Jpeg { quality: 90 }).unwrap()
-    }
-
-    fn with_gps(file: Vec<u8>) -> Vec<u8> {
-        let mut image = crate::xmp::open(file).unwrap();
-        image.set_exif(Some(crate::exif_edit::fixture::exif(1).into()));
-        crate::xmp::into_bytes(image)
-    }
-
-    #[test]
-    fn reads_exif_fields_and_location() {
-        let details = read(&with_gps(jpeg()));
-        assert!(
-            details
-                .fields
-                .iter()
-                .any(|field| field.label == Label::Make
-                    && field.value == Value::Text("prevcam".into())),
-            "{details:?}"
-        );
-        let (latitude, longitude) = details.location.unwrap();
-        assert!((latitude - 52.5).abs() < 1e-6 && (longitude + 13.4).abs() < 1e-6);
-    }
-
-    #[test]
-    fn removes_location_from_exif_and_xmp() {
-        let packet = format!(
-            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description \
-             xmlns:exif=\"{EXIF_NS}\" exif:GPSLatitude=\"52,30.0N\" exif:ExposureTime=\"1/200\">\
-             <exif:GPSLongitude>13,24.0W</exif:GPSLongitude></rdf:Description></rdf:RDF></x:xmpmeta>"
-        );
-        let file = crate::xmp::embed(with_gps(jpeg()), packet.as_bytes());
-        assert!(read(&file).location.is_some());
-        let cleaned = remove_location(file).unwrap();
-        let details = read(&cleaned);
-        assert_eq!(details.location, None);
-        assert!(
-            details
-                .fields
-                .iter()
-                .any(|field| field.label == Label::Make),
-            "other EXIF kept"
-        );
-        let xmp = String::from_utf8(crate::xmp::extract(&cleaned).unwrap()).unwrap();
-        assert!(
-            !xmp.contains("GPS") && xmp.contains("ExposureTime"),
-            "{xmp}"
-        );
-        assert!(crate::decode::decode(&cleaned, crate::ImageFormat::Jpeg).is_ok());
-    }
-
-    #[test]
-    fn writes_keywords_and_description() {
-        let keywords = vec!["holiday".to_owned(), "a < b & c".to_owned()];
-        let file = set_description_and_keywords(jpeg(), Some("Beach at dusk"), &keywords).unwrap();
-        let details = read(&file);
-        assert_eq!(details.keywords, keywords);
-        assert_eq!(details.description.as_deref(), Some("Beach at dusk"));
-
-        let replaced = set_description_and_keywords(file, None, &["one".to_owned()]).unwrap();
-        let details = read(&replaced);
-        assert_eq!(details.keywords, vec!["one"]);
-        assert_eq!(details.description, None);
-    }
-
-    #[test]
-    fn keeps_other_xmp_properties() {
-        let packet = format!(
-            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description \
-             xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"+0.50\"/>\
-             </rdf:RDF></x:xmpmeta>"
-        );
-        let file = crate::xmp::embed(jpeg(), packet.as_bytes());
-        let updated = set_description_and_keywords(file, Some("kept"), &[]).unwrap();
-        let xmp = String::from_utf8(crate::xmp::extract(&updated).unwrap()).unwrap();
-        assert!(xmp.contains("crs:Exposure2012=\"+0.50\""), "{xmp}");
-        assert_eq!(read(&updated).description.as_deref(), Some("kept"));
-    }
-
-    #[test]
-    fn unsupported_containers_are_refused() {
-        let frame = Frame {
-            width: 2,
-            height: 2,
-            pixels: vec![9; 16],
-            delay: Duration::ZERO,
-        };
-        let tiff = encode(&frame, SaveFormat::Tiff).unwrap();
-        assert!(!supports_xmp(tiff.clone()));
-        assert!(set_description_and_keywords(tiff, Some("x"), &[]).is_err());
-    }
-    #[test]
-    fn a_webp_keyword_edit_preserves_alpha_and_other_notes() {
-        let mut file = Cursor::new(Vec::new());
-        let pixels = image::RgbaImage::from_pixel(11, 7, image::Rgba([5, 11, 17, 43]));
-        pixels
-            .write_to(&mut file, image::ImageFormat::WebP)
-            .unwrap();
-        let file =
-            set_description_and_keywords(file.into_inner(), Some("diagram"), &["lab".into()])
-                .unwrap();
-        assert_eq!(read(&file).keywords, ["lab"]);
-        assert_eq!(read(&file).description.as_deref(), Some("diagram"));
-        assert!(image::load_from_memory(&file).unwrap().into_rgba8() == pixels);
-        assert_eq!(&file[12..16], b"VP8X");
-        assert_eq!(file[20] & 0x14, 0x14);
-        assert!(set_description_and_keywords(jpeg(), Some(&"x".repeat(70_000)), &[]).is_err());
-    }
-}
+mod tests;

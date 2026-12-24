@@ -16,8 +16,13 @@ type OnSelection<'a, Message> =
     Box<dyn Fn(std::ops::Range<usize>) -> Message + 'a>;
 
 type OnLinkHover<'a, Link, Message> = Box<dyn Fn(Option<Link>) -> Message + 'a>;
-type OnTextHit<'a, Message> =
-    (Box<dyn Fn(&Event) -> bool + 'a>, Box<dyn Fn(usize) -> Message + 'a>);
+type OnTextHit<'a, Message> = (
+    Box<dyn Fn(&Event) -> bool + 'a>,
+    Box<dyn Fn(usize) -> Message + 'a>,
+);
+
+type Highlights<'a, P> =
+    Box<dyn Fn(&P) -> Vec<(Rectangle, core::text::Highlight)> + 'a>;
 
 /// A bunch of [`Rich`] text.
 pub struct Rich<
@@ -41,6 +46,7 @@ pub struct Rich<
     align_y: alignment::Vertical,
     wrapping: Wrapping,
     class: Theme::Class<'a>,
+    highlights: Option<Highlights<'a, Renderer::Paragraph>>,
     hovered_link: Option<usize>,
     on_link_click: Option<Box<dyn Fn(Link) -> Message + 'a>>,
     on_link_context: Option<Box<dyn Fn(Link) -> Message + 'a>>,
@@ -72,6 +78,7 @@ where
             align_y: alignment::Vertical::Top,
             wrapping: Wrapping::default(),
             class: Theme::default(),
+            highlights: None,
             hovered_link: None,
             on_link_click: None,
             on_link_context: None,
@@ -91,6 +98,18 @@ where
             spans: Box::new(spans),
             ..Self::new()
         }
+    }
+
+    /// Paint transient marks on the shaped paragraph, only when visible.
+    pub fn highlights(
+        mut self,
+        marks: impl Fn(
+            &Renderer::Paragraph,
+        ) -> Vec<(Rectangle, core::text::Highlight)>
+        + 'a,
+    ) -> Self {
+        self.highlights = Some(Box::new(marks));
+        self
     }
 
     /// Sets the default size of the [`Rich`] text.
@@ -431,6 +450,22 @@ where
                             );
                         }
                     }
+                }
+            }
+        }
+
+        if let Some(marks) = &self.highlights {
+            for (bounds, highlight) in marks(&state.paragraph) {
+                let bounds = bounds + (layout.position() - Point::ORIGIN);
+                if bounds.intersects(viewport) {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: highlight.border,
+                            ..Default::default()
+                        },
+                        highlight.background,
+                    );
                 }
             }
         }

@@ -77,16 +77,6 @@ fn distant_jumps_show_the_right_page_before_sharp_tiles_arrive() {
             "drag"
         };
         let pixels = frame(&v, &mut renderer);
-        if let Some(out) = std::env::var_os("COVE_JUMP_FRAMES") {
-            image::save_buffer(
-                std::path::Path::new(&out).join(format!("{index}-{phase}.png")),
-                &pixels,
-                1800,
-                1400,
-                image::ColorType::Rgba8,
-            )
-            .unwrap();
-        }
         let pages = v.layout.visible_pages(&v.view);
         assert!(pages.contains(&page));
         assert_eq!(pages.len(), if phase == "drag" { 2 } else { 1 });
@@ -102,11 +92,6 @@ fn distant_jumps_show_the_right_page_before_sharp_tiles_arrive() {
                 .filter(|px| px[0] < 12 && px[1].abs_diff(64) < 8 && px[2].abs_diff(expected) < 8)
                 .count();
             let sharp = v.page_tiles_ready(p);
-            println!(
-                "frame={index} phase={phase} page={} content={} ink={ink} sharp={sharp}",
-                p + 1,
-                ink > 1000
-            );
             if ink <= 1000 || sharp != (phase == "settled") {
                 failures.push((index, p + 1));
             }

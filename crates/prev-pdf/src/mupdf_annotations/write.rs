@@ -506,7 +506,7 @@ fn write_properties(
         annot.set_border_width(width)?;
         if style.dashed {
             annot.set_border_style(AnnotationBorderStyle::Dashed)?;
-            let dash = (style.line_width * 3.0).max(3.0);
+            let dash = style.dash_length();
             annot.set_border_dash_pattern(&[dash, dash])?;
         } else {
             annot.set_border_style(AnnotationBorderStyle::Solid)?;

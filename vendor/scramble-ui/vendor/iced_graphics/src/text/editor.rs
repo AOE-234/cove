@@ -207,57 +207,28 @@ impl editor::Editor for Editor {
                 let layout =
                     line.layout_opt().expect("Line layout should be cached");
 
-                let mut lines = layout.iter().enumerate();
-
-                let (visual_line, offset) = lines
-                    .find_map(|(i, line)| {
-                        let start = line
-                            .glyphs
-                            .first()
-                            .map(|glyph| glyph.start)
-                            .unwrap_or(0);
-                        let end = line
-                            .glyphs
-                            .last()
-                            .map(|glyph| glyph.end)
-                            .unwrap_or(0);
-
-                        let is_cursor_before_start = start > cursor.index;
-
-                        let is_cursor_before_end = match cursor.affinity {
-                            cosmic_text::Affinity::Before => {
-                                cursor.index <= end
-                            }
-                            cosmic_text::Affinity::After => cursor.index < end,
-                        };
-
-                        if is_cursor_before_start {
-                            // Sometimes, the glyph we are looking for is right
-                            // between lines. This can happen when a line wraps
-                            // on a space.
-                            // In that case, we can assume the cursor is at the
-                            // end of the previous line.
-                            // i is guaranteed to be > 0 because `start` is always
-                            // 0 for the first line, so there is no way for the
-                            // cursor to be before it.
-                            Some((i - 1, layout[i - 1].w))
-                        } else if is_cursor_before_end {
-                            let offset = line
-                                .glyphs
-                                .iter()
-                                .take_while(|glyph| cursor.index > glyph.start)
-                                .map(|glyph| glyph.w)
-                                .sum();
-
-                            Some((i, offset))
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or((
-                        layout.len().saturating_sub(1),
-                        layout.last().map(|line| line.w).unwrap_or(0.0),
-                    ));
+                // The first line that reaches the cursor. One that starts past
+                // it came after a break on a space, which no line draws: the
+                // cursor is at the end of the line before.
+                let mut visual_line = layout.len().saturating_sub(1);
+                for (i, line) in layout.iter().enumerate() {
+                    let (start, end) = reach(line);
+                    if start > cursor.index {
+                        visual_line = i.saturating_sub(1);
+                        break;
+                    }
+                    let reached = match cursor.affinity {
+                        cosmic_text::Affinity::Before => cursor.index <= end,
+                        cosmic_text::Affinity::After => cursor.index < end,
+                    };
+                    if reached {
+                        visual_line = i;
+                        break;
+                    }
+                }
+                let offset = layout
+                    .get(visual_line)
+                    .map_or(0.0, |line| caret_x(line, cursor.index));
 
                 Selection::Caret(Point::new(
                     offset,
@@ -781,6 +752,36 @@ impl PartialEq for Weak {
     }
 }
 
+/// The bytes of the text a line draws. In text that runs right to left, its
+/// first glyph need not be its first letter.
+fn reach(line: &cosmic_text::LayoutLine) -> (usize, usize) {
+    let starts = line.glyphs.iter().map(|glyph| glyph.start);
+    let ends = line.glyphs.iter().map(|glyph| glyph.end);
+    (starts.min().unwrap_or(0), ends.max().unwrap_or(0))
+}
+
+/// How far from the left the caret before the byte `index` stands.
+fn caret_x(line: &cosmic_text::LayoutLine, index: usize) -> f32 {
+    let next = line
+        .glyphs
+        .iter()
+        .filter(|glyph| glyph.start >= index)
+        .min_by_key(|glyph| glyph.start);
+    let last = || line.glyphs.iter().max_by_key(|glyph| glyph.end);
+
+    let Some(glyph) = next.or_else(last) else {
+        return 0.0;
+    };
+
+    // Before the next letter, or after the last one.
+    if next.is_some() == glyph.level.is_rtl() {
+        glyph.x + glyph.w
+    } else {
+        glyph.x
+    }
+}
+
+/// Where the selected letters of every drawn line start, and their width.
 fn highlight_line(
     line: &cosmic_text::BufferLine,
     from: usize,
@@ -789,42 +790,13 @@ fn highlight_line(
     let layout = line.layout_opt().map(Vec::as_slice).unwrap_or_default();
 
     layout.iter().map(move |visual_line| {
-        let start = visual_line
+        visual_line
             .glyphs
-            .first()
-            .map(|glyph| glyph.start)
-            .unwrap_or(0);
-        let end = visual_line
-            .glyphs
-            .last()
-            .map(|glyph| glyph.end)
-            .unwrap_or(0);
-
-        let range = start.max(from)..end.min(to);
-
-        if range.is_empty() {
-            (0.0, 0.0)
-        } else if range.start == start && range.end == end {
-            (0.0, visual_line.w)
-        } else {
-            let first_glyph = visual_line
-                .glyphs
-                .iter()
-                .position(|glyph| range.start <= glyph.start)
-                .unwrap_or(0);
-
-            let mut glyphs = visual_line.glyphs.iter();
-
-            let x =
-                glyphs.by_ref().take(first_glyph).map(|glyph| glyph.w).sum();
-
-            let width: f32 = glyphs
-                .take_while(|glyph| range.end > glyph.start)
-                .map(|glyph| glyph.w)
-                .sum();
-
-            (x, width)
-        }
+            .iter()
+            .filter(|glyph| (from..to).contains(&glyph.start))
+            .map(|glyph| (glyph.x, glyph.x + glyph.w))
+            .reduce(|(left, right), (x, end)| (left.min(x), right.max(end)))
+            .map_or((0.0, 0.0), |(left, right)| (left, right - left))
     })
 }
 

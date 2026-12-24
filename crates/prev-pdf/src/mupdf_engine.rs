@@ -605,11 +605,7 @@ impl Document for MupdfDocument {
     }
 
     fn apply_redactions(&mut self) -> Result<usize> {
-        let applied = mupdf_pages::apply_redactions(&self.document)?;
-        if applied > 0 {
-            self.rewrite = true;
-        }
-        Ok(applied)
+        mupdf_pages::apply_redactions(&self.document, &mut self.rewrite)
     }
 
     fn export(&mut self, options: &ExportOptions) -> Result<Vec<u8>> {
@@ -1089,6 +1085,49 @@ mod text_order_tests {
             .as_bytes(),
         );
         out
+    }
+
+    #[test]
+    fn partial_redaction_requires_a_whole_save_even_when_a_later_page_fails() {
+        let bytes = pdf_with_stream("BT /F1 18 Tf 72 600 Td (SECRET-1234) Tj ET");
+        let mut doc = MupdfDocument::new(PdfDocument::from_bytes(&bytes).unwrap());
+        let mut root = doc.document.catalog().unwrap();
+        root.dict_put("Perms", doc.document.new_dict().unwrap())
+            .unwrap();
+        let mut pages = root.get_dict("Pages").unwrap().unwrap();
+        // The page tree advertises a second page it cannot load.
+        let mut kids = pages.get_dict("Kids").unwrap().unwrap();
+        kids.array_push(doc.document.new_null()).unwrap();
+        pages
+            .dict_put("Count", PdfObject::new_int(2).unwrap())
+            .unwrap();
+        let mark = Annotation::new(
+            "redact",
+            crate::annotation::Kind::Redact,
+            Rect::new(60., 160., 250., 210.),
+        );
+        doc.add_annotation(0, &mark, None).unwrap();
+        assert!(doc.apply_redactions().is_err());
+        assert!(doc.annotations(0).unwrap().is_empty());
+        // Check Cove's independent safeguard even when MuPDF itself also
+        // refuses incremental writes after a successful page redaction.
+        assert!(doc.rewrite);
+        kids.array_delete(1).unwrap();
+        pages
+            .dict_put("Count", PdfObject::new_int(1).unwrap())
+            .unwrap();
+        let saved = doc.save().unwrap();
+        let secret = b"SECRET-1234";
+        assert!(!saved.windows(secret.len()).any(|s| s == secret));
+        let reopened = MupdfEngine.open_bytes(&saved).unwrap();
+        assert!(
+            reopened
+                .display(0)
+                .unwrap()
+                .search("SECRET")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

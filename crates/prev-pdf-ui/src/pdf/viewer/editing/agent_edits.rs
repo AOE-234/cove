@@ -256,23 +256,6 @@ impl PdfViewer {
                     Task::none()
                 }
             }
-            EditMessage::NoteTitle(title) => {
-                if let Some(edit) = self
-                    .edit
-                    .text
-                    .as_mut()
-                    .filter(|edit| edit.annotation.kind == Kind::Note)
-                {
-                    let cleaned = clean_note_title(&title);
-                    edit.title = cleaned.clone();
-                    self.edit.open.title = text_editor::Content::with_text(&cleaned);
-                    self.edit
-                        .open
-                        .title
-                        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-                }
-                Task::none()
-            }
             EditMessage::NoteTitleAction(action) => {
                 if let Some(edit) = self
                     .edit

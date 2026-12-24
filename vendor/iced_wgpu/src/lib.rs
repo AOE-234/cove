@@ -314,6 +314,11 @@ impl Renderer {
         ));
 
         self.layers.merge();
+        self.triangle.set_region(
+            self.layers.iter().flat_map(|layer| layer.triangles.iter()),
+            physical_bounds,
+            scale_factor,
+        );
 
         for layer in self.layers.iter() {
             let clip_bounds = layer.bounds * scale_factor;

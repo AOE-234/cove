@@ -592,7 +592,6 @@ error-pdf-closed = hati imefungwa
 error-pdf-saved-unreadable = hati iliyohifadhiwa haifunguki tena
 error-image-read = haiwezi kusoma faili: { $detail }
 error-image-invalid = picha imeharibika au si sahihi: { $detail }
-error-image-missing-library = kufungua umbizo hili kunahitaji { $library }, ambayo haijasakinishwa
 error-image-unsupported = picha za { $format } bado hazitumiki
 error-image-encode = haiwezi kusimba picha: { $detail }
 error-exif-malformed = data ya EXIF ina hitilafu

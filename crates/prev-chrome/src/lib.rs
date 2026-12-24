@@ -29,6 +29,7 @@ pub mod undo;
 pub use scramble_ui::{column, delegate_widget, row};
 pub use ui::shortcuts;
 
+pub mod alerts_macos;
 pub mod ask;
 pub mod lookup_macos;
 pub mod native_macos;

@@ -42,6 +42,13 @@ for native rebuilds. The Mac build script compiles the selected sources
 directly with `cc` and generates Rust bindings with `bindgen`. It no longer
 uses make, pkg-config, regex or zerocopy.
 
+In `mupdf/source/pdf/pdf-annot.c`, `pdf_set_annot_appearance` gives an
+annotation its own copy of an appearance (`AP`) dictionary it shares, and
+always makes a new appearance stream. Form boxes on several pages can share
+both, so a grade typed on one page used to show on the others. The whole-file
+writer drops the streams left over. `tests/pdf_editing/shared_ap.rs` in
+`prev-pdf` checks saves, exports and inserted pages.
+
 When upgrading, check the upstream destructor and run the existing PDF
 regression tests. `crates/prev-pdf/tests/mupdf_cache_ownership.rs` checks
 the `pdf_cmp_key` change directly: an equal key from another document must
@@ -435,6 +442,14 @@ device permits, with the previous fragmented path for oversized images.
 The worker releases large staging buffers after submission. The binding
 counts RGBA texture storage once across all of its users for the reader's
 shared display budget. See src/lib.rs and src/image in iced_wgpu.
+
+### Antialiased drawing area in iced_wgpu (23 Dec 2026)
+
+`src/triangle.rs` finds the area a frame's meshes cover, in whole device
+pixels, and `src/triangle/msaa.rs` antialiases only that area. The textures
+grow in steps of 256 pixels and shrink once more than twice too large.
+`metal_keeps_ink_at_the_pointer_through_clip_and_resize` in `prev-app` checks
+that ink stays in place as the area moves and grows.
 
 ### Binary size in mupdf-sys (W1-A)
 

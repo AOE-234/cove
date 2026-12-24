@@ -295,6 +295,14 @@ impl VersionStore {
         let old_folder = self.folder(old_path);
         let new_folder = self.folder(new_path);
         let Some(mut index) = Self::read_index(&old_folder) else {
+            // A failed index write can leave unlisted copies. Only a missing
+            // folder lets the caller forget this path at redaction time.
+            if old_folder.try_exists()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing or unreadable version index",
+                ));
+            }
             if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
                 self.forget_locked(new_path, &[])?;
             }
@@ -648,6 +656,19 @@ mod tests {
         store.forget(&new).unwrap();
         assert!(store.list(&new).is_empty());
         assert_eq!(std::fs::read_dir(&store.root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn relocate_reports_a_damaged_index_instead_of_forgetting_the_old_path() {
+        let (dir, store, old) = setup();
+        let new = dir.path().join("renamed.jpg");
+        store.keep(&old).unwrap();
+        let index = store.folder(&old).join(INDEX);
+        std::fs::write(&index, "broken = [").unwrap();
+        assert!(store.relocate(&old, &new).is_err());
+        std::fs::remove_file(&index).unwrap();
+        std::fs::create_dir(index).unwrap();
+        assert!(store.relocate(&old, &new).is_err());
     }
 
     #[test]

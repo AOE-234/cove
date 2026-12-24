@@ -1163,15 +1163,13 @@ fn round_three_search_insert_assistant_and_destinations() {
         assert_eq!(copied(&mut app), [2]);
     }
 
-    // Already visible point is a destination & offscreen destinations preserve offsets
-    let mut app = actual_size_at_two(&MIXED_HEIGHTS);
+    // Tab reveals a visible field without moving the document.
+    let mut app = open_with_field(&MIXED_HEIGHTS, 2, 25..40);
+    app.original_window_canvas();
+    app.shortcut(Action::ActualSize);
+    app.enter_page_number(2);
     let before = app.offset();
-    app.tell_pdf(PdfMessage::PointAt {
-        page: 2,
-        rect: Rect::new(50.0, 25.0, 65.0, 40.0),
-        id: 1,
-        seconds: 0.0,
-    });
+    tab_to_field(&mut app);
     assert_eq!(app.offset(), before);
     assert_eq!(copied(&mut app), [3]);
 
@@ -1245,7 +1243,7 @@ fn round_three_slivers_deselection_deletes_and_ends() {
     assert!((0.0..1.0).contains(&sliver) && copied(&mut app) == [1]);
 
     // Visible mark on a sliver
-    let mut app = open_numbered(&[(600, 601), (600, 1802)]);
+    let mut app = open_with_field(&[(600, 601), (600, 1802)], 0, 550..560);
     app.shortcut(Action::ActualSize);
     let end = app.viewer().layout.page_area(0).unwrap().bottom();
     app.wheel_to((end - 116.0).round());
@@ -1267,12 +1265,7 @@ fn round_three_slivers_deselection_deletes_and_ends() {
     raw_wheel(&mut app, -160.0);
     assert_eq!(app.shown(), (vec![1], true));
     app.wheel_to(before.y);
-    app.tell_pdf(PdfMessage::PointAt {
-        page: 0,
-        rect: Rect::new(40.0, 550.0, 60.0, 560.0),
-        id: 2,
-        seconds: 0.0,
-    });
+    tab_to_field(&mut app);
     assert_eq!(app.offset(), before);
     assert_eq!(copied(&mut app), [2]);
 

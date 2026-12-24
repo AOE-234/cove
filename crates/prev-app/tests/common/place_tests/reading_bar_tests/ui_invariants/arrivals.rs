@@ -23,7 +23,13 @@ fn menus_dialogs_and_notices_fade_in_and_out_with_their_shadows() {
         let bare = stage.picture();
         opens.1(&mut stage);
         let mut last = bare.clone();
+        let start = std::time::Instant::now();
         while stage.frame(vec![]).1 {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "{} never settled",
+                opens.0
+            );
             last = stage.picture();
         }
         let shown = stage.picture();

@@ -1,6 +1,7 @@
 // Full screen through the real app view: a window, title bar strip and
 // all, laid out headless with widget state kept from frame to frame.
 
+pub use super::numbered::*;
 use super::*;
 pub use crate::fixture as pdf_fixtures;
 use iced::advanced::clipboard;
@@ -947,41 +948,6 @@ pub fn check_full_screen_round_trip(case: &str) {
             "{case}, full screen {on}"
         );
     }
-}
-
-pub fn numbered_packet(path: &Path, sizes: &[(u32, u32)]) {
-    if sizes == [(612, 792); 12] {
-        static STANDARD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        std::fs::write(path, STANDARD.get_or_init(|| numbered_packet_bytes(sizes))).unwrap();
-        return;
-    }
-    std::fs::write(path, numbered_packet_bytes(sizes)).unwrap();
-}
-
-pub fn numbered_packet_bytes(sizes: &[(u32, u32)]) -> Vec<u8> {
-    let count = sizes.len();
-    let kids: Vec<_> = (3..3 + count).map(|id| format!("{id} 0 R")).collect();
-    let mut objects = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        format!(
-            "<< /Type /Pages /Count {count} /Kids [{}] >>",
-            kids.join(" ")
-        )
-        .into_bytes(),
-    ];
-    let font = 3 + 2 * count;
-    for (i, (w, h)) in sizes.iter().enumerate() {
-        let contents = 3 + count + i;
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /Font << /F1 {font} 0 R >> >> /Contents {contents} 0 R >>").into_bytes());
-    }
-    for i in 1..=count {
-        objects.push(pdf_fixtures::stream_object(
-            "",
-            format!("BT /F1 18 Tf 36 72 Td ({i}) Tj ET").as_bytes(),
-        ));
-    }
-    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
-    pdf_fixtures::assemble_pdf(&objects)
 }
 
 pub fn printed_numbers(app: &App) -> Vec<usize> {

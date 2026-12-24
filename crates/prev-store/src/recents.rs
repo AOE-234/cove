@@ -26,6 +26,7 @@ struct Catalog {
 #[derive(Clone, Default)]
 pub struct Recents {
     path: Option<PathBuf>,
+    background: bool,
 }
 
 impl Recents {
@@ -34,12 +35,22 @@ impl Recents {
     }
 
     pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+        Self {
+            path,
+            background: false,
+        }
     }
 
-    fn read_disk(path: &Path) -> Option<Catalog> {
-        let text = std::fs::read_to_string(path).ok()?;
-        let mut catalog: Catalog = toml::from_str(&text).ok()?;
+    fn lock(&self, path: &Path) -> io::Result<crate::StoreLock> {
+        if self.background {
+            crate::catalog_lock_for(path, std::time::Duration::from_secs(2))
+        } else {
+            crate::catalog_lock(path)
+        }
+    }
+
+    fn read_disk(path: &Path) -> io::Result<Catalog> {
+        let mut catalog: Catalog = crate::read_toml(path)?;
         let mut deduped = Vec::with_capacity(catalog.paths.len().min(LIMIT));
         for entry in catalog.paths.drain(..) {
             if deduped.len() >= LIMIT {
@@ -50,7 +61,7 @@ impl Recents {
             }
         }
         catalog.paths = deduped;
-        Some(catalog)
+        Ok(catalog)
     }
 
     fn write(&self, catalog: &Catalog) -> io::Result<()> {
@@ -82,8 +93,8 @@ impl Recents {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let _lock = crate::catalog_lock(path)?;
-        let paths = Self::noted(self.list(), paths, previous);
+        let _lock = self.lock(path)?;
+        let paths = Self::noted(Self::read_disk(path)?.paths, paths, previous);
         self.write(&Catalog { paths })
     }
 
@@ -97,10 +108,8 @@ impl Recents {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let _lock = crate::catalog_lock(path)?;
-        let Some(mut catalog) = Self::read_disk(path) else {
-            return Ok(());
-        };
+        let _lock = self.lock(path)?;
+        let mut catalog = Self::read_disk(path)?;
         catalog.paths.retain(|entry| entry != file);
         self.write(&catalog)
     }
@@ -110,7 +119,7 @@ impl Recents {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let _lock = crate::catalog_lock(path)?;
+        let _lock = self.lock(path)?;
         self.write(&Catalog::default())
     }
 
@@ -167,7 +176,8 @@ impl Mirror {
     }
 
     fn send(&mut self, change: impl FnOnce(Recents) -> io::Result<()> + Send + 'static) {
-        let store = self.store.clone();
+        let mut store = self.store.clone();
+        store.background = true;
         if let Err(error) = self.writer.push(move || change(store)) {
             eprintln!("Cannot save Recents: {error}");
         }
@@ -184,9 +194,11 @@ impl Mirror {
         self.send(move |store| store.remove(&path));
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.drain();
+        self.store.clear()?;
         self.paths.clear();
-        self.send(|store| store.clear());
+        Ok(())
     }
 
     /// The writer has already reported any change it could not save.
@@ -198,6 +210,36 @@ impl Mirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_reports_failure_and_keeps_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.toml");
+        let store = Recents::new(Some(path.clone()));
+        store.note(Path::new("paper.pdf")).unwrap();
+        let mut mirror = Mirror::new(store.clone());
+        let _busy = crate::catalog_lock(&path).unwrap();
+        assert_eq!(
+            mirror.clear().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(mirror.list(), [PathBuf::from("paper.pdf")]);
+        assert_eq!(store.list(), mirror.list());
+    }
+
+    #[test]
+    fn only_clear_can_replace_an_unreadable_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.toml");
+        std::fs::write(&path, "damaged").unwrap();
+        let store = Recents::new(Some(path.clone()));
+        assert!(store.note(Path::new("a")).is_err());
+        assert!(store.remove(Path::new("a")).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "damaged");
+        store.clear().unwrap();
+        store.note(Path::new("b")).unwrap();
+        assert_eq!(store.list(), [PathBuf::from("b")]);
+    }
 
     #[test]
     fn renamed_entries_do_not_return_when_the_mac_list_is_empty() {
@@ -276,7 +318,7 @@ fn queued_open_rename_remove_and_clear_never_resurrect_an_old_name() {
     current.sort();
     assert_eq!(current, ["new", "peer"].map(PathBuf::from));
     a.note(vec!["before".into()], None);
-    a.clear();
+    a.clear().unwrap();
     a.note(vec!["after".into()], None);
     a.drain();
     assert_eq!(store().list(), [PathBuf::from("after")]);

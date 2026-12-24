@@ -594,7 +594,6 @@ error-pdf-closed = documento fechado
 error-pdf-saved-unreadable = o documento guardado já não abre
 error-image-read = não é possível ler o ficheiro: { $detail }
 error-image-invalid = a imagem está danificada ou é inválida: { $detail }
-error-image-missing-library = abrir este formato requer { $library }, que não está instalado
 error-image-unsupported = as imagens { $format } ainda não são suportadas
 error-image-encode = não é possível codificar a imagem: { $detail }
 error-exif-malformed = os dados EXIF estão mal formados

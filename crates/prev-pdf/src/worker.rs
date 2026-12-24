@@ -157,7 +157,7 @@ impl RenderPool {
         }
     }
 
-    fn submit<T: Send + 'static>(
+    pub fn submit<T: Send + 'static>(
         &self,
         priority: u32,
         ticket: Ticket,

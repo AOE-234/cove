@@ -141,10 +141,7 @@ impl PdfWindow {
                 // One checked reload for the entire family. Preserve each
                 // tab's place, and keep sharing the new worker and history.
                 let place = LiveReloadPlace {
-                    mode: viewer.mode,
-                    fit: viewer.fit,
-                    page: viewer.current,
-                    view: viewer.view,
+                    at: viewer.live_place(),
                     reverted: false,
                 };
                 self.live_reload_generation = self.live_reload_generation.wrapping_add(1);

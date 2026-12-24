@@ -60,7 +60,7 @@ impl MarkdownWindow {
                 self.content_revision += 1;
                 self.items = markdown::parse(&inline_math::prepare(&source)).collect();
                 self.blocks.resize_with(self.items.len(), Id::unique);
-                self.index_paragraphs();
+                self.matches.clear();
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
                 if !same {
@@ -620,7 +620,7 @@ impl MarkdownWindow {
             Message::SearchChanged(query) => {
                 let cleared = !self.query.trim().is_empty() && query.trim().is_empty();
                 self.query = query;
-                self.index_paragraphs();
+                self.matches.clear();
                 if cleared {
                     self.results.open = false;
                 }

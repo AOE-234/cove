@@ -130,6 +130,7 @@ pub struct Pipeline {
 
 pub struct State {
     msaa: Option<msaa::State>,
+    region: Rectangle,
     layers: Vec<Layer>,
     prepare_layer: usize,
     storage: Storage,
@@ -142,10 +143,79 @@ impl State {
                 .msaa
                 .as_ref()
                 .map(|pipeline| msaa::State::new(device, pipeline)),
+            region: Rectangle::default(),
             layers: Vec::new(),
             prepare_layer: 0,
             storage: Storage::new(),
         }
+    }
+
+    /// All triangle layers in a frame share one attachment and projection.
+    /// Round out to device pixels so translating the pass preserves samples.
+    pub fn set_region<'a>(
+        &mut self,
+        items: impl Iterator<Item = &'a Item>,
+        screen: Rectangle,
+        scale: f32,
+    ) {
+        if self.msaa.is_none() {
+            return;
+        }
+        let mut bounds: Option<Rectangle> = None;
+        for item in items {
+            let (outer, meshes) = match item {
+                Item::Group {
+                    transformation,
+                    meshes,
+                } => (*transformation, meshes.as_slice()),
+                Item::Cached {
+                    transformation,
+                    cache,
+                } => (*transformation, cache.batch()),
+            };
+            for mesh in meshes {
+                let transform = Transformation::scale(scale)
+                    * outer
+                    * mesh.transformation();
+                let mut left = f32::INFINITY;
+                let mut top = f32::INFINITY;
+                let mut right = f32::NEG_INFINITY;
+                let mut bottom = f32::NEG_INFINITY;
+                let mut include = |[x, y]: [f32; 2]| {
+                    let p = Point::new(x, y) * transform;
+                    left = left.min(p.x);
+                    top = top.min(p.y);
+                    right = right.max(p.x);
+                    bottom = bottom.max(p.y);
+                };
+                match mesh {
+                    Mesh::Solid { buffers, .. } => buffers
+                        .vertices
+                        .iter()
+                        .for_each(|v| include(v.position)),
+                    Mesh::Gradient { buffers, .. } => buffers
+                        .vertices
+                        .iter()
+                        .for_each(|v| include(v.position)),
+                }
+                if left > right {
+                    continue;
+                }
+                let pad = 2.0 + transform.scale_factor().abs().ceil();
+                let x = left.floor() - pad;
+                let y = top.floor() - pad;
+                let rect = Rectangle {
+                    x,
+                    y,
+                    width: right.ceil() + pad - x,
+                    height: bottom.ceil() + pad - y,
+                };
+                if let Some(rect) = screen.intersection(&rect) {
+                    bounds = Some(bounds.map_or(rect, |old| old.union(&rect)));
+                }
+            }
+        }
+        self.region = bounds.unwrap_or(Rectangle::with_size(Size::new(1., 1.)));
     }
 
     pub fn prepare(
@@ -161,7 +231,15 @@ impl State {
         let projection = if let Some((state, pipeline)) =
             self.msaa.as_mut().zip(pipeline.msaa.as_ref())
         {
-            state.prepare(device, encoder, belt, pipeline, target_size) * scale
+            let region = self.region;
+            state.prepare(
+                device,
+                encoder,
+                belt,
+                pipeline,
+                Size::new(region.width as u32, region.height as u32),
+            ) * Transformation::translate(-region.x, -region.y)
+                * scale
         } else {
             Transformation::orthographic(target_size.width, target_size.height)
                 * scale
@@ -223,6 +301,14 @@ impl State {
         screen_transformation: Transformation,
     ) -> usize {
         let mut layer_count = 0;
+        let (bounds, screen_transformation) = if self.msaa.is_some() {
+            let shift =
+                Transformation::translate(-self.region.x, -self.region.y);
+            let clipped = bounds.intersection(&self.region).unwrap_or_default();
+            (clipped * shift, shift * screen_transformation)
+        } else {
+            (bounds, screen_transformation)
+        };
 
         let items = batch.iter().filter_map(|item| match item {
             Item::Group {
@@ -256,6 +342,7 @@ impl State {
             encoder,
             target,
             self.msaa.as_ref().zip(pipeline.msaa.as_ref()),
+            self.region,
             &pipeline.solid,
             &pipeline.gradient,
             bounds,
@@ -290,6 +377,7 @@ fn render<'a>(
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     mut msaa: Option<(&msaa::State, &msaa::Pipeline)>,
+    region: Rectangle,
     solid: &solid::Pipeline,
     gradient: &gradient::Pipeline,
     bounds: Rectangle,
@@ -329,7 +417,7 @@ fn render<'a>(
     }
 
     if let Some((state, pipeline)) = msaa {
-        state.render(pipeline, encoder, target);
+        state.render(pipeline, encoder, target, region);
     }
 }
 

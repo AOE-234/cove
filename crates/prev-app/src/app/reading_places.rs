@@ -137,7 +137,7 @@ impl Prev {
             }
         }
         if let Err(error) = self.places.clear() {
-            eprintln!("Could not clear PDF reading places: {error}");
+            prev::alerts_macos::clear_failed(&error);
         }
     }
 }

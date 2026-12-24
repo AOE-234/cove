@@ -21,7 +21,7 @@ use crate::stats;
 
 pub fn run(dir: &Path, rounds: usize) {
     pdf_find_probe(dir, rounds);
-    markdown_find_probe(dir, rounds);
+    markdown_find_probe(dir, rounds, 20);
 }
 
 fn drive_search(viewer: &mut PdfViewer, message: PdfMessage) -> (Option<f64>, f64, f64) {
@@ -142,10 +142,10 @@ fn pdf_find_probe(dir: &Path, rounds: usize) {
     );
 }
 
-fn build_long_markdown() -> String {
+fn build_long_markdown(sections: usize) -> String {
     let mut doc = String::with_capacity(64 * 1024);
     doc.push_str("# Comprehensive Cellular Biochemistry Study Guide\n\n");
-    for section in 1..=20 {
+    for section in 1..=sections {
         doc.push_str(&format!(
             "## Section {section}: Membrane Transport & Enzyme Kinetics\n\n"
         ));
@@ -191,12 +191,12 @@ fn build_long_markdown() -> String {
     doc
 }
 
-fn markdown_find_probe(dir: &Path, rounds: usize) {
+pub(super) fn markdown_find_probe(dir: &Path, rounds: usize, sections: usize) {
     println!(
-        "=== Find in Markdown (long rich study guide: 20 sections, tables/code/lists/quotes) ==="
+        "=== Find in Markdown (long rich study guide: {sections} sections, tables/code/lists/quotes) ==="
     );
     let md_path = dir.join("study-guide-bench.md");
-    std::fs::write(&md_path, build_long_markdown()).expect("write markdown fixture");
+    std::fs::write(&md_path, build_long_markdown(sections)).expect("write markdown fixture");
 
     let mut renderer = block_on(iced::Renderer::new(
         prev::ui::font::TEXT,

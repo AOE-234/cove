@@ -1192,9 +1192,17 @@ impl<Message> Binding<Message> {
             keyboard::Key::Named(key::Named::Escape) => Some(Self::Unfocus),
             _ => {
                 if let Some(text) = text {
-                    let c = text.chars().find(|c| !c.is_control())?;
-
-                    Some(Self::Insert(c))
+                    let mut typed = text
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .map(Self::Insert);
+                    let first = typed.next()?;
+                    Some(match typed.next() {
+                        None => first,
+                        Some(second) => Self::Sequence(
+                            [first, second].into_iter().chain(typed).collect(),
+                        ),
+                    })
                 } else if let keyboard::Key::Named(named_key) = key.as_ref() {
                     let motion = motion(named_key)?;
 

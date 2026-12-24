@@ -601,7 +601,6 @@ error-pdf-closed = documentul s-a închis
 error-pdf-saved-unreadable = documentul salvat nu se mai deschide
 error-image-read = fișierul nu poate fi citit: { $detail }
 error-image-invalid = imaginea este deteriorată sau nevalidă: { $detail }
-error-image-missing-library = deschiderea acestui format necesită { $library }, care nu este instalat
 error-image-unsupported = imaginile { $format } nu sunt încă acceptate
 error-image-encode = imaginea nu poate fi codificată: { $detail }
 error-exif-malformed = datele EXIF sunt incorecte

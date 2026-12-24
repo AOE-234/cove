@@ -589,7 +589,6 @@ error-pdf-closed = ஆவணம் மூடப்பட்டது
 error-pdf-saved-unreadable = சேமித்த ஆவணம் இனி திறக்கவில்லை
 error-image-read = கோப்பைப் படிக்க முடியாது: { $detail }
 error-image-invalid = படம் சேதமடைந்துள்ளது அல்லது தவறானது: { $detail }
-error-image-missing-library = இந்த வடிவமைப்பைத் திறக்க { $library } தேவை, அது நிறுவப்படவில்லை
 error-image-unsupported = { $format } படங்கள் இன்னும் ஆதரிக்கப்படவில்லை
 error-image-encode = படத்தைக் குறியாக்க முடியாது: { $detail }
 error-exif-malformed = EXIF தரவு சிதைந்துள்ளது

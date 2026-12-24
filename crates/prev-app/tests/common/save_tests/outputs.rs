@@ -251,3 +251,49 @@ fn combine_names_skipped_pdfs_on_the_result() {
             .is_some_and(|n| n.contains("Locked.pdf"))
     );
 }
+
+#[test]
+fn image_export_refuses_an_alias_of_the_open_pdf() {
+    for format in [Format::Png, Format::Jpeg, Format::Tiff, Format::WebP] {
+        let (dir, path) = form_in_folder();
+        let alias = dir
+            .path()
+            .join(path.file_name().unwrap().to_string_lossy().to_uppercase());
+        if !alias.exists() {
+            std::fs::hard_link(&path, &alias).unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let (mut d, window) = Driver::new().with_file(&path);
+        d.export(window, &[pdf_window::ExportMessage::Format(format)], &alias);
+        assert!(d.run_until(LIMIT, |d| d.prev.save_state(d.prev.doc(window))
+            == SaveState::Saved));
+        assert!(std::fs::read(&alias).unwrap() == before, "{format:?}");
+        assert_eq!(
+            d.pdf(window).unwrap().shown_notice(),
+            Some(prev::fl!("pages-export-same-file").as_str())
+        );
+        assert_eq!(field_on_disk(&path, "name").value, "");
+    }
+}
+
+#[test]
+fn numbered_image_export_refuses_a_collision_before_writing_any_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("grades-2.pdf");
+    let bytes = prev_test_kit::place::numbered_packet_bytes(&[(200, 300); 2]);
+    std::fs::write(&source, &bytes).unwrap();
+    let (mut d, window) = Driver::new().with_file(&source);
+    d.export(
+        window,
+        &[Export::Format(Format::Png)],
+        &dir.path().join("grades.pdf"),
+    );
+    assert!(d.run_until(LIMIT, |d| {
+        d.pdf(window)
+            .unwrap()
+            .shown_notice()
+            .is_some_and(|n| n.contains("already exists"))
+    }));
+    assert!(!dir.path().join("grades-1.pdf").exists());
+    assert!(std::fs::read(&source).unwrap() == bytes);
+}

@@ -72,6 +72,27 @@ impl Value {
             .unwrap_or(self.len())
     }
 
+    /// Resolve one hit, preferring a word to adjacent punctuation or space.
+    pub fn word_at(&self, index: usize) -> std::ops::Range<usize> {
+        let text = self.to_string();
+        let byte: usize =
+            self.graphemes.iter().take(index).map(String::len).sum();
+        text.split_word_bound_indices()
+            .filter(|(start, word)| {
+                *start <= byte && byte <= start + word.len()
+            })
+            .max_by_key(|(_, word)| {
+                (
+                    word.contains(char::is_alphanumeric),
+                    !word.trim().is_empty(),
+                )
+            })
+            .map_or(index..index, |(start, word)| {
+                let from = text[..start].graphemes(true).count();
+                from..from + word.graphemes(true).count()
+            })
+    }
+
     /// Returns a new [`Value`] containing the graphemes from `start` until the
     /// given `end`.
     pub fn select(&self, start: usize, end: usize) -> Self {

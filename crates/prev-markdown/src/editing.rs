@@ -10,7 +10,7 @@ impl MarkdownWindow {
         self.content_revision += 1;
         self.items = markdown::parse(&inline_math::prepare(&self.source)).collect();
         self.blocks.resize_with(self.items.len(), Id::unique);
-        self.index_paragraphs();
+        self.matches.clear();
         self.counts = (
             self.source.split_whitespace().count(),
             self.source.lines().count(),

@@ -363,7 +363,6 @@ impl<Message> PageCanvas<'_, Message> {
         // Quads draw before images within a layer, so highlights need their own.
         let mut slanted_selections: Vec<(usize, prev_pdf::geometry::Quad)> = Vec::new();
         let highlights = viewer.selection().is_some()
-            || viewer.pointed.is_some()
             || pages.iter().any(|&(page, _, _)| {
                 viewer.page_matches(page).next().is_some()
                     || (viewer.edit.tool == Tool::Select
@@ -435,32 +434,6 @@ impl<Message> PageCanvas<'_, Message> {
                                 ..Quad::default()
                             },
                             Background::Color(Color::TRANSPARENT),
-                        );
-                    }
-                    // An area an agent points at, outlined in the accent.
-                    if let Some((pointed_page, rect, _)) = viewer.pointed
-                        && pointed_page == page
-                    {
-                        let accent = theme.palette().primary;
-                        // Room around the area, and a shadow that sets the
-                        // outline off on light and dark pages alike.
-                        let bounds = to_screen(rect).expand(6.0);
-                        renderer.fill_quad(
-                            Quad {
-                                bounds,
-                                border: Border {
-                                    color: accent,
-                                    width: 4.0,
-                                    radius: 8.0.into(),
-                                },
-                                shadow: Shadow {
-                                    color: Color::from_rgba8(0, 0, 0, 0.45),
-                                    offset: iced::Vector::ZERO,
-                                    blur_radius: 10.0,
-                                },
-                                ..Quad::default()
-                            },
-                            Background::Color(Color { a: 0.15, ..accent }),
                         );
                     }
                     // Fillable form fields get Preview's light blue tint.

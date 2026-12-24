@@ -33,6 +33,9 @@ macro_rules! await_share_prepared {
     }};
 }
 
+mod marked_photo;
+use marked_photo::mark_photo;
+
 #[test]
 fn photo_menu_accepts_only_rotate_and_flip_before_the_pixels_arrive() {
     let mut app = App::open_with("loading.png", ImageFixture::lake, |app, opening| {
@@ -403,68 +406,6 @@ fn photo_inspector_removes_gps_writes_xmp_and_reverts() {
     send_image(&mut app, I::Revert(version));
     finish(&mut app);
     assert_eq!(std::fs::read(&path).unwrap(), before);
-}
-
-fn mark_photo(app: &mut App, grade: &str) {
-    use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
-    use prev_pdf::annotation::{Annotation, Kind, new_id};
-    use prev_pdf::geometry::Rect;
-
-    send_image(app, I::ToggleMarkup);
-    finish(app);
-    let mut annotation = Annotation::new(new_id(), Kind::FreeText, Rect::new(25., 34., 140., 73.));
-    annotation.contents = grade.into();
-    send_image(
-        app,
-        I::Markup(
-            1,
-            pdf_window::Message::Edit(EditMessage::Agent(Box::new(AgentEdit::Add {
-                page: 0,
-                annotation,
-            }))),
-        ),
-    );
-    finish(app);
-}
-
-#[test]
-fn a_marked_photo_shares_the_same_pixels_as_export_and_never_its_neighbour() {
-    let mut app = photo_fixture(false);
-    let a = app
-        .prev
-        .images_mut(app.doc())
-        .unwrap()
-        .current_path()
-        .to_path_buf();
-    let original = std::fs::read(&a).unwrap();
-    mark_photo(&mut app, "Grade B");
-    let task = app
-        .prev
-        .images_mut(app.doc())
-        .unwrap()
-        .prepare_share()
-        .expect("marked photo staged");
-    let (origin, copy) = await_share_prepared!(task);
-    let rendered = ::image::open(&copy.path).unwrap().to_rgba8();
-    let unchanged = ::image::load_from_memory(&original).unwrap().to_rgba8();
-    assert_eq!(rendered.dimensions(), unchanged.dimensions());
-    assert_ne!(rendered, unchanged, "the Share copy includes markup");
-    assert_eq!(std::fs::read(&a).unwrap(), original);
-    assert!(
-        app.prev
-            .images_mut(app.doc())
-            .unwrap()
-            .still_showing_share(origin)
-    );
-    send_image(&mut app, I::Select(0));
-    finish(&mut app);
-    let b = app.prev.images_mut(app.doc()).unwrap();
-    assert!(!b.still_showing_share(origin));
-    assert!(
-        b.prepare_share().is_none(),
-        "unmarked neighbour shares directly"
-    );
-    assert_ne!(b.current_path(), a);
 }
 
 #[test]

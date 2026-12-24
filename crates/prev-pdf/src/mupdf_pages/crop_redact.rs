@@ -80,7 +80,7 @@ const REDACT: PdfRedactOptions = PdfRedactOptions {
     text: PdfRedactTextMethod::Remove,
 };
 
-pub(crate) fn apply_redactions(document: &PdfDocument) -> Result<usize> {
+pub(crate) fn apply_redactions(document: &PdfDocument, rewrite: &mut bool) -> Result<usize> {
     let mut applied = 0;
     for index in 0..page_count(document)? {
         let mut page = document.load_pdf_page(index as i32)?;
@@ -90,6 +90,8 @@ pub(crate) fn apply_redactions(document: &PdfDocument) -> Result<usize> {
             .count();
         if marks > 0 {
             page.redact_with_options(REDACT)?;
+            // A later page can fail after this one has already changed.
+            *rewrite = true;
             applied += marks;
         }
     }

@@ -47,6 +47,8 @@ impl PdfViewer {
     }
 
     /// The reference pane follows edits, but only page operations change its layout.
+    /// It has no map from the old pages to the new, so nothing tied to a page
+    /// may stay then: its words and links can be ones redacted since.
     pub fn sync_external_mutation(&mut self, owner: &Self) -> Task<PdfMessage> {
         if self.epoch == owner.epoch {
             for (&page, &order) in &owner.edits_shown {
@@ -58,17 +60,17 @@ impl PdfViewer {
                 self.display_enhancements(owner.enhancements.clone())
             };
         }
+        self.remap(&[], &HashSet::new());
         self.epoch = owner.epoch;
+        self.pinned_page = None;
+        self.fit_page = None;
+        self.peek = None;
+        self.result_highlights.clear();
+        let _ = self.start_search(String::new(), false);
         self.enhancements.clone_from(&owner.enhancements);
-        self.thumbnails_waiting.clear();
         self.edits_shown.clone_from(&owner.edits_shown);
         self.info.clone_from(&owner.info);
         self.clear_pictures();
-        self.cancel_text_requests();
-        self.displays.clear();
-        self.display_use.clear();
-        self.markup.clear();
-        self.thumbnail_pages.clear();
         if self.info.page_sizes.is_empty() {
             return Task::none();
         }
@@ -78,44 +80,6 @@ impl PdfViewer {
         }
         self.relayout(self.current);
         self.view = self.clamped_view(self.view.x, self.view.y);
-        self.settle_across();
-        self.schedule()
-    }
-
-    /// Restores view mode, fit, page, and clamped scroll offset seamlessly
-    /// after an automatic on-disk PDF reload.
-    pub fn restore_live_place(
-        &mut self,
-        mode: ViewMode,
-        fit: Fit,
-        page: usize,
-        view: Area,
-    ) -> Task<PdfMessage> {
-        self.mode = mode;
-        self.fit = fit;
-        let last = self.info.page_sizes.len().saturating_sub(1);
-        let clamped_page = page.min(last);
-        self.current = clamped_page;
-        if view.width > 1.0 && view.height > 1.0 {
-            self.view.width = view.width;
-            self.view.height = view.height;
-        }
-        self.relayout(clamped_page);
-        let max_x = (self.layout.content.width - self.view.width).max(0.0);
-        let max_y = (self.layout.content.height - self.view.height).max(0.0);
-        let (x, y) = if clamped_page != page {
-            self.layout
-                .page_area(clamped_page)
-                .map(|area| (area.x.clamp(0.0, max_x), area.y.clamp(0.0, max_y)))
-                .unwrap_or((0.0, 0.0))
-        } else {
-            (view.x.clamp(0.0, max_x), view.y.clamp(0.0, max_y))
-        };
-        let from_origin = (self.view.x, self.view.y);
-        self.view.x = x;
-        self.view.y = y;
-        self.pending_scroll_to = Some((from_origin, (x, y)));
-        self.requests.push(Request::ScrollTo { x, y });
         self.settle_across();
         self.schedule()
     }
@@ -200,6 +164,7 @@ impl PdfViewer {
             live_text_enabled: true,
             native_texts: HashMap::new(),
             ocr_pages: HashSet::new(),
+            ocr_index: HashMap::new(),
             ocr_attempted: HashSet::new(),
             ocr_in_flight: HashSet::new(),
             ocr_forced_native: HashSet::new(),
@@ -244,7 +209,6 @@ impl PdfViewer {
             epoch: 0,
             page_changes_in_flight: 0,
             selected_pages: std::collections::BTreeSet::new(),
-            pointed: None,
             read_only: false,
             page_moves: 0,
             page_turns: HashMap::new(),

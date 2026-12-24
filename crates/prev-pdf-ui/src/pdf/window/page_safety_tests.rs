@@ -245,7 +245,14 @@ fn nothing_added_during_a_page_change_lands_on_another_page() {
         ),
         (
             "picture file",
-            Box::new(|w| w.update(Message::DroppedImage(Some(picture()), None))),
+            Box::new(|w| {
+                let target = drag_ui::ImageDrop {
+                    order: drag_ui::PageOrder::of(w.viewer().unwrap()),
+                    page: 2,
+                    point: Point::new(20., 20.),
+                };
+                w.update(Message::DroppedImage(Some(picture()), target))
+            }),
         ),
         (
             "pasted text",

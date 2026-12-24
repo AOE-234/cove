@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.30-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.30 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.31-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.31 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.30-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.31-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -65,18 +65,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.30-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.31-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.30-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.31-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.30-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.31-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -113,18 +113,14 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.30
+## What's new in 0.14.31
 
-If you have 0.14.29 (or 0.14.24–0.14.28), Cove downloads this update for you. If you use an older version, download 0.14.30 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
+If you have 0.14.30 (or 0.14.24–0.14.29), Cove downloads this update for you. If you use an older version, download 0.14.31 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
 
-- **Every word of a Markdown file shows.** Paragraphs indented with spaces or a tab, words inside HTML tags, words beside a picture and line breaks in a table no longer go missing. A long indented line wraps, so it prints and exports whole.
-- **Big PDFs export much sooner.** Exporting a long textbook used to hold Cove up for as much as ten seconds and now takes a moment. Saving pages as pictures takes less than half the time.
-- **Less waiting everywhere.** Find keeps up as you type in a long scan, Sharpen finishes sooner on large photos, Start appears without pausing, and long Markdown notes stay smooth while you type and scroll.
-- **Marks land where you click.** Clicking right after turning a mouse wheel stops the page at once, so a grade or pen mark no longer lands below the question you meant.
-- **Closing keeps your edits.** If Cove cannot save as you close a window, your edits are kept so you can try once more or export a copy.
-- **Save problems stay in view.** A message about printing or a link no longer covers up one that says a file could not be saved.
-- **Steadier PDFs.** A damaged PDF that gives the wrong number of pages no longer trips Cove up. A password too long for a PDF is refused instead of being cut short. If redactions cannot be applied, Undo and your earlier versions stay.
-- **Cropped photos give less away.** Cropping or marking up a photo now also removes the small preview of the original hidden inside the file. Remove Location Info clears every copy of the place.
+- **Grades stay on their own page.** In earlier versions, form boxes that shared a hidden drawing inside a PDF, export, or inserted page could make a typed grade appear on another student's page. Cove now separates those drawings on save, export, and page insert. If you already graded or exported form PDFs in an earlier version, check those files. Note: exporting the exact same page twice in one editable export still links its form boxes.
+- **Safer Split View, drags, exports, renames, redactions, and Trash.** Split View's second pane clears old words and links after a page change or redaction. Exporting pages as pictures refuses to overwrite the open PDF even under different letter casing. Move to Trash checks the open Markdown or PDF revision before closing. If Cove can't move a file's earlier versions when you rename it, it tells you and remembers them, so a later redaction tries to delete them too. Partial redactions still save a clean copy of the PDF without leaving old text behind. Dropped photos stay on the page you aimed at even if you zoom, unexpected window closes rescue unsaved Markdown and photo markup, and whole-copy rescue export works with Sharpen active.
+- **Better typing, Markdown emphasis, see-through layers, and photo controls.** Markdown `*emphasis*` slants cleanly, selecting words after a line break in Markdown lands on the right letters, pasting an image into a text box keeps selected text, extracted and inserted PDF pages preserve see-through layers, and arrow keys or Control-wheel on photo sliders save their changes.
+- **Faster Find, smoother pen, quicker exports.** Find in long Markdown notes and scanned PDFs stays more responsive as you type, live pen drawing is smoother on your Mac, page-range PDF exports avoid writing the file twice, and Find guards against very large pages.
 
 ---
 
@@ -150,7 +146,7 @@ If you have 0.14.29 (or 0.14.24–0.14.28), Cove downloads this update for you. 
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.30 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.31 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

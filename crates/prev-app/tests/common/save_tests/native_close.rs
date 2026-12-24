@@ -90,3 +90,41 @@ fn a_closed_window_releases_its_idle_combine_drop_only() {
     d.send(Message::WindowClosed(w));
     assert!(!copy.exists());
 }
+
+#[test]
+fn unexpected_close_preserves_markdown_draft_for_saving() {
+    use iced::widget::text_editor;
+    use markdown::Message as M;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.md");
+    std::fs::write(&path, "exam").unwrap();
+    let mut d = Driver::new();
+    let (window, doc) = d.open_markdown(&path, LIMIT);
+    d.send_markdown(doc, M::ToggleEdit);
+    d.send_markdown(
+        doc,
+        M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
+    );
+    d.send(Message::WindowClosed(window));
+    assert!(d.prev.locate(doc).is_some());
+    d.send_markdown(doc, M::SaveEdit);
+    assert!(d.run_until(LIMIT, |d| d.prev.save_state(doc) == SaveState::Saved));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "!exam");
+}
+
+#[test]
+fn unexpected_close_preserves_photo_markup_for_export() {
+    let (dir, path) = png_in_folder(500, 400);
+    let original = ::image::open(&path).unwrap().to_rgba8();
+    let (mut d, window) = Driver::new().with_file(&path);
+    let doc = d.prev.doc(window);
+    d.open_photo_markup(window, Some("Grade A"), LIMIT);
+    d.send(Message::WindowClosed(window));
+    let (recovered, _) = d.prev.locate(doc).expect("photo draft still open");
+    assert!(d.images(recovered).unwrap().has_unexported_markup());
+    let export = dir.path().join("marked.png");
+    d.export_photo_png(recovered, &export);
+    assert!(d.run_until(LIMIT, |_| export.exists()));
+    assert!(::image::open(export).unwrap().to_rgba8() != original);
+    assert!(::image::open(path).unwrap().to_rgba8() == original);
+}

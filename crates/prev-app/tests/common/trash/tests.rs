@@ -1,11 +1,13 @@
 //! Move to Trash from Cove, through the real app, headless.
-//! Every test cleans up the temporary files it moved to the Trash on drop.
+//! Each test takes back what it moved to the Trash.
 
 use super::*;
 use crate::app::save_tests::{Driver, field_on_disk, fill, form_in_folder, note, notes_on_disk};
 use keyboard::key::Named;
 use prev::pdf::viewer::editing::EditMessage;
 use std::time::Duration;
+
+mod late_arrival;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -593,4 +595,23 @@ fn the_warning_names_few_files_and_apply_redactions_closes_more_menu() {
     assert!(driver.pdf(id).unwrap().overflow_shown());
     driver.send_pdf(doc, pdf_window::Message::ConfirmRedactions(true));
     assert!(!driver.pdf(id).unwrap().overflow_shown());
+}
+
+#[test]
+fn markdown_replaced_before_trash_prompt_stays_open_and_untouched() {
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("notes.md");
+    std::fs::write(&path, "Original").unwrap();
+    let mut d = Driver::new();
+    let (_, doc) = d.open_markdown(&path, LIMIT);
+    let other = dir.path().join("replacement");
+    std::fs::write(&other, "Replacement").unwrap();
+    std::fs::rename(other, &path).unwrap();
+    let task = d.prev.shortcut(doc, Action::MoveToTrash);
+    d.add(task);
+    assert!(d.prev.trash_asked.is_empty());
+    assert!(d.run_until(LIMIT, |d| !d.prev.trash_notes.is_empty()));
+    assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
+    assert_eq!(d.prev.tab_showing(&path), Some(doc));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Replacement");
 }

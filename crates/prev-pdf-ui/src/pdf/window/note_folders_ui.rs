@@ -40,7 +40,8 @@ impl PdfWindow {
             self.folder_error(crate::fl!("pdf-bookmarks-no-home"));
             return false;
         };
-        let result = NoteFolderStore::load_from(&path).and_then(|mut store| {
+        let result = prev_store::catalog_lock(&path).and_then(|_lock| {
+            let mut store = NoteFolderStore::load_from(&path)?;
             let mut folders = store.get(&self.path).to_vec();
             change(&mut folders);
             // Keep memberships for entries that Undo can bring back. Discard
@@ -352,7 +353,7 @@ impl PdfWindow {
             Icon::ExpandMore
         };
         let glyph: Element<'_, Message> = if folder.collapsed {
-            folder_icon(15., false).into()
+            folder_icon(15.).into()
         } else {
             icon::icon(Icon::FolderOpen, 15).into()
         };
@@ -591,11 +592,11 @@ fn fit_folder_name(name: &str, width: f32) -> String {
     format!("{}…", &name[..end])
 }
 
-fn folder_icon(size: f32, add: bool) -> canvas::Canvas<FolderIcon, Message> {
-    canvas(FolderIcon(add)).width(size).height(size)
+fn folder_icon(size: f32) -> canvas::Canvas<FolderIcon, Message> {
+    canvas(FolderIcon).width(size).height(size)
 }
 
-struct FolderIcon(bool);
+struct FolderIcon;
 
 impl canvas::Program<Message> for FolderIcon {
     type State = ();
@@ -625,10 +626,6 @@ impl canvas::Program<Message> for FolderIcon {
             .with_color(bar::ink(theme))
             .with_width(1.2);
         frame.stroke(&folder, stroke);
-        if self.0 {
-            frame.stroke(&Path::line(at(5.5, 9.), at(10.5, 9.)), stroke);
-            frame.stroke(&Path::line(at(8., 6.5), at(8., 11.5)), stroke);
-        }
         vec![frame.into_geometry()]
     }
 }

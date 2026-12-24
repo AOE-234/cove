@@ -450,11 +450,9 @@ impl ImageWindow {
                     Task::none()
                 }
             }
-            Message::PictureSaved(path) => self.picture_saved(path),
+            Message::PictureSaved(path, index, source) => self.picture_saved(path, index, source),
             Message::LinkScrolling => {
-                if self.split_view_active() {
-                    self.reading.linked.enabled ^= true;
-                }
+                self.reading.linked.enabled ^= self.split_view_active();
                 Task::none()
             }
             Message::ToggleSplitView => self.toggle_split_view(),

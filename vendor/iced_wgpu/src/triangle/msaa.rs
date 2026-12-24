@@ -141,14 +141,20 @@ impl Pipeline {
         match targets.as_mut() {
             Some(targets)
                 if region_size.width <= targets.size.width
-                    && region_size.height <= targets.size.height => {}
+                    && region_size.height <= targets.size.height
+                    && targets.size.width <= region_size.width.max(256) * 2
+                    && targets.size.height
+                        <= region_size.height.max(256) * 2 => {}
             _ => {
                 *targets = Some(Targets::new(
                     device,
                     self.format,
                     &self.texture_layout,
                     self.sample_count,
-                    region_size,
+                    Size::new(
+                        region_size.width.next_multiple_of(256),
+                        region_size.height.next_multiple_of(256),
+                    ),
                 ));
             }
         }
@@ -171,7 +177,7 @@ impl Pipeline {
                 resolve_target: Some(&targets.resolve),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
+                    store: wgpu::StoreOp::Discard,
                 },
             })],
             depth_stencil_attachment: None,
@@ -335,6 +341,7 @@ impl State {
         pipeline: &Pipeline,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        region: crate::core::Rectangle,
     ) {
         let mut render_pass =
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -353,6 +360,14 @@ impl State {
                 occlusion_query_set: None,
             });
 
+        render_pass.set_viewport(
+            region.x,
+            region.y,
+            region.width,
+            region.height,
+            0.0,
+            1.0,
+        );
         render_pass.set_pipeline(&pipeline.raw);
         render_pass.set_bind_group(0, &self.constants, &[]);
         render_pass.set_bind_group(

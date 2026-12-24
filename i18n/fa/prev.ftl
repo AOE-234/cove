@@ -713,7 +713,6 @@ error-pdf-saved-unreadable = سند ذخیره‌شده دیگر باز نمی�
 error-image-read = خواندن پرونده ممکن نیست: { $detail }
 error-image-invalid = تصویر آسیب‌دیده یا نامعتبر است: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = باز کردن این قالب به { $library } نیاز دارد که نصب نشده است
 # $format is an image format name, such as HEIC.
 error-image-unsupported = تصویرهای { $format } هنوز پشتیبانی نمی‌شوند
 error-image-encode = کدگذاری تصویر ممکن نیست: { $detail }

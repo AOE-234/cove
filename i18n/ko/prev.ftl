@@ -706,7 +706,6 @@ error-pdf-saved-unreadable = 저장된 문서가 더 이상 열리지 않음
 error-image-read = 파일을 읽을 수 없음: { $detail }
 error-image-invalid = 이미지가 손상되었거나 유효하지 않음: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = 이 포맷을 열려면 { $library }이(가) 필요하지만 설치되어 있지 않음
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format } 이미지는 아직 지원되지 않음
 error-image-encode = 이미지를 인코딩할 수 없음: { $detail }

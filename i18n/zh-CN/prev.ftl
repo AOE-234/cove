@@ -685,7 +685,6 @@ error-pdf-saved-unreadable = 保存的文档无法再打开
 error-image-read = 无法读取文件：{ $detail }
 error-image-invalid = 图像已损坏或无效：{ $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = 打开此格式需要 { $library }，但它尚未安装
 # $format is an image format name, such as HEIC.
 error-image-unsupported = 暂不支持 { $format } 图像
 error-image-encode = 无法编码图像：{ $detail }

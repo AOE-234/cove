@@ -587,7 +587,6 @@ error-pdf-closed = το έγγραφο έκλεισε
 error-pdf-saved-unreadable = το αποθηκευμένο έγγραφο δεν ανοίγει πλέον
 error-image-read = δεν είναι δυνατή η ανάγνωση του αρχείου: { $detail }
 error-image-invalid = η εικόνα είναι κατεστραμμένη ή μη έγκυρη: { $detail }
-error-image-missing-library = για το άνοιγμα αυτής της μορφής απαιτείται το { $library }, το οποίο δεν είναι εγκατεστημένο
 error-image-unsupported = οι εικόνες { $format } δεν υποστηρίζονται ακόμη
 error-image-encode = δεν είναι δυνατή η κωδικοποίηση της εικόνας: { $detail }
 error-exif-malformed = τα δεδομένα EXIF είναι κατεστραμμένα

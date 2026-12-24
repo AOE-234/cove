@@ -5,6 +5,7 @@
 mod canvas_drop;
 mod overlay;
 mod sidebar_drag;
+mod sidebar_stamp;
 
 #[cfg(test)]
 use overlay::DropCard;
@@ -13,6 +14,8 @@ pub use overlay::{
     NEW_WINDOW_TITLE, drop_card_bounds, join_card, join_card_bounds, join_overlay,
     new_window_overlay,
 };
+
+pub use sidebar_stamp::SidebarStamp;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -245,6 +248,14 @@ impl PageOrder {
     fn still_in(&self, viewer: &PdfViewer) -> bool {
         !self.viewer.is_cancelled() && self.map == viewer.page_map()
     }
+}
+
+/// A file can finish decoding after a zoom, a page move or a reload.
+#[derive(Debug, Clone)]
+pub struct ImageDrop {
+    pub(super) order: PageOrder,
+    pub(super) page: usize,
+    pub(super) point: prev_pdf::geometry::Point,
 }
 
 /// A checked PDF written to a file that a file manager can copy.

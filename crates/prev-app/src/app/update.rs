@@ -49,10 +49,33 @@ impl Prev {
         );
         // Cove's own save of a file the Move to Trash warning is asking
         // about: the warning then knows the file as written.
-        let saved_by_cove = match &message {
-            Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => Some(*doc),
+        let as_written = |pdf: &mut PdfWindow| {
+            let stamp = pdf.document()?.last_stamp()?;
+            Some((pdf.path().to_owned(), pdf_file_identity(stamp)))
+        };
+        let written = match &message {
+            Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => {
+                self.pdf_mut(*doc).and_then(as_written)
+            }
+            Message::FinalSaveDone(doc, pdf_window::Message::Saved(_, _, Ok(()))) => self
+                .pending_saves
+                .get_mut(doc)
+                .and_then(Tab::pdf_mut)
+                .and_then(as_written),
+            Message::Markdown(
+                doc,
+                markdown::Message::SaveFinished(markdown::edit::SaveOutcome::Saved {
+                    identity,
+                    ..
+                }),
+            ) => self
+                .markdown_mut(*doc)
+                .map(|md| (md.path().to_owned(), identity.clone())),
             _ => None,
         };
+        if let Some((path, identity)) = written {
+            self.trash_saw_save(&path, identity);
+        }
         let saved = match &message {
             Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => {
                 self.pdf_mut(*doc).map(|pdf| pdf.path().to_owned())
@@ -80,9 +103,6 @@ impl Prev {
         } else {
             task
         };
-        if let Some(doc) = saved_by_cove {
-            self.trash_question_saw_own_save(doc);
-        }
         let task = if self.chrome_signature() != before_chrome {
             Task::batch([task, self.sync_all_window_chrome()])
         } else {

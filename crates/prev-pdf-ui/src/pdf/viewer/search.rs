@@ -1,30 +1,5 @@
 use super::*;
 
-/// Searches pages already read, in the order given. A long scan is shared
-/// between the cores, so typing in Find never holds the window up.
-fn search_pages(pages: &[(usize, Arc<TextLayout>)], query: &str) -> Vec<(usize, Vec<Hit>)> {
-    const PAGES_EACH: usize = 16;
-    let search = |pages: &[(usize, Arc<TextLayout>)]| -> Vec<_> {
-        let hits = |(page, text): &(usize, Arc<TextLayout>)| (*page, text.search(query));
-        pages.iter().map(hits).collect()
-    };
-    if pages.len() <= PAGES_EACH {
-        return search(pages);
-    }
-    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
-    let each = pages.len().div_ceil(cores).max(PAGES_EACH);
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = pages
-            .chunks(each)
-            .map(|part| scope.spawn(|| search(part)))
-            .collect();
-        let found = parts.into_iter().map(|part| part.join());
-        found
-            .flat_map(|part| part.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
-            .collect()
-    })
-}
-
 impl PdfViewer {
     pub(super) fn start_search(&mut self, query: String, select_first: bool) -> Task<PdfMessage> {
         self.restart_search(query, select_first, None)
@@ -61,34 +36,30 @@ impl PdfViewer {
         if query.trim().is_empty() {
             return Task::none();
         }
-        // Match already-recognized OCR pages immediately so scanned pages
-        // currently on screen respond with zero latency.
-        let mut recognized: Vec<_> = self
-            .ocr_pages
-            .iter()
-            .filter_map(|page| Some((*page, self.texts.get(page)?.clone())))
-            .collect();
-        recognized.sort_unstable_by_key(|(page, _)| *page);
-        for (page, hits) in search_pages(&recognized, &query) {
-            self.append_recognized_matches(page, hits);
-        }
-        let mut patches: Vec<_> = self
-            .ocr_patches
-            .iter()
-            .map(|(page, patch)| (*page, patch.clone()))
-            .collect();
-        patches.sort_unstable_by_key(|(page, _)| *page);
-        for (page, hits) in search_pages(&patches, &query) {
-            self.append_patch_matches(page, hits);
-        }
         let ticket = Ticket::new();
         self.search.ticket = Some(ticket.clone());
-        let events =
-            self.handle
-                .search_in_view(Some(self.alive.clone()), origin_page, query, ticket);
-        Task::run(events, move |event| {
+        let later = self.search_visible_ocr(&query);
+        let events = self.handle.search_in_view(
+            Some(self.alive.clone()),
+            origin_page,
+            query.clone(),
+            ticket.clone(),
+        );
+        let native = Task::run(events, move |event| {
             PdfMessage::SearchEvent(generation, event)
+        });
+        if later.is_empty() {
+            return native;
+        }
+        // Native events can queue while we search, but must not settle the
+        // count or choose the first hit ahead of cached recognition.
+        let cached = background_pool().submit(TEXT_PRIORITY, ticket.clone(), move || {
+            ocr::search_later(later, &query, &ticket)
+        });
+        Task::perform(cached, move |hits| {
+            PdfMessage::CachedHits(generation, hits.unwrap_or_default())
         })
+        .chain(native)
     }
 
     // Provenance belongs to the hit. A page with cached OCR can still

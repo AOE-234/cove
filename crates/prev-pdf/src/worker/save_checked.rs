@@ -198,7 +198,7 @@ impl DocumentThread {
                 self.path = path.clone();
                 self.set_expected_stamp(*identity);
             }
-            RenameMove::Stopped(_) => {
+            RenameMove::Stopped(_) | RenameMove::Recovery(_) => {
                 self.stopped = Some(WriteStop::Failed);
             }
             RenameMove::Refused(_) => {}
@@ -243,26 +243,20 @@ impl DocumentThread {
     }
 
     pub(super) fn export(&mut self, options: &ExportOptions, write: Writer) -> Result<()> {
-        // A whole, unmodified copy remains available for recovery.
-        if options.pages.is_some() || !self.figures.active.is_empty() {
+        if options.pages.is_some() {
             self.require_page_order()?;
         }
+        // A whole copy remains for recovery. Sharpened pictures are known by
+        // their page, so once the order is lost it goes without them.
+        let sharpened = !self.figures.active.is_empty() && !self.page_order_lost;
         let pages = match &options.pages {
             Some(pages) => pages.len(),
             None => self.document.page_count()?,
         };
-        // Chosen pages are copied into a new document; the open one is
-        // only read. A whole-document export rewrites the document it is
-        // given, changing its structure and encryption, after which a save
-        // of it would damage its file and could give it the copy's
-        // password; so it is given a copy of the open one, never the open
-        // one itself.
-        let bytes = if !self.figures.active.is_empty() {
+        let bytes = if sharpened {
             self.figure_copy()?.export(options)?
-        } else if options.pages.is_some() {
-            self.document.export(options)?
         } else {
-            self.copy_whole()?.1.export(options)?
+            self.document.export(options)?
         };
         self.check_export(&bytes, options, pages)?;
         write(&bytes).map_err(Error::Engine)
@@ -276,19 +270,6 @@ impl DocumentThread {
         opened_whole(self.engine.as_ref(), bytes, password, pages)
             .map(drop)
             .ok_or_else(|| Error::Engine("the copy did not come out as it should".into()))
-    }
-
-    /// The open document copied whole into a new one, every edit
-    /// included, unprotected, and that copy read back: it must open
-    /// without a password and have every page. The open document is only
-    /// read.
-    fn copy_whole(&self) -> Result<(Vec<u8>, Box<dyn Document>)> {
-        let pages = self.document.page_count()?;
-        let bytes = self.document.copy_whole()?;
-        let copy = opened_whole(self.engine.as_ref(), &bytes, None, pages).ok_or_else(|| {
-            Error::Engine("the copy of the document did not come out whole".into())
-        })?;
-        Ok((bytes, copy))
     }
 
     /// Every page of the open document, as they are now, copied page by

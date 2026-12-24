@@ -11,6 +11,8 @@ mod no_old_copies;
 mod pages;
 #[path = "pdf_editing/second_save.rs"]
 mod second_save;
+#[path = "pdf_editing/shared_ap.rs"]
+mod shared_ap;
 #[path = "pdf_editing/undo_carry.rs"]
 mod undo_carry;
 #[path = "pdf_editing/worker.rs"]

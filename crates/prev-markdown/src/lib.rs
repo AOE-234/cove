@@ -289,7 +289,7 @@ pub struct MarkdownWindow {
     file_edits: crate::saving::SharedFile<(String, prev_store::atomic::FileIdentity)>,
     load_generation: u64,
     content_revision: u64,
-    unmatched: Vec<bool>,
+    matches: find::Index,
     paper_theme: RefCell<Option<(iced::Color, Theme)>>,
     path: PathBuf,
     items: Vec<markdown::Item>,
@@ -576,7 +576,7 @@ impl MarkdownWindow {
             images: HashMap::new(),
             load_generation: 0,
             content_revision: 0,
-            unmatched: Vec::new(),
+            matches: Default::default(),
             paper_theme: RefCell::new(None),
             images_requested: Default::default(),
             rich: HashMap::new(),
@@ -596,7 +596,7 @@ impl MarkdownWindow {
             focused_at: None,
             found: Cell::new(0),
             results: Default::default(),
-            highlights: code::Highlights::default(),
+            highlights: Default::default(),
             inspector: false,
             inspector_width: component::SIDE_SHEET_RESIZE,
             full_width: false,
@@ -676,9 +676,15 @@ impl MarkdownWindow {
         self.chrome.outline_dirty = false;
     }
 
+    /// The revision loaded or last saved by this reader, even before the
+    /// watcher has noticed a replacement at the same path.
+    pub fn file_identity(&self) -> Option<&prev_store::atomic::FileIdentity> {
+        self.edit.disk_identity.as_ref()
+    }
+
     /// No text, editing state or history goes into a saved session.
     pub fn session_file(&self) -> Option<(&prev_store::atomic::FileIdentity, bool)> {
-        Some((self.edit.disk_identity.as_ref()?, self.chrome.outline))
+        Some((self.file_identity()?, self.chrome.outline))
     }
 
     pub fn take_outline_change(&mut self) -> Option<bool> {

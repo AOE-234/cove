@@ -90,7 +90,7 @@ fn cove_05_pkg_b_page_rotation_commits_the_open_note_before_remapping() {
     app.send_pdf(Pdf::EditSidebarNote(0, "note-a".into()));
     finish(&mut app);
     app.send_pdf_batch(vec![
-        Pdf::Edit(EditMessage::NoteTitle("Keep this grade".into())),
+        Pdf::Edit(pasted_title("Keep this grade")),
         Pdf::PageAction(pdf_window::PageAction::RotateRight),
     ]);
     finish(&mut app);
@@ -141,9 +141,7 @@ fn cove_05_pkg_b_titled_note_and_title_editor() {
     app.send_pdf(Pdf::EditSidebarNote(0, "note-a".to_owned()));
     finish(&mut app);
     app.send_pdf_batch(vec![
-        Pdf::Edit(EditMessage::NoteTitle(
-            "Hepcidin question: check part (b)".into(),
-        )),
+        Pdf::Edit(pasted_title("Hepcidin question: check part (b)")),
         Pdf::Edit(EditMessage::CommitText),
     ]);
     finish(&mut app);

@@ -8,6 +8,8 @@ use prev_store::settings::{
 
 mod positions;
 mod rates;
+mod saved_pair;
+use saved_pair::SavedPair;
 
 fn viewer(app: &App, doc: DocId) -> &PdfViewer {
     let Content::Document(d) = &app.prev.tab(doc).unwrap().content else {
@@ -930,7 +932,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
     click_split(&mut app);
     verify(&mut app, None);
 
-    // 4. Off-target page moves require a visible destination.
+    // 4. Page moves need a visible destination.
     let surface = 26301;
     for (where_to, expected) in [
         ("toolbar", (12, 5)),
@@ -948,6 +950,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         let mut app = named_fixture(1120., "Source.pdf");
         let a = app.doc();
         let b = add(&mut app, "Receiver.pdf", &[(540, 790); 5]);
+        let files = SavedPair::of(&mut app, [a, b]);
         let action = if where_to == "copy to gap" {
             prev::drag::Action::Copy
         } else {
@@ -981,11 +984,11 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
             .pdf_mut(origin)
             .unwrap()
             .set_outgoing_pages(vec![index]);
-        let send = |a_app: &mut App, ev| {
-            let t = a_app
+        let send = |app: &mut App, ev| {
+            let t = app
                 .prev
                 .handle_surface_drag(ev, surface, DragPayloadInfo::default());
-            a_app.absorb(t);
+            app.absorb(t);
         };
         send(
             &mut app,
@@ -1040,18 +1043,13 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         if where_to == "reorder" {
             assert_eq!(printed_numbers(&app), [5, 1, 2, 3, 4]);
         } else if expected == (12, 5) {
-            assert_eq!(
-                (
-                    app.prev.pdf_mut(a).unwrap().edits(),
-                    app.prev.pdf_mut(b).unwrap().edits()
-                ),
-                (0, 0)
-            );
+            assert_eq!([a, b].map(|d| app.prev.pdf_mut(d).unwrap().edits()), [0; 2]);
         } else if where_to.contains("gap") {
             assert_eq!(printed_numbers(&app), [1, 1, 2, 3, 4, 5]);
         } else {
             assert_eq!(printed_numbers(&app), [1, 2, 3, 4, 5, 1]);
         }
+        files.check(&mut app, where_to, expected);
     }
 }
 

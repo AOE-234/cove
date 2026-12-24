@@ -61,9 +61,6 @@ impl MarkupItem {
         Self::Sign,
         Self::Redact,
     ];
-    /// Default markup toolbar items: all eight tools in canonical order so Add Note
-    /// is always one click away under the Annotate pen icon.
-    pub const DEFAULT_TOOLS: [Self; 8] = Self::TOOLS;
     pub const SETTINGS: [Self; 9] = [
         Self::PenColor,
         Self::PenThickness,
@@ -127,6 +124,7 @@ impl MarkupItem {
     }
 }
 
+/// All eight tools by default, so Add Note is one click away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarkupBar {
     pub items: Vec<MarkupItem>,
@@ -135,7 +133,7 @@ pub struct MarkupBar {
 impl Default for MarkupBar {
     fn default() -> Self {
         Self {
-            items: MarkupItem::DEFAULT_TOOLS.into_iter().collect(),
+            items: MarkupItem::TOOLS.into_iter().collect(),
         }
     }
 }

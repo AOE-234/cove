@@ -38,6 +38,10 @@ fn write_toml(path: &std::path::Path, catalog: &impl serde::Serialize) -> io::Re
 }
 
 pub fn catalog_lock(path: &std::path::Path) -> io::Result<StoreLock> {
+    catalog_lock_for(path, std::time::Duration::from_millis(250))
+}
+
+fn catalog_lock_for(path: &std::path::Path, wait: std::time::Duration) -> io::Result<StoreLock> {
     // Before anything is made, even the folder or the lock file.
     paths::refuse_real_folder_in_tests(path);
     if let Some(parent) = path.parent() {
@@ -51,7 +55,7 @@ pub fn catalog_lock(path: &std::path::Path) -> io::Result<StoreLock> {
         .truncate(false)
         .open(lock_path)?;
     // Other Cove processes hold the lock only across a single merge.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + wait;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(StoreLock(file)),

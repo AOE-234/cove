@@ -98,11 +98,6 @@ fn arrow_head(from: Point, tip: Point, size: f32) -> Vec<Point> {
     vec![tip, back(spread), back(-spread)]
 }
 
-fn dashes(mapping: &Mapping) -> [f32; 2] {
-    let scale = mapping.scale.max(0.5);
-    [6.0 * scale, 4.0 * scale]
-}
-
 /// The line a mark of `style` is drawn with, `dash` being its dashes.
 fn outline<'a>(style: &Style, mapping: &Mapping, dash: &'a [f32], line: Rgb) -> Stroke<'a> {
     Stroke {
@@ -126,7 +121,7 @@ pub(super) fn ink(
     paper: super::PaperMode,
 ) {
     let line = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper);
-    let dash = dashes(mapping);
+    let dash = [style.dash_length() * mapping.scale; 2];
     let stroke = outline(&style, mapping, &dash, line);
     let at = |p: Point| mapping.point(p);
     if let [point] = points {
@@ -150,7 +145,7 @@ pub fn paint(
 ) {
     let style = &annotation.style;
     let alpha = style.opacity.clamp(0.1, 1.0);
-    let dash = dashes(mapping);
+    let dash = [style.dash_length() * mapping.scale; 2];
     let stroke = |rgb: Rgb| outline(style, mapping, &dash, super::paper::pen(rgb, paper_mode));
     let shape = |frame: &mut Frame, path: Path| {
         if let Some(fill) = style.fill {
@@ -429,8 +424,7 @@ pub fn circle_ink(
     let rgb = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper_mode);
     let ink = color(rgb, style.opacity);
     let width = style.line_width * mapping.scale;
-    let dash = (style.line_width * 3.0).max(3.0) * mapping.scale;
-    let segments = [dash, dash];
+    let segments = [style.dash_length() * mapping.scale; 2];
     let stroke = Stroke {
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,

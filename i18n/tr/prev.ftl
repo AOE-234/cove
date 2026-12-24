@@ -713,7 +713,6 @@ error-pdf-saved-unreadable = kaydedilen belge artık açılmıyor
 error-image-read = dosya okunamıyor: { $detail }
 error-image-invalid = resim hasarlı veya geçersiz: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = bu biçimi açmak için { $library } gerekiyor, ancak yüklü değil
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format } resimleri henüz desteklenmiyor
 error-image-encode = resim kodlanamıyor: { $detail }

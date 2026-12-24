@@ -713,7 +713,6 @@ error-pdf-saved-unreadable = o documento salvo não abre mais
 error-image-read = não é possível ler o arquivo: { $detail }
 error-image-invalid = a imagem está danificada ou é inválida: { $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = abrir este formato requer { $library }, que não está instalado
 # $format is an image format name, such as HEIC.
 error-image-unsupported = imagens { $format } ainda não são compatíveis
 error-image-encode = não é possível codificar a imagem: { $detail }

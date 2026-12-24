@@ -102,6 +102,13 @@ fn many_threads_draw_the_same_pixels_as_one() {
                 draw(other.display(0).unwrap().as_ref(), tiles[0]);
             }
         });
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let _stop = Stop(&done);
         for _ in 0..6 {
             // A page just opened: every thread wants the scan and the
             // letters before anything has kept them.
@@ -125,7 +132,6 @@ fn many_threads_draw_the_same_pixels_as_one() {
                 }
             });
         }
-        done.store(true, Ordering::Relaxed);
     });
 }
 

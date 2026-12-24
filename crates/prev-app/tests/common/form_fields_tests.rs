@@ -102,6 +102,10 @@ fn graded_forms_added_by_every_route_keep_their_own_grades() {
         path
     })
     .collect();
+    let donors: Vec<_> = paths[1..]
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
     let (mut driver, id) = Driver::new().with_file(&paths[0]);
     let doc = driver.prev.doc(id);
 
@@ -126,11 +130,16 @@ fn graded_forms_added_by_every_route_keep_their_own_grades() {
         "eight unique field names in Cove: {pages:?}"
     );
 
-    let (bo_page, bo_field) = pages
-        .iter()
-        .enumerate()
-        .find_map(|(p, fs)| fs.iter().find(|f| f.value == "84").map(|f| (p, f.clone())))
-        .expect("Bo's first page");
+    let printed = |page: usize| {
+        let display = iced::futures::executor::block_on(driver.viewer(id).handle.display(page))
+            .unwrap()
+            .unwrap();
+        let text = display.text().unwrap();
+        text.text(text.select_all().unwrap())
+    };
+    let bo_page = (0..8).find(|&p| printed(p).contains("Bo page 1")).unwrap();
+    let bo_field = pages[bo_page][0].clone();
+    assert_eq!(bo_field.value, "84");
     driver.edit(
         id,
         AgentEdit::Field {
@@ -150,17 +159,39 @@ fn graded_forms_added_by_every_route_keep_their_own_grades() {
     pdftk.dedup();
     assert_eq!((fields.len(), full.len(), pdftk.len()), (8, 8, 8));
 
-    let expected: Vec<(u64, String)> = page_fields(&driver, id)
-        .iter()
-        .enumerate()
-        .map(|(page, fs)| (page as u64 + 1, fs[0].value.clone()))
-        .collect();
+    let sheets = std::process::Command::new("pdftotext")
+        .arg(&paths[0])
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(sheets.status.success());
+    let output = String::from_utf8(sheets.stdout).unwrap();
+    let printed: Vec<_> = output.split_terminator('\x0c').collect();
+    assert_eq!(printed.len(), 8);
     let mut on_disk: Vec<(u64, String)> = fields.iter().map(|(_, p, v)| (*p, v.clone())).collect();
     on_disk.sort_unstable();
-    assert_eq!(on_disk, expected);
-    let mut values: Vec<&str> = on_disk.iter().map(|(_, v)| v.as_str()).collect();
-    values.sort_unstable();
-    assert_eq!(values, ["65", "70", "77", "79", "80", "88", "91", "B+"]);
+    for (student, grades) in [
+        ("Ada", ["91", "88"]),
+        ("Bo", ["B+", "80"]),
+        ("Cy", ["77", "79"]),
+        ("Di", ["65", "70"]),
+    ] {
+        for (index, grade) in grades.iter().enumerate() {
+            let label = format!("{student} page {}", index + 1);
+            let sheet = printed
+                .iter()
+                .position(|text| text.contains(&label))
+                .expect(&label);
+            assert_eq!(
+                on_disk[sheet],
+                (sheet as u64 + 1, grade.to_string()),
+                "{label}"
+            );
+        }
+    }
+    for (path, before) in paths[1..].iter().zip(donors) {
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
     assert_eq!(on_disk[bo_page].1, "B+");
 }
 

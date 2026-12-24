@@ -20,10 +20,13 @@ mod copy_annots;
 mod crop_redact;
 mod merge;
 mod ops;
+mod whole;
 
 pub(crate) use copy_annots::*;
 pub(crate) use crop_redact::*;
 pub(crate) use ops::*;
+pub(crate) use whole::copy_whole;
+use whole::graft_whole;
 
 fn page_count(document: &PdfDocument) -> Result<usize> {
     document
@@ -312,32 +315,6 @@ pub fn select_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<u8>> {
     extract_pages(&document, pages)
 }
 
-/// The whole document as it is open, every edit included, as a new
-/// document: everything its catalog and information dictionary reach is
-/// copied across, with its pages, forms, layers and the settings for
-/// which layers show; unprotected. `document` is only read.
-pub(crate) fn copy_whole(document: &PdfDocument) -> Result<Vec<u8>> {
-    let source = document.trailer()?;
-    let root = source
-        .get_dict("Root")?
-        .ok_or_else(|| Error::Engine("the document has no catalog".into()))?;
-    let info = source.get_dict("Info")?;
-    let copy = PdfDocument::new()?;
-    // One map for everything, so an object reached twice is copied once
-    // and every reference to it (a layer named by a page and by the
-    // layer settings, say) leads to that one copy.
-    let mut map = copy.new_graft_map()?;
-    let root = map.graft_object(&root)?;
-    let info = info.map(|info| map.graft_object(&info)).transpose()?;
-    drop(map);
-    let mut trailer = copy.trailer()?;
-    trailer.dict_put("Root", root)?;
-    if let Some(info) = info {
-        trailer.dict_put("Info", info)?;
-    }
-    rewrite(&copy, rewrite_options())
-}
-
 /// Whether the document has optional content, layers a viewer can show
 /// or hide, with settings for which show.
 pub(crate) fn has_layers(document: &PdfDocument) -> Result<bool> {
@@ -346,9 +323,10 @@ pub(crate) fn has_layers(document: &PdfDocument) -> Result<bool> {
 
 /// What a copy of a page in another document takes of it: never anything
 /// that leads to other pages.
-const PAGE_KEYS: [&str; 9] = [
+const PAGE_KEYS: [&str; 10] = [
     "Contents",
     "Resources",
+    "Group",
     "MediaBox",
     "CropBox",
     "BleedBox",
@@ -389,6 +367,10 @@ fn copy_pages(
 /// `pages` of a document as a new one, in that order, a page as often as it
 /// is named, with the settings for which layers show.
 pub(crate) fn extract_pages(document: &PdfDocument, pages: &[usize]) -> Result<Vec<u8>> {
+    rewrite(&extract_pages_doc(document, pages)?, rewrite_options())
+}
+
+fn extract_pages_doc(document: &PdfDocument, pages: &[usize]) -> Result<PdfDocument> {
     if pages.is_empty() {
         return Err(Error::NoPages);
     }
@@ -412,8 +394,7 @@ pub(crate) fn extract_pages(document: &PdfDocument, pages: &[usize]) -> Result<V
         let layers = map.graft_object(&layers)?;
         extracted.catalog()?.dict_put("OCProperties", layers)?;
     }
-    drop(map);
-    rewrite(&extracted, rewrite_options())
+    Ok(extracted)
 }
 
 /// The temporary working page is read immediately and discarded. Keep
@@ -540,7 +521,14 @@ pub(crate) fn export(document: &PdfDocument, options: &ExportOptions) -> Result<
     // From a copy, so the open document keeps its images and pages.
     let mut copy = match &options.pages {
         Some(pages) => {
-            let copy = PdfDocument::from_bytes(&extract_pages(document, pages)?)?;
+            let copy = extract_pages_doc(document, pages)?;
+            drop_orphans(&copy)?;
+            copy
+        }
+        None if is_signed(document)? || document.trailer()?.get_dict("Encrypt")?.is_some() => {
+            // Graft once. Even a plain write from the live document can
+            // disturb its incremental save state.
+            let copy = graft_whole(document)?;
             drop_orphans(&copy)?;
             copy
         }

@@ -1036,7 +1036,7 @@ fn ui_invariant_pdf_note_menus_swatches_folders_window_menus_diagrams_and_tiles(
     app.send_pdf(P::EditSidebarNote(0, "note-a".into()));
     finish(&mut app);
     app.send_pdf_batch(vec![
-        P::Edit(EditMessage::NoteTitle("Hepcidin question".into())),
+        P::Edit(pasted_title("Hepcidin question")),
         P::Edit(EditMessage::CommitText),
         P::NewNoteFolder,
         P::NoteFolderName("Needs a second look".into()),

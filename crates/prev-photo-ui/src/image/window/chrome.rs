@@ -517,9 +517,7 @@ impl ImageWindow {
                             }
                         }
                     }
-                    RenameMove::Stopped(error) | RenameMove::Refused(error) => {
-                        self.notice = Some(error)
-                    }
+                    failed => self.notice = prev_chrome::alerts_macos::rename_problem(failed),
                 }
             }
             _ => unreachable!(),

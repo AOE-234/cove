@@ -197,10 +197,15 @@ impl Prev {
                     ));
                 }
                 if let Some(store_path) = prev_store::bookmarks::default_path() {
-                    let mut store = prev_store::bookmarks::BookmarkStore::load_from(&store_path);
-                    if store.relocate(&old_path, &new_path)
-                        && let Err(error) = store.save_to(&store_path)
-                    {
+                    let moved = prev_store::catalog_lock(&store_path).and_then(|_lock| {
+                        let mut store =
+                            prev_store::bookmarks::BookmarkStore::read_for_update(&store_path)?;
+                        if store.relocate(&old_path, &new_path) {
+                            store.save_to(&store_path)?;
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = moved {
                         notices.push(prev::fl!(
                             "rename-bookmarks-failed",
                             error = error.to_string()
@@ -208,13 +213,14 @@ impl Prev {
                     }
                 }
                 if let Some(path) = prev_store::note_folders::default_path() {
-                    let moved = prev_store::note_folders::NoteFolderStore::load_from(&path)
-                        .and_then(|mut store| {
-                            if store.relocate(&old_path, &new_path) {
-                                store.save_to(&path)?;
-                            }
-                            Ok(())
-                        });
+                    let moved = prev_store::catalog_lock(&path).and_then(|_lock| {
+                        let mut store =
+                            prev_store::note_folders::NoteFolderStore::load_from(&path)?;
+                        if store.relocate(&old_path, &new_path) {
+                            store.save_to(&path)?;
+                        }
+                        Ok(())
+                    });
                     match moved {
                         Ok(()) => pdf.reload_note_folders(),
                         Err(error) => notices.push(prev::fl!(
@@ -233,6 +239,13 @@ impl Prev {
 
                 let refresh = self.renamed_recent(id, &old_path, new_path);
                 Task::batch([close_task, save_owed, refresh])
+            }
+            Ok(RenameMove::Recovery(path)) => {
+                let message = prev_chrome::alerts_macos::recovery_notice(&path);
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.mark_rename_stopped(message);
+                }
+                Task::none()
             }
             Ok(RenameMove::Stopped(message)) => {
                 if let Some(pdf) = self.pdf_mut(id) {

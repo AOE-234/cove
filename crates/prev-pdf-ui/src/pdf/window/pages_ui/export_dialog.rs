@@ -91,7 +91,7 @@ impl PdfWindow {
         export: ExportDialog,
         target: prev_store::atomic::ExportTarget,
     ) -> Task<Message> {
-        if *target == self.path {
+        if *target == self.path || crate::saving::same_file(&target, &self.path) {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();
         }

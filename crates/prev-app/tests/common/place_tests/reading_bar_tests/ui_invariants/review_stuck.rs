@@ -31,6 +31,7 @@ fn modifiers(stage: &mut Stage, m: keyboard::Modifiers) {
 }
 
 fn case(mut app: App, name: &str, before: Before) -> Result<(), String> {
+    let _file = (before == Before::RightClickChooseRow).then(prev_test_kit::bookmark_file_lock);
     app.frame(TITLE_BAR, Size::new(1100., 700.), false);
     finish(&mut app);
     let mut stage = Stage::new(app, true);

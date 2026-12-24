@@ -1,6 +1,8 @@
 //! State of one PDF window: layout, caches, selection and search, and the
 //! scheduling that keeps visible tiles rendered.
 
+mod live_place;
+pub use live_place::LivePlace;
 mod navigation;
 mod ocr;
 mod overview;
@@ -9,6 +11,7 @@ mod search;
 mod selection;
 mod state;
 mod tile_cache;
+mod turning;
 mod update;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -298,15 +301,6 @@ pub enum PdfMessage {
         point: Point,
         fit: Option<Fit>,
     },
-    /// Outlines `rect` of `page` for `seconds`, showing it if it is out
-    /// of view; the number tells this outline from a later one.
-    PointAt {
-        page: usize,
-        rect: Rect,
-        id: u64,
-        seconds: f32,
-    },
-    PointDone(u64),
     /// Scroll by logical pixels.
     ScrollBy {
         dx: f32,
@@ -344,6 +338,7 @@ pub enum PdfMessage {
         hit: Box<Hit>,
     },
     SearchEvent(u64, SearchEvent),
+    CachedHits(u64, Vec<ocr::CachedHit>),
     NextMatch,
     PreviousMatch,
     /// A result about pages, from before or after the page numbers last
@@ -670,6 +665,7 @@ pub struct PdfViewer {
     pub live_text_enabled: bool,
     pub(super) native_texts: HashMap<usize, Arc<TextLayout>>,
     pub ocr_pages: HashSet<usize>,
+    ocr_index: HashMap<(usize, bool), ocr::IndexedWords>,
     pub(super) ocr_attempted: HashSet<usize>,
     pub(super) ocr_in_flight: HashSet<usize>,
     pub(super) ocr_forced_native: HashSet<usize>,
@@ -753,9 +749,6 @@ pub struct PdfViewer {
     page_changes_in_flight: usize,
     /// Pages chosen in the sidebar, for page edits.
     pub selected_pages: std::collections::BTreeSet<usize>,
-    /// An area outlined for a moment, as an agent points at it: its page,
-    /// rectangle in page points and number.
-    pub pointed: Option<(usize, Rect, u64)>,
     /// When true (e.g., secondary Split View reference pane), disables all
     /// annotation, form-field, and page mutations while keeping scroll, zoom,
     /// links, and text selection/copy fully active.

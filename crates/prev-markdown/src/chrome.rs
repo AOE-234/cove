@@ -4,7 +4,7 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, Task, Theme};
 
-use super::{Action, MarkdownWindow, Message, position, step_size};
+use super::{Action, Arc, AtomicBool, MarkdownWindow, Message, Ordering, position, step_size};
 use crate::ui::reading::controls::{self, Control, Panel as Group};
 use crate::ui::reading::rename::RenameController;
 use crate::ui::reading::search_pill::{self, SearchPillSpec, StatusAttach};
@@ -950,10 +950,6 @@ impl MarkdownWindow {
                 if self.path != from {
                     return Task::none();
                 }
-                use std::sync::{
-                    Arc,
-                    atomic::{AtomicBool, Ordering},
-                };
                 self.watching.store(false, Ordering::Relaxed);
                 self.watching = Arc::new(AtomicBool::new(true));
                 self.path = path.clone();
@@ -962,11 +958,11 @@ impl MarkdownWindow {
                     Message::FileChanged
                 });
             }
-            Message::Renamed(from, RenameMove::Stopped(error) | RenameMove::Refused(error)) => {
-                if self.path != from {
+            Message::Renamed(from, failed) => {
+                if self.path != from && !matches!(failed, RenameMove::Recovery(_)) {
                     return Task::none();
                 }
-                self.notice = Some(error);
+                self.notice = prev_chrome::alerts_macos::rename_problem(failed);
                 self.chrome.name = None;
             }
             _ => unreachable!(),

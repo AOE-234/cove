@@ -593,7 +593,6 @@ error-pdf-closed = el document s'ha tancat
 error-pdf-saved-unreadable = el document desat ja no s'obre
 error-image-read = no es pot llegir el fitxer: { $detail }
 error-image-invalid = la imatge està malmesa o no és vàlida: { $detail }
-error-image-missing-library = per obrir aquest format cal { $library }, que no està instal·lat
 error-image-unsupported = les imatges { $format } encara no són compatibles
 error-image-encode = no es pot codificar la imatge: { $detail }
 error-exif-malformed = les dades EXIF estan mal formades

@@ -1142,3 +1142,26 @@ fn revert_to_never_offers_what_a_redaction_removed() {
         }
     }
 }
+
+#[test]
+fn missing_version_index_during_rename_does_not_leave_unredacted_backups() {
+    const SECRET: &str = "Confidential unindexed grade";
+    let (_dir, old) = pdf_in_folder("Unindexed.pdf", SECRET);
+    assert!(extract_pdftotext(&old).contains(SECRET));
+    let target = old.with_file_name("Renamed.pdf");
+    let (mut driver, id) = Driver::new().with_file(&old);
+    let store = VersionStore::default_location().unwrap();
+    store.keep(&old).unwrap();
+    let root = prev_store::paths::locations().unwrap().versions;
+    let folder = version_folder_for(&root, &old).unwrap();
+    std::fs::remove_file(folder.join("index.toml")).unwrap();
+    submit_rename(&mut driver, id, "Renamed");
+    assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.path() == target)));
+    driver.close_and_wait(id, AMPLE);
+    let id = driver.open(&target);
+    add_redaction_and_settle(&mut driver, id, "redact-unindexed");
+    driver.send_pdf(driver.prev.doc(id), pdf_window::Message::ApplyRedactions);
+    wait_settled(&mut driver, id);
+    assert!(!extract_pdftotext(&target).contains(SECRET));
+    assert!(!folder.exists(), "unredacted backup survived");
+}

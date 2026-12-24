@@ -93,6 +93,12 @@ pub fn set_handler(handler: impl Fn(Event) + Send + 'static) {
     *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
 }
 
+fn send(event: Event) {
+    if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
+        handler(event);
+    }
+}
+
 /// Adds `path` to the top of prev's recent files, unless it is a file of
 /// the moment: in the temporary folder, or one prev wrote for a drag.
 /// Call it on the main thread, where iced runs.
@@ -243,10 +249,14 @@ pub fn reveal(path: &Path) {
     }
 }
 
-fn clear(mtm: MainThreadMarker) {
-    with_mirror(|mirror| mirror.clear());
+fn clear(mtm: MainThreadMarker) -> bool {
+    if let Some(Err(error)) = with_mirror(|mirror| mirror.clear()) {
+        crate::alerts_macos::clear_failed(&error);
+        return false;
+    }
     // The sender is optional for this action.
     unsafe { controller(mtm).clearRecentDocuments(None) };
+    true
 }
 
 pub fn clear_with_confirmation() -> bool {
@@ -258,8 +268,7 @@ pub fn clear_with_confirmation() -> bool {
     if alert.runModal() != NSAlertFirstButtonReturn {
         return false;
     }
-    clear(mtm);
-    true
+    clear(mtm)
 }
 
 /// The Escape key's code.
@@ -490,23 +499,18 @@ define_class!(
             } else {
                 Event::OpenInNewTab(path)
             };
-            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
-                handler(event);
-            }
+            send(event);
         }
 
         #[unsafe(method(openFinderInNewWindow:))]
         fn open_finder_in_new_window(&self, _item: &NSMenuItem) {
-            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
-                handler(Event::OpenFinderInNewWindow);
-            }
+            send(Event::OpenFinderInNewWindow);
         }
 
         #[unsafe(method(clearRecent:))]
         fn clear_recent(&self, _item: &NSMenuItem) {
-            clear(self.mtm());
-            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
-                handler(Event::Cleared);
+            if clear(self.mtm()) {
+                send(Event::Cleared);
             }
         }
     }

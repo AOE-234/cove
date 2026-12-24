@@ -685,7 +685,6 @@ error-pdf-saved-unreadable = 保存した書類が開けなくなりました
 error-image-read = ファイルを読み込めません：{ $detail }
 error-image-invalid = 画像が破損しているか無効です：{ $detail }
 # $library is a program name, such as libheif.
-error-image-missing-library = このフォーマットを開くには{ $library }が必要ですが、インストールされていません
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format }画像にはまだ対応していません
 error-image-encode = 画像をエンコードできません：{ $detail }

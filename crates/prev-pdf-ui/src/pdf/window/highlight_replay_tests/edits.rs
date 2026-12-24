@@ -63,13 +63,11 @@ fn settled(v: &mut PdfViewer, action: EditMessage) {
 #[test]
 fn settled_markup_matches_a_complete_fresh_render() {
     use iced::widget::image::Handle;
-    use sha2::{Digest, Sha256};
     let (_dir, mut v) = document();
     let area = v.layout.page_area(0).unwrap();
     let grid = crate::pdf::layout::visible_tiles(&area, &area, v.device_scale);
     let check = |v: &PdfViewer, name: &str| {
         let display = v.image_display(0).unwrap();
-        let mut digest = Sha256::new();
         for tile in &grid {
             let key = v.tile_key(0, tile);
             let (generation, Handle::Rgba { pixels, .. }) = v.tile_version(&key).unwrap() else {
@@ -81,9 +79,7 @@ fn settled_markup_matches_a_complete_fresh_render() {
                 pixels.as_ref() == fresh.pixels.as_slice(),
                 "{name} {tile:?}"
             );
-            digest.update(pixels.as_ref());
         }
-        println!("page {name} {:02x?}", digest.finalize().as_slice());
     };
     for add in marks(0) {
         settled(&mut v, add);

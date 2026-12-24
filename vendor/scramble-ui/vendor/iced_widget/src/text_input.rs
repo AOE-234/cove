@@ -807,10 +807,8 @@ where
                                 )
                                 .unwrap_or_else(|| left_edge(&self.value, false));
 
-                                state.cursor.select_range(
-                                    self.value.previous_start_of_word(position),
-                                    self.value.next_end_of_word(position),
-                                );
+                                let word = self.value.word_at(position);
+                                state.cursor.select_range(word.start, word.end);
 
                                 state.is_dragging = Some(Drag::SelectWords {
                                     anchor: position,
@@ -877,16 +875,16 @@ where
                             );
                         }
                         Drag::SelectWords { anchor } => {
+                            let current = self.value.word_at(position);
+                            let first = self.value.word_at(*anchor);
                             if position < *anchor {
-                                state.cursor.select_range(
-                                    self.value.previous_start_of_word(position),
-                                    self.value.next_end_of_word(*anchor),
-                                );
+                                state
+                                    .cursor
+                                    .select_range(current.start, first.end);
                             } else {
-                                state.cursor.select_range(
-                                    self.value.previous_start_of_word(*anchor),
-                                    self.value.next_end_of_word(position),
-                                );
+                                state
+                                    .cursor
+                                    .select_range(first.start, current.end);
                             }
                         }
                     }
@@ -907,9 +905,11 @@ where
                 text,
                 modified_key,
                 physical_key,
+                modifiers,
                 ..
             }) => {
                 let state = state::<Renderer>(tree);
+                state.keyboard_modifiers = *modifiers;
 
                 if let Some(focus) = &mut state.is_focused {
                     let modifiers = state.keyboard_modifiers;
@@ -946,6 +946,9 @@ where
                                     clipboard::Kind::Standard,
                                     self.value.select(start, end).to_string(),
                                 );
+                            } else {
+                                shell.capture_event();
+                                return;
                             }
 
                             let mut editor =
@@ -971,16 +974,32 @@ where
                             let content = match state.is_pasting.take() {
                                 Some(content) => content,
                                 None => {
-                                    let content: String = clipboard
+                                    let raw = clipboard
                                         .read(clipboard::Kind::Standard)
-                                        .unwrap_or_default()
-                                        .chars()
-                                        .filter(|c| !c.is_control())
-                                        .collect();
-
-                                    Value::new(&content)
+                                        .unwrap_or_default();
+                                    let text = if self.is_secure {
+                                        raw
+                                    } else {
+                                        raw.replace("\r\n", " ").replace(
+                                            [
+                                                '\r', '\n', '\u{2028}',
+                                                '\u{2029}',
+                                            ],
+                                            " ",
+                                        )
+                                    };
+                                    Value::new(
+                                        &text
+                                            .chars()
+                                            .filter(|c| !c.is_control())
+                                            .collect::<String>(),
+                                    )
                                 }
                             };
+                            if content.is_empty() {
+                                shell.capture_event();
+                                return;
+                            }
 
                             let mut editor =
                                 Editor::new(&mut self.value, &mut state.cursor);
@@ -1023,13 +1042,14 @@ where
 
                         state.is_pasting = None;
 
-                        if let Some(c) =
-                            text.chars().next().filter(|c| !c.is_control())
-                        {
+                        let mut printable = text
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .peekable();
+                        if printable.peek().is_some() {
                             let mut editor =
                                 Editor::new(&mut self.value, &mut state.cursor);
-
-                            editor.insert(c);
+                            printable.for_each(|c| editor.insert(c));
 
                             let message = (on_input)(editor.contents());
                             shell.publish(message);

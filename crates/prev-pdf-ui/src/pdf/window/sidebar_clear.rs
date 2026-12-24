@@ -118,7 +118,7 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pdf-bookmarks-no-home"));
             return Task::none();
         };
-        let Some(mut store) = self.bookmark_store(&path) else {
+        let Some((_lock, mut store)) = self.bookmark_store(&path) else {
             return Task::none();
         };
         let count = store.get(&self.path).len();

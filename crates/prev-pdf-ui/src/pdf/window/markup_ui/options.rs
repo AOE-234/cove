@@ -25,8 +25,7 @@ pub(super) const REDACT_FILLS: [RedactFill; 3] =
     [RedactFill::Black, RedactFill::Charcoal, RedactFill::White];
 
 /// Non-linear mapping giving finer travel at small pen widths:
-/// `w = 0.5 + 7.5 * t^2`, `t in [0, 1]`, quantized to 0.25 pt steps
-/// with gentle snapping near Fine (1), Medium (2), and Bold (4).
+/// `w = 0.5 + 7.5 * t^2`, `t in [0, 1]`, quantized to 0.25 pt steps.
 pub(super) fn slider_pos_for_width(width: f32) -> u16 {
     let clamped = width.clamp(PEN_MIN, PEN_MAX);
     let t = ((clamped - PEN_MIN) / (PEN_MAX - PEN_MIN)).sqrt();
@@ -37,11 +36,6 @@ pub(super) fn width_for_slider_pos(pos: u16) -> f32 {
     let t = (f32::from(pos) / 1000.0).clamp(0.0, 1.0);
     let raw = PEN_MIN + (PEN_MAX - PEN_MIN) * t * t;
     let snapped = (raw * 4.0).round() / 4.0;
-    for preset in PEN_WIDTHS {
-        if (snapped - preset).abs() <= 0.15 {
-            return preset;
-        }
-    }
     snapped.clamp(PEN_MIN, PEN_MAX)
 }
 

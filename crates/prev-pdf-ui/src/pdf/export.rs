@@ -8,6 +8,7 @@ use prev_image::decode::Frame;
 use prev_image::encode::{self, SaveFormat};
 use prev_pdf::engine::{Bitmap, PageDisplay, page_pixels};
 use prev_pdf::geometry::PixelRect;
+use prev_store::atomic;
 
 /// What the export dialog writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +124,11 @@ fn rgb(bitmap: &Bitmap) -> Vec<u8> {
 /// The most memory the pixels of pages drawn side by side may take.
 const PIXELS_AT_ONCE: usize = 1 << 30;
 
+fn threads_per_page(pages: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    (cores / pages).max(1)
+}
+
 /// Draws and packs pages side by side on all but one core, and hands each to
 /// `take` in page order. Large pages go fewer at a time, to spare memory.
 /// Stops after the first group with a page that failed.
@@ -160,7 +166,7 @@ fn each_page<T: Send>(
 
 /// One TIFF with a page per image, LZW compressed.
 fn write_tiff(
-    target: &prev_store::atomic::ExportTarget,
+    target: &atomic::ExportTarget,
     pages: &[Arc<dyn PageDisplay>],
     dpi: f32,
 ) -> Result<(), String> {
@@ -179,14 +185,28 @@ fn write_tiff(
     let compress = |_, bitmap: Bitmap| {
         let row = bitmap.width as usize * 3;
         let rows = 1_000_000_usize.div_ceil(row);
-        let strips = rgb(&bitmap)
-            .chunks(rows * row)
-            .map(|strip| {
+        let pixels = rgb(&bitmap);
+        let strips = pixels.len().div_ceil(rows * row);
+        let each = strips.div_ceil(threads_per_page(pages.len()));
+        let pack = |strips: &[u8]| {
+            let strips = strips.chunks(rows * row).map(|strip| {
                 let mut bytes = Vec::new();
                 Lzw.write_to(&mut bytes, strip).map(|_| bytes)
-            })
-            .collect::<Result<_, _>>()
-            .map_err(|error| error.to_string())?;
+            });
+            strips.collect::<Result<Vec<_>, _>>()
+        };
+        let packed: Vec<_> = std::thread::scope(|scope| {
+            let jobs: Vec<_> = pixels
+                .chunks(each * rows * row)
+                .map(|strips| scope.spawn(move || pack(strips)))
+                .collect();
+            jobs.into_iter().map(|job| job.join()).collect()
+        });
+        let mut strips = Vec::with_capacity(strips);
+        for part in packed {
+            let part = part.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            strips.extend(part.map_err(|error| error.to_string())?);
+        }
         Ok(Page {
             width: bitmap.width,
             height: bitmap.height,
@@ -237,7 +257,7 @@ fn write_tiff(
 /// Renders `pages` at `dpi` and writes them to `target`: one TIFF, or a
 /// file per page for other formats. Returns the files written.
 pub fn write_images(
-    target: &prev_store::atomic::ExportTarget,
+    target: &atomic::ExportTarget,
     pages: &[Arc<dyn PageDisplay>],
     format: Format,
     dpi: f32,
@@ -251,6 +271,8 @@ pub fn write_images(
         .map(|i| page_path(target, i, pages.len()))
         .collect();
     if paths.len() > 1 {
+        // Numbered destinations are never replaceable, even through an
+        // alias of the open PDF. The write below also requires a new file.
         for path in &paths {
             match path.symlink_metadata() {
                 Ok(_) => {
@@ -271,17 +293,21 @@ pub fn write_images(
             pixels: bitmap.pixels,
             delay: std::time::Duration::ZERO,
         };
-        let bytes = encode::encode(&frame, format.save_format(quality))
+        let threads = threads_per_page(paths.len());
+        let bytes = encode::encode_page(&frame, format.save_format(quality), threads)
             .map_err(|error| error.describe())?;
         if paths.len() == 1 {
             return target.write(&bytes).map_err(|error| error.to_string());
         }
         let path = &paths[page];
-        prev_store::atomic::write_create_new(path, &bytes)
-            .map(|_| ())
+        atomic::write_one_of_several(path, &bytes)
             .map_err(|error| format!("{}: {error}", path.display()))
     };
-    each_page(pages, dpi, write, Ok)?;
+    let written = each_page(pages, dpi, write, Ok);
+    if paths.len() > 1 {
+        atomic::sync_parent(target);
+    }
+    written?;
     Ok(paths)
 }
 

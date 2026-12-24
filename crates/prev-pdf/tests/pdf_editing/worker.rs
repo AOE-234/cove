@@ -696,7 +696,7 @@ fn unreadable_short_or_lossy_saves_never_replace_the_original_file() {
         (0, nav.clone())
     );
 
-    // 2. Save that loses a note is refused before replacing the file.
+    // 2. A save that loses a note replaces nothing.
     let path = write_file(&dir, "lost_note.pdf", &nav);
     let (handle, opened) = DocumentHandle::open(Arc::new(StubSaveEngine(None)), path.clone());
     assert!(matches!(
@@ -722,7 +722,7 @@ fn unreadable_short_or_lossy_saves_never_replace_the_original_file() {
             .any(|n| n.contents == "Grade: A-")
     );
 
-    // 3. Readable save missing a new form value never reaches the writer.
+    // 3. A save without a new form value never reaches the writer.
     let path = write_file(&dir, "lost_form.pdf", &form);
     let (handle, opened) =
         DocumentHandle::open(Arc::new(StubSaveEngine(Some(form.clone()))), path.clone());
@@ -745,7 +745,7 @@ fn unreadable_short_or_lossy_saves_never_replace_the_original_file() {
             .any(|f| f.value == "95/100")
     );
 
-    // 4. Short readable save (1 page instead of 3) is refused.
+    // 4. A save short of pages is refused.
     let path = write_file(&dir, "short.pdf", &nav);
     let (handle, opened) =
         DocumentHandle::open(Arc::new(StubSaveEngine(Some(form.clone()))), path.clone());
@@ -796,7 +796,7 @@ fn a_crash_note_does_not_say_which_file_was_open() {
     assert!(!name.is_empty() && !name.contains("Ada"), "{name}");
 }
 
-/// Fails partway through insertion, or while reading the pages after a move.
+/// Fails partway through insertion, or reading the pages after a move.
 struct FailedPages;
 
 impl Engine for FailedPages {
@@ -858,8 +858,9 @@ fn after_a_page_change_that_stopped_halfway_nothing_is_written() {
         ));
         assert!(matches!(save, Err(Error::WritesStopped(WriteStop::Failed))));
 
-        // Page 1 moved to position 2 in both cases. A whole recovery
-        // copy keeps the earlier mark there and excludes the refused one.
+        // Page 1 is now second. A whole recovery copy keeps its earlier mark,
+        // not the refused one, even with a sharpened picture.
+        handle.set_figures([(0, Vec::new())].into());
         let copy = dir.path().join("recover.pdf");
         flatten(block_on(handle.export(
             ExportOptions::default(),

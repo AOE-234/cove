@@ -90,7 +90,7 @@ fn rename_file_impl(
         return RenameMove::Refused(crate::fl!("rename-failed"));
     };
     let open_identity = identity_from_stat(&open_st);
-    if expected != Some(open_identity) {
+    if open_st.st_mode & libc::S_IFMT != libc::S_IFREG || expected != Some(open_identity) {
         return RenameMove::Stopped(crate::fl!("rename-changed"));
     }
     if is_immutable(open_st.st_flags) {
@@ -126,9 +126,14 @@ fn rename_file_impl(
             _ => return RenameMove::Stopped(crate::fl!("rename-changed")),
         }
 
-        if let Err(result) =
-            move_exclusive(old_path, &old_c, &new_c, open_identity, open_st.st_flags)
-        {
+        if let Err(result) = move_exclusive(
+            old_path,
+            &old_c,
+            &new_c,
+            open_identity,
+            open_st.st_flags,
+            || {},
+        ) {
             return result;
         }
 
@@ -204,6 +209,7 @@ fn move_exclusive(
     new_c: &CString,
     expected: FileStamp,
     old_flags: u32,
+    staged: impl FnOnce(),
 ) -> Result<(), RenameMove> {
     let Some(parent) = old_path.parent() else {
         return Err(RenameMove::Refused(crate::fl!("rename-failed")));
@@ -228,23 +234,26 @@ fn move_exclusive(
         return Err(RenameMove::Refused(crate::fl!("rename-failed")));
     };
 
-    if !lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected) {
+    let intact = || lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected);
+    if !intact() {
         let _ = rename_excl(&temp_c, old_c);
         return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
     }
-    match rename_excl(&temp_c, new_c) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            // Second step failed: try to put it back at the old name exclusively.
-            if !lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected) {
-                return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
-            }
-            match rename_excl(&temp_c, old_c) {
-                Ok(()) => Err(RenameMove::Refused(map_move_errno(err, old_flags))),
-                Err(_) => Err(RenameMove::Stopped(crate::fl!("rename-unsafe"))),
-            }
+    staged();
+    let Err(err) = rename_excl(&temp_c, new_c) else {
+        return Ok(());
+    };
+    // Second step failed: try to put it back at the old name exclusively.
+    if intact() {
+        if rename_excl(&temp_c, old_c).is_ok() {
+            return Err(RenameMove::Refused(map_move_errno(err, old_flags)));
+        }
+        if intact() {
+            let path = Path::new(std::ffi::OsStr::from_bytes(temp_c.as_bytes()));
+            return Err(RenameMove::Recovery(path.to_owned()));
         }
     }
+    Err(RenameMove::Stopped(crate::fl!("rename-unsafe")))
 }
 
 fn map_move_errno(errno: i32, old_flags: u32) -> String {
@@ -288,7 +297,7 @@ fn open_nofollow_readonly(path: &CString) -> Result<OwnedFd, i32> {
     let fd = unsafe {
         libc::open(
             path.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
         )
     };
     if fd < 0 {
@@ -517,7 +526,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::PathBuf;
 
-    fn canonical_temp() -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn canonical_temp() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         (dir, root)
@@ -669,69 +678,7 @@ mod tests {
         assert!(!new.exists());
         assert_eq!(std::fs::read(&old).unwrap(), b"locked bytes");
     }
-
-    #[test]
-    fn source_replaced_after_check_returns_to_its_original_name() {
-        let (_dir, root) = canonical_temp();
-        let old = root.join("orig.pdf");
-        let saved = root.join("kept.pdf");
-        let new = root.join("dest.pdf");
-        std::fs::write(&old, b"original").unwrap();
-        let before = FileStamp::of_path(&old).unwrap();
-        std::fs::rename(&old, &saved).unwrap();
-        std::fs::write(&old, b"other").unwrap();
-        let result = move_exclusive(
-            &old,
-            &path_cstring(&old).unwrap(),
-            &path_cstring(&new).unwrap(),
-            before,
-            0,
-        );
-        assert!(matches!(result, Err(RenameMove::Stopped(_))));
-        assert_eq!(std::fs::read(old).unwrap(), b"other");
-        assert_eq!(std::fs::read(saved).unwrap(), b"original");
-        assert!(!new.exists());
-    }
-
-    #[test]
-    fn replacement_after_move_stays_at_its_own_name_and_stops_writes() {
-        let (_dir, root) = canonical_temp();
-        let old = root.join("orig.pdf");
-        let new = root.join("dest.pdf");
-        std::fs::write(&old, b"original").unwrap();
-        let before = FileStamp::of_path(&old).unwrap();
-
-        let hook = |_old: &Path, moved_to: &Path| {
-            std::fs::rename(moved_to, root.join("kept.pdf")).unwrap();
-            let rogue = moved_to.with_file_name("rogue.pdf");
-            std::fs::write(&rogue, b"swapped in").unwrap();
-            std::fs::rename(&rogue, moved_to).unwrap();
-        };
-        let result = rename_file_impl(&old, &new, Some(before), COORDINATION_TIMEOUT, Some(&hook));
-        assert_eq!(result, RenameMove::Stopped(crate::fl!("rename-unsafe")));
-        assert_eq!(std::fs::read(root.join("kept.pdf")).unwrap(), b"original");
-        assert_eq!(std::fs::read(new).unwrap(), b"swapped in");
-        assert!(!old.exists());
-    }
-
-    #[test]
-    fn concurrent_racer_cannot_be_overwritten_by_rename_excl() {
-        let (_dir, root) = canonical_temp();
-        let old = root.join("a.pdf");
-        let target = root.join("race.pdf");
-        std::fs::write(&old, b"from A").unwrap();
-        let before = FileStamp::of_path(&old).unwrap();
-
-        // Pre-create from another thread right before moving.
-        let target_bg = target.clone();
-        let handle = std::thread::spawn(move || {
-            std::fs::write(&target_bg, b"from racer").unwrap();
-        });
-        handle.join().unwrap();
-
-        let result = rename_file(&old, &target, Some(before));
-        assert_eq!(result, RenameMove::Refused(crate::fl!("rename-taken")));
-        assert_eq!(std::fs::read(&target).unwrap(), b"from racer");
-        assert_eq!(std::fs::read(&old).unwrap(), b"from A");
-    }
 }
+
+#[cfg(test)]
+mod race_tests;

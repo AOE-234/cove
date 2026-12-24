@@ -42,7 +42,7 @@ use super::PaperMode;
 use super::canvas::PageCanvas;
 use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
-use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
+use super::viewer::{LivePlace, PdfMessage, PdfViewer, Request, Zoom};
 
 mod bookmarks_ui;
 mod contents;
@@ -53,15 +53,14 @@ pub use paired::{Comparison, PaneAction};
 mod drag_ui;
 pub use drag_ui::{
     CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
-    NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, WindowCards,
-    drop_card_bounds, join_card, join_card_bounds, join_overlay, new_window_overlay,
+    NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, SidebarStamp,
+    WindowCards, drop_card_bounds, join_card, join_card_bounds, join_overlay, new_window_overlay,
 };
 mod laser_ui;
 use crate::ui::reading::frame::SIDEBAR_DIVIDER;
 pub use crate::ui::reading::laser;
 use crate::ui::reading::reading_scroll;
 pub(super) mod markup_ui;
-pub use markup_ui::arranging::Change as MarkupArrange;
 pub use markup_ui::{ColorPalette, ColorPrefs, IMAGE_MARKUP_BAR_HEIGHT};
 pub mod ask;
 #[cfg(test)]
@@ -337,7 +336,6 @@ pub enum Message {
     ColorPickerAction(crate::ui::color_picker::Action),
     ColorEyedropperPicked(Option<[u8; 3]>),
     MarkupSwatchClicked(ColorPalette, usize, prev_pdf::annotation::Rgb),
-    ArrangeMarkup(markup_ui::arranging::Change),
     MarkupOption(prev_store::settings::MarkupItem, Menu, bool),
     MarkupExtras(crate::ui::reading::cascade::Event<Menu>),
     StripLaser,
@@ -502,15 +500,13 @@ pub enum Message {
         u64,
         Result<prev_pdf::worker::DocumentAnnotations, String>,
     ),
-    /// An image annotation let go over the sidebar, rendered: where among
-    /// the pages it goes, its page and id, and whether it moves there.
     AnnotationRendered(
         Result<prev_pdf::engine::Bitmap, String>,
         usize,
-        usize,
-        String,
+        Box<SidebarStamp>,
         bool,
     ),
+    SidebarSaved(Box<SidebarStamp>),
     ApplyRedactions,
     ApplyConfirmedRedactions(u64),
     /// Opens the settings window; the app handles it.
@@ -534,7 +530,7 @@ pub enum Message {
     /// Pages dragged out of the window, as a PDF.
     PagesDragReady(Vec<usize>, Result<drag_ui::PagesDragFile, String>),
     /// An image file dropped on a page, decoded, and where it goes.
-    DroppedImage(Option<prev_pdf::engine::Bitmap>, Option<(f32, f32)>),
+    DroppedImage(Option<prev_pdf::engine::Bitmap>, drag_ui::ImageDrop),
     /// Dragging the document title in the reading bar starts a native file drag.
     DragDocumentTitle,
     /// On-disk PDF watcher saw the file identity change.
@@ -576,11 +572,11 @@ pub struct Pairing {
 
 /// Changes the app applies to the window itself, files it opens, or, for
 /// an image's markup, a picture for the image window's sidebar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Effect {
     EnterFullscreen,
     LeaveFullscreen,
-    ToSidebar(prev_pdf::engine::Bitmap),
+    ToSidebar(prev_pdf::engine::Bitmap, Option<Box<SidebarStamp>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -944,10 +940,7 @@ crate::ui::reading::shell::reader_shell!(PdfWindow, Option<Bar>, split_view_acti
 
 #[derive(Debug, Clone, Copy)]
 struct LiveReloadPlace {
-    mode: ViewMode,
-    fit: Fit,
-    page: usize,
-    view: Area,
+    at: LivePlace,
     /// Cove itself put the new file there, for Revert To.
     reverted: bool,
 }

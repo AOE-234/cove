@@ -242,10 +242,7 @@ impl PdfWindow {
             return Task::none();
         }
         let place = LiveReloadPlace {
-            mode: viewer.mode,
-            fit: viewer.fit,
-            page: viewer.current,
-            view: viewer.view,
+            at: viewer.live_place(),
             reverted: false,
         };
         self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
@@ -327,8 +324,7 @@ impl PdfWindow {
         viewer.live_text_enabled = self.live_text_enabled;
         viewer.set_tab_active(self.tab_active);
         viewer.device_scale = self.device_scale;
-        let restore_primary =
-            viewer.restore_live_place(place.mode, place.fit, place.page, place.view);
+        let restore_primary = viewer.restore_live_place(place.at);
         let primary_requests = viewer.take_requests();
         viewer.set_locks(self.reading.locks);
         self.state = State::Ready(Box::new(viewer));
@@ -337,11 +333,8 @@ impl PdfWindow {
             .map(|req| self.perform_request(req))
             .collect();
 
-        let split_task = if let Some((s_mode, s_fit, s_page, s_view)) = self
-            .split_viewer
-            .as_ref()
-            .map(|split| (split.mode, split.fit, split.current, split.view))
-        {
+        let split_at = self.split_viewer.as_ref().map(|split| split.live_place());
+        let split_task = if let Some(split_at) = split_at {
             let mut split = PdfViewer::new(handle, info, pool);
             split.init_paper_mode(paper);
             split.placement = Placement::reading(self.width_margins);
@@ -349,7 +342,7 @@ impl PdfWindow {
             split.live_text_enabled = self.live_text_enabled;
             split.set_tab_active(self.tab_active);
             split.device_scale = self.device_scale;
-            let restore_split = split.restore_live_place(s_mode, s_fit, s_page, s_view);
+            let restore_split = split.restore_live_place(split_at);
             let split_requests = split.take_requests();
             split.set_locks(self.reading.locks);
             self.split_viewer = Some(Box::new(split));

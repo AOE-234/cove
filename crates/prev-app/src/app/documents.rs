@@ -259,12 +259,12 @@ impl Prev {
             self.drag_origin = Some(id);
             self.drag_whole = self.title_press.take() == Some(id);
         }
-        let effect_tasks: Vec<Task<Message>> = effects
+        let effect_tasks: Vec<_> = effects
             .into_iter()
             .map(|effect| match effect {
                 Effect::EnterFullscreen => self.set_fullscreen(window, Some(true)),
                 Effect::LeaveFullscreen => self.set_fullscreen(window, Some(false)),
-                Effect::ToSidebar(_) => Task::none(),
+                Effect::ToSidebar(..) => Task::none(),
             })
             .collect();
         let place = place.map_or_else(Task::none, |place| self.schedule_place(id, place));
