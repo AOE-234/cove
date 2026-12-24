@@ -6,7 +6,7 @@ It passes its tests on GitHub's rented Windows machines, but we know of nobody w
 
 1. Download **Cove.Setup.exe** below and open it.
 2. Windows does not know the program yet, because it has no paid signature. If it says **Windows protected your PC**, choose **More info**, then **Run anyway**.
-3. Choose **Install**. Cove needs no administrator. Windows' **Settings > Apps > Installed apps** removes it.
+3. Choose **Install**. Cove needs no administrator. Windows' **Settings > Apps > Installed apps** (**Apps & features** on Windows 10) removes it.
 
 ### Tell us how it goes
 

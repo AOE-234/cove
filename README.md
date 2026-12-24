@@ -19,7 +19,7 @@ Windows 10 and 11.
 3. Choose **Install**. Cove goes into your own account and needs no administrator.
 
 To make Cove the program that opens your PDFs, right-click a PDF, choose **Open with > Choose another app**, then
-**Cove** and **Always**. To remove Cove, use Windows' own **Settings > Apps > Installed apps**.
+**Cove** and **Always**. To remove Cove, use Windows' own **Settings > Apps > Installed apps** (**Apps & features** on Windows 10).
 
 ## What it does
 
