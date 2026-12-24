@@ -14,6 +14,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  attestations: read
+
+env:
+  # A change to these alone makes no new program: packaging/windows/build.sh looks that it was built from none.
+  NOT_IN_PROGRAM: >-
+    README.md docs/*.md packaging/windows/test packaging/windows/release-notes.md
+    crates/prev-test-kit/src crates/*/tests/* crates/*/tests.rs
 
 concurrency:
   group: cove-windows-${{ github.ref }}
@@ -21,41 +29,103 @@ concurrency:
 
 # GitHub has far too few of its newer Macs at times, and jobs for them are
 # dropped after a quarter of an hour. Its Intel ones are free as well.
+#
+# What an earlier run made from the very same files is taken from there, so
+# that a change to a test does not build the program again, and a tag on a
+# commit whose run has passed builds nothing. Everything is tried on Windows
+# again each time. What people get is built from nothing, its photo libraries
+# too, and is taken from an earlier run only with GitHub's own record that this
+# workflow built that very file; no cache has a part in it.
 jobs:
   program:
     name: Build the program
     runs-on: macos-26-intel
     timeout-minutes: 90
+    outputs:
+      name: ${{ steps.made.outputs.name }}
+      sum: ${{ steps.built.outputs.sum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/made-before
+        id: made
+        with: { what: program, without: "${{ env.NOT_IN_PROGRAM }}", into: before }
+      - name: Look for GitHub's record of it
+        id: known
+        if: steps.made.outputs.run
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh attestation verify before/Cove.Setup.exe --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/windows \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows.yml" || exit 0
+          mkdir out; mv before/Cove.Setup.exe out
+          echo "yes=1" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/toolchain
+        if: ${{ !steps.known.outputs.yes }}
+        with: { photo-libraries: anew }
       - name: Build
-        env: { PREV_PRODUCTION: "1" }
+        id: built
+        if: ${{ !steps.known.outputs.yes }}
         run: |
-          mkdir out
-          cargo build --release -p prev --locked --target x86_64-pc-windows-gnullvm
-          cp target/x86_64-pc-windows-gnullvm/release/prev.exe out/Cove.Setup.exe
-          # Only Windows' own folder may give it libraries: see crates/prev/build.rs.
-          llvm-readobj --coff-load-config out/Cove.Setup.exe | grep -q 'DependentLoadFlags: 0x800'
-          ls -l out
+          packaging/windows/build.sh program out/Cove.Setup.exe
+          echo "sum=$(shasum -a 256 out/Cove.Setup.exe | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: program, path: out, if-no-files-found: error }
-      - name: Build it again with switches that take its graphics card away and make it crash
-        run: |
-          mkdir trial
-          cargo build --release -p prev --locked --target x86_64-pc-windows-gnullvm --features prev/trials
-          cp target/x86_64-pc-windows-gnullvm/release/prev.exe trial/Cove.Trial.exe
+        with: { name: "${{ steps.made.outputs.name }}", path: out, if-no-files-found: error }
+
+  record:
+    name: Have GitHub record that it was built here
+    needs: program
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # Not for one that has its record.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.program.outputs.sum
+        with: { name: "${{ needs.program.outputs.name }}", path: out }
+      - name: Look that it is the file that was built
+        if: needs.program.outputs.sum
+        run: echo "${{ needs.program.outputs.sum }}  out/Cove.Setup.exe" | sha256sum -c
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.program.outputs.sum
+        with: { subject-path: out/Cove.Setup.exe }
+
+  trial:
+    name: Build it for trials
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    outputs:
+      name: ${{ steps.made.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/made-before
+        id: made
+        with: { what: trial, without: "${{ env.NOT_IN_PROGRAM }}", into: out }
+      - uses: ./.github/actions/toolchain
+        if: ${{ !steps.made.outputs.run }}
+        with: { photo-libraries: keep }
+      - name: Build
+        if: ${{ !steps.made.outputs.run }}
+        run: packaging/windows/build.sh trial out/Cove.Trial.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: trial, path: trial, if-no-files-found: error, retention-days: 5 }
+        with: { name: "${{ steps.made.outputs.name }}", path: out, if-no-files-found: error, retention-days: 5 }
 
   tests:
     name: Make the samples and build the tests
     runs-on: macos-26-intel
     timeout-minutes: 90
+    outputs:
+      name: ${{ steps.made.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/made-before
+        id: made
+        with: { what: tests, without: README.md docs/*.md packaging/windows/release-notes.md, into: out }
       # Before the toolchain, whose clang builds nothing for a Mac.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.13' }
@@ -68,10 +138,24 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: samples, path: samples, if-no-files-found: error, retention-days: 5 }
       - uses: ./.github/actions/toolchain
+        if: ${{ !steps.made.outputs.run }}
+      - uses: ./.github/actions/made-before
+        id: libraries
+        if: ${{ !steps.made.outputs.run }}
+        with:
+          what: test-libraries
+          from: Cargo.toml Cargo.lock .cargo vendor/scramble-ui/Cargo.toml vendor/scramble-ui/Cargo.lock .github/actions/toolchain
+          into: ${{ runner.temp }}/libraries
+      - name: Unpack other people's libraries, built before
+        if: steps.libraries.outputs.run
+        shell: bash
+        # One that cannot be read costs time, and no more.
+        run: zstd -dc "$RUNNER_TEMP/libraries/target.tar.zst" | tar xf - || rm -rf target
       - name: Build and pack
+        if: ${{ !steps.made.outputs.run }}
         run: |
           python3 packaging/windows/test/pack.py "$RUNNER_TEMP/packed"
-          mkdir out "$RUNNER_TEMP/stand-ins"
+          mkdir out
           mv "$RUNNER_TEMP"/packed/*.zst out
           # Stand-ins for two commands the tests call.
           for name in pdftk pdftotext; do
@@ -79,7 +163,17 @@ jobs:
           done
           ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: tests, path: out, if-no-files-found: error, retention-days: 5, compression-level: 0 }
+        with: { name: "${{ steps.made.outputs.name }}", path: out, if-no-files-found: error, retention-days: 5, compression-level: 0 }
+      - name: Pack other people's libraries for later runs
+        if: ${{ !steps.made.outputs.run && !steps.libraries.outputs.run }}
+        shell: bash
+        run: |
+          python3 packaging/windows/test/pack.py --only-libraries
+          mkdir "$RUNNER_TEMP/libraries"
+          tar cf - target | zstd -q -T0 -3 -o "$RUNNER_TEMP/libraries/target.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !steps.made.outputs.run && !steps.libraries.outputs.run }}
+        with: { name: "${{ steps.libraries.outputs.name }}", path: "${{ runner.temp }}/libraries", if-no-files-found: error, retention-days: 30, compression-level: 0 }
 
   test:
     name: Test (${{ matrix.windows }}, ${{ matrix.part }})
@@ -97,7 +191,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: tests, path: "D:\\in" }
+        with: { name: "${{ needs.tests.outputs.name }}", path: "D:\\in" }
       - name: Unpack
         run: |
           zstd -d --long=31 D:\in\tests.tar.zst -o D:\in\tests.tar; tar -xf D:\in\tests.tar -C D:\in
@@ -152,7 +246,7 @@ jobs:
 
   use:
     name: Install and use it (${{ matrix.windows }})
-    needs: [program, tests]
+    needs: [program, trial, tests]
     runs-on: ${{ matrix.windows }}
     timeout-minutes: 30
     strategy:
@@ -165,9 +259,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: program, path: "D:\\in" }
+        with: { name: "${{ needs.program.outputs.name }}", path: "D:\\in" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: trial, path: "D:\\in" }
+        with: { name: "${{ needs.trial.outputs.name }}", path: "D:\\in" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: samples, path: "D:\\in" }
       - name: Install it, use it with mouse and keyboard, and remove it
@@ -181,26 +275,25 @@ jobs:
   release:
     name: Draft the release
     if: startsWith(github.ref, 'refs/tags/windows-v')
-    needs: [program, test, use]
+    needs: [program, record, test, use]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
-      id-token: write
-      attestations: write
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: program, path: out }
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with: { subject-path: out/Cove.Setup.exe }
+        with: { name: "${{ needs.program.outputs.name }}", path: out }
       - name: Draft it, as a test version and never as the latest one
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          # GitHub's own record says that this workflow built this very file.
+          gh attestation verify out/Cove.Setup.exe --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/windows.yml"
           cp docs/Licenses.txt out/
           (cd out && sha256sum Cove.Setup.exe > SHA256SUMS.txt)
           gh release create "$TAG" out/Cove.Setup.exe out/SHA256SUMS.txt out/Licenses.txt \

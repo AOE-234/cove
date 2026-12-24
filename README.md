@@ -4,7 +4,7 @@ Cove opens PDFs, photos, SVG drawings and Markdown, and lets you mark them up. I
 [Mac app](https://github.com/AOE-234/cove) came first. This branch holds the Windows version, one program for 64-bit
 Windows 10 and 11.
 
-**[Download the test version](https://github.com/AOE-234/cove/releases/tag/windows-v0.14.30-beta.1)** ·
+**[Download the test version](https://github.com/AOE-234/cove/releases/tag/windows-v0.14.30-beta.2)** ·
 [Tell us what went wrong](https://github.com/AOE-234/cove/issues/new?title=Windows%3A%20) ·
 [Ask or suggest something](https://github.com/AOE-234/cove/discussions)
 

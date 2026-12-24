@@ -27,6 +27,19 @@ fn choose(driver: &mut Driver, id: window::Id, version: &Version) {
     driver.send_pdf(doc, Revert(RevertMessage::Confirm));
 }
 
+/// Waits for a revert and what it leaves. The file is not read before Cove is
+/// done with it: a stick does not let a file be moved while it is read. Cove
+/// says for ten seconds only why it refused, so that ends the wait at once.
+#[track_caller]
+fn assert_reverted(driver: &mut Driver, id: window::Id, holds: impl Fn() -> bool) {
+    driver.run_until(LIMIT, |d| {
+        let pdf = d.pdf(id).unwrap();
+        pdf.notice().is_some() || pdf.can_revert() && holds()
+    });
+    let pdf = driver.pdf(id).unwrap();
+    assert!(pdf.can_revert() && holds(), "{:?}", pdf.notice());
+}
+
 #[track_caller]
 fn save_note(driver: &mut Driver, id: window::Id, path: &Path, text: &str) {
     driver.edit(id, note(text));
@@ -73,10 +86,9 @@ fn a_pdf_goes_back_and_forward_again_and_stays_on_its_page() {
     assert_notes(&path, &["GradeBeforeRevert"], &[]);
 
     choose(&mut driver, id, &list[0]);
-    let back = driver.run_until(LIMIT, |d| {
-        settled(|| std::fs::read(&path)) == original && d.pdf(id).unwrap().can_revert()
+    assert_reverted(&mut driver, id, || {
+        settled(|| std::fs::read(&path)) == original
     });
-    assert!(back, "{:?}", driver.pdf(id).unwrap().notice());
     assert_notes(&path, &[], &["GradeBeforeRevert"]);
     assert_eq!(driver.viewer(id).current, page);
     assert_eq!(driver.pdf(id).unwrap().notice(), None);
@@ -85,10 +97,9 @@ fn a_pdf_goes_back_and_forward_again_and_stays_on_its_page() {
     let list = versions(&mut driver, id);
     assert_eq!(list.len(), 2);
     choose(&mut driver, id, &list[0]);
-    let forward = driver.run_until(LIMIT, |d| {
-        settled(|| std::fs::read(&path)) != original && d.pdf(id).unwrap().can_revert()
+    assert_reverted(&mut driver, id, || {
+        settled(|| std::fs::read(&path)) != original
     });
-    assert!(forward, "{:?}", driver.pdf(id).unwrap().notice());
     assert_notes(&path, &["GradeBeforeRevert"], &[]);
     // The reopened document still saves.
     driver.edit(id, note("AfterRevert"));
@@ -127,7 +138,9 @@ fn pdfs_of_the_same_name_are_never_offered_each_others_versions() {
     assert_eq!(std::fs::read(&grace_path).unwrap(), grace_before);
 
     choose(&mut driver, ada, &list[0]);
-    assert!(driver.run_until(LIMIT, |_| notes_on_disk(&ada_path) == ["AdaFirst"]));
+    assert_reverted(&mut driver, ada, || {
+        notes_on_disk(&ada_path) == ["AdaFirst"]
+    });
     assert_notes(&ada_path, &["AdaFirst"], &["AdaSecond", "Grace"]);
     assert_eq!(std::fs::read(&grace_path).unwrap(), grace_before);
 }

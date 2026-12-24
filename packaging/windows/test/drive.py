@@ -1354,7 +1354,8 @@ def _():
     said = (OUT / f"program {state['started']:02}.txt").read_text("utf-8", "replace")
     heard = [line for line in said.splitlines() if line.startswith("crash")]
     notes = [(note, note.read_text("utf-8", "replace")) for note in LOCAL.rglob("crash-notes.txt")]
-    told = [line for _, text in notes for line in text.splitlines() if "0xc0000005" in line]
+    # A program for trials that wrote into the installed Cove's own folder would be one built for people to use.
+    told = [line for note, text in notes if note.parent.name == "Cove Dev" for line in text.splitlines() if "0xc0000005" in line]
     for note, text in notes:  # Meant, so not one to be found below.
         note.write_text("\n".join(line for line in text.splitlines() if "0xc0000005" not in line), "utf-8")
     start(ONE / "Lab Report.pdf")  # The real one again, to quit it below.

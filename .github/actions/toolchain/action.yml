@@ -1,5 +1,9 @@
 name: Windows toolchain
 description: Rust, llvm-mingw and the photo libraries on a Mac that builds for Windows
+inputs:
+  photo-libraries:
+    description: "`anew` builds them whatever there is, for what people get; `keep` leaves them for later runs"
+    default: ''
 runs:
   using: composite
   steps:
@@ -28,15 +32,19 @@ runs:
           echo "COVE_HEIF_DIR=$RUNNER_TEMP/heif"
           echo "CARGO_INCREMENTAL=0"
         } >> "$GITHUB_ENV"
-    - name: Photo libraries built before
+    - uses: ./.github/actions/made-before
       id: heif
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.photo-libraries != 'anew'
       with:
-        path: ${{ runner.temp }}/heif
-        key: heif-20261215-${{ hashFiles('packaging/windows/build-heif.zsh') }}
+        what: photo-libraries
+        from: packaging/windows/build-heif.zsh .github/actions/toolchain
+        into: ${{ runner.temp }}/heif
     - name: Photo libraries
-      if: steps.heif.outputs.cache-hit != 'true'
+      if: ${{ !steps.heif.outputs.run }}
       shell: bash
       run: |
         command -v ninja > /dev/null || brew install --quiet ninja
         packaging/windows/build-heif.zsh "$RUNNER_TEMP/heif" > "$RUNNER_TEMP/heif.log" 2>&1 || { tail -40 "$RUNNER_TEMP/heif.log"; exit 1; }
+    - if: ${{ inputs.photo-libraries == 'keep' && !steps.heif.outputs.run }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with: { name: "${{ steps.heif.outputs.name }}", path: "${{ runner.temp }}/heif", if-no-files-found: error }

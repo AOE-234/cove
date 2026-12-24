@@ -4,6 +4,11 @@
 
 Leaves OUT/tests.tar.zst, which holds the test programs with a list of them, and OUT/files.tar.zst, which holds the files
 they read. Those go to the root of a drive: a test looks for its files where they were when it was built.
+
+    python3 packaging/windows/test/pack.py --only-libraries
+
+takes everything made from the source here out of the build's folder. What is left, the libraries of others as they come,
+can be kept for another build.
 """
 
 import json
@@ -29,6 +34,14 @@ def built(folder: Path, *words: str) -> list[dict]:
     said = subprocess.run([*command, "--message-format=json-render-diagnostics"], cwd=folder, stdout=subprocess.PIPE, check=True)
     lines = [json.loads(line) for line in said.stdout.splitlines()]
     return [x for x in lines if x.get("reason") == "compiler-artifact" and x.get("executable") and x["profile"]["test"]]
+
+
+def only_libraries() -> None:
+    for folder, target in (ROOT, TARGET), (LIBRARY, TARGET / "interface"):
+        said = subprocess.run(["cargo", "metadata", "--format-version=1", "--locked"], cwd=folder, stdout=subprocess.PIPE, check=True)
+        ours = [x["name"] for x in json.loads(said.stdout)["packages"] if x["source"] is None]
+        for place in [], ["--target", WINDOWS]:
+            subprocess.run(["cargo", "clean", "--target-dir", str(target), *place, *packages(*ours)], cwd=folder, check=True)
 
 
 def packages(*names: str) -> list[str]:
@@ -85,4 +98,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    only_libraries() if sys.argv[1] == "--only-libraries" else main()

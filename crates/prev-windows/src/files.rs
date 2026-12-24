@@ -208,6 +208,11 @@ pub fn reading(file: &File) -> io::Result<Facts> {
 /// unless the writer has set the date itself.
 pub fn wrote(file: &File) -> io::Result<Facts> {
     let mut date = SystemTime::now();
+    if !numbers_files(file) {
+        // exFAT passes over a date the file has already, and then dates it
+        // again when it is closed. After another one this one counts.
+        file.set_modified(date - Duration::from_secs(60))?;
+    }
     loop {
         file.set_modified(date)?;
         let facts = facts(file)?;
@@ -659,6 +664,21 @@ mod tests {
         assert!(!doubtful(&facts));
         let opened = reading(&File::open(&second).unwrap()).unwrap();
         assert_eq!(known(&second).unwrap().0, opened);
+    }
+
+    /// A stick counts time in steps of two seconds, and a save can fall on one.
+    #[test]
+    fn a_file_put_away_after_the_next_step_in_time_is_still_known() {
+        use std::io::Write as _;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Quiz.pdf");
+        let mut file = File::create_new(&path).unwrap();
+        file.write_all(b"graded").unwrap();
+        file.sync_all().unwrap();
+        let written = wrote(&file).unwrap();
+        std::thread::sleep(Duration::from_millis(2100));
+        drop(file);
+        assert_eq!(known(&path).unwrap().0, written);
     }
 
     /// Two quizzes copied to a stick in one go, apart only in the grade.
