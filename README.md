@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <strong>On Windows 10 or 11?</strong> <a href="https://github.com/AOE-234/cove/releases/tag/windows-v0.14.30-beta.2">Try the first test version of Cove for Windows</a>
+</p>
+
+<p align="center">
   <a href="https://aoe-234.github.io/cove/">Website</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#why-switch-from-preview-skim-or-pdf-expert">Compare</a> ·
@@ -136,7 +140,7 @@ If you have 0.14.30 (or 0.14.24–0.14.29), Cove downloads this update for you. 
 ## Known Limitations
 
 - **First launch:** [Approve Cove once in System Settings](#opening-cove-the-first-time).
-- **Apple Silicon `.dmg` only:** Pre-built releases target Apple Silicon (`arm64`); Intel Macs must build from source.
+- **Apple Silicon `.dmg` only:** Pre-built Mac releases target Apple Silicon (`arm64`); Intel Macs must build from source.
 - **No in-place PDF body-text editing:** Cove annotates, redacts, fills forms, and manages pages, and PDF diagram sharpening is view-only unless you choose **Save Enhanced Copy…**.
 - **No VoiceOver support yet:** Built with `iced`, which does not yet expose an accessibility tree to macOS VoiceOver.
 - **Brief OS rename window:** Cove checks file identity before saving and again right before replacing the file, leaving only the narrow OS-level atomic rename window if another app replaces the file at the exact same instant.
