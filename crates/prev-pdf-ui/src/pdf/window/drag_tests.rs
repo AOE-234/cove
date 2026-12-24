@@ -982,6 +982,7 @@ fn a_dropped_photo_goes_on_the_page_it_was_dropped_on() {
     let drop_photo = |w: &mut PdfWindow| {
         let viewer = w.viewer_mut().unwrap();
         let _ = viewer.update(PdfMessage::Zoom(Zoom::To(1.)));
+        viewer.view.y = 0.;
         let (x, y) = viewer.layout.to_document(0, spot).unwrap();
         let (left, top) = (viewer.view.x, viewer.view.y);
         let (read, others, taken) = w.drop_in_checked(
