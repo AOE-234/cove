@@ -1,8 +1,7 @@
 {
-  "source_commit": "14d5db44f57ab74a3169b7310c73b3099a31963e",
-  "ui_commit": "4c2924169789ce639fd7b17023191f4add4e2512",
-  "drawn_from_source_commit": "a8c6b034569718f6ad48f173c53a20367771622a",
-  "generated_at": "2026-12-22T17:59:54.485963+00:00",
+  "source_commit": "2060664329fbd3fe29ae5bf3aa63c28467b98b9b",
+  "ui_commit": "7cb539b66bfee05445b9584a681bb2450851da58",
+  "generated_at": "2026-12-24T01:57:14.044224+00:00",
   "screenshots": {
     "bar-windowed-900-dark.webp": {
       "sha256": "6bd61ff9d9fef61218beda7c9864f611f7f68c096220e3a297b4daee3b870259",
@@ -353,25 +352,25 @@
       "windowed": true
     },
     "sharpen-after-dark.webp": {
-      "sha256": "1a22d82b749d1edc5bb225b3bbca419dfa02be2ab9a64698b7bf39225f8f26f1",
+      "sha256": "6c4b708883a4324dcdbd24186bd9a285f84fe6994bd28645b914cf49df0eea8e",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-after-light.webp": {
-      "sha256": "bc9f63d83f65f82ad4e37bd20aa823627d35a01efb109ecf5f1bdc0c9aa4f547",
+      "sha256": "c9db3d3dc0463bd5a1b48fb6eb27108d19ab9bd9ffa3716d5b0677d33d7d929a",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-after-narrow-dark.webp": {
-      "sha256": "738f3cefda8b74ddb0a4541459923c3df51da8842957c2a7a68a8d8b1dbcc005",
+      "sha256": "435028c88826d664f40511843cb3a41a362aa58665a45985e141962c0b3d935b",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "sharpen-after-narrow-light.webp": {
-      "sha256": "112924b0bace561d60fe8ca2362cf8291c9cf130ac0b14a75758f3069d3b328d",
+      "sha256": "8414866661fe7c8448d720667b9134cd506b6a39e64823fb85e750f33323846b",
       "width": 840,
       "height": 1040,
       "windowed": true
@@ -431,25 +430,25 @@
       "windowed": true
     },
     "start-recents-dark.webp": {
-      "sha256": "5b0df6f4d0c3e36a50bab03d7162538757e26494295d7cb389d68eaaf4157b29",
+      "sha256": "f6266aad24d4a51d3188cd28b91fb9757b0b7be9cd01f983806bc38b8eae11bd",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "start-recents-light.webp": {
-      "sha256": "6dce60f8a5d3c43192cee48d7d9801a2e60a80137442419e086f884ab353a7c5",
+      "sha256": "03c7183bc8b14b03d3c3f733c32ea92a88c7d6789d894671bb19779ece670ce5",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "start-recents-narrow-dark.webp": {
-      "sha256": "a505480ff8574a3c17bc0c21eca0ac2cb5ed826256a8f75416ed24151ca87495",
+      "sha256": "3abb52993d8ce34acae74fe6bf89a3b69cdc99c28c9c0f1594cb9968b2f80c21",
       "width": 1008,
       "height": 1248,
       "windowed": true
     },
     "start-recents-narrow-light.webp": {
-      "sha256": "672513fbc9cbe906a9d728215710f257d495319a45ce31a703e7d40ee27b65bb",
+      "sha256": "d4ecb747c65cc71e3612e7b134f236e39438ec10465990ed14bae3b602793686",
       "width": 1008,
       "height": 1248,
       "windowed": true
