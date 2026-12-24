@@ -24,8 +24,15 @@ concurrency:
 
 jobs:
   practice-tests:
+    name: Practice tests (${{ matrix.part }})
     if: ${{ !github.event.deleted && startsWith(github.ref, 'refs/heads/release-candidate/') }}
     runs-on: macos-26
+    strategy:
+      # Each part tells everything it found.
+      fail-fast: false
+      matrix:
+        # The one program that draws whole windows takes half of the time.
+        part: [windows, rest]
     permissions:
       contents: read
     # No environment, so no signing keys: that is why this test-only job may use a cache.
@@ -54,12 +61,24 @@ jobs:
         with:
           shared-key: mac
 
-      - name: Test the locked workspace
+      - name: Test the program that draws whole windows
+        if: ${{ matrix.part == 'windows' }}
         env:
           RUST_TEST_THREADS: '4'
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
-          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast --test ui_invariants
+
+      # Leaves out only the tests the other part runs, by their full path,
+      # so a new test or test program is run here without being named.
+      - name: Test everything else in the locked workspace
+        if: ${{ matrix.part == 'rest' }}
+        env:
+          RUST_TEST_THREADS: '4'
+        run: |
+          mkdir -p /private/tmp/cove-ci-tmp
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast -- \
+            --skip app::place_tests::reading_bar_tests::ui_invariants::
           both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
           cargo test "${both[@]}" --test save_safety update_311
           cargo test "${both[@]}" --test menu_macos
