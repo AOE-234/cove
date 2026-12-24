@@ -33,14 +33,32 @@
       "height": 1280,
       "windowed": true
     },
+    "paper-hearth-narrow-dark.webp": {
+      "sha256": "9c444ad354e1d3ee5a2bf8638200021f62f557d30203d9a14872dfdf7654d65b",
+      "width": 840,
+      "height": 1040,
+      "windowed": true
+    },
     "paper-hearth-narrow-light.webp": {
       "sha256": "1669765630f8df74fad9ca08d01d3d2c34f6a2b2ca145c26f9a694dd93396965",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
+    "paper-night-narrow-dark.webp": {
+      "sha256": "3699ff62dd1ae1a318ead607de27f6ed11c3c84e8467bead8d7336c994155da5",
+      "width": 840,
+      "height": 1040,
+      "windowed": true
+    },
     "paper-night-narrow-light.webp": {
       "sha256": "fae5d1973eb03c3043576fc878008ae4036420a2c3ca5437cf2795bf6180f1d6",
+      "width": 840,
+      "height": 1040,
+      "windowed": true
+    },
+    "paper-original-narrow-dark.webp": {
+      "sha256": "07be30c31051141291f2aa1bd3b776703c40f74f3718b0c4b7ce72a7c61f373b",
       "width": 840,
       "height": 1040,
       "windowed": true

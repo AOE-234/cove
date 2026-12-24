@@ -1813,7 +1813,7 @@ become('blurry');
 const night = $('#night');
 function setNight(name) {
 night.dataset.paper = name; $(`[name="paper"][value="${name}"]`).checked = true;
-$('#room .real').setAttribute('href', { original: 'screenshots/paper-original-narrow-light.webp', hearth: 'screenshots/paper-hearth-narrow-light.webp', night: 'screenshots/paper-night-narrow-light.webp' }[name]);
+$('#room .real').setAttribute('href', (root.dataset.theme === 'dark' ? { original: 'screenshots/paper-original-narrow-dark.webp', hearth: 'screenshots/paper-hearth-narrow-dark.webp', night: 'screenshots/paper-night-narrow-dark.webp' } : { original: 'screenshots/paper-original-narrow-light.webp', hearth: 'screenshots/paper-hearth-narrow-light.webp', night: 'screenshots/paper-night-narrow-light.webp' })[name]);
 say($('#night-says'), { hearth: 'Dark brown Hearth. The text turns light, and the map keeps its greens and blues.', night: 'Deep blue Night, for late reading. The map keeps its greens and blues.', original: 'This page is bright. Choose Hearth or Night to turn the glare down.' }[name]);
 }
 {
@@ -1915,7 +1915,7 @@ const zoomed = $('#zoom'), bigPicture = $('img', zoomed), lost = $('p', zoomed);
 document.addEventListener('click', e => {
 const a = e.target.closest('a[data-alt]'); if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
 e.preventDefault();
-const src = a.getAttribute('href').replace('-light.', root.dataset.theme === 'dark' ? '-dark.' : '-light.');
+const src = a.getAttribute('href').replace(/-(?:light|dark)\./, root.dataset.theme === 'dark' ? '-dark.' : '-light.');
 lost.hidden = true; bigPicture.hidden = false; bigPicture.removeAttribute('src'); bigPicture.alt = a.dataset.alt;
 bigPicture.onload = () => { bigPicture.style.width = bigPicture.naturalWidth / 2 + 'px'; };
 bigPicture.onerror = () => { bigPicture.hidden = true; lost.hidden = false; };
