@@ -99,7 +99,8 @@ jobs:
       - name: Unpack
         run: |
           zstd -d --long=31 D:\in\tests.tar.zst -o D:\in\tests.tar; tar -xf D:\in\tests.tar -C D:\in
-          zstd -d --long=31 D:\in\files.tar.zst -o D:\in\files.tar; tar -xf D:\in\files.tar -C D:\
+          # Not with Windows' own tar, which makes no folder straight on a drive.
+          zstd -d --long=31 D:\in\files.tar.zst -o D:\in\files.tar; python -m tarfile -e D:\in\files.tar D:\
       - name: Fetch the PDF tools the tests ask for a second opinion
         run: |
           choco install -y --no-progress --limit-output qpdf poppler
