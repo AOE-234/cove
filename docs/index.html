@@ -134,6 +134,8 @@ html:not(.js) .live{display:none!important}
 .opening h1 span{display:block}
 .opening .lead{max-width:33rem}
 .opening .button{margin-top:8px}
+.opening .quiet{display:inline-flex;align-items:center;min-height:44px;margin-top:-12px;color:var(--soft);font-weight:400}
+@media (hover:hover){.opening .quiet:hover{color:var(--ink)}}
 .desk{position:relative}
 .under{display:grid;gap:12px 32px;margin-top:16px}
 .reply{display:block;min-height:4.5em;max-width:44rem;color:var(--body)}
@@ -595,7 +597,7 @@ footer p{margin-top:16px;max-width:none}
 @media (min-width:40em){
 :root{--gap:112px}
 .masthead .more-links{display:inline-flex}
-.opening{padding:24px 0 40px;gap:20px}
+.opening{padding:16px 0 24px;gap:20px}
 #window{height:520px}
 .under{grid-template-columns:1.15fr 1fr;align-items:start}
 .reply{min-height:3em}
@@ -647,10 +649,11 @@ li+li>.finding{min-height:2.84em}
 @media (min-width:75em){
 :root{--gap:176px;--display:clamp(4rem,8.75vw - 2.375rem,5.5rem)}
 .page{column-gap:24px;grid-template-columns:[full-start] minmax(calc(var(--side) - 24px),1fr) [content-start] repeat(12,minmax(0,98px)) [content-end] minmax(calc(var(--side) - 24px),1fr) [full-end]}
-.opening{grid-template-columns:max-content minmax(0,25.5rem);grid-template-rows:1fr auto;gap:18px 64px;justify-content:space-between;padding:28px 0 36px}
-.opening h1{grid-area:1/1/3/2;margin-left:-4px;line-height:1;white-space:nowrap}
+.opening{grid-template-columns:max-content minmax(0,25.5rem);grid-template-rows:1fr auto auto;gap:18px 64px;justify-content:space-between;padding:28px 0 36px}
+.opening h1{grid-area:1/1/4/2;margin-left:-4px;line-height:1;white-space:nowrap}
 .opening .lead{grid-area:1/2;align-self:end;font-size:var(--reading);line-height:1.5}
-.opening .button{grid-area:2/2;margin:0 0 8px}
+.opening .button{grid-area:2/2;margin:0}
+.opening .quiet{grid-area:3/2;margin:-14px 0 -8px}
 #window{height:440px}
 .under{margin-top:14px;grid-template-columns:1fr auto}.reply{max-width:52rem}
 .under .facts{text-align:right}
@@ -735,7 +738,7 @@ li+li>.finding{min-height:2.84em}
 @media (min-width:75em) and (max-height:49.99em){
 :root{--display:clamp(4rem,8.75vw - 2.375rem,4.8rem)}
 .masthead nav{min-height:56px}
-.opening{padding:16px 0 30px}
+.opening{padding:16px 0 20px}
 }
 @media (pointer:coarse){
 .row .name,.menu .item,.switch{min-height:44px}.row .check{width:44px;height:44px}
@@ -808,6 +811,7 @@ li+li>.finding{min-height:2.84em}
 <h1 id="promise"><span>Open one file.</span> <span>Work through the folder.</span></h1>
 <p class="lead">A native Mac app for PDFs, iPhone photos, Markdown and SVGs, built so you can step through a mixed folder in one window.</p>
 <a class="button" id="get" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.31-arm64.dmg">Download for Mac</a>
+<a class="quiet" id="get-windows" href="https://github.com/AOE-234/cove/releases/tag/windows-v0.14.30-beta.2">Download for Windows (beta)</a>
 </div>
 <div class="desk">
 <i class="spot" id="folder"></i><i class="spot" id="folder-photo"></i><i class="spot" id="folder-notes"></i><i class="spot" id="folder-svg"></i><i class="spot" id="pen"></i><i class="spot" id="erasers"></i><i class="spot" id="laser-pointer"></i><i class="spot" id="checkmarks"></i><i class="spot" id="markdown"></i><i class="spot" id="photos"></i><i class="spot" id="svg"></i><i class="spot" id="diagram"></i><i class="spot" id="features"></i><i class="spot" id="recent-files"></i><i class="spot" id="drop-a-pdf"></i><i class="spot" id="selected-text"></i>
