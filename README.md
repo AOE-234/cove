@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <strong>On Windows 10 or 11?</strong> <a href="https://github.com/AOE-234/cove-windows">Try the first test version of Cove for Windows</a>
+  <strong>On Windows 10 or 11?</strong> <a href="https://github.com/AOE-234/cove-windows">Try Cove for Windows (beta)</a>
 </p>
 
 <p align="center">

@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Cove for Mac | PDFs, photos, Markdown and SVGs in one window</title>
   <meta name="description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
   <meta name="theme-color" content="#f8f4ee">
   <link rel="canonical" href="https://aoe-234.github.io/cove/">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Cove">
   <meta property="og:url" content="https://aoe-234.github.io/cove/">
   <meta property="og:title" content="Cove for Mac | PDFs, photos, Markdown and SVGs in one window">
   <meta property="og:description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
@@ -39,7 +41,7 @@
 @property --rule{syntax:"<color>";inherits:true;initial-value:#d3dcda}
 :root{
 color-scheme:light;
---page:#f8f4ee;--sand:#efe7dc;--raised:#fffdfa;--night:#15110f;
+--page:#f8f4ee;--sand:#efe7dc;--raised:#fffdfa;
 --ink:#251d18;--body:#4d4038;--soft:#69584d;--accent:#a03e25;
 --button:#a13d24;--on-button:#fffaf5;--line:rgb(37 29 24 / 12%);
 --mac:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,sans-serif;--print:Charter,"Iowan Old Style",Georgia,serif;
@@ -214,6 +216,7 @@ html:not(.js) .live{display:none!important}
 .scroll,.cover,.file{touch-action:pan-x pan-y pinch-zoom}
 .file{position:relative;min-height:100%;overflow:hidden}
 .cover{position:absolute;inset:0 14px 0 0}
+.scroll.wide+.cover{bottom:14px}
 .awake .cover,.scroll:has(.file:not([hidden]) .lost)+.cover{display:none}
 .scroll::-webkit-scrollbar,.pane::-webkit-scrollbar{width:14px;height:14px}
 .scroll::-webkit-scrollbar-thumb,.pane::-webkit-scrollbar-thumb{min-height:44px;border:4px solid transparent;border-radius:7px;background:color-mix(in srgb,var(--c-on) 62%,transparent) padding-box}
@@ -265,6 +268,7 @@ html:not(.js) .live{display:none!important}
 .notes li .i{width:.8em;height:.8em;stroke-width:3}
 .notes blockquote{margin:.6em 0 0;padding:.3em 0 .3em 1.1em;border-left:3px solid #a03e25;color:var(--c-soft)}
 .folder-bar{position:absolute;z-index:2;left:50%;bottom:10px;translate:-50% 0;display:flex;align-items:center;height:50px;padding:3px;border-radius:25px;background:var(--c-bar);box-shadow:0 0 0 1px var(--c-hair),0 6px 18px -6px rgb(54 34 22 / 34%);white-space:nowrap}
+.view:has(.scroll.wide) .folder-bar{bottom:18px}
 .folder-bar button{display:grid;place-items:center;width:46px;height:44px;border-radius:22px;color:var(--c-ink)}
 @media (hover:hover){.folder-bar button:hover{background:color-mix(in srgb,var(--c-plate) 60%,transparent)}}
 .folder-bar button[aria-disabled="true"]{color:var(--c-off);cursor:default;background:none}
@@ -334,7 +338,7 @@ html:not(.js) .live{display:none!important}
 .sheet .cap{margin-top:6px;color:var(--cap);font:8.2px/12.4px var(--mac)}
 .sheet .cap b{font-weight:650}
 .sheet .two{columns:2;column-gap:22px}
-.sheet .two p,.sheet .cols p,.sheet p+p.para{margin-bottom:7px}
+.sheet .two p,.sheet .cols p{margin-bottom:7px}
 .sheet .cols{display:grid;align-items:start;grid-template-columns:1fr auto;gap:22px;margin-bottom:13px}
 .sheet table{width:100%;border-collapse:collapse;color:var(--text);font:8.8px/13px var(--mac);text-align:left}
 .sheet .cols table{width:186px}
@@ -362,9 +366,9 @@ html:not(.js) .live{display:none!important}
 .rates button{min-width:44px;height:36px;border-radius:7px;font-variant-numeric:tabular-nums}
 @media (hover:hover){.rates button:hover{background:color-mix(in srgb,var(--c-menu) 60%,transparent)}}
 .rates [aria-pressed="true"]{background:var(--c-menu);color:var(--c-on);box-shadow:0 0 0 1px var(--c-edge)}
-.pane{position:relative;flex:none;height:calc((100% - 13px)*var(--at)/100);overflow:hidden auto;background:var(--c-bar);-webkit-user-select:text;user-select:text}
+.pane{position:relative;isolation:isolate;flex:none;height:calc((100% - 13px)*var(--at)/100);overflow:hidden auto;background:var(--c-bar);-webkit-user-select:text;user-select:text}
 .pane+.grip+.pane{flex:1;height:auto}
-.pane{isolation:isolate}.pane .leafs{position:relative;z-index:-1;margin:0 auto;overflow:hidden;width:100%;height:calc(1600px*var(--k))}
+.pane .leafs{position:relative;z-index:-1;margin:0 auto;overflow:hidden;width:100%;height:calc(1600px*var(--k))}
 .pane .sheet{left:calc(50% - 306px*var(--k))}
 .pane .sheet+.sheet{top:calc(808px*var(--k))}
 .grip{position:relative;z-index:2;flex:none;height:13px;touch-action:none;cursor:row-resize;background:var(--c-bar)}
@@ -382,13 +386,12 @@ html:not(.js) .live{display:none!important}
 .beside>.grip::after{inset:0 -12px 0 0}
 @media (pointer:coarse){.beside>.grip::after{inset:0 -20px 0 -11px}.beside.bars>.grip::after{inset:0 -31px 0 0}}
 .beside>.grip i{width:5px;height:44px}
-.speeds{font-size:var(--reading)}
+.speeds{font-size:var(--reading);position:relative;z-index:0}
 .speeds legend{margin-bottom:8px;color:var(--ink);font-weight:600}
 .speeds label{position:relative;display:flex;align-items:center;gap:16px;min-height:48px;border-top:1px solid var(--line);cursor:pointer}
 .speeds label:last-of-type{border-bottom:1px solid var(--line)}
 .speeds label::before{content:"";position:absolute;z-index:-1;inset:3px -10px;border-radius:8px;transition:background-color .16s ease-out}
 @media (hover:hover){.speeds label:hover::before{background:color-mix(in srgb,var(--ink) 6%,transparent)}}
-.speeds{position:relative;z-index:0}
 .speeds input,.papers input,.index input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
 .speeds b{min-width:2.6em;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .speeds label span{color:var(--soft);font-size:var(--support)}
@@ -706,9 +709,8 @@ li+li>.finding{min-height:2.84em}
 .night{height:860px;padding-top:88px;align-items:start}
 .night .said{grid-column:content-start/span 3;gap:24px;padding-right:16px}
 .room{grid-column:5/span 7;height:772px;grid-row:1}
-.papers{grid-column:12/content-end;grid-row:1;margin:0;justify-content:flex-end}
+.papers{grid-column:12/content-end;grid-row:1;margin:0;justify-content:flex-end;padding-top:48px}
 .papers fieldset{flex-direction:column;gap:32px;align-items:flex-end}
-.papers{padding-top:48px}
 .papers .slip{width:132px;height:160px;font-size:var(--chapter)}
 .papers :checked+.slip,.papers :checked~b{translate:-8px 0}
 .compare .intro{grid-column:content-start/span 7}
@@ -797,7 +799,7 @@ li+li>.finding{min-height:2.84em}
 </svg>
 <header class="page masthead">
 <nav aria-label="Main">
-<a class="brand" href="#top"><img class="day-icon" src="screenshots/cove-icon.png" width="28" height="28" alt=""><img class="night-icon" src="screenshots/cove-icon-dark.png" width="28" height="28" alt="" loading="lazy">Cove</a>
+<a class="brand" href="#top"><img class="day-icon" src="screenshots/cove-icon.png" width="28" height="28" alt="" loading="lazy"><img class="night-icon" src="screenshots/cove-icon-dark.png" width="28" height="28" alt="" loading="lazy">Cove</a>
 <a class="more-links" href="#split-view">Split View</a>
 <a class="more-links" href="#sharpen">Sharpen</a>
 <a class="more-links" href="#compare">Preview vs. Cove</a>
@@ -1344,7 +1346,7 @@ photo.dataset.state = 'lost'; photo.innerHTML = INK.replace('612 792', '1152 533
 }).then(paint);
 }
 photo.innerHTML = INK.replace('612 792', '1152 533');
-('requestIdleCallback' in window ? requestIdleCallback : setTimeout)(() => loadPhoto());
+for (const el of $$('.ahead,[data-go="1"]', win)) el.addEventListener('pointerenter', () => loadPhoto(), { once: true });
 const drawn = new WeakMap();
 const pathOf = stroke => { let d = drawn.get(stroke); if (!d) drawn.set(stroke, d = curve(stroke)); return d; };
 const inked = (strokes, closest) => strokes.map((s, i) => `<path d="${pathOf(s)}"${i === closest ? ' class="near"' : ''}/>`).join('');
@@ -1421,13 +1423,14 @@ k = page ? survey ? (h - 20) / f.tall : Math.min((w - 24) / f.wide, (h - 76) / f
 const wide = f.wide * k, tall = f.tall * k, clear = page ? survey ? 10 : 0 : small ? 72 : 64;
 const x = trim || wide + 2 * side <= w ? (w - wide) / 2 : side, y = page && survey ? 10 : survey ? top : Math.max(0, (h - (page ? 52 : 0) - tall) / 2);
 const sheet = box.firstElementChild, keep = middle ? h / 2 : 0, at = scroll.scrollTop, across = scroll.scrollLeft + w / 2;
+const width = (trim ? w : Math.max(w, Math.floor(wide + 2 * side))) + 'px', height = Math.max(h, Math.floor(y + tall + clear)) + 'px', sideways = !trim && wide + 2 * side > w + 1;
+const resized = first || box.style.width !== width || box.style.height !== height || scroll.classList.contains('wide') !== sideways;
 sheet.style.setProperty('--k', k); sheet.style.left = x + 'px'; sheet.style.top = y + 'px';
-box.style.width = trim ? w + 'px' : Math.max(w, Math.floor(wide + 2 * side)) + 'px'; box.style.height = Math.max(h, Math.floor(y + tall + clear)) + 'px';
-scroll.classList.toggle('wide', !trim && wide + 2 * side > w + 1);
+box.style.width = width; box.style.height = height; scroll.classList.toggle('wide', sideways);
 if (!first && Math.abs(k - was) > 1e-4) { scroll.scrollTop = at > 1 || middle ? (at + keep - spot[1]) / was * k + y - keep : 0; scroll.scrollLeft = (across - spot[0]) / was * k + x - w / 2; mark(); }
 spot = [x, y];
 if (first && cove.file === 1 && wide > w) scroll.scrollLeft = f.wide * k * .62 - w / 2;
-if (!again && (scroll.clientWidth !== w || scroll.clientHeight !== h)) fit(middle, true);
+if (!again && resized && (scroll.clientWidth !== w || scroll.clientHeight !== h)) fit(middle, true);
 }
 new ResizeObserver(() => fit()).observe(scroll);
 const zoomBy = way => { const now = k / base, next = way > 0 ? STEPS.find(s => s > now + .01) : STEPS.findLast(s => s < now - .01); if (!next) return; cove.zoom[cove.file] = next; const was = k; fit(true); if (was !== k) render(); };
@@ -1487,7 +1490,7 @@ let hits = [], hit = 0;
 function search(words) {
 cove.query = words; hits = []; hit = 0; if ($('#find').value !== words) $('#find').value = words;
 const want = words.trim().toLowerCase();
-if (want && cove.file % 2 === 0) for (let walk = document.createTreeWalker(room(), 4), n; (n = walk.nextNode());) for (let i = -1; (i = n.data.toLowerCase().indexOf(want, i + 1)) >= 0;) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + want.length); hits.push(r); }
+if (want && cove.file % 2 === 0) for (let walk = document.createTreeWalker(room(), 4), n; (n = walk.nextNode());) for (let i = -1; (i = n.data.toLowerCase().indexOf(want, i + 1)) >= 0 && i < n.length;) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, Math.min(i + want.length, n.length)); hits.push(r); }
 mark();
 }
 function mark(on = 0) {
@@ -1627,9 +1630,10 @@ const followers = [];
 addEventListener('pointermove', e => { mouse = e.pointerType === 'touch' ? null : e; }, { capture: true, passive: true });
 function follow() {
 if (hand || !mouse) return; const tool = doc.dataset.tool;
+if (tool !== 'laser' && tool !== 'circle' && tool !== 'stroke') return;
 if (!over(mouse, doc) || onBar(mouse)) gone();
 else if (tool === 'laser') { beam.dot = inPane(mouse); beam.wake(); }
-else if (tool === 'circle' || tool === 'stroke') rubAt(mouse);
+else rubAt(mouse);
 }
 followers.push(follow);
 addEventListener('scroll', () => { for (const f of followers) f(); }, { capture: true, passive: true });
@@ -1704,7 +1708,14 @@ pane.forEach((p, i) => {
 p.addEventListener('scroll', () => onScroll(i), { passive: true });
 for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'focus']) p.addEventListener(type, () => { leader = i; }, { passive: true });
 });
-const zoom = () => { panes.classList.toggle('bars', pane[0].offsetWidth > pane[0].clientWidth); pane.forEach((p, i) => { const next = Math.min(1.25, p.clientWidth / 528); if (Math.abs(next - scale[i]) < 1e-4) return; scale[i] = next; p.style.setProperty('--k', next); p.scrollTop = line[i] * next; }); leader = null; settle(); };
+const zoom = () => {
+const widths = pane.map(p => p.clientWidth), bars = pane[0].offsetWidth > widths[0];
+const next = widths.map(w => Math.min(1.25, w / 528)), changed = next.map((k, i) => Math.abs(k - scale[i]) >= 1e-4);
+panes.classList.toggle('bars', bars);
+pane.forEach((p, i) => { if (changed[i]) { scale[i] = next[i]; p.style.setProperty('--k', scale[i]); } });
+pane.forEach((p, i) => { if (changed[i]) p.scrollTop = line[i] * scale[i]; });
+leader = null; settle();
+};
 const share = next => { at = clamp(next, 25, 75); field.style.setProperty('--at', at); grip.setAttribute('aria-valuenow', Math.round(at)); };
 new ResizeObserver(zoom).observe(pane[0]); new ResizeObserver(zoom).observe(pane[1]);
 const arrange = row => {
@@ -1849,8 +1860,9 @@ new ResizeObserver(() => look(spot)).observe(chart);
 new IntersectionObserver((all, watch) => { if (all[0].isIntersecting) { watch.disconnect(); load(); } }, { rootMargin: '100% 0px' }).observe(table);
 become('blurry');
 }
-const night = $('#night');
+const night = $('#night'), papers = ['original', 'hearth', 'night'];
 function setNight(name) {
+if (!papers.includes(name)) return;
 night.dataset.paper = name; $(`[name="paper"][value="${name}"]`).checked = true;
 $('#room .real').setAttribute('href', (root.dataset.theme === 'dark' ? { original: 'screenshots/paper-original-narrow-dark.webp', hearth: 'screenshots/paper-hearth-narrow-dark.webp', night: 'screenshots/paper-night-narrow-dark.webp' } : { original: 'screenshots/paper-original-narrow-light.webp', hearth: 'screenshots/paper-hearth-narrow-light.webp', night: 'screenshots/paper-night-narrow-light.webp' })[name]);
 say($('#night-says'), { hearth: 'Dark brown Hearth. The text turns light, and the map keeps its greens and blues.', night: 'Deep blue Night, for late reading. The map keeps its greens and blues.', original: 'This page is bright. Choose Hearth or Night to turn the glare down.' }[name]);
@@ -1927,12 +1939,12 @@ folder: { file: 0 }, 'folder-photo': { file: 1 }, photos: { file: 1 }, 'folder-n
 pen: { file: 0, tool: 'pen' }, erasers: { file: 0, tool: 'circle' }, 'laser-pointer': { file: 0, tool: 'laser' }, checkmarks: { file: 0, menu: true },
 };
 function arrive(id) {
-const scene = SCENES[id], target = id && document.getElementById(id);
+const scene = Object.hasOwn(SCENES, id) && SCENES[id], target = id && document.getElementById(id);
 if (scene) {
 shut(); go(scene.file); scroll.scrollTop = 0; if (scene.tool) pick(scene.tool);
 if (scene.menu) { open('#folder-menu', true); open('#folder-options', true); }
 lend(true);
-} else if (/^paper-/.test(id)) setNight(id.slice(6));
+} else if (id.startsWith('paper-') && papers.includes(id.slice(6))) setNight(id.slice(6));
 else if (target?.tagName === 'DETAILS') target.open = true;
 if (target) target.scrollIntoView();
 }
