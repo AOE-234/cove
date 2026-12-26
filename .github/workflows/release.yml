@@ -66,7 +66,7 @@ jobs:
     # practice tests are skipped, and a skipped job would skip this one too
     # unless the condition says otherwise.
     needs: practice-tests
-    if: ${{ !cancelled() && !github.event.deleted && contains(fromJSON('["success", "skipped"]'), needs.practice-tests.result) }}
+    if: ${{ !cancelled() && !github.event.deleted && (needs.practice-tests.result == 'success' || needs.practice-tests.result == 'skipped') }}
     runs-on: macos-26
     environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
