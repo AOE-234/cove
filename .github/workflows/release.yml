@@ -62,7 +62,11 @@ jobs:
           ruby tools/tests/release.rb
 
   release:
-    if: ${{ !github.event.deleted }}
+    # A practice push whose tests failed does not go on to build. For a tag the
+    # practice tests are skipped, and a skipped job would skip this one too
+    # unless the condition says otherwise.
+    needs: practice-tests
+    if: ${{ !cancelled() && !github.event.deleted && contains(fromJSON('["success", "skipped"]'), needs.practice-tests.result) }}
     runs-on: macos-26
     environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
@@ -107,7 +111,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           rustup toolchain install stable --profile minimal
-          brew install cmake ninja qpdf poppler libheif pdftk-java
+          brew install cmake ninja
 
       # Signing problems show up here, in minutes, not after the long build.
       - name: Check the release signing
@@ -136,6 +140,7 @@ jobs:
         env:
           RUST_TEST_THREADS: '4'
         run: |
+          brew install qpdf poppler libheif pdftk-java
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
           both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
