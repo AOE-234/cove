@@ -1,0 +1,67 @@
+name: Retry dropped jobs
+
+# GitHub sometimes has no free Mac. It then drops a job after 15 minutes of
+# waiting ("The job was not acquired by Runner"), and the whole run stands
+# still until a person starts it again. This starts it again at once.
+# A run in which anything really failed is left alone, and so is an old one.
+on:
+  workflow_run:
+    workflows: [macOS CI, Build Cove release, Windows]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: cove-retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    name: Start dropped jobs again
+    if: >-
+      ${{ github.event.workflow_run.event == 'push'
+      && contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 8 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # It checks out no code and sees no signing key.
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Start them again if waiting for a Mac was all that went wrong
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          # A second try of an older run would stop the newer one of its branch.
+          newest=$(gh api -X GET "$api/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event=push -F per_page=1 --jq '.workflow_runs[0].id')
+          if [[ "$newest" != "$RUN" ]]; then
+            echo "Run $newest has taken its place."
+            exit 0
+          fi
+          jobs=$(gh api --paginate "$api/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure" or .conclusion == "timed_out") | "\(.id) \(.steps | length) \(.name)"')
+          dropped=0
+          while read -r id steps name; do
+            [[ -n "$id" ]] || continue
+            notes=''
+            if (( steps == 0 )); then
+              notes=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message')
+            fi
+            if [[ "$notes" == *"was not acquired by Runner"* ]]; then
+              dropped=$((dropped + 1))
+              echo "Dropped: $name"
+            else
+              echo "Not only a wait for a Mac, so nothing is started again: $name"
+              exit 0
+            fi
+          done <<< "$jobs"
+          if (( dropped )); then
+            gh api -X POST "$api/runs/$RUN/rerun-failed-jobs"
+            echo "Started $dropped again after attempt $ATTEMPT."
+          fi
