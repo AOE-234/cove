@@ -14,11 +14,11 @@ The Mac download requires macOS 26 or later and an Apple Silicon Mac (M1 or newe
 
 ## Reading and marking up files
 
-- [Folder Bar](https://aoe-234.github.io/cove/#folder): Read and check off a folder of PDFs, photos, Markdown, and SVGs.
+- [Folder Bar](https://aoe-234.github.io/cove/#folder): Read and check off a folder of PDFs, photos, Markdown, and SVGs. Markdown editing has a formatting bar and earlier versions to go back to.
 - [PDF markup](https://aoe-234.github.io/cove/#pen): Write directly on a page and erase marks with the circle or stroke eraser.
 - [Split View](https://aoe-234.github.io/cove/#split): Read distant pages side by side or stacked. Scroll the panes independently or link their scrolling.
 - [Paper colors](https://aoe-234.github.io/cove/#night): Choose Original, Hearth, or Night for the document.
-- [Sharpen](https://aoe-234.github.io/cove/#sharpen): Compare a blurry scan with the enhanced result and save an enhanced copy.
+- [Sharpen](https://aoe-234.github.io/cove/#sharpen): Compare a blurry scan with the enhanced result and save an enhanced copy. Cove can sharpen one figure, a whole page, or every scanned page.
 
 ## Project information
 
