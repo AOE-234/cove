@@ -109,7 +109,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later</string>
-    <key>NSLocalNetworkUsageDescription</key><string>$network_usage</string>
+    <key>NSLocalNetworkUsageDescription</key><string></string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -163,6 +163,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+plutil -replace NSLocalNetworkUsageDescription -string "$network_usage" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 licenses="$app/Contents/Resources/licenses"
@@ -214,13 +215,18 @@ notarize() {
     done
 }
 
+cleanup_dirs=()
+trap 'rm -rf -- ${cleanup_dirs[@]+"${cleanup_dirs[@]}"}' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 if [ -n "${PREV_NOTARY_KEY:-}" ]; then
     notary=(--key "$PREV_NOTARY_KEY" --key-id "${PREV_NOTARY_KEY_ID:?}"
         --issuer "${PREV_NOTARY_ISSUER:?}")
     # The app on its own first, so its ticket goes with it out of the
     # disk image and it opens without asking Apple's servers.
     archive_dir=$(mktemp -d "${TMPDIR:-/private/tmp}/cove-notary.XXXXXX")
-    trap 'rm -rf "$archive_dir"' EXIT
+    cleanup_dirs+=("$archive_dir")
     archive="$archive_dir/Cove.zip"
     ditto -c -k --keepParent "$app" "$archive"
     notarize "$archive" "$app"
@@ -229,6 +235,7 @@ echo "$app"
 
 if $dmg; then
     stage=$(mktemp -d "${TMPDIR:-/private/tmp}/cove-image.XXXXXX")
+    cleanup_dirs+=("$stage")
     cp -R "$app" "$stage/"
     ln -s /Applications "$stage/Applications"
     image="$out/$name-$version-$arch.dmg"
@@ -244,7 +251,6 @@ if $dmg; then
         image_sign+=(--keychain "$PREV_SIGN_KEYCHAIN")
     fi
     codesign "${image_sign[@]}" "$image"
-    rm -rf "$stage"
     if [ -n "${PREV_NOTARY_KEY:-}" ]; then
         notarize "$image" "$image"
     fi

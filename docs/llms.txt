@@ -1,0 +1,28 @@
+# Cove
+
+> Cove is a free, open-source document reader for Mac. It opens PDFs, photos, Markdown, and SVGs in one window and lets you work through the surrounding folder.
+
+The Mac download requires macOS 26 or later and an Apple Silicon Mac (M1 or newer). The Windows beta is maintained separately. Cove is licensed under AGPL-3.0-or-later.
+
+## Getting Cove
+
+- [Cove for Mac](https://aoe-234.github.io/cove/): Overview, interactive demos, and the Mac download.
+- [Mac releases](https://github.com/AOE-234/cove/releases): Release notes, disk images, and verification files.
+- [Cove for Windows beta](https://github.com/AOE-234/cove-windows): Separate project for Windows 10 and 11.
+- [Opening Cove the first time](https://github.com/AOE-234/cove#opening-cove-the-first-time): macOS setup instructions.
+- [Verify your download](https://github.com/AOE-234/cove#verify-your-download): Checksums and GitHub build attestations.
+
+## Reading and marking up files
+
+- [Folder Bar](https://aoe-234.github.io/cove/#folder): Read and check off a folder of PDFs, photos, Markdown, and SVGs.
+- [PDF markup](https://aoe-234.github.io/cove/#pen): Write directly on a page and erase marks with the circle or stroke eraser.
+- [Split View](https://aoe-234.github.io/cove/#split): Read distant pages side by side or stacked. Scroll the panes independently or link their scrolling.
+- [Paper colors](https://aoe-234.github.io/cove/#night): Choose Original, Hearth, or Night for the document.
+- [Sharpen](https://aoe-234.github.io/cove/#sharpen): Compare a blurry scan with the enhanced result and save an enhanced copy.
+
+## Project information
+
+- [Readme](https://github.com/AOE-234/cove#readme): Features, installation, privacy, known limitations, and license credits.
+- [Changelog](https://github.com/AOE-234/cove/blob/main/CHANGELOG.md): Version history.
+- [Build from source](https://github.com/AOE-234/cove#build-from-source): Build instructions and dependencies.
+- [Security policy](https://github.com/AOE-234/cove/blob/main/SECURITY.md): How to send a vulnerability report privately.
