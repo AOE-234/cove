@@ -22,7 +22,9 @@ func version(_ tag: String) throws -> [Int] {
 func permitted(_ tag: String, after previous: String) throws -> Bool {
   let old = try version(previous)
   let new = try version(tag)
-  return old.lexicographicallyPrecedes(new) && new[0] == old[0] && new[1] <= old[1] + 1
+  // Within a major version, at most one minor step. A new major version starts at X.0.0.
+  if new[0] == old[0] { return old.lexicographicallyPrecedes(new) && new[1] <= old[1] + 1 }
+  return new[0] == old[0] + 1 && new[1] == 0 && new[2] == 0
 }
 
 func verifyPackage(_ bytes: Data, archive: Data, tag: String) throws -> String {
