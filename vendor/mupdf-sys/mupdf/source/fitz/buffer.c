@@ -241,7 +241,7 @@ void
 fz_grow_buffer(fz_context *ctx, fz_buffer *buf)
 {
 	size_t newsize = (buf->cap * 3) / 2;
-	if (newsize < 256) /* Cove: 1 * 3 / 2 is still 1. */
+	if (newsize < 256) /* one and a half times 1 is 1 */
 		newsize = 256;
 	fz_resize_buffer(ctx, buf, newsize);
 }

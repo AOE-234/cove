@@ -60,11 +60,6 @@ fn ui_invariant_open_both_names_the_count_and_its_menus_offer_three_ways() {
         texts(&mut app).iter().any(|t| t == "Open…"),
         "one file keeps Open…"
     );
-    app.prev.windows.get_mut(&app.id).unwrap().settings_open = true;
-    assert!(
-        !texts(&mut app).iter().any(|t| t == "Open…"),
-        "hidden behind Settings"
-    );
     let mut app = start_listing(&NAMES);
     pick(&mut app, 3);
     let shown = texts(&mut app);

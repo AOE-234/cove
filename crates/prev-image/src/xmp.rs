@@ -64,31 +64,6 @@ pub fn extract(file: &[u8]) -> Option<Vec<u8>> {
     packet(&open(Bytes::copy_from_slice(file))?)
 }
 
-/// Whether the file is a HEIC or AVIF photo. Canon's CR3 is built the same way.
-pub(crate) fn is_heif(file: &[u8]) -> bool {
-    file.get(4..8) == Some(b"ftyp") && file.get(8..12) != Some(b"crx ")
-}
-
-/// Where the XMP packets of a HEIC or AVIF photo are.
-pub(crate) fn heif_packets(file: &[u8]) -> Vec<std::ops::Range<usize>> {
-    const START: &[u8] = b"<x:xmpmeta";
-    const END: &[u8] = b"</x:xmpmeta>";
-    let mut found = Vec::new();
-    let mut from = 0;
-    let find = |from: usize, text: &[u8]| {
-        let at = file[from..].windows(text.len()).position(|w| w == text)?;
-        Some(from + at)
-    };
-    while is_heif(file)
-        && let Some(start) = find(from, START)
-        && let Some(end) = find(start, END)
-    {
-        from = end + END.len();
-        found.push(start..from);
-    }
-    found
-}
-
 pub(crate) fn packet(image: &DynImage) -> Option<Vec<u8>> {
     checked_packet(image).ok().flatten()
 }
@@ -427,17 +402,6 @@ mod tests {
         assert!(set_packet(&mut jpeg, &vec![b' '; room]));
         assert_eq!(extract(&into_bytes(jpeg)).unwrap().len(), room);
     }
-
-    #[test]
-    fn a_canon_raw_photo_is_not_taken_for_heic() {
-        let file = b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom".to_vec();
-        assert!(!is_heif(&file));
-        assert_eq!(
-            crate::metadata::remove_location(file),
-            Err(crate::metadata::MetadataError::LocationUnsupported)
-        );
-    }
-
     #[test]
     fn damaged_png_notes_cannot_be_overwritten() {
         let Some(DynImage::Png(mut png)) = open(encoded(image::ImageFormat::Png)) else {

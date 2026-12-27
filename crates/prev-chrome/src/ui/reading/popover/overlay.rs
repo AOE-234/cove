@@ -25,9 +25,7 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
         };
         let limits = match placement {
             Placement::Name { bar_bottom } => {
-                // Room for as much of the name as the bar shows above it.
-                let wanted = (self.anchor.width + NAME_ACTIONS).max(POPOVER_WIDTH);
-                let width = (bounds.width - 2.0 * WINDOW_INSET).clamp(0.0, wanted);
+                let width = (bounds.width - 2.0 * WINDOW_INSET).clamp(0.0, POPOVER_WIDTH);
                 let max_height =
                     (bounds.height - bar_bottom - POPOVER_BAR_GAP - WINDOW_INSET).max(0.0);
                 layout::Limits::new(Size::new(width, 0.0), Size::new(width, max_height))
@@ -447,19 +445,8 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                     shell.capture_event();
                     return;
                 }
-                let context = matches!(menu.placement, Placement::Context(_));
-                if context || !cursor.is_over(self.anchor) {
+                if matches!(menu.placement, Placement::Context(_)) || !cursor.is_over(self.anchor) {
                     shell.publish((menu.dismiss)(false));
-                }
-                // As with a macOS menu, the click that closes a right-click
-                // menu presses nothing. Another right-click opens the next.
-                if context
-                    && matches!(
-                        event,
-                        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                    )
-                {
-                    shell.capture_event();
                 }
                 return;
             }

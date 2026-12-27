@@ -779,6 +779,7 @@ pdf_create_link(fz_context *ctx, pdf_page *page, fz_rect bbox, const char *uri)
 
 		link = (fz_link *) pdf_new_link(ctx, page, bbox, uri, annot_obj);
 
+		pdf_read_pending_links(ctx, page);
 		linkp = &page->links;
 
 		while (*linkp != NULL)
@@ -4326,15 +4327,8 @@ pdf_set_annot_appearance(fz_context *ctx, pdf_annot *annot, const char *appearan
 
 			app_name = pdf_new_name(ctx, appearance);
 			app = pdf_dict_get(ctx, ap, app_name);
-			if (!pdf_is_dict(ctx, app))
+			if (!app)
 				app = pdf_dict_put_dict(ctx, ap, app_name, 2);
-			else
-			{
-				/* Cove: the states of a checkbox can be shared the same way,
-				 * also inside the copy just made. */
-				app = pdf_copy_dict(ctx, app);
-				pdf_dict_put_drop(ctx, ap, app_name, app);
-			}
 		}
 		/* Some files have multiple annotations, which share appearance
 		 * streams. As such, we must NOT reuse such appearance streams.

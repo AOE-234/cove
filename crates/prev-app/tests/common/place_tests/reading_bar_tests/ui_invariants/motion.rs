@@ -80,13 +80,7 @@ fn laser_active(app: &mut App) -> bool {
 #[test]
 fn pdf_and_other_formats_movements_are_short_and_instant_with_animations_off() {
     load_ui_fonts();
-    fn edit(s: &mut Stage) {
-        let d = s.app.doc();
-        s.app.deliver(vec![Message::Markdown(d, M::ToggleEdit)]);
-    }
-    let md_acts: [Act; 6] = [
-        ("formatting bar opens", edit),
-        ("formatting bar closes", edit),
+    let md_acts: [Act; 4] = [
         ("outline opens", |s| {
             let d = s.app.doc();
             s.app.deliver(vec![Message::Markdown(d, M::Outline)]);
@@ -224,107 +218,6 @@ fn closing_panels_slide_out_and_clicks_mid_movement_reach_the_page() {
             "{name}"
         );
     }
-}
-
-/// The page's bar would touch the ⋯ menu, so it is out of sight until the
-/// menu closes.
-#[test]
-fn the_page_bar_makes_way_for_the_more_menu() {
-    load_ui_fonts();
-    let mut app = fixture(1100.);
-    reading_controls::wheel_px(&mut app, iced::Point::new(500., 400.), 0., -90_000.);
-    let mut stage = Stage::new(app, true);
-    let below_the_menu = |stage: &mut Stage| {
-        let picture = stage.picture();
-        (590..690)
-            .flat_map(|y| (1086..1100).map(move |x| 4 * (y * 1100 + x)))
-            .filter(|&at| picture[at] > picture[at + 2].saturating_add(40))
-            .count()
-    };
-    let bar = below_the_menu(&mut stage);
-    assert!(bar > 50, "{bar}");
-    stage.pdf(P::Overflow(Some(Bar::Main)));
-    stage.rest();
-    assert_eq!(below_the_menu(&mut stage), 0);
-    stage.pdf(P::Overflow(None));
-    stage.rest();
-    assert_eq!(below_the_menu(&mut stage), bar);
-}
-
-/// What goes away is still partly there two frames later: Markdown's
-/// formatting bar and its questions, the pill over selected words and the
-/// PDF bar that hides by itself.
-#[test]
-fn bars_sheets_and_the_selection_pill_leave_by_degrees() {
-    load_ui_fonts();
-    let markdown = |s: &mut Stage, message| {
-        let d = s.app.doc();
-        s.app.deliver(vec![Message::Markdown(d, message)]);
-        s.rest();
-    };
-    let editing = || {
-        let mut stage = Stage::new(markdown_app(1040.), true);
-        markdown(&mut stage, M::ToggleEdit);
-        stage
-    };
-    // A refresh that fails keeps the words and says the file has changed.
-    let changed = |mut stage: Stage| {
-        markdown(&mut stage, M::Loaded(Err("gone".into())));
-        stage
-    };
-    let mut selected = markdown_app(1040.);
-    let words = reading_image(&mut selected, false);
-    let (x, y) = markdown_para_band(&words, words.get_pixel(40, 200).0);
-    for (at, event) in [
-        (x, mouse::Event::ButtonPressed(mouse::Button::Left)),
-        (
-            x + 180.,
-            mouse::Event::CursorMoved {
-                position: iced::Point::new(x + 180., y),
-            },
-        ),
-        (x + 180., mouse::Event::ButtonReleased(mouse::Button::Left)),
-    ] {
-        mouse_at(&mut selected, iced::Point::new(at, y), event);
-    }
-    ui::component::set_floating_bars_for_thread(true);
-    let mut tabs = fixture(1100.);
-    paired_pdfs::add(&mut tabs, "Short rubric.pdf", &[(560, 720); 2]);
-    // waits: a new tab's name comes in by the real clock, not the stage's.
-    std::thread::sleep(Duration::from_millis(200));
-    let floating = Stage::new(tabs, true);
-    type Case = (&'static str, Stage, fn(&mut Stage));
-    let cases: [Case; 4] = [
-        ("formatting bar", editing(), |s| {
-            let d = s.app.doc();
-            s.app.deliver(vec![Message::Markdown(d, M::ToggleEdit)]);
-        }),
-        ("changed elsewhere", changed(editing()), |s| {
-            let d = s.app.doc();
-            s.app.deliver(vec![Message::Markdown(d, M::KeepEditing)]);
-        }),
-        ("selection pill", Stage::new(selected, true), |s| {
-            let d = s.app.doc();
-            s.app
-                .deliver(vec![Message::Markdown(d, M::TextSelected(None))]);
-        }),
-        ("floating PDF bar", floating, |s| {
-            s.app.deliver(vec![Message::Pointer(s.app.id, false)]);
-        }),
-    ];
-    for (name, mut stage, act) in cases {
-        let before = stage.picture();
-        act(&mut stage);
-        stage.frame(vec![]);
-        stage.frame(vec![]);
-        let midway = stage.picture();
-        stage.rest();
-        let after = stage.picture();
-        let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a != b).count();
-        assert!(differ(&before, &after) > 400, "{name} never left");
-        assert!(differ(&midway, &after) > 400, "{name} left in one frame");
-    }
-    ui::component::set_floating_bars_for_thread(false);
 }
 
 #[test]

@@ -327,22 +327,19 @@ where
             cursor::State::Selection { start, end } => start.min(end),
         };
 
-        let text = state.value.raw();
-        let (cursor_x, scroll_offset) =
-            measure_cursor_and_scroll_offset(text, text_bounds, caret_index);
-
         let alignment_offset = alignment_offset(
             text_bounds.width,
-            text.min_width(),
+            state.value.raw().min_width(),
             self.alignment,
         );
 
-        let x = (text_bounds.x + cursor_x).floor() - scroll_offset
+        let x = (text_bounds.x + state.x_of(caret_index)).floor()
+            - state.scroll(value, text_bounds.width)
             + alignment_offset;
 
         InputMethod::Enabled {
             cursor: Rectangle::new(
-                Point::new(x, text_bounds.y),
+                Point::new(x.max(text_bounds.x), text_bounds.y),
                 Size::new(1.0, text_bounds.height),
             ),
             purpose: if self.is_secure {
@@ -392,20 +389,14 @@ where
             style.background,
         );
 
-        let (cursor, offset, is_selecting) = if let Some(focus) = state
+        let offset = state.scroll(value, text_bounds.width);
+        let (cursor, is_selecting) = if let Some(focus) = state
             .is_focused
             .as_ref()
             .filter(|focus| focus.is_window_focused)
         {
             match state.cursor.state(value) {
                 cursor::State::Index(position) => {
-                    let (text_value_width, offset) =
-                        measure_cursor_and_scroll_offset(
-                            state.value.raw(),
-                            text_bounds,
-                            position,
-                        );
-
                     let is_cursor_visible = !is_disabled
                         && ((focus.now - focus.updated_at).as_millis()
                             / CURSOR_BLINK_INTERVAL_MILLIS)
@@ -415,7 +406,7 @@ where
                         Some((
                             renderer::Quad {
                                 bounds: Rectangle {
-                                    x: (text_bounds.x + text_value_width)
+                                    x: (text_bounds.x + state.x_of(position))
                                         .floor(),
                                     y: text_bounds.y,
                                     width: 1.0,
@@ -429,25 +420,14 @@ where
                         None
                     };
 
-                    (cursor, offset, false)
+                    (cursor, false)
                 }
                 cursor::State::Selection { start, end } => {
                     let left = start.min(end);
                     let right = end.max(start);
 
-                    let (left_position, left_offset) =
-                        measure_cursor_and_scroll_offset(
-                            state.value.raw(),
-                            text_bounds,
-                            left,
-                        );
-
-                    let (right_position, right_offset) =
-                        measure_cursor_and_scroll_offset(
-                            state.value.raw(),
-                            text_bounds,
-                            right,
-                        );
+                    let left_position = state.x_of(left);
+                    let right_position = state.x_of(right);
 
                     // prev: in right to left text the logical start of a
                     // selection is on the right.
@@ -466,17 +446,12 @@ where
                             },
                             style.selection,
                         )),
-                        if end == right {
-                            right_offset
-                        } else {
-                            left_offset
-                        },
                         true,
                     )
                 }
             }
         } else {
-            (None, 0.0, false)
+            (None, false)
         };
 
         let draw = |renderer: &mut Renderer, viewport| {
@@ -669,7 +644,7 @@ where
 
                     match click.kind() {
                         click::Kind::Single => {
-                            let position = if target > 0.0 {
+                            let position = if target + state.scroll > 0.0 {
                                 let value = if self.is_secure {
                                     self.value.secure()
                                 } else {
@@ -738,12 +713,15 @@ where
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                state::<Renderer>(tree).is_dragging = None;
+                if state::<Renderer>(tree).is_dragging.take().is_some() {
+                    shell.request_redraw();
+                }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 let state = state::<Renderer>(tree);
 
                 if let Some(is_dragging) = &state.is_dragging {
+                    let pointer = position.x;
                     let text_layout = layout.children().next().unwrap();
 
                     let target = {
@@ -794,6 +772,14 @@ where
                                     .select_range(first.start, current.end);
                             }
                         }
+                    }
+
+                    let text_bounds = text_layout.bounds();
+                    if pointer < text_bounds.x
+                        || pointer > text_bounds.x + text_bounds.width
+                    {
+                        state.scroll =
+                            state.scroll_to_cursor(&value, text_bounds.width);
                     }
 
                     if let Some(focus) = &mut state.is_focused {
@@ -942,7 +928,10 @@ where
                         _ => {}
                     }
 
-                    if let Some(text) = text {
+                    // prev: a Command shortcut types nothing.
+                    if let Some(text) = text
+                        && !modifiers.macos_command()
+                    {
                         let Some(on_input) = &self.on_input else {
                             return;
                         };
@@ -1263,6 +1252,8 @@ where
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
                 let state = state::<Renderer>(tree);
+                let text = layout.children().next().unwrap().bounds();
+                state.scroll = state.scroll(&self.value, text.width);
 
                 if let Some(focus) = &mut state.is_focused
                     && focus.is_window_focused
@@ -1380,7 +1371,8 @@ pub struct State<P: text::Paragraph> {
     last_click: Option<mouse::Click>,
     cursor: Cursor,
     keyboard_modifiers: keyboard::Modifiers,
-    // TODO: Add stateful horizontal scrolling offset
+    /// prev: how far to the left the text was last drawn.
+    scroll: f32,
 }
 
 fn state<Renderer: text::Renderer>(
@@ -1460,6 +1452,42 @@ impl<P: text::Paragraph> State<P> {
     pub fn select_range(&mut self, start: usize, end: usize) {
         self.cursor.select_range(start, end);
     }
+
+    /// Where a place in the text is, from the text's left.
+    fn x_of(&self, place: usize) -> f32 {
+        self.value
+            .raw()
+            .grapheme_position(0, place)
+            .map_or(0.0, |position| position.x)
+    }
+
+    /// prev: how far to the left the text is drawn. It stays still while
+    /// the button is down, or a click on a half hidden letter would move the
+    /// text under the pointer and select some of it.
+    fn scroll(&self, value: &Value, width: f32) -> f32 {
+        if !self.is_focused() {
+            0.0
+        } else if self.is_dragging.is_some() {
+            self.scroll
+        } else {
+            self.scroll_to_cursor(value, width)
+        }
+    }
+
+    /// Just enough for the cursor to be in sight, from where it was.
+    fn scroll_to_cursor(&self, value: &Value, width: f32) -> f32 {
+        let cursor = self.x_of(match self.cursor.state(value) {
+            cursor::State::Index(place) => place,
+            cursor::State::Selection { end, .. } => end,
+        });
+        let most = self.value.min_width() + CURSOR_ROOM - width;
+
+        self.scroll
+            .min(most)
+            .min(cursor)
+            .max(cursor + CURSOR_ROOM - width)
+            .max(0.0)
+    }
 }
 
 impl<P: text::Paragraph> operation::Focusable for State<P> {
@@ -1503,31 +1531,6 @@ impl<P: text::Paragraph> operation::TextInput for State<P> {
 
     fn select_range(&mut self, start: usize, end: usize) {
         State::select_range(self, start, end);
-    }
-}
-
-fn offset<P: text::Paragraph>(
-    text_bounds: Rectangle,
-    value: &Value,
-    state: &State<P>,
-) -> f32 {
-    if state.is_focused() {
-        let cursor = state.cursor();
-
-        let focus_position = match cursor.state(value) {
-            cursor::State::Index(i) => i,
-            cursor::State::Selection { end, .. } => end,
-        };
-
-        let (_, offset) = measure_cursor_and_scroll_offset(
-            state.value.raw(),
-            text_bounds,
-            focus_position,
-        );
-
-        offset
-    } else {
-        0.0
     }
 }
 
@@ -1604,20 +1607,6 @@ fn arrows_and_left_edge_follow_the_first_strong_character() {
     }
 }
 
-fn measure_cursor_and_scroll_offset(
-    paragraph: &impl text::Paragraph,
-    text_bounds: Rectangle,
-    cursor_index: usize,
-) -> (f32, f32) {
-    let grapheme_position = paragraph
-        .grapheme_position(0, cursor_index)
-        .unwrap_or(Point::ORIGIN);
-
-    let offset = ((grapheme_position.x + 5.0) - text_bounds.width).max(0.0);
-
-    (grapheme_position.x, offset)
-}
-
 /// Computes the position of the text cursor at the given X coordinate of
 /// a [`TextInput`].
 fn find_cursor_position<P: text::Paragraph>(
@@ -1626,13 +1615,12 @@ fn find_cursor_position<P: text::Paragraph>(
     state: &State<P>,
     x: f32,
 ) -> Option<usize> {
-    let offset = offset(text_bounds, value, state);
     let value = value.to_string();
 
     let char_offset = state
         .value
         .raw()
-        .hit_test(Point::new(x + offset, text_bounds.height / 2.0))
+        .hit_test(Point::new(x + state.scroll, text_bounds.height / 2.0))
         .map(text::Hit::cursor)?;
 
     Some(
@@ -1675,6 +1663,9 @@ fn replace_paragraph<Renderer>(
 }
 
 const CURSOR_BLINK_INTERVAL_MILLIS: u128 = 500;
+
+/// The room kept beside the cursor at the right edge.
+const CURSOR_ROOM: f32 = 5.0;
 
 /// The possible status of a [`TextInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

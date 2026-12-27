@@ -188,9 +188,9 @@ pub(super) fn read(pasteboard: &NSPasteboard, mime: &str) -> Vec<u8> {
 }
 
 /// `url` as a plain `file://` URI. Finder puts file reference URLs on the
-/// drag and copy pasteboards, as `file:///.file/id=…`, which name the file by its
+/// drag pasteboard, as `file:///.file/id=…`, which name the file by its
 /// id; they are resolved to its path.
-pub(crate) fn file_uri(url: &str) -> String {
+fn file_uri(url: &str) -> String {
     if !url.contains("/.file/id=") {
         return url.to_owned();
     }

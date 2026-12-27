@@ -37,17 +37,18 @@ settings-appearance = 화면 모드
 settings-colors = 색상
 settings-windows = 창
 settings-default-app = 기본 앱
-settings-default-app-label = Cove로 파일 열기
+settings-default-app-label = prev로 파일 열기
 settings-default-app-note-macos = macOS는 유형마다 확인을 요청합니다: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, AVIF.
-settings-default-app-status = 파일 유형 { $total }개 중 { $set }개가 Cove로 열립니다.
+settings-default-app-status = 파일 유형 { $total }개 중 { $set }개가 prev로 열립니다.
 settings-default-app-button = 기본으로 설정
-settings-default-app-no-bundle = Cove를 기본으로 설정하려면 Cove.app에서 여세요.
-settings-default-app-failed = Cove를 기본으로 설정할 수 없습니다: { $error }
+settings-default-app-no-bundle = prev를 기본으로 설정하려면 prev.app에서 여세요.
+settings-default-app-failed = prev를 기본으로 설정할 수 없습니다: { $error }
 settings-storage = 저장 위치
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = 선택
 markup-tool-area = 사각형 선택
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = 하이라이트
@@ -63,6 +64,7 @@ markup-fill-color = 채우기 색상
 markup-text-style = 텍스트 스타일
 markup-text-bold = 굵게
 markup-text-italic = 기울임꼴
+markup-text-box-color = 상자 색상
 markup-delete = 삭제
 markup-undo = 실행 취소
 markup-redo = 다시 실행
@@ -156,14 +158,14 @@ signature-no-data-folder = 데이터 폴더 없음: HOME이 설정되지 않음
 signature-removing-stopped = 제거가 중단됨
 signature-saving-stopped = 저장이 중단됨
 signature-reading-stopped = 읽기가 중단됨
-signature-not-an-image = Cove에서 읽을 수 있는 이미지 파일이 아님
+signature-not-an-image = prev에서 읽을 수 있는 이미지 파일이 아님
 signature-no-frames = 이미지에 프레임이 없음
 signature-not-found = 이미지에서 서명을 찾을 수 없음
 
 ## Dragging
 
 drag-pages-need-document = 페이지는 문서에만 놓을 수 있습니다.
-drag-image-unsupported = Cove에서 이 이미지를 열 수 없습니다.
+drag-image-unsupported = prev에서 이 이미지를 열 수 없습니다.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = 영역을 드래그할 수 없습니다: { $error }
 drag-pages-failed = 페이지를 드래그할 수 없습니다: { $error }
@@ -183,7 +185,7 @@ drag-file-image = 이미지
 ## PDF window
 
 pdf-opening = 여는 중…
-pdf-open-failed = Cove에서 이 문서를 열 수 없습니다
+pdf-open-failed = prev에서 이 문서를 열 수 없습니다
 pdf-no-pages = 문서에 페이지가 없습니다.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = 문서가 닫힘
@@ -296,7 +298,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = 이전 버전을 삭제할 수 없습니다: { $error }
 pages-redact-title = 가림 표시를 적용하겠습니까?
 pages-redact-body = { $count ->
-   *[other] 표시 아래의 텍스트, 이미지 및 그림이 문서에서 영구적으로 제거되고, 표시는 검은색 상자로 바뀝니다. 이 작업은 실행 취소할 수 없으며, Cove가 보관하는 이 파일의 이전 버전도 삭제됩니다.
+   *[other] 표시 아래의 텍스트, 이미지 및 그림이 문서에서 영구적으로 제거되고, 표시는 검은색 상자로 바뀝니다. 이 작업은 실행 취소할 수 없으며, prev가 보관하는 이 파일의 이전 버전도 삭제됩니다.
 }
 # Button that applies redactions.
 pages-redact-apply = 적용
@@ -348,8 +350,8 @@ pages-export-stopped = 내보내기가 중단됨
 app-start-open = 열기…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: 이 뷰어는 아직 만들어지지 않았습니다.
-app-cannot-open = Cove에서 이 종류의 파일을 열 수 없습니다.
-app-cannot-read = Cove에서 이 파일을 읽을 수 없습니다: { $error }
+app-cannot-open = prev에서 이 종류의 파일을 열 수 없습니다.
+app-cannot-read = prev에서 이 파일을 읽을 수 없습니다: { $error }
 app-kind-pdf = PDF 문서
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format } 이미지
@@ -404,6 +406,7 @@ dialog-filter-svg = SVG 드로잉
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = 서명 폴더 선택
 dialog-choose-versions = 버전 기록 폴더 선택
+dialog-choose-bookmarks = 책갈피 파일 선택
 
 ## Command line
 
@@ -438,6 +441,7 @@ settings-appearance-system = 시스템
 settings-appearance-light = 라이트
 settings-appearance-dark = 다크
 settings-system-accent-note = 시스템 강조 색상으로 색상을 만듭니다.
+settings-system-accent-none = 시스템에 강조 색상이 없어 prev는 아래에서 선택한 색상을 사용합니다.
 settings-accent-chosen-note = 아래에서 선택한 색상으로 색상을 만듭니다.
 settings-animations = 애니메이션
 settings-animations-note = 미끄러지는 막대, 패널, 페이지와 부드럽게 나타나고 사라지는 메뉴와 대화상자.
@@ -451,14 +455,14 @@ settings-storage-bookmarks = 책갈피 파일
 settings-storage-apply = 적용
 settings-storage-choose = 선택…
 # $file is where the settings file is.
-settings-storage-note = 이전 위치에 이미 보관된 파일은 그대로 남습니다. 계속 사용하려면 새 위치로 옮기세요. Cove 앱 설정은 { $file }에 저장됩니다.
+settings-storage-note = 이전 위치에 이미 보관된 파일은 그대로 남습니다. 계속 사용하려면 새 위치로 옮기세요. prev 앱 설정은 { $file }에 저장됩니다.
 settings-save-failed = 설정을 저장할 수 없습니다: { $error }
 settings-no-location = 설정 위치 없음: HOME이 설정되지 않음
-settings-full-path = ~/Documents/Cove와 같은 전체 경로를 사용하세요.
+settings-full-path = ~/Documents/prev와 같은 전체 경로를 사용하세요.
 settings-path-is-folder = { $path }은(는) 파일이 아니라 폴더입니다.
 settings-folder-missing = { $path } 폴더가 없습니다. 먼저 폴더를 생성하거나 다른 폴더를 선택하세요.
 settings-path-is-file = { $path }은(는) 폴더가 아니라 파일입니다.
-settings-cannot-write = Cove에서 { $path }에 쓸 수 없습니다: { $error }.
+settings-cannot-write = prev에서 { $path }에 쓸 수 없습니다: { $error }.
 
 ## Export dialog
 
@@ -470,6 +474,8 @@ export-quality = 품질
 export-size = 크기
 # Button that goes on to choose where to save the export.
 export-choose = 내보내기…
+export-menu-export = 내보내기…
+export-menu-print = 인쇄…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP(무손실)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -495,6 +501,9 @@ export-stopped = 내보내기가 중단됨
 
 ## Image window
 
+# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
+image-marked-no-edit = 마크업이 있는 이미지는 편집할 수 없습니다. 마크업을 보존하려면 내보내거나, 마크업을 삭제하고 마크업 막대를 닫으세요.
+
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = 불러오기가 중단됨
 image-reverting-stopped = 되돌리기가 중단됨
@@ -508,6 +517,7 @@ image-keep-original-failed = 원본 버전을 보관할 수 없습니다: { $err
 image-save-failed = { $path }을(를) 저장할 수 없습니다: { $error }
 image-markup-start-failed = 마크업을 시작할 수 없습니다: { $error }
 image-cannot-edit = 애니메이션과 SVG 드로잉은 편집할 수 없습니다.
+image-cannot-mark-up = 애니메이션과 SVG 드로잉에는 마크업을 할 수 없습니다.
 image-mark-up-wait = 편집이 끝날 때까지 기다린 다음 마크업하세요.
 image-crop-needs-selection = 먼저 선택 도구로 영역을 드래그한 다음 자르세요.
 image-size-needed = 너비와 높이를 픽셀 단위로 입력하세요.
@@ -518,7 +528,7 @@ image-cannot-export-animation = 애니메이션은 아직 내보낼 수 없습�
 image-drop-pages = 페이지는 문서에만 놓을 수 있습니다.
 image-drag-failed = 드래그를 시작할 수 없습니다.
 image-picture-save-failed = 다운로드 폴더에 이미지를 저장할 수 없습니다.
-image-open-failed = Cove에서 이 이미지를 열 수 없습니다
+image-open-failed = prev에서 이 이미지를 열 수 없습니다
 image-opening = 여는 중…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = 이름이 포맷과 일치하지 않습니다
@@ -596,7 +606,7 @@ image-close-anyway = 그래도 닫기
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = 읽기가 중단됨
-markdown-read-failed = Cove에서 이 파일을 읽을 수 없습니다
+markdown-read-failed = prev에서 이 파일을 읽을 수 없습니다
 markdown-draw-failed = 문서를 그릴 수 없습니다
 # Under the export's size choices.
 markdown-export-size = 문서 전체, { $width } × { $height }픽셀
@@ -697,7 +707,7 @@ error-exif-malformed = EXIF 데이터 형식이 잘못됨
 error-settings-read = 설정을 읽을 수 없음: { $detail }
 error-settings-invalid = 잘못된 설정: { $detail }
 error-remove-location = 위치를 제거할 수 없음: { $error }
-error-location-unsupported = 위치 정보는 JPEG, PNG, HEIC, WebP 및 TIFF 파일에서만 제거할 수 있음
+error-location-unsupported = 위치 정보는 JPEG, PNG, WebP 및 TIFF 파일에서만 제거할 수 있음
 error-xmp-unsupported = 키워드와 설명은 JPEG, PNG 및 WebP 파일에만 저장할 수 있음
 
 ## Formats
@@ -706,13 +716,13 @@ error-xmp-unsupported = 키워드와 설명은 JPEG, PNG 및 WebP 파일에만 �
 format-camera-raw = 카메라 RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Cove에 관하여
+menu-about = prev에 관하여
 menu-settings = 설정…
 menu-services = 서비스
-menu-hide = Cove 가리기
+menu-hide = prev 가리기
 menu-hide-others = 기타 가리기
 menu-show-all = 모두 보기
-menu-quit = Cove 종료
+menu-quit = prev 종료
 menu-file = 파일
 menu-open = 열기…
 menu-clear-recent = 메뉴 지우기
@@ -732,6 +742,8 @@ menu-find-next = 다음 찾기
 menu-find-previous = 이전 찾기
 menu-view = 보기
 menu-hide-sidebar = 사이드바 가리기
+menu-thumbnails = 축소판
+menu-contents = 목차
 menu-notes = 하이라이트 및 메모
 menu-bookmarks = 책갈피
 menu-zoom-in = 확대
@@ -764,13 +776,13 @@ menu-bring-all-to-front = 모두 앞으로 가져오기
 settings-tab-general = 일반
 settings-tab-agents = 에이전트
 settings-allow-outside-control = 외부 제어 허용
-settings-allow-outside-control-note = AI 에이전트가 prev --mcp를 통해 Cove에서 파일을 읽고 변경할 수 있습니다. 새 에이전트마다 Cove가 먼저 묻습니다.
+settings-allow-outside-control-note = AI 에이전트가 prev --mcp를 통해 prev에서 파일을 읽고 변경할 수 있습니다. 새 에이전트마다 prev가 먼저 묻습니다.
 # $agents is a list of agent names.
 settings-allowed-agents = 허용됨: { $agents }
 settings-forget-agents = 지우기
 # $agent is the agent's name.
-agent-prompt-title = { $agent }이(가) Cove를 제어하도록 허용하시겠습니까?
-agent-prompt-body = { $agent }이(가) 열려 있는 파일을 읽고 변경하기 위해 Cove의 외부 제어를 사용하려고 합니다. 외부 제어는 설정에서 끌 수 있습니다.
+agent-prompt-title = { $agent }이(가) prev를 제어하도록 허용하시겠습니까?
+agent-prompt-body = { $agent }이(가) 열려 있는 파일을 읽고 변경하기 위해 prev의 외부 제어를 사용하려고 합니다. 외부 제어는 설정에서 끌 수 있습니다.
 agent-prompt-allow = 허용
 agent-prompt-deny = 허용 안 함
 settings-ask-before-note = 에이전트가 다음 작업을 하기 전에 묻기:
@@ -782,7 +794,7 @@ agent-ask-read = { $agent }이(가) 이 파일을 읽도록 허용하시겠습�
 agent-ask-view = { $agent }이(가) 보기를 변경하도록 허용하시겠습니까?
 agent-ask-markup = { $agent }이(가) 이 파일에 마크업하도록 허용하시겠습니까?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent }이(가) “{ $tool }”을(를) 사용하려고 합니다. Cove가 무엇을 물을지는 설정에서 선택합니다.
+agent-ask-body = { $agent }이(가) “{ $tool }”을(를) 사용하려고 합니다. prev가 무엇을 물을지는 설정에서 선택합니다.
 
 ## The assistant
 settings-tab-assistant = 어시스턴트
@@ -813,7 +825,7 @@ settings-assistant-change-key = 키 변경
 settings-assistant-key-refused = { $provider }에서 이 키를 거부했습니다. 올바른 계정의 키를 빠짐없이 복사했는지 확인하세요.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider }이(가) { $address }에서 실행 중입니다.
-settings-assistant-no-server = Cove가 이 컴퓨터에서 실행 중인 { $provider }을(를) 찾지 못했습니다. { $provider }을(를) 시작하거나 아래에 주소를 입력하세요.
+settings-assistant-no-server = prev가 이 컴퓨터에서 실행 중인 { $provider }을(를) 찾지 못했습니다. { $provider }을(를) 시작하거나 아래에 주소를 입력하세요.
 settings-assistant-get-server = { $provider } 받기
 settings-assistant-look-again = 다시 찾기
 # Shows the address field, to use a server on another computer.
@@ -869,7 +881,7 @@ assistant-problem-rate-said = { $provider }에서 요청 속도를 낮춰 달라
 assistant-problem-credit = { $provider }에 따르면 계정에 크레딧이 없습니다. 새 계정은 { $provider } 사이트에서 크레딧을 구입해야 키를 사용할 수 있습니다. 구입한 다음 다시 시도하세요.
 assistant-problem-model = { $provider }에 { $model }(이)라는 모델이 없습니다. 설정에서 이름을 확인하세요.
 assistant-problem-unavailable = { $provider }이(가) 사용량이 많거나 문제가 있습니다. 잠시 후 다시 시도하세요.
-assistant-problem-unreachable = Cove가 { $provider }에 연결할 수 없습니다. 인터넷 연결이나 서버가 실행 중인지 확인하세요.
+assistant-problem-unreachable = prev가 { $provider }에 연결할 수 없습니다. 인터넷 연결이나 서버가 실행 중인지 확인하세요.
 assistant-problem-refused = { $model }이(가) 답변을 거절했습니다.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model }이(가) 응답하지 않았습니다: { $message }

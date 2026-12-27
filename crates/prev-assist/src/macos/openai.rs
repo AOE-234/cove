@@ -2,7 +2,7 @@
 //! Only call_id (never the response item's id) pairs a result with its call.
 use super::*;
 use std::collections::{BTreeMap, HashSet};
-use stream::{Cut, Pending, finish_pending, invalid};
+use stream::{Pending, finish_pending, invalid};
 
 fn output(b: &ResultBlock) -> Value {
     let content = if b.content.iter().all(|c| matches!(c, Content::Text(_))) {
@@ -136,15 +136,8 @@ impl Items {
         r: &mut Reply,
         emit: &dyn Fn(Event),
     ) -> Result<(), Problem> {
-        if response["status"] == "failed" {
+        if response["status"] == "incomplete" || response["status"] == "failed" {
             return Err(invalid());
-        }
-        if response["status"] == "incomplete" {
-            r.cut = match response["incomplete_details"]["reason"].as_str() {
-                Some("max_output_tokens") => Some(Cut::Length),
-                Some("content_filter") => return Err(Problem::Refused),
-                _ => return Err(invalid()),
-            };
         }
         for (idx, item) in response["output"]
             .as_array()
@@ -199,7 +192,8 @@ impl Items {
                     c.args.push_str(s);
                 }
             }
-            "response.completed" | "response.incomplete" => {
+            "response.incomplete" => return Err(invalid()),
+            "response.completed" => {
                 self.finish_response(v.get("response").unwrap_or(v), r, emit)?;
             }
             "" if !streaming && (v["output"].is_array() || v["status"].is_string()) => {

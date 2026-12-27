@@ -31,7 +31,7 @@ impl PdfWindow {
                     .update(crate::ui::reading::controls::Control::ZoomBlocked)
                     .map(Message::Reading);
             }
-            PdfMessage::ScrollBy { dx, dy } => {
+            PdfMessage::Pan { dx, dy } | PdfMessage::ScrollBy { dx, dy } => {
                 let delta = locks.filter(*dx, *dy);
                 if delta == (0., 0.) && delta != (*dx, *dy) {
                     return Task::none();
@@ -50,6 +50,14 @@ impl PdfWindow {
     fn viewer_update_allowed(&mut self, message: PdfMessage) -> Task<Message> {
         if let Some(task) = self.image_to_panel(&message) {
             return task;
+        }
+        if self.image_mode
+            && let PdfMessage::Pan { dx, dy } = message
+        {
+            return operation::scroll_by(
+                self.canvas_id.clone(),
+                scrollable::AbsoluteOffset { x: dx, y: dy },
+            );
         }
         // The page canvas does not see the pointer over the image window's
         // sidebar, so while an image annotation moves on an image's markup

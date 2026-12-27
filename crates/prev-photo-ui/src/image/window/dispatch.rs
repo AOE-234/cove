@@ -317,6 +317,21 @@ impl ImageWindow {
             {
                 self.reading_control(reading::controls::Control::ZoomBlocked)
             }
+            Message::Canvas(CanvasEvent::Pan { dx, dy })
+            | Message::SplitCanvas(CanvasEvent::Pan { dx, dy })
+                if self.reading.locks.filter(dx, dy) != (dx, dy) =>
+            {
+                let (dx, dy) = self.reading.locks.filter(dx, dy);
+                if (dx, dy) == (0., 0.) {
+                    return Task::none();
+                }
+                let event = CanvasEvent::Pan { dx, dy };
+                if matches!(message, Message::SplitCanvas(_)) {
+                    self.split_canvas_event(event)
+                } else {
+                    self.canvas_event(event)
+                }
+            }
             Message::Canvas(event) => self.canvas_event(event),
             Message::Select(index) => self.select(index),
             Message::ToggleSidebar => {
@@ -362,9 +377,7 @@ impl ImageWindow {
                 })
                 .unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
             }
-            Message::MarkupMade(index, load, scale, result) => {
-                self.markup_made(index, load, scale, result)
-            }
+            Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
             Message::MarkupSlow(index) => self.markup_is_slow(index),
             Message::MarkupShown(index) => self.show_markup(index),
             Message::Markup(index, message) => self.markup_message(index, message),
@@ -388,13 +401,7 @@ impl ImageWindow {
                             .map(|(index, _, _)| index)
                             .or_else(|| self.unwritable_edits());
                         match first {
-                            Some(index) => {
-                                let select = self.select(index);
-                                if self.current != index {
-                                    return select;
-                                }
-                                Task::batch([select, self.export()])
-                            }
+                            Some(index) => Task::batch([self.select(index), self.export()]),
                             None => Task::none(),
                         }
                     }
@@ -675,7 +682,6 @@ impl ImageWindow {
                         }
                     }
                 }
-                let next = self.select_after_save.take();
                 match result {
                     Ok(()) => {
                         if let Some(index) = self.items.iter().position(|item| item.load == load) {
@@ -683,9 +689,6 @@ impl ImageWindow {
                             if let Some(file) = self.shared_files.get_mut(&index) {
                                 file.publish(());
                             }
-                        }
-                        if let Some(next) = next {
-                            return self.select(next);
                         }
                     }
                     Err(error) => {
@@ -716,6 +719,18 @@ impl ImageWindow {
             }
             Message::VersionRestored(index, load, result) => {
                 self.on_version_restored(index, load, result)
+            }
+            Message::Reverted(result) => {
+                if let Err(error) = result {
+                    self.notice = Some(error);
+                    return Task::none();
+                }
+                // Reload from disk and start editing afresh.
+                self.items[self.current].state = ItemState::Waiting;
+                self.items[self.current].reloading_after_revert = true;
+                self.items[self.current].early = None;
+                self.selection = None;
+                Task::batch([self.load_next(), self.refresh_inspector()])
             }
             Message::ToggleOverflow => {
                 self.reading.close_panel();

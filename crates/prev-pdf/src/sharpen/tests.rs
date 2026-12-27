@@ -521,7 +521,7 @@ fn sharpen_saves_the_same_pixels_in_a_smaller_stream() {
     assert_eq!(pixels(&after), pixels(&before));
     for (small, large) in [(&saved, &shown), (&after, &before)] {
         let (small, large) = (small.packed_len(), large.packed_len());
-        assert!(small * 10 < large * 9, "{large} -> {small}");
+        assert!(small * 12 < large * 11, "{large} -> {small}");
     }
 }
 

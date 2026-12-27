@@ -6,7 +6,6 @@ use iced_runtime::user_interface::UserInterface;
 use prev::pdf::layout::{MARGIN, ViewMode};
 use prev::pdf::viewer::{PdfMessage, Zoom};
 use prev_pdf::geometry::{Point, Rect, Size as PageSize};
-use prev_store::{atomic::FileIdentity, versions::VersionStore};
 use prev_test_kit::load_test_fonts;
 use prev_test_kit::place::*;
 mod frames;
@@ -503,15 +502,7 @@ fn an_image_read_again_keeps_its_scroll_position_across_full_screen() {
             .count()
     }
     for order in ["in the same frame", "read again first", "full screen first"] {
-        let store = VersionStore::default_location().unwrap();
-        let mut app = App::open("scan.png", |p| {
-            write(p, 130);
-            store.keep(p).unwrap();
-            let kept = FileIdentity::of_path(p).unwrap();
-            write(p, 1510);
-            let now = FileIdentity::of_path(p).unwrap();
-            store.wrote(p, &kept, &now).unwrap();
-        });
+        let mut app = App::open("scan.png", |p| write(p, 1510));
         let path = app._dir.path().join("scan.png");
         app.send_image(image_window::Message::ZoomTo(1.0));
         app.wheel(-350.0);
@@ -520,10 +511,10 @@ fn an_image_read_again_keeps_its_scroll_position_across_full_screen() {
         if order == "full screen first" {
             app.full_screen(true);
         }
-        let version = store.offered(&path).pop().unwrap();
+        write(&path, 130);
         let task = app.prev.update(Message::Image(
             app.doc(),
-            image_window::Message::Revert(version),
+            image_window::Message::Reverted(Ok(())),
         ));
         app.load(task);
         if order == "read again first" || order == "full screen first" {
@@ -1728,48 +1719,4 @@ mod display_pacing {
             assert!(queue.drain().is_empty());
         }
     }
-}
-
-#[test]
-fn the_assistant_reads_a_note_as_it_stands_before_it_is_saved() {
-    use iced::widget::text_editor::{Action as Typed, Edit};
-    let mut app = App::open("essay.md", |p| std::fs::write(p, "Old aim").unwrap());
-    app.send_markdown(prev::markdown::Message::ToggleEdit);
-    app.send_markdown(prev::markdown::Message::EditAction(Typed::Edit(
-        Edit::Paste(std::sync::Arc::new("New method. ".to_owned())),
-    )));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let call = prev::control::Call::local(
-        "tools/call",
-        serde_json::json!({ "name": "page_text", "arguments": {"window": tools::number(app.id)} }),
-        move |result| tx.send(result).unwrap(),
-    );
-    let task = app.prev.run_tool_for_user(call, "note reader".into());
-    app.load(task);
-    app.settle(vec![]);
-    let answer = rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
-    assert!(
-        answer.as_ref().unwrap().to_string().contains("New method."),
-        "{answer:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(app._dir.path().join("essay.md")).unwrap(),
-        "Old aim"
-    );
-}
-
-/// The PDF reader does the same (`wide_hand_survives_full_screen_changes_and_a_narrow_window`).
-#[test]
-fn an_escape_a_field_took_puts_the_photo_hand_away() {
-    let mut app = App::open("photo.png", |p| {
-        ::image::RgbaImage::new(320, 240).save(p).unwrap()
-    });
-    app.shortcut(Action::Pointer(true));
-    let hand = |app: &mut App| {
-        let doc = app.doc();
-        app.prev.images_mut(doc).unwrap().hand_active()
-    };
-    assert!(hand(&mut app));
-    app.send(Message::EscapeCaptured(app.id));
-    assert!(!hand(&mut app));
 }

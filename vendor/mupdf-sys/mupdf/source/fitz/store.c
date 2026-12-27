@@ -192,6 +192,7 @@ void fz_drop_key_storable(fz_context *ctx, const fz_key_storable *sc)
 	if (s == NULL)
 		return;
 
+	/* A key can replace a caller's reference without changing the total. */
 	fz_lock(ctx, FZ_LOCK_ALLOC);
 	assert(fz_count_refs(&s->storable.refs) != 0);
 	if (fz_count_refs(&s->storable.refs) > 0)

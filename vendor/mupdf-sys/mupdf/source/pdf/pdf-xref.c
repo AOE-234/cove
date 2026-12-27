@@ -23,6 +23,7 @@
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
 #include "pdf-imp.h"
+#include "pdf-cove.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -313,6 +314,21 @@ pdf_xref_entry *pdf_get_populating_xref_entry(fz_context *ctx, pdf_document *doc
 	return &sub->table[num-sub->start];
 }
 
+/* Cove: the entry with which this section defines the object, or NULL. */
+static pdf_xref_entry *
+entry_in_section(pdf_document *doc, int section, int num)
+{
+	pdf_xref *xref = section < doc->num_xref_sections ? &doc->xref_sections[section] : NULL;
+	pdf_xref_subsec *sub;
+
+	for (sub = xref && num < xref->num_objects ? xref->subsec : NULL; sub != NULL; sub = sub->next)
+	{
+		if (num >= sub->start && num < sub->start + sub->len && sub->table[num - sub->start].type)
+			return &sub->table[num - sub->start];
+	}
+	return NULL;
+}
+
 /* It is vital that pdf_get_xref_entry_aux called with !solidify_if_needed
  * and a value object number, does NOT try/catch or throw. */
 static
@@ -351,13 +367,10 @@ pdf_xref_entry *pdf_get_xref_entry_aux(fz_context *ctx, pdf_document *doc, int i
 		}
 	}
 
-	/* We may be accessing an earlier version of the document using xref_base
-	 * and j may be an index into a later xref section */
-	if (doc->xref_base > j)
+	/* Cove: no section before the one in the index defines the object, so
+	 * start there. An earlier version of the document starts at xref_base. */
+	if (j < doc->xref_base || !entry_in_section(doc, j, i))
 		j = doc->xref_base;
-	else
-		j = 0;
-
 
 	/* Find the first xref section where the entry is defined. */
 	for (; j < doc->num_xref_sections; j++)
@@ -1029,6 +1042,17 @@ int fz_skip_string(fz_context *ctx, fz_stream *stm, const char *str)
  * trailer dictionary
  */
 
+/* Cove: a number in the head of a subsection. One that no file can have must not
+ * lose its upper half and look right; the table is made anew instead. */
+static int
+subsection_number(fz_context *ctx, const char *s)
+{
+	int64_t n = fz_atoi64(s);
+	if (n < 0 || n > PDF_MAX_OBJECT_NUMBER + 1)
+		fz_throw(ctx, FZ_ERROR_FORMAT, "number in xref subsection out of range");
+	return (int)n;
+}
+
 static int
 pdf_xref_size_from_old_trailer(fz_context *ctx, pdf_document *doc)
 {
@@ -1065,9 +1089,7 @@ pdf_xref_size_from_old_trailer(fz_context *ctx, pdf_document *doc)
 		fz_strsep(&s, " "); /* ignore start */
 		if (!s)
 			fz_throw(ctx, FZ_ERROR_FORMAT, "xref subsection length missing");
-		len = fz_atoi(fz_strsep(&s, " "));
-		if (len < 0)
-			fz_throw(ctx, FZ_ERROR_FORMAT, "xref subsection length must be positive");
+		len = subsection_number(ctx, fz_strsep(&s, " "));
 
 		/* broken pdfs where the section is not on a separate line */
 		if (s && *s != '\0')
@@ -1280,8 +1302,8 @@ pdf_read_old_xref(fz_context *ctx, pdf_document *doc)
 
 		fz_read_line(ctx, file, buf->scratch, buf->size);
 		s = buf->scratch;
-		start = fz_atoi(fz_strsep(&s, " "));
-		len = fz_atoi(fz_strsep(&s, " "));
+		start = subsection_number(ctx, fz_strsep(&s, " "));
+		len = subsection_number(ctx, fz_strsep(&s, " "));
 
 		/* broken pdfs where the section is not on a separate line */
 		if (s && *s != '\0')
@@ -1414,7 +1436,7 @@ pdf_read_new_xref(fz_context *ctx, pdf_document *doc)
 	int gen, num = 0;
 	int64_t ofs, stm_ofs;
 	int size, w0, w1, w2;
-	int t;
+	int t, done = 0;
 
 	fz_var(trailer);
 	fz_var(stm);
@@ -1478,9 +1500,22 @@ pdf_read_new_xref(fz_context *ctx, pdf_document *doc)
 
 		index = pdf_dict_get(ctx, trailer, PDF_NAME(Index));
 
-		stm = pdf_open_stream_with_offset(ctx, doc, num, trailer, stm_ofs);
-
 		if (!index)
+		{
+			const int widths[3] = { w0, w1, w2 };
+			validate_object_number_range(ctx, 0, size, "xref subsection");
+			done = size > 0 && pdf_cove_read_table(ctx, doc, trailer, stm_ofs, widths, size, pdf_xref_find_subsection(ctx, doc, 0, size));
+			if (done)
+				doc->last_xref_was_old_style = 0;
+		}
+		if (!done)
+			stm = pdf_open_stream_with_offset(ctx, doc, num, trailer, stm_ofs);
+
+		if (done)
+		{
+			/* Cove: all of it was read at once. */
+		}
+		else if (!index)
 		{
 			pdf_read_new_xref_section(ctx, doc, stm, 0, size, w0, w1, w2);
 		}
@@ -1680,7 +1715,8 @@ pdf_prime_xref_index(fz_context *ctx, pdf_document *doc)
 			for (j = start; j < end; j++)
 			{
 				char t = subsec->table[j-start].type;
-				if (t != 0 && t != 'f')
+				/* Cove: most are right already, and need no memory of their own then. */
+				if (t != 0 && idx[j] != i)
 					idx[j] = i;
 			}
 
@@ -1749,7 +1785,8 @@ pdf_load_xref(fz_context *ctx, pdf_document *doc)
 
 	/* broken pdfs where object offsets are out of range */
 	xref_len = pdf_xref_len(ctx, doc);
-	pdf_xref_entry_map(ctx, doc, check_xref_entry_offsets, (void *)(intptr_t)xref_len);
+	if (!pdf_cove_check_table(ctx, doc))
+		pdf_xref_entry_map(ctx, doc, check_xref_entry_offsets, (void *)(intptr_t)xref_len);
 }
 
 static void
@@ -2619,6 +2656,14 @@ pdf_resolve_indirect(fz_context *ctx, pdf_obj *ref)
 
 		if (!doc)
 			return NULL;
+
+		/* Cove: most objects are in memory already. */
+		if (num > 0 && num < doc->max_xref_len && doc->xref_base == 0 && !(doc->local_xref && doc->local_xref_nesting > 0))
+		{
+			entry = entry_in_section(doc, doc->xref_index[num], num);
+			if (entry && entry->obj)
+				return entry->obj;
+		}
 
 		if (num <= 0 || num >= pdf_xref_len(ctx, doc))
 			return NULL;

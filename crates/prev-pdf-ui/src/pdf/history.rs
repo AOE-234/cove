@@ -533,19 +533,6 @@ impl History {
         log.undone.clear();
     }
 
-    /// The mark a change of one made, before and after it.
-    pub fn updated(&mut self, entry: Entry) -> Option<(usize, Annotation, Annotation)> {
-        match self.0.borrow_mut().change(entry)? {
-            Change::Updated {
-                page,
-                before,
-                after,
-                ..
-            } => Some((*page, (**before).clone(), (**after).clone())),
-            _ => None,
-        }
-    }
-
     /// Stores a removal token on its change.
     pub fn removed(&mut self, entry: Entry, token: Removed) {
         if let Some(change) = self.0.borrow_mut().change(entry) {

@@ -13,7 +13,7 @@ impl Window {
 
     /// Where in `tabs` each tab of the row is, in the order the row shows
     /// them. Splitting the page and closing the split change no tab's place.
-    pub fn row_order(&self) -> Vec<usize> {
+    pub(in crate::app) fn row_order(&self) -> Vec<usize> {
         let mut order: Vec<_> = (0..self.tabs.len()).collect();
         if let Some(Pair {
             docs: [left, right],
@@ -40,21 +40,6 @@ impl Window {
         order.iter().position(|&at| at == self.active).unwrap_or(0)
     }
 
-    /// Moves the tab at `from` in `tabs` to `to`, or the end. The tab shown
-    /// stays shown.
-    pub(in crate::app) fn move_tab(&mut self, from: usize, to: usize) {
-        let shown = self.active_tab().id;
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to.min(self.tabs.len()), tab);
-        self.show_still(shown);
-    }
-
-    fn show_still(&mut self, shown: DocId) {
-        if let Some(at) = self.tabs.iter().position(|tab| tab.id == shown) {
-            self.active = at;
-        }
-    }
-
     /// Where tab `doc`'s page is, when its place in the row cannot say.
     pub fn page_mark(&self, doc: DocId) -> Option<(settings::SplitOrientation, Pane)> {
         let pair = self.pair()?;
@@ -77,18 +62,23 @@ impl Prev {
         let shown = window.active_tab().id;
         let last = window.tabs.len() - 1;
         let to = to.min(last);
-        let Some(pair) = window.side_by_side() else {
-            window.move_tab(from, to);
-            return Task::none();
-        };
-        let end = if pair.docs[0] == doc { last } else { 0 };
-        if !pair.docs.contains(&doc) || to != end {
-            return Task::none();
+        let mut swap = None;
+        if let Some(pair) = window.side_by_side() {
+            let end = if pair.docs[0] == doc { last } else { 0 };
+            if !pair.docs.contains(&doc) || to != end {
+                return Task::none();
+            }
+            let end = window.row_order()[end];
+            window.tabs.swap(from, end);
+            swap = pair.other(shown);
+        } else if from != to {
+            let tab = window.tabs.remove(from);
+            window.tabs.insert(to, tab);
         }
-        let end = window.row_order()[end];
-        window.tabs.swap(from, end);
-        window.show_still(shown);
-        pair.other(shown).map_or_else(Task::none, |other| {
+        window.active = (window.tabs.iter())
+            .position(|tab| tab.id == shown)
+            .unwrap_or(to);
+        swap.map_or_else(Task::none, |other| {
             self.pair_action(id, shown, other, PaneAction::Swap)
         })
     }

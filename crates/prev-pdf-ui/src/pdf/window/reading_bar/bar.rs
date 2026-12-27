@@ -529,7 +529,7 @@ impl PdfWindow {
         let pointer = &viewer.reading_pointer;
         if WIDE && pointer.get() == ReadingPointer::Hidden {
             pointer.set(ReadingPointer::Select);
-        } else if !WIDE && !viewer.hand_active() {
+        } else if !WIDE && pointer.get() != ReadingPointer::KeyHand {
             pointer.set(ReadingPointer::Hidden);
         }
         let bar_layout = &layout;

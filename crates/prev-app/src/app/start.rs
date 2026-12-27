@@ -677,10 +677,7 @@ impl Prev {
             self.pictures(),
             start,
             self.settings.start_view,
-            visuals::Around {
-                fullscreen: self.windows[&id].fullscreen,
-                settings_open: self.windows[&id].settings_open,
-            },
+            self.windows[&id].fullscreen,
             self.modifiers,
         )
     }

@@ -157,10 +157,10 @@ impl ImageWindow {
             if let Some(file) = self.shared_files.get_mut(&index) {
                 file.publish(());
             }
-            item.reload_after_revert();
+            item.state = ItemState::Waiting;
+            item.reloading_after_revert = true;
+            item.early = None;
             if index == self.current {
-                self.last_shown = None;
-                self.color = ColorAdjust::default();
                 self.cancel_crop();
             }
         }

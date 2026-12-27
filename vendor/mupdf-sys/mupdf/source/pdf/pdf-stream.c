@@ -22,6 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
+#include "pdf-cove.h"
 
 #include <string.h>
 
@@ -593,6 +594,7 @@ can_reuse_buffer(fz_context *ctx, pdf_xref_entry *entry, fz_compression_params *
 		/* 1 filter is the most we can hope to cope with - if more,*/
 		if (len != 1)
 			return 0;
+		f = pdf_array_get(ctx, f, 0);
 		p = pdf_array_get(ctx, p, 0);
 	}
 	if (pdf_is_null(ctx, f))
@@ -650,7 +652,7 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 		{
 			int64_t w = pdf_dict_get_int64(ctx, dict, PDF_NAME(Width));
 			int64_t h = pdf_dict_get_int64(ctx, dict, PDF_NAME(Height));
-			int bpc = pdf_dict_get_int_default(ctx, dict, PDF_NAME(BitsPerComponent), 8);
+			int bpc = pdf_dict_get_int_default(ctx, dict, PDF_NAME(BitsPerComponent), pdf_cove_default_depth(ctx, dict));
 			int nc = pdf_guess_colorspace_components(ctx, pdf_dict_get(ctx, dict, PDF_NAME(ColorSpace)));
 			if (w > 0 && h > 0 && bpc > 0 && nc > 0)
 			{
@@ -673,7 +675,13 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 
 	fz_try(ctx)
 	{
-		buf = fz_read_best(ctx, stm, len, truncated, worst_case);
+		/* Cove: the compressed bytes of a picture, straight from the file. */
+		const unsigned char *raw = n < 2 && params && params->type != FZ_IMAGE_RAW && params->type != FZ_IMAGE_UNKNOWN ?
+			pdf_cove_raw_stream(ctx, doc, num, &len) : NULL;
+		if (raw)
+			buf = fz_new_buffer_from_shared_data(ctx, raw, len);
+		else
+			buf = fz_read_best(ctx, stm, len, truncated, worst_case);
 	}
 	fz_always(ctx)
 	{

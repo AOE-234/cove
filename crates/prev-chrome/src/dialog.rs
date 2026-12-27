@@ -195,8 +195,7 @@ mod tests {
             assert!(photos.contains(&missed), "{missed} is greyed out");
         }
         for ext in filetype::EXTENSIONS {
-            let photo = !["pdf", "svg", "svgz"].contains(ext)
-                && !filetype::MARKDOWN_EXTENSIONS.contains(ext);
+            let photo = !["pdf", "svg", "svgz", "md", "markdown"].contains(ext);
             assert_eq!(photos.contains(ext), photo, "{ext}");
         }
     }

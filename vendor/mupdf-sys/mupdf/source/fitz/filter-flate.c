@@ -30,8 +30,13 @@ typedef struct
 {
 	fz_stream *chain;
 	z_stream z;
-	unsigned char buffer[4096];
+	int failed;
+	unsigned char buffer[32768];
 } fz_inflate_state;
+
+/* Cove: the buffer was this size, and an error lost what it held. The larger
+ * one still gives a damaged stream's readers the same bytes. */
+#define FLATE_BLOCK 4096
 
 void *fz_zlib_alloc(void *ctx, unsigned int items, unsigned int size)
 {
@@ -55,6 +60,8 @@ next_flated(fz_context *ctx, fz_stream *stm, size_t required)
 
 	if (stm->eof)
 		return EOF;
+	if (state->failed)
+		fz_throw(ctx, FZ_ERROR_LIBRARY, "zlib error: %s", zp->msg);
 
 	zp->next_out = outbuf;
 	zp->avail_out = outlen;
@@ -90,6 +97,11 @@ next_flated(fz_context *ctx, fz_stream *stm, size_t required)
 		}
 		else if (code != Z_OK)
 		{
+			state->failed = 1;
+			outlen = (outlen - zp->avail_out) / FLATE_BLOCK * FLATE_BLOCK;
+			zp->avail_out = 0;
+			if (outlen > 0)
+				break;
 			fz_throw(ctx, FZ_ERROR_LIBRARY, "zlib error: %s", zp->msg);
 		}
 	}
@@ -138,6 +150,9 @@ fz_open_flated(fz_context *ctx, fz_stream *chain, int window_bits)
 		fz_free(ctx, state);
 		fz_throw(ctx, FZ_ERROR_LIBRARY, "zlib error: inflateInit2 failed");
 	}
+
+	/* Cove: a wrong checksum was ignored anyway, so do not work it out. */
+	inflateValidate(&state->z, 0);
 
 	state->chain = fz_keep_stream(ctx, chain);
 

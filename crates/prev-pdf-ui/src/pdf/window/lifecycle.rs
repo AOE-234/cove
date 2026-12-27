@@ -80,7 +80,6 @@ impl PdfWindow {
             outline_loaded: false,
             outline_revision: 0,
             collapsed_outline: Default::default(),
-            contents_fits: Default::default(),
             effects: Vec::new(),
             save_generation: 0,
             saved_generation: 0,
@@ -171,7 +170,6 @@ impl PdfWindow {
             pill_copy_ticket: 0,
             live_reload_generation: 0,
             live_reload_pending: None,
-            live_reload_refused: None,
             peer_blocks_reload: false,
             peer_saving: false,
             reloaded_from: None,
@@ -231,10 +229,7 @@ impl PdfWindow {
             return Task::none();
         }
         let disk_stamp = file_stamp_on_disk(&self.path);
-        if disk_stamp.is_none()
-            || disk_stamp == self.last_known_stamp
-            || disk_stamp == self.live_reload_refused
-        {
+        if disk_stamp.is_none() || disk_stamp == self.last_known_stamp {
             return Task::none();
         }
         if self.has_pending_edits_for_live_reload()
@@ -252,7 +247,6 @@ impl PdfWindow {
         let place = LiveReloadPlace {
             at: viewer.live_place(),
             reverted: false,
-            file: disk_stamp,
         };
         self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
         let generation = self.live_reload_generation;
@@ -293,16 +287,14 @@ impl PdfWindow {
             self.lock_reverted(handle);
             return Task::none();
         }
-        // Keep the current valid document on screen if the external writer
-        // was mid-write or produced an unreadable file.
-        let info = match result {
-            Ok(Opened::Ready(info)) if !info.repaired && !info.page_sizes.is_empty() => info,
-            _ => {
-                self.live_reload_refused = place.file;
-                return Task::none();
-            }
+        let Ok(Opened::Ready(info)) = result else {
+            // Keep the current valid document on screen if the external writer
+            // was mid-write or produced an unreadable file.
+            return Task::none();
         };
-        self.live_reload_refused = None;
+        if info.repaired || info.page_sizes.is_empty() {
+            return Task::none();
+        }
         if self.has_sibling_tabs() {
             self.reloaded_from = self.document().cloned();
         }

@@ -44,16 +44,9 @@ impl Prev {
                 ..Default::default()
             },
             Content::Document(document) => {
-                let peer = window
+                let peer_zoom = window
                     .zoom_peer(window.active_tab().id)
-                    .map(Tab::zoom_state);
-                let peer_zoom = peer.map(|zoom| zoom.is_some());
-                let reading = |mut own: ui::reading::controls::Reading| {
-                    if let Some(peer) = peer {
-                        own.locks.zoom = peer.is_some_and(|zoom| zoom.locked);
-                    }
-                    own
-                };
+                    .map(|tab| tab.zoom_state().is_some_and(|zoom| !zoom.locked));
                 let folder_bar = document.folder().map(|f| f.prefs.mode);
                 let folder_edge = document.folder().map(|f| f.prefs.edge);
                 let folder_switches = document.folder().map(|f| FolderSwitches {
@@ -96,7 +89,7 @@ impl Prev {
                         bookmarks: ready,
                         zoom: ready,
                         peer_zoom,
-                        reading: reading(pdf.reading),
+                        reading: pdf.reading,
                         horizontal: true,
                         inspector: ready,
                         slideshow: ready,
@@ -167,7 +160,7 @@ impl Prev {
                         contents: has_headings,
                         zoom: true,
                         peer_zoom,
-                        reading: reading(md.reading),
+                        reading: md.reading,
                         markdown_width: Some(md.reading_preferences().1),
                         formatting: md.formatting(),
                         revert_to: md.can_revert(),
@@ -210,7 +203,7 @@ impl Prev {
                         thumbnails: multi,
                         zoom: ready,
                         peer_zoom,
-                        reading: reading(images.reading),
+                        reading: images.reading,
                         horizontal: true,
                         inspector: images.current_file_available(),
                         pages: multi,

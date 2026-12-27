@@ -335,8 +335,8 @@ fn ui_invariant_delayed_menu_help_command_help_laser_and_reading_defaults() {
     laser.send_pdf(P::Laser(Laser::Button));
     rest(
         &mut laser,
-        "Edge Bounce",
-        "Let the laser dot bounce and settle at the window edge. Off hides it there.",
+        "Off",
+        "Hide the laser dot when the pointer leaves the window.",
     );
     laser.send_pdf(P::Laser(Laser::CloseOptions));
     laser.prev.windows.get_mut(&laser.id).unwrap().settings_open = true;

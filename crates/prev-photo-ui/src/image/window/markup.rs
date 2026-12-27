@@ -254,7 +254,6 @@ impl ImageWindow {
         } else {
             return Task::none();
         };
-        let load = self.items[index].load;
         self.items[index].markup_starting = true;
         self.items[index].markup_slow = false;
         self.selecting = false;
@@ -263,7 +262,6 @@ impl ImageWindow {
             Task::perform(make, move |result| {
                 Message::MarkupMade(
                     index,
-                    load,
                     scale,
                     result
                         .unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped")))
@@ -299,14 +297,9 @@ impl ImageWindow {
     pub(super) fn markup_made(
         &mut self,
         index: usize,
-        load: u64,
         scale: f32,
         result: Result<super::PendingMarkupFile, String>,
     ) -> Task<Message> {
-        // A page made of the picture as it was before a revert.
-        if self.items.get(index).is_none_or(|item| item.load != load) {
-            return Task::none();
-        }
         // The markup opens as large and at the same spot as the image,
         // unless the image is fitted to the window. PDF zooms count points
         // at 96 dpi.
@@ -436,16 +429,6 @@ impl ImageWindow {
     pub fn set_modifiers(&mut self, modifiers: iced::keyboard::Modifiers) {
         for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.window.set_modifiers(modifiers);
-        }
-    }
-
-    /// A field took the Escape that would have put the Hand away.
-    pub fn release_hand(&mut self) {
-        self.chrome.hand = false;
-        for markup in self.items.iter().flat_map(|item| &item.markup) {
-            if let Some(viewer) = markup.window.viewer() {
-                viewer.release_hand();
-            }
         }
     }
 

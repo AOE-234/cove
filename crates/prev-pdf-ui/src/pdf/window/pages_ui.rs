@@ -81,7 +81,7 @@ pub struct ExportDialog {
     encrypt: bool,
     password: String,
     confirm: String,
-    pub(super) error: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Debug, Clone)]

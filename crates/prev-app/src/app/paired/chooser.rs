@@ -260,7 +260,7 @@ impl Prev {
                     (c.drag_start, self.windows[&id].companion_length())
                     && delta.is_finite()
                 {
-                    let min = (MIN_PANE / length).clamp(0.25, 0.5);
+                    let min = (160. / length).clamp(0.25, 0.5);
                     c.ratio = (start + delta / length).clamp(min, 1. - min);
                 }
             }
@@ -609,6 +609,7 @@ impl Prev {
             // Hovering a recent file shows its name and folder,
             // read like Finder, as in the ⋯ Open File lists.
             for (name, path) in recents {
+                let (location, missing) = bar::open_menu::recent_detail(&path);
                 let file = path
                     .file_name()
                     .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
@@ -618,8 +619,10 @@ impl Prev {
                     None,
                     send(Choice::Files(Ok(vec![path.clone()]))),
                 );
-                let row = bar::recent_reveal(row, file, &path, bar::FilePlacement::Menu);
-                list = list.push(ui::bound::Bound::new(path, row));
+                list = list.push(ui::bound::Bound::new(
+                    path,
+                    bar::recent_reveal(row, file, location, missing, bar::FilePlacement::Menu),
+                ));
             }
             let card = column![
                 bar::reading_scroll::decorate(

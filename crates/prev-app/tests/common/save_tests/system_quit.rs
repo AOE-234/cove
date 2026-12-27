@@ -38,28 +38,6 @@ fn clean_pdf_replies_yes_on_settle() {
     assert_eq!(std::fs::read(&path).unwrap(), old);
 }
 
-/// Return in one window's Rename must not move that file while the Mac waits
-/// for another window's grade.
-#[test]
-fn a_rename_does_not_begin_while_the_mac_is_quitting_cove() {
-    let (_dir, graded) = form_in_folder();
-    let (_other, path) = form_in_folder();
-    let new = path.with_file_name("Renamed.pdf");
-    let (mut d, busy) = Driver::new().with_file(&graded);
-    let id = d.open(&path);
-    click_field(&mut d, busy, "name");
-    let release = d.block_pdf_worker(busy, LIMIT);
-    type_text(&mut d, busy, "Grade 94");
-    system_quit(&mut d);
-    assert!(d.prev.system_terminating);
-    submit_rename(&mut d, id, "Renamed");
-    d.run_for(Duration::from_millis(200));
-    assert!(path.exists() && !new.exists());
-    release();
-    expect_reply(&mut d, true);
-    assert_eq!(field_on_disk(&graded, "name").value, "Grade 94");
-}
-
 fn type_grade(d: &mut Driver, id: window::Id) {
     use iced::widget::text_editor::{Action as TextAction, Edit};
     use prev::pdf::{markup::Tool, viewer::PdfMessage};
@@ -919,16 +897,13 @@ mod update_311 {
             doc,
             M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
         );
+        d.send_markdown(doc, M::SaveEdit);
         restart(&mut d, dir.path());
-        d.run_for(Duration::from_millis(30));
-        // Cove asks about the edit, and does nothing until it is answered.
-        assert!(!d.prev.updates.restart && d.prev.updates.handoffs.is_empty() && !d.exited);
-        assert_eq!(d.prev.save_state(doc), SaveState::Owed);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "exam");
-        d.send_markdown(doc, M::LeaveDecision(markdown::LeaveChoice::Save));
-        wait_for(&mut d, "note and exit", |d| d.exited);
-        assert_eq!(d.prev.updates.handoffs, [false]);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "!exam");
+        assert!(d.prev.updates.handoffs.is_empty());
+        wait_for(&mut d, "markdown saved", |_| {
+            std::fs::read_to_string(&file).unwrap().contains('!')
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap().len(), 5);
     }
 }
 

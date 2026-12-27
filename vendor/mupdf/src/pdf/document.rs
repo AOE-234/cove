@@ -175,6 +175,11 @@ impl PdfDocument {
         Self::from_buffer(Buffer::from_bytes(bytes)?)
     }
 
+    /// Uses `bytes` where they are, without a copy.
+    pub fn from_static(bytes: &'static [u8]) -> Result<Self, Error> {
+        Self::from_buffer(Buffer::from_static(bytes)?)
+    }
+
     /// Read exactly one snapshot. Keep the buffer private so nobody can append
     /// to it and invalidate the stream's pointers while the PDF is open.
     pub fn from_reader(reader: impl Read, size: u64) -> Result<Self, Error> {

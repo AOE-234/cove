@@ -770,7 +770,7 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
             && at_1312.gap >= 18.
     );
 
-    let textbook = "Architecture (Reginald H. Holloway, Edward M. Winslow).pdf";
+    let textbook = "Coastal Atlas (North Atlantic, Eastern Pacific Shores).pdf";
     for name in [SHORT, LONG, textbook] {
         let natural = name_width(name, name_size(scale)).ceil();
         assert!(spacing((first - 1) as f32, natural, scale).is_none());

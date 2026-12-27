@@ -1,9 +1,11 @@
 //! PDF engine interface and its MuPDF implementation.
 
 pub mod annotation;
+pub mod banded;
 pub mod engine;
 pub mod find;
 pub mod geometry;
+mod kernels;
 mod mupdf_annotations;
 pub mod mupdf_engine;
 mod mupdf_pages;

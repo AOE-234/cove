@@ -22,6 +22,8 @@
 
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
+#include "pdf-cove.h"
+#include "pdf-imp.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +45,15 @@ pdf_set_page_tree_cache(fz_context *ctx, pdf_document *doc, int enabled)
 	}
 }
 
+/* Cove: some programs put the only page where the tree of pages should start. */
+static int
+is_only_page(fz_context *ctx, pdf_obj *root)
+{
+	return pdf_is_dict(ctx, root) && !pdf_dict_get(ctx, root, PDF_NAME(Kids)) &&
+		(pdf_name_eq(ctx, pdf_dict_get(ctx, root, PDF_NAME(Type)), PDF_NAME(Page)) ||
+		pdf_dict_get(ctx, root, PDF_NAME(MediaBox)) || pdf_dict_get(ctx, root, PDF_NAME(Contents)));
+}
+
 int
 pdf_count_pages(fz_context *ctx, pdf_document *doc)
 {
@@ -57,6 +68,8 @@ pdf_count_pages(fz_context *ctx, pdf_document *doc)
 		pages = pdf_to_int(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, doc), "Root/Pages/Count"));
 	if (pages < 0)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "Invalid number of pages");
+	if (pages == 0 && is_only_page(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, doc), "Root/Pages")))
+		pages = 1;
 	/* set an upper bound to cope with malicious /Count entries; as there
 	 * can't possibly be more pages than objects in the file! */
 	if (pages >= pdf_xref_len(ctx, doc))
@@ -67,6 +80,13 @@ pdf_count_pages(fz_context *ctx, pdf_document *doc)
 int pdf_count_pages_imp(fz_context *ctx, fz_document *doc, int chapter)
 {
 	return pdf_count_pages(ctx, (pdf_document*)doc);
+}
+
+/* Cove: a node so far from the root that the way to many pages is long. */
+static int
+is_very_deep(int pages, int depth)
+{
+	return depth >= (pages > 100000 ? 8 : 32);
 }
 
 static int
@@ -80,6 +100,9 @@ pdf_load_page_tree_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int id
 		int i, n = pdf_array_len(ctx, kids);
 		if (pdf_cycle(ctx, &cycle, cycle_up, node))
 			fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in page tree");
+		/* Cove: pdf_cycle gives up much later, after loading much more. */
+		if (is_very_deep(doc->map_page_count, cycle.depth))
+			fz_throw(ctx, FZ_ERROR_FORMAT, "page tree too deep for a map");
 		for (i = 0; i < n; ++i)
 			idx = pdf_load_page_tree_imp(ctx, doc, pdf_array_get(ctx, kids, i), idx, &cycle);
 	}
@@ -172,15 +195,31 @@ pdf_drop_page_tree(fz_context *ctx, pdf_document *doc)
 	/* Historical entry point. Now does nothing. We drop 'just in time'. */
 }
 
+/* Cove: marks an object on a walk through the page tree, and says whether it
+ * was marked before. One bit for each object in the file: a list of the path
+ * would be searched again at every level. */
+static int
+pdf_walked_before(fz_context *ctx, pdf_document *doc, pdf_mark_bits **marks, pdf_obj *obj)
+{
+	/* A repair on the way can add objects. */
+	if (*marks == NULL || (*marks)->len < pdf_xref_len(ctx, doc))
+	{
+		pdf_drop_mark_bits(ctx, *marks);
+		*marks = NULL;
+		*marks = pdf_new_mark_bits(ctx, doc);
+	}
+	return pdf_mark_bits_set(ctx, *marks, obj);
+}
+
 static pdf_obj *
 pdf_lookup_page_loc_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int *skip, pdf_obj **parentp, int *indexp)
 {
-	pdf_mark_bits *marks;
+	pdf_mark_bits *marks = NULL;
 	pdf_obj *kids;
 	pdf_obj *hit = NULL;
-	int i, len;
+	int i, len, steps = 0, searched = 0;
 
-	marks = pdf_new_mark_bits(ctx, doc);
+	fz_var(marks);
 
 	fz_try(ctx)
 	{
@@ -192,8 +231,17 @@ pdf_lookup_page_loc_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int *
 			if (len == 0)
 				fz_throw(ctx, FZ_ERROR_FORMAT, "malformed page tree");
 
-			if (pdf_mark_bits_set(ctx, marks, node))
+			if (pdf_walked_before(ctx, doc, &marks, node))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in page tree");
+
+			/* Cove: the way is very long, so look for a shorter one. */
+			if (!searched && !parentp && !indexp && is_very_deep(pdf_count_pages(ctx, doc), ++steps))
+			{
+				searched = 1;
+				hit = pdf_cove_find_page(ctx, doc, node, *skip);
+				if (hit)
+					break;
+			}
 
 			for (i = 0; i < len; i++)
 			{
@@ -261,6 +309,14 @@ pdf_lookup_page_loc(fz_context *ctx, pdf_document *doc, int needle, pdf_obj **pa
 	if (!node)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "cannot find page tree");
 
+	if (is_only_page(ctx, node))
+	{
+		/* There is no list of pages to add one to or take one from. */
+		if (needle != 0 || parentp)
+			fz_throw(ctx, FZ_ERROR_FORMAT, "the only page is not in a page tree");
+		return node;
+	}
+
 	hit = pdf_lookup_page_loc_imp(ctx, doc, node, &skip, parentp, indexp);
 	if (!hit)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "cannot find page %d in page tree", needle+1);
@@ -321,7 +377,7 @@ pdf_count_pages_before_kid(fz_context *ctx, pdf_document *doc, pdf_obj *parent, 
 static int
 pdf_lookup_page_number_slow(fz_context *ctx, pdf_document *doc, pdf_obj *node)
 {
-	pdf_mark_bits *marks;
+	pdf_mark_bits *marks = NULL;
 	int needle = pdf_to_num(ctx, node);
 	int total = 0;
 	int n;
@@ -333,13 +389,13 @@ pdf_lookup_page_number_slow(fz_context *ctx, pdf_document *doc, pdf_obj *node)
 		return -1;
 	}
 
-	marks = pdf_new_mark_bits(ctx, doc);
+	fz_var(marks);
 	parent = pdf_dict_get(ctx, node, PDF_NAME(Parent));
 	fz_try(ctx)
 	{
 		while (pdf_is_dict(ctx, parent))
 		{
-			if (pdf_mark_bits_set(ctx, marks, parent))
+			if (pdf_walked_before(ctx, doc, &marks, parent))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in page tree (parents)");
 			n = pdf_count_pages_before_kid(ctx, doc, parent, needle);
 
@@ -431,7 +487,8 @@ pdf_flatten_inheritable_page_items(fz_context *ctx, pdf_obj *page)
 enum
 {
 	PDF_FLAGS_MEMO_BM = 0,
-	PDF_FLAGS_MEMO_OP = 1
+	PDF_FLAGS_MEMO_OP = 1,
+	PDF_FLAGS_MEMO_BLENDS = 2
 };
 
 static int pdf_resources_use_blending(fz_context *ctx, pdf_obj *rdb, pdf_cycle_list *cycle_up);
@@ -517,6 +574,43 @@ found:
 
 	pdf_set_obj_memo(ctx, rdb, PDF_FLAGS_MEMO_BM, useBM);
 	return useBM;
+}
+
+/* Cove: whether anything in here is painted with a blend mode. The function
+ * above also counts every form with a group and every picture with a mask. */
+int
+pdf_resources_blend(fz_context *ctx, pdf_obj *rdb, pdf_cycle_list *cycle_up)
+{
+	pdf_obj *kinds[] = { PDF_NAME(XObject), PDF_NAME(Pattern), PDF_NAME(Font) };
+	pdf_cycle_list cycle;
+	pdf_obj *dict;
+	int i, k, n, blends = 0;
+
+	if (!rdb)
+		return 0;
+	if (pdf_obj_memo(ctx, rdb, PDF_FLAGS_MEMO_BLENDS, &blends))
+		return blends;
+	if (pdf_cycle(ctx, &cycle, cycle_up, rdb))
+		return 0;
+
+	dict = pdf_dict_get(ctx, rdb, PDF_NAME(ExtGState));
+	n = pdf_dict_len(ctx, dict);
+	for (i = 0; i < n && !blends; i++)
+		blends = pdf_extgstate_uses_blending(ctx, pdf_dict_get_val(ctx, dict, i));
+	for (k = 0; k < (int)nelem(kinds); k++)
+	{
+		dict = pdf_dict_get(ctx, rdb, kinds[k]);
+		n = pdf_dict_len(ctx, dict);
+		for (i = 0; i < n && !blends; i++)
+		{
+			pdf_obj *item = pdf_dict_get_val(ctx, dict, i);
+			blends = pdf_extgstate_uses_blending(ctx, pdf_dict_get(ctx, item, PDF_NAME(ExtGState))) ||
+				pdf_resources_blend(ctx, pdf_dict_get(ctx, item, PDF_NAME(Resources)), &cycle);
+		}
+	}
+
+	pdf_set_obj_memo(ctx, rdb, PDF_FLAGS_MEMO_BLENDS, blends);
+	return blends;
 }
 
 static int pdf_resources_use_overprint(fz_context *ctx, pdf_obj *rdb, pdf_cycle_list *cycle_up);
@@ -700,6 +794,7 @@ pdf_set_page_box(fz_context *ctx, pdf_page *page, fz_box_type box, fz_rect rect)
 fz_link *
 pdf_load_links(fz_context *ctx, pdf_page *page)
 {
+	pdf_read_pending_links(ctx, page);
 	return fz_keep_link(ctx, page->links);
 }
 
@@ -709,10 +804,56 @@ pdf_load_links_imp(fz_context *ctx, fz_page *page)
 	return pdf_load_links(ctx, (pdf_page*)page);
 }
 
+/* Cove: what a page takes from the nodes above it, in one walk up instead of
+ * one walk for each key. As pdf_dict_get_inheritable. */
+static void
+pdf_page_get_inheritable(fz_context *ctx, pdf_obj *node, pdf_obj * const *keys, pdf_obj **values, int n)
+{
+	pdf_obj *slow = node;
+	int halfbeat = 11; /* Don't start moving slow pointer for a while. */
+	int i, missing;
+	pdf_obj *next;
+
+	for (i = 0; i < n; i++)
+		values[i] = pdf_dict_get(ctx, node, keys[i]);
+	/* Cove: not every step again of a way that was very long. */
+	next = pdf_cove_page_inherits(ctx, node, keys, values, n);
+	if (next)
+		node = slow = next;
+	while (node)
+	{
+		missing = 0;
+		for (i = 0; i < n; i++)
+		{
+			if (!values[i])
+				values[i] = pdf_dict_get(ctx, node, keys[i]);
+			missing |= !values[i];
+		}
+		if (!missing)
+			return;
+		node = pdf_dict_get(ctx, node, PDF_NAME(Parent));
+		if (node == slow)
+			fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in resources");
+		if (--halfbeat == 0)
+		{
+			slow = pdf_dict_get(ctx, slow, PDF_NAME(Parent));
+			halfbeat = 2;
+		}
+	}
+}
+
+pdf_obj *
+pdf_cove_page_get_inheritable(fz_context *ctx, pdf_page *page, pdf_obj *key)
+{
+	pdf_obj *value;
+	pdf_page_get_inheritable(ctx, page->obj, &key, &value, 1);
+	return value;
+}
+
 pdf_obj *
 pdf_page_resources(fz_context *ctx, pdf_page *page)
 {
-	return pdf_dict_get_inheritable(ctx, page->obj, PDF_NAME(Resources));
+	return pdf_cove_page_get_inheritable(ctx, page, PDF_NAME(Resources));
 }
 
 pdf_obj *
@@ -730,6 +871,8 @@ pdf_page_group(fz_context *ctx, pdf_page *page)
 void
 pdf_page_obj_transform_box(fz_context *ctx, pdf_obj *pageobj, fz_rect *outbox, fz_matrix *page_ctm, fz_box_type box)
 {
+	pdf_obj * const inheritable[] = { PDF_NAME(MediaBox), PDF_NAME(CropBox), PDF_NAME(Rotate) };
+	pdf_obj *inherited[nelem(inheritable)];
 	pdf_obj *obj;
 	fz_rect usedbox, tempbox, cropbox, mediabox;
 	float userunit = 1;
@@ -740,8 +883,8 @@ pdf_page_obj_transform_box(fz_context *ctx, pdf_obj *pageobj, fz_rect *outbox, f
 
 	userunit = pdf_dict_get_real_default(ctx, pageobj, PDF_NAME(UserUnit), 1);
 
-	obj = pdf_dict_get_inheritable(ctx, pageobj, PDF_NAME(MediaBox));
-	mediabox = pdf_to_rect(ctx, obj);
+	pdf_page_get_inheritable(ctx, pageobj, inheritable, inherited, nelem(inherited));
+	mediabox = pdf_to_rect(ctx, inherited[0]);
 
 	obj = NULL;
 	if (box == FZ_ART_BOX)
@@ -751,7 +894,7 @@ pdf_page_obj_transform_box(fz_context *ctx, pdf_obj *pageobj, fz_rect *outbox, f
 	if (box == FZ_BLEED_BOX)
 		obj = pdf_dict_get_inheritable(ctx, pageobj, PDF_NAME(BleedBox));
 	if (box == FZ_CROP_BOX || !obj)
-		obj = pdf_dict_get_inheritable(ctx, pageobj, PDF_NAME(CropBox));
+		obj = inherited[1];
 	if (box == FZ_MEDIA_BOX || !obj)
 		usedbox = mediabox;
 	else
@@ -772,7 +915,7 @@ pdf_page_obj_transform_box(fz_context *ctx, pdf_obj *pageobj, fz_rect *outbox, f
 	*outbox = usedbox;
 
 	/* Snap page rotation to 0, 90, 180 or 270 */
-	rotate = pdf_dict_get_inheritable_int(ctx, pageobj, PDF_NAME(Rotate));
+	rotate = pdf_to_int(ctx, inherited[2]);
 	if (rotate < 0)
 		rotate = 360 - ((-rotate) % 360);
 	if (rotate >= 360)
@@ -791,9 +934,9 @@ pdf_page_obj_transform_box(fz_context *ctx, pdf_obj *pageobj, fz_rect *outbox, f
 	*page_ctm = fz_pre_rotate(*page_ctm, -rotate);
 
 	/* Always use CropBox to set origin to top left */
-	obj = pdf_dict_get_inheritable(ctx, pageobj, PDF_NAME(CropBox));
+	obj = inherited[1];
 	if (!pdf_is_array(ctx, obj))
-		obj = pdf_dict_get_inheritable(ctx, pageobj, PDF_NAME(MediaBox));
+		obj = inherited[0];
 	cropbox = pdf_to_rect(ctx, obj);
 	cropbox = fz_intersect_rect(cropbox, mediabox);
 	if (fz_is_empty_rect(cropbox))
@@ -1063,10 +1206,38 @@ pdf_page_separations(fz_context *ctx, pdf_page *page)
 	return seps;
 }
 
+static int
+annots_use_overprint(fz_context *ctx, pdf_annot *annot)
+{
+	int found = 0;
+
+	for (; annot && !found; annot = annot->next)
+	{
+		pdf_annot_push_local_xref(ctx, annot);
+		fz_try(ctx)
+			found = pdf_resources_use_overprint(ctx, pdf_xobject_resources(ctx, pdf_annot_ap(ctx, annot)), NULL);
+		fz_always(ctx)
+			pdf_annot_pop_local_xref(ctx, annot);
+		fz_catch(ctx)
+			fz_rethrow(ctx);
+	}
+	return found;
+}
+
+/* Cove: the search takes as long as some pages take to draw, and nothing that
+ * draws one asks for it. */
 int
 pdf_page_uses_overprint(fz_context *ctx, pdf_page *page)
 {
-	return page ? page->overprint : 0;
+	if (!page)
+		return 0;
+	if (page->overprint < 0)
+	{
+		int found = pdf_resources_use_overprint(ctx, pdf_page_resources(ctx, page), NULL);
+		found = found || annots_use_overprint(ctx, page->annots) || annots_use_overprint(ctx, page->widgets);
+		page->overprint = found;
+	}
+	return page->overprint;
 }
 
 static void
@@ -1170,6 +1341,7 @@ pdf_new_page(fz_context *ctx, pdf_document *doc)
 	page->obj = NULL;
 
 	page->transparency = 0;
+	page->overprint = -1;
 	page->links = NULL;
 	page->annots = NULL;
 	page->annot_tailp = &page->annots;
@@ -1380,18 +1552,14 @@ pdf_load_page_imp(fz_context *ctx, fz_document *doc_, int chapter, int number)
 	page = pdf_new_page(ctx, doc);
 	page->obj = pdf_keep_obj(ctx, pageobj);
 
-	/* Pre-load annotations and links */
+	page->links_pending = 1;
+
+	/* Pre-load annotations */
 	fz_try(ctx)
 	{
 		obj = pdf_dict_get(ctx, pageobj, PDF_NAME(Annots));
 		if (obj)
-		{
-			fz_rect page_cropbox;
-			fz_matrix page_ctm;
-			pdf_page_transform(ctx, page, &page_cropbox, &page_ctm);
-			page->links = pdf_load_link_annots(ctx, doc, page, obj, number, page_ctm);
 			pdf_load_annots(ctx, page);
-		}
 	}
 	fz_catch(ctx)
 	{
@@ -1402,11 +1570,9 @@ pdf_load_page_imp(fz_context *ctx, fz_document *doc_, int chapter, int number)
 		}
 		fz_ignore_error(ctx);
 		page->super.incomplete = 1;
-		fz_drop_link(ctx, page->links);
-		page->links = NULL;
 	}
 
-	/* Scan for transparency and overprint */
+	/* Scan for transparency */
 	fz_try(ctx)
 	{
 		pdf_obj *resources = pdf_page_resources(ctx, page);
@@ -1414,8 +1580,6 @@ pdf_load_page_imp(fz_context *ctx, fz_document *doc_, int chapter, int number)
 			page->transparency = 1;
 		else if (pdf_resources_use_blending(ctx, resources, NULL))
 			page->transparency = 1;
-		if (pdf_resources_use_overprint(ctx, resources, NULL))
-			page->overprint = 1;
 		for (annot = page->annots; annot && !page->transparency; annot = annot->next)
 		{
 			fz_try(ctx)
@@ -1429,8 +1593,6 @@ pdf_load_page_imp(fz_context *ctx, fz_document *doc_, int chapter, int number)
 				res = pdf_xobject_resources(ctx, ap);
 				if (pdf_resources_use_blending(ctx, res, NULL))
 					page->transparency = 1;
-				if (pdf_resources_use_overprint(ctx, pdf_xobject_resources(ctx, res), NULL))
-					page->overprint = 1;
 			}
 			fz_always(ctx)
 				pdf_annot_pop_local_xref(ctx, annot);
@@ -1450,8 +1612,6 @@ pdf_load_page_imp(fz_context *ctx, fz_document *doc_, int chapter, int number)
 				res = pdf_xobject_resources(ctx, ap);
 				if (pdf_resources_use_blending(ctx, res, NULL))
 					page->transparency = 1;
-				if (pdf_resources_use_overprint(ctx, pdf_xobject_resources(ctx, res), NULL))
-					page->overprint = 1;
 			}
 			fz_always(ctx)
 				pdf_annot_pop_local_xref(ctx, annot);
@@ -1648,13 +1808,15 @@ pdf_lookup_page_label_imp(fz_context *ctx, pdf_obj *node, int index, struct page
 	pdf_obj *nums = pdf_dict_get(ctx, node, PDF_NAME(Nums));
 	int i;
 
+	if (pdf_cycle(ctx, &cycle, cycle_up, node))
+		return;
+
 	if (pdf_is_array(ctx, kids))
 	{
 		for (i = 0; i < pdf_array_len(ctx, kids); ++i)
 		{
 			pdf_obj *kid = pdf_array_get(ctx, kids, i);
-			if (!pdf_cycle(ctx, &cycle, cycle_up, kid))
-				pdf_lookup_page_label_imp(ctx, kid, index, range, &cycle);
+			pdf_lookup_page_label_imp(ctx, kid, index, range, &cycle);
 		}
 	}
 
@@ -1698,13 +1860,15 @@ pdf_flatten_page_label_tree_imp(fz_context *ctx, pdf_obj *node, pdf_obj *new_num
 	pdf_obj *nums = pdf_dict_get(ctx, node, PDF_NAME(Nums));
 	int i;
 
+	if (pdf_cycle(ctx, &cycle, cycle_up, node))
+		return;
+
 	if (pdf_is_array(ctx, kids))
 	{
 		for (i = 0; i < pdf_array_len(ctx, kids); ++i)
 		{
 			pdf_obj *kid = pdf_array_get(ctx, kids, i);
-			if (!pdf_cycle(ctx, &cycle, cycle_up, kid))
-				pdf_flatten_page_label_tree_imp(ctx, kid, new_nums, &cycle);
+			pdf_flatten_page_label_tree_imp(ctx, kid, new_nums, &cycle);
 		}
 	}
 
@@ -1951,11 +2115,7 @@ static void pdf_format_roman_page_label(char *buf, int size, int n, const char *
 
 static void pdf_format_alpha_page_label(char *buf, int size, int n, int alpha)
 {
-	int reps = (n - 1) / 26 + 1;
-	if (reps > size - 1)
-		reps = size - 1;
-	if (reps < 0)
-		reps = 0;
+	int reps = fz_clampi((n - 1) / 26 + 1, 0, size - 1);
 	memset(buf, (n - 1) % 26 + alpha, reps);
 	buf[reps] = '\0';
 }
@@ -1972,12 +2132,10 @@ pdf_format_page_label(fz_context *ctx, int64_t index, pdf_obj *dict, char *buf, 
 	// St must be >= 1; default is 1.
 	if (start < 1)
 		start = 1;
+	num = (int)fz_mini64(fz_maxi64(index + start, 1), INT_MAX);
 
-	/* Cove: a start near the largest number used to wrap around, and the
-	 * letters were then written far outside buf. */
-	num = (int)fz_maxi64(1, fz_mini64(index + start, INT_MAX));
-	/* Letters and Roman numerals grow with the number. */
-	if (num > 100000 && style != NULL)
+	/* Cove: no book numbers so many pages with letters. */
+	if (num > 100000 && pdf_is_name(ctx, style))
 		style = PDF_NAME(D);
 
 	// Add prefix (optional; may be empty)

@@ -25,9 +25,6 @@ impl<'a, M: 'a> ScrollHarness<'a, M> {
         let mut widget = ReadingScroll {
             child: native.into(),
             kind,
-            bar: true,
-            fades: None,
-            covered: false,
         };
         let mut tree = Tree::new(&widget as &dyn Widget<M, Theme, iced::Renderer>);
         let node = widget.layout(

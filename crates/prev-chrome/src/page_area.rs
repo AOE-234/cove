@@ -3,7 +3,6 @@
 use iced::keyboard::{self, Modifiers};
 use iced::mouse::{self, Cursor, Interaction, ScrollDelta};
 use iced::{Event, Rectangle, window};
-use winit::platform::scroll_touch::button_down;
 
 pub const ZOOM_STEP: f32 = 1.25;
 const LINE_SCROLL_ZOOM: f32 = 1.1;
@@ -104,9 +103,6 @@ impl Input {
         use Gesture::*;
         use mouse::Event::*;
         match event {
-            // A held page goes on past the window's edge: its pointer and its
-            // release still come here.
-            Event::Mouse(CursorLeft) if self.panning && button_down() => {}
             Event::Window(window::Event::Unfocused) | Event::Mouse(CursorLeft) => {
                 if matches!(event, Event::Window(_)) {
                     self.modifiers = Modifiers::empty();
@@ -135,11 +131,6 @@ impl Input {
                 if mode != Mode::Text || hand {
                     return Pan(true);
                 }
-            }
-            Event::Mouse(CursorMoved { .. }) if self.panning && !button_down() => {
-                // The release was lost outside the window.
-                self.panning = false;
-                return Pan(false);
             }
             Event::Mouse(CursorMoved { .. }) if self.panning => {
                 self.dragged = true;
@@ -224,9 +215,11 @@ pub fn wheel_zoom_ready(
         return true;
     }
     let now = std::time::Instant::now();
-    // The wait runs from the last plain scroll. A Command-wheel turn never
-    // extends it, or a steadily turned wheel would not zoom at all.
-    !last_plain_wheel.is_some_and(|t| now.saturating_duration_since(t) < PLAIN_WHEEL_COOLDOWN)
+    if last_plain_wheel.is_some_and(|t| now.saturating_duration_since(t) < PLAIN_WHEEL_COOLDOWN) {
+        *last_plain_wheel = Some(now);
+        return false;
+    }
+    true
 }
 
 #[test]

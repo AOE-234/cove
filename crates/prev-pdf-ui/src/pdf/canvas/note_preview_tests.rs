@@ -169,7 +169,7 @@ fn every_word_of_a_note_preview_stays_inside_its_bubble() {
         "Good work",
         "Check:\nunits\naxis labels\nsignificant figures",
         "GREAT WORK! SHOW MORE STEPS WHEN MOVING FROM MMOL TO MG",
-        "https://example.edu/docs/sample/report/chapters/a-long-page-about-coastal-field-surveys.html",
+        "https://example.edu/courses/nutrition/biochemistry/lectures/carbohydrate-metabolism.html",
         "iiiii lllll iiiii lllll iiiii",
         "a\nb\nc\nd\ne\nf\ng\nh\ni\nj",
     ] {

@@ -52,6 +52,8 @@ typedef struct
 	int64_t i;
 	float f;
 	char *scratch;
+	/* Cove: where the last number is written, until something else is read. */
+	const char *number;
 	char buffer[PDF_LEXBUF_SMALL];
 } pdf_lexbuf;
 
@@ -491,6 +493,12 @@ struct pdf_document
 	pdf_rev_page_map *rev_page_map;
 	pdf_obj **fwd_page_map;
 	int use_page_tree_map;
+
+	/* Cove: the page found last at the end of a very long way, and where that began. */
+	fz_cove_found_page cove_page;
+	int cove_page_start;
+	/* Cove: the font files being unpacked for the page that is read. */
+	struct pdf_cove_fonts *cove_fonts;
 
 	int repair_attempted;
 	int repair_in_progress;

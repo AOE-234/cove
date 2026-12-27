@@ -6,7 +6,6 @@ use iced::{Center, Element, Fill, Length};
 use prev::ui::button::Kind;
 use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
-use prev::ui::reading::reading_scroll;
 use prev::ui::reading::switch::{self, Choice, choice};
 use prev::ui::{self, Icon, Type, component, style};
 use prev::{column, row};
@@ -36,8 +35,6 @@ pub enum SettingsTab {
 
 /// How tall the dialog is at most, so it keeps one height across tabs.
 const DIALOG_HEIGHT: f32 = 720.0;
-/// The empty edge between the Close button's symbol and its side.
-const CLOSE_EDGE: f32 = 14.0;
 
 /// The choices of one setting, in the 40 points their row has always had.
 fn choice_row<'a>(choices: impl IntoIterator<Item = Choice<Message>>) -> Element<'a, Message> {
@@ -161,9 +158,7 @@ impl Prev {
         );
         // The title, close button and tabs stay put while the settings
         // scroll.
-        // The Close button's symbol, not the empty edge of the button around
-        // it, ends where the settings do.
-        let title = container(
+        let mut header = column![
             row![
                 ui::aligned(ui::styled(prev::fl!("settings-title"), Type::HeadlineSmall)),
                 component::tip(
@@ -172,23 +167,16 @@ impl Prev {
                 ),
             ]
             .align_y(Center),
-        )
-        .padding(iced::Padding::ZERO.right((inset - CLOSE_EDGE).max(0.)));
-        let mut header = column![
-            title,
-            container(tabs).padding(iced::Padding::ZERO.right(inset))
+            tabs,
         ]
         .spacing(12);
         if self.settings_tab == SettingsTab::Shortcuts {
-            header = header.push(
-                container(self.shortcut_header(id)).padding(iced::Padding::ZERO.right(inset)),
-            );
+            header = header.push(self.shortcut_header(id));
         }
         if self.settings_tab == SettingsTab::Shortcuts
             && let Some(error) = &self.settings_error
         {
-            let error = ui::styled(error, Type::BodyMedium).style(style::error_text);
-            header = header.push(container(error).padding(iced::Padding::ZERO.right(inset)));
+            header = header.push(ui::styled(error, Type::BodyMedium).style(style::error_text));
         }
         let mut content = match self.settings_tab {
             SettingsTab::General => self.general_settings(id),
@@ -260,23 +248,19 @@ impl Prev {
             .get(&id)
             .map_or(DIALOG_HEIGHT, |window| window.size.height);
         let height = (window_height - 48.0).clamp(240.0, DIALOG_HEIGHT);
-        let settings_scroll = reading_scroll::on_dialog(
-            component::scroll(container(content).padding(iced::Padding {
-                top: 16.,
-                right: inset,
-                bottom: 20.,
-                left: inset,
-            }))
-            .height(Fill)
-            .stretch(true)
-            .id(settings_scroll_id(id)),
-            reading_scroll::Kind::Sidebar,
-            false,
-        );
+        let settings_scroll = component::scroll(container(content).padding(iced::Padding {
+            top: 16.,
+            right: inset,
+            bottom: 20.,
+            left: inset,
+        }))
+        .height(Fill)
+        .stretch(true)
+        .id(settings_scroll_id(id));
         let card = container(column![
             container(header).padding(iced::Padding {
                 top: 24.0,
-                right: 0.0,
+                right: inset,
                 bottom: 0.0,
                 left: inset,
             }),

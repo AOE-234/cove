@@ -492,25 +492,3 @@ fn selection_at_the_end_of_a_long_line_includes_both_line_endings() {
         assert_eq!(edit.selected(), range);
     }
 }
-
-#[test]
-fn the_formatting_bar_follows_the_caret_the_selection_and_the_words() {
-    use crate::shortcuts::Format;
-    use iced::widget::text_editor::Motion;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.md");
-    std::fs::write(&path, "**ab** cd").unwrap();
-    let mut w = loaded(&path);
-    let _ = w.update(Message::ToggleEdit);
-    let _ = w.update(Message::EditAction(Input::Move(Motion::DocumentStart)));
-    for _ in 0..3 {
-        let _ = w.update(Message::EditAction(Input::Move(Motion::Right)));
-    }
-    assert!(w.edit.has_format(Format::Bold) && !w.edit.has_format(Format::Heading));
-    let _ = w.update(Message::EditAction(Input::Move(Motion::DocumentEnd)));
-    assert!(!w.edit.has_format(Format::Bold));
-    let _ = w.update(Message::EditAction(Input::SelectAll));
-    assert!(!w.edit.has_format(Format::Bold));
-    let _ = w.update(Message::Format(Format::Heading));
-    assert!(w.edit.has_format(Format::Heading));
-}

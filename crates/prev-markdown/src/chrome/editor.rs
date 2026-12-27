@@ -143,10 +143,15 @@ impl MarkdownWindow {
         }
     }
 
-    /// The question about edits in front of the page, if there is one.
-    pub(crate) fn edit_sheet(&self) -> Option<Element<'_, Message>> {
-        let scope = self.edit_sheet_id()?;
-        let sheet_card = |title: String, detail: String, actions: Element<'static, Message>| {
+    pub(crate) fn with_edit_sheets<'a>(
+        &'a self,
+        base: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Some(scope) = self.edit_sheet_id() else {
+            return base;
+        };
+        let base = ui::bound::Bound::new((), base).block_keyboard(true);
+        let sheet_card = |title: String, detail: String, actions: Element<'a, Message>| {
             let card = container(
                 column![
                     text(title)
@@ -238,7 +243,7 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return Some(sheet);
+            return stack![base, sheet].into();
         }
         if self.edit.conflict_sheet {
             let sheet = sheet_card(
@@ -258,7 +263,7 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return Some(sheet);
+            return stack![base, sheet].into();
         }
         if self.edit.pending_leave.is_some() {
             let sheet = sheet_card(
@@ -286,9 +291,12 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return Some(sheet);
+            return stack![base, sheet].into();
         }
-        self.edit.revert.as_ref().map(|r| self.revert_sheet(r))
+        match &self.edit.revert {
+            Some(revert) => stack![base, self.revert_sheet(revert)].into(),
+            None => base.into(),
+        }
     }
 
     pub(crate) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {

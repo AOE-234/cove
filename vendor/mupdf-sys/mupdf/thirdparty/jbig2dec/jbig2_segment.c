@@ -77,7 +77,8 @@ jbig2_parse_segment_header(Jbig2Ctx *ctx, uint8_t *buf, size_t buf_size, size_t 
     if ((rtscarf & 0xe0) == 0xe0) {
         rtscarf_long = jbig2_get_uint32(buf + 5);
         referred_to_segment_count = rtscarf_long & 0x1fffffff;
-        offset = 5 + 4 + (referred_to_segment_count + 1) / 8;
+        /* one retention bit for each referred-to segment and for this one, in whole bytes */
+        offset = 5 + 4 + (referred_to_segment_count + 8) / 8;
     } else {
         referred_to_segment_count = (rtscarf >> 5);
         offset = 5 + 1;
@@ -153,6 +154,8 @@ jbig2_free_segment(Jbig2Ctx *ctx, Jbig2Segment *segment)
             jbig2_sd_release(ctx, (Jbig2SymbolDict *) segment->result);
         break;
     case 4:                    /* intermediate text region */
+    case 20:                   /* intermediate halftone region */
+    case 36:                   /* intermediate generic region */
     case 40:                   /* intermediate refinement region */
         if (segment->result != NULL)
             jbig2_image_release(ctx, (Jbig2Image *) segment->result);
@@ -350,11 +353,10 @@ jbig2_parse_segment(Jbig2Ctx *ctx, Jbig2Segment *segment, const uint8_t *segment
     case 22:                   /* immediate halftone region */
     case 23:                   /* immediate lossless halftone region */
         return jbig2_halftone_region(ctx, segment, segment_data);
-    case 36:
-        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "unhandled segment type 'intermediate generic region' (NYI)");
+    case 36:                   /* intermediate generic region */
     case 38:                   /* immediate generic region */
     case 39:                   /* immediate lossless generic region */
-        return jbig2_immediate_generic_region(ctx, segment, segment_data);
+        return jbig2_generic_region(ctx, segment, segment_data);
     case 40:                   /* intermediate generic refinement region */
     case 42:                   /* immediate generic refinement region */
     case 43:                   /* immediate lossless generic refinement region */

@@ -22,7 +22,7 @@ fn twice(name: &'static str, mut app: App) -> (&'static str, App) {
 
 fn splits() -> Vec<(&'static str, App)> {
     load_ui_fonts();
-    let book = || named_fixture(1240., "Handbook.pdf");
+    let book = || named_fixture(1240., "Biochemistry.pdf");
     let sized = |mut app: App| {
         app.frame(TITLE_BAR, Size::new(1240., 900.), false);
         finish(&mut app);

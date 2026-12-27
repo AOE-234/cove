@@ -84,10 +84,11 @@ impl Prev {
         }
         let mut initial_paths = Vec::new();
         if let Some(win) = self.windows.get(&window_id)
-            && let Content::Document(document) = &win.active_tab().content
-            && (document.pdf.is_some() || document.images.is_some())
+            && let Content::Document(Document {
+                path, pdf: Some(_), ..
+            }) = &win.active_tab().content
         {
-            initial_paths.push(document.shown_path().to_owned());
+            initial_paths.push(path.clone());
         }
         self.next_combine_id = self.next_combine_id.wrapping_add(1).max(1);
         let id = self.next_combine_id;
@@ -453,10 +454,6 @@ impl Prev {
                     dialog.saving = false;
                     dialog.pending_save = None;
                     dialog.error = Some(error);
-                    // Leaving now would hide that there is no combined file.
-                    if self.quit_in_progress() {
-                        self.cancel_quit();
-                    }
                 }
             }
         }

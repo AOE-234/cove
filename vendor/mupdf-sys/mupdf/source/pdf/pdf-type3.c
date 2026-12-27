@@ -130,7 +130,8 @@ pdf_load_type3_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb,
 		fontdesc->encoding = pdf_new_identity_cmap(ctx, 0, 1);
 		fontdesc->size += pdf_cmap_size(ctx, fontdesc->encoding);
 
-		pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
+		if (!fontdesc->only_drawing)
+			pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
 
 		/* Use the glyph index as ASCII when we can't figure out a proper encoding */
 		if (fontdesc->cid_to_ucs_len == 256)
@@ -188,12 +189,18 @@ pdf_load_type3_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb,
 			fz_throw(ctx, FZ_ERROR_SYNTAX, "Type3 font missing CharProcs");
 		}
 
+		/* Cove: without a box for the font, all of its letters are measured. */
+		if (!font->flags.invalid_bbox && !fz_is_empty_rect(font->bbox))
+			fontdesc->t3_unread = fz_calloc(ctx, 256, sizeof *fontdesc->t3_unread);
+
 		for (i = 0; i < 256; i++)
 		{
 			if (estrings[i])
 			{
 				obj = pdf_dict_gets(ctx, charprocs, estrings[i]);
-				if (pdf_is_stream(ctx, obj))
+				if (pdf_is_stream(ctx, obj) && fontdesc->t3_unread)
+					fontdesc->t3_unread[i] = pdf_keep_obj(ctx, obj);
+				else if (pdf_is_stream(ctx, obj))
 				{
 					font->t3procs[i] = pdf_load_stream(ctx, obj);
 					fz_trim_buffer(ctx, font->t3procs[i]);
@@ -212,6 +219,41 @@ pdf_load_type3_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb,
 	doc->type3_fonts[doc->num_type3_fonts++] = fz_keep_font(ctx, font);
 
 	return fontdesc;
+}
+
+/* Cove: reads a letter when it is first shown. A font may have 256 letters of
+ * which a page uses a few. Must come before anything asks about the letter. */
+void pdf_read_type3_glyph(fz_context *ctx, pdf_font_desc *fontdesc, int gid)
+{
+	fz_font *font = fontdesc->font;
+	pdf_obj *obj;
+	int loading = fontdesc->t3loading;
+
+	if (!fontdesc->t3_unread || gid < 0 || gid > 255 || !fontdesc->t3_unread[gid])
+		return;
+
+	/* Only once, whatever happens: the letter may use this font. */
+	obj = fontdesc->t3_unread[gid];
+	fontdesc->t3_unread[gid] = NULL;
+	fontdesc->t3loading = 1;
+	fz_try(ctx)
+	{
+		font->t3procs[gid] = pdf_load_stream(ctx, obj);
+		fz_trim_buffer(ctx, font->t3procs[gid]);
+		fz_prepare_t3_glyph(ctx, font, gid);
+	}
+	fz_always(ctx)
+	{
+		fontdesc->t3loading = loading;
+		pdf_drop_obj(ctx, obj);
+	}
+	fz_catch(ctx)
+	{
+		fz_rethrow_if(ctx, FZ_ERROR_TRYLATER);
+		fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+		fz_report_error(ctx);
+		fz_warn(ctx, "type3 glyph load failed");
+	}
 }
 
 void pdf_load_type3_glyphs(fz_context *ctx, pdf_document *doc, pdf_font_desc *fontdesc)
@@ -236,8 +278,9 @@ void pdf_load_type3_glyphs(fz_context *ctx, pdf_document *doc, pdf_font_desc *fo
 			fz_rect bbox = fz_empty_rect;
 			for (i = 0; i < 256; i++)
 			{
-				if (fontdesc->font->t3procs[i])
-					bbox = fz_union_rect(bbox, fontdesc->font->bbox_table[0][i]);
+				const fz_rect *box = fz_cove_known_glyph_box(fontdesc->font, i);
+				if (box && fontdesc->font->t3procs[i])
+					bbox = fz_union_rect(bbox, *box);
 			}
 			fontdesc->font->bbox = bbox;
 			fontdesc->font->ascender = bbox.y1;

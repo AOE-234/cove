@@ -31,7 +31,7 @@ impl PdfWindow {
                     None => self.reading_menu(viewer, &hidden, expanded),
                 };
                 container(menu)
-                    .max_height((viewport.height - height - POPOVER_GAP - MENU_EDGE).max(0.))
+                    .max_height((viewport.height - height - POPOVER_GAP).max(0.))
                     .into()
             })
             .width(Length::Shrink)
@@ -453,7 +453,7 @@ impl PdfWindow {
         let rows = match panel {
             Panel::Layout => {
                 let two = viewer.mode == ViewMode::TwoPages;
-                // While zoom is locked these say so and offer to unlock it.
+                // A locked zoom keeps its scale, so the fits wait for Unlock.
                 let target = self.bar_zoom(viewer);
                 let fit = |icon, name: String, action: Action, help: &'static str| {
                     controls::explain(
@@ -462,7 +462,7 @@ impl PdfWindow {
                             name,
                             &key(action),
                             target.selected == Some(action),
-                            Some(Message::ReadingShortcut(action)),
+                            (!target.locked).then_some(Message::ReadingShortcut(action)),
                         ),
                         help,
                     )

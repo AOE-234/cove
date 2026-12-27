@@ -242,8 +242,9 @@ impl PdfWindow {
         responsive(move |size| self.notes_at(viewer, size)).into()
     }
 
-    fn sidebar_notes(&self) -> Vec<(usize, &Annotation)> {
-        self.notes
+    fn notes_at<'a>(&'a self, viewer: &'a PdfViewer, size: iced::Size) -> Element<'a, Message> {
+        let all_notes: Vec<_> = self
+            .notes
             .iter()
             .flat_map(|(page, notes)| {
                 notes
@@ -251,43 +252,7 @@ impl PdfWindow {
                     .filter(|annotation| Self::note_in_sidebar(annotation))
                     .map(move |note| (*page, note))
             })
-            .collect()
-    }
-
-    /// The notes the filter lets through, as positions in `all`: each
-    /// folder's, then those in none.
-    fn filed_notes(&self, all: &[(usize, &Annotation)]) -> (Vec<Vec<usize>>, Vec<usize>) {
-        let mut loose: Vec<usize> = (0..all.len())
-            .filter(|&index| self.note_filter.matches(&all[index].1.kind))
             .collect();
-        let folders = (self.note_folders.iter())
-            .map(|folder| {
-                let names: std::collections::HashSet<_> = folder.notes.iter().collect();
-                loose
-                    .extract_if(.., |index| {
-                        let note = all[*index].1;
-                        note.named && names.contains(&note.id)
-                    })
-                    .collect()
-            })
-            .collect();
-        (folders, loose)
-    }
-
-    /// The note cards in the order the sidebar shows them.
-    pub(super) fn shown_notes(&self) -> Vec<(usize, String)> {
-        let all = self.sidebar_notes();
-        let (folders, loose) = self.filed_notes(&all);
-        (self.note_folders.iter().zip(folders))
-            .filter(|(folder, _)| !folder.collapsed)
-            .flat_map(|(_, entries)| entries)
-            .chain(loose)
-            .map(|index| (all[index].0, all[index].1.id.clone()))
-            .collect()
-    }
-
-    fn notes_at<'a>(&'a self, viewer: &'a PdfViewer, size: iced::Size) -> Element<'a, Message> {
-        let all_notes = self.sidebar_notes();
         let total_count = all_notes.len();
         if total_count == 0 && self.note_folders.is_empty() {
             return component::empty_state(
@@ -296,8 +261,12 @@ impl PdfWindow {
                 crate::fl!("markup-notes-empty-hint"),
             );
         }
-        let (folders, loose) = self.filed_notes(&all_notes);
-        let shown_count = loose.len() + folders.iter().map(Vec::len).sum::<usize>();
+        let notes: Vec<_> = all_notes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (_, note))| self.note_filter.matches(&note.kind).then_some(index))
+            .collect();
+        let shown_count = notes.len();
         let mut heights = Rows::new(self, size);
         let card = |heights: &mut Rows<'_>, index: usize, inset| {
             let (page, annotation) = all_notes[index];
@@ -324,7 +293,17 @@ impl PdfWindow {
             )
         };
         let mut rows = column![].spacing(4);
-        for (folder, entries) in self.note_folders.iter().zip(folders) {
+        let mut filed = std::collections::HashSet::new();
+        for folder in &self.note_folders {
+            let names: std::collections::HashSet<_> = folder.notes.iter().collect();
+            let entries: Vec<_> = notes
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    let note = all_notes[index].1;
+                    note.named && names.contains(&note.id) && filed.insert(note.id.as_str())
+                })
+                .collect();
             if self.note_filter != super::super::NoteFilter::All && entries.is_empty() {
                 continue;
             }
@@ -340,8 +319,12 @@ impl PdfWindow {
             }
         }
         rows = rows.extend(
-            loose
+            notes
                 .into_iter()
+                .filter(|&index| {
+                    let note = all_notes[index].1;
+                    !note.named || !filed.contains(note.id.as_str())
+                })
                 .map(|item| card(&mut heights, item, false)),
         );
         if shown_count == 0 && self.note_filter != super::super::NoteFilter::All {

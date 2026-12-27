@@ -69,18 +69,14 @@ pub fn server_page(provider: Provider) -> Option<&'static str> {
     }
 }
 
-/// The address someone typed, or none while the box is empty.
-pub(crate) fn typed(address: Option<&str>) -> Option<&str> {
-    address
-        .map(|address| address.trim().trim_end_matches('/'))
-        .filter(|address| !address.is_empty())
-}
-
 /// The address of the server for `provider` that answers: `given` alone,
 /// when the user gave one, else Ollama's usual one, or those of
 /// OpenAI-compatible servers. Blocks: call it off the interface thread.
 pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
-    let addresses: Vec<String> = match (typed(given), provider) {
+    let given = given
+        .map(|address| address.trim().trim_end_matches('/'))
+        .filter(|address| !address.is_empty());
+    let addresses: Vec<String> = match (given, provider) {
         (Some(address), _) => vec![address.to_owned()],
         (None, Provider::Ollama) => provider
             .default_address()
@@ -136,11 +132,9 @@ pub fn list(
     address: Option<&str>,
 ) -> Result<Vec<ModelInfo>, Problem> {
     let mut models = match provider {
-        Provider::Ollama => ollama_models(
-            typed(address)
-                .or(provider.default_address())
-                .unwrap_or_default(),
-        )?,
+        Provider::Ollama => {
+            ollama_models(address.or(provider.default_address()).unwrap_or_default())?
+        }
         _ => listed_models(provider, key, address)?,
     };
     let suggested = example_model(provider);
@@ -281,18 +275,6 @@ mod tests {
         let ids = ["first", "second", "third", "fourth", "fifth"];
         let replies = in_order(&ids, |id| format!("model {id}"));
         assert_eq!(replies, ids.map(|id| format!("model {id}")));
-    }
-
-    #[test]
-    fn an_empty_address_box_means_the_usual_server() {
-        for (box_text, address) in [
-            (None, None),
-            (Some(""), None),
-            (Some("  "), None),
-            (Some(" http://mac:1/ "), Some("http://mac:1")),
-        ] {
-            assert_eq!(typed(box_text), address);
-        }
     }
 
     #[test]

@@ -546,7 +546,7 @@ pub(super) fn bottom_open_bar(
     empty: bool,
     width: f32,
     scrolled: bool,
-    several: Option<usize>,
+    several: usize,
     choices: iced::Point,
 ) -> Element<'static, Message> {
     let cue = prev::fl!("app-start-drop-cue");
@@ -574,8 +574,7 @@ pub(super) fn bottom_open_bar(
         .width(Fill)
         .height(Fill)
         .align_y(Center);
-    let open = several.map(|several| bottom_open_capsule(id, several, choices));
-    let centered = container(open.unwrap_or_else(|| space().into()))
+    let centered = container(bottom_open_capsule(id, several, choices))
         .width(Fill)
         .height(Fill)
         .center_x(Fill)

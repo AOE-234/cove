@@ -287,9 +287,12 @@ typedef enum
 	FZ_METATEXT_TITLE
 } fz_metatext;
 
+typedef struct fz_cove_pending fz_cove_pending;
+
 struct fz_device
 {
 	int refs;
+	unsigned int pdf_expansions;
 	int hints;
 	int flags;
 
@@ -339,6 +342,12 @@ struct fz_device
 	int container_len;
 	int container_cap;
 	fz_device_container_stack *container;
+
+	/* Cove: marks that wait to be drawn together, see pdf-cove-scene.c.
+	 * Drawing them also drops them. */
+	fz_cove_pending *pending;
+	void (*draw_pending)(fz_context *ctx, fz_device *dev, fz_cove_pending *pending);
+	void (*drop_pending)(fz_context *ctx, fz_cove_pending *pending);
 };
 
 /**

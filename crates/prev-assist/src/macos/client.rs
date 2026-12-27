@@ -9,12 +9,16 @@ pub(crate) struct Client {
 }
 
 fn base(provider: Provider, address: Option<&str>) -> &str {
-    let url = crate::models::typed(address).unwrap_or_else(|| match provider {
-        Provider::Anthropic => "https://api.anthropic.com",
-        Provider::OpenAi => "https://api.openai.com/v1",
-        Provider::Gemini => "https://generativelanguage.googleapis.com",
-        _ => provider.default_address().unwrap(),
-    });
+    let url = address
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| match provider {
+            Provider::Anthropic => "https://api.anthropic.com",
+            Provider::OpenAi => "https://api.openai.com/v1",
+            Provider::Gemini => "https://generativelanguage.googleapis.com",
+            _ => provider.default_address().unwrap(),
+        })
+        .trim_end_matches('/');
     match provider {
         Provider::Anthropic => ["/v1/messages", "/messages", "/v1"]
             .iter()

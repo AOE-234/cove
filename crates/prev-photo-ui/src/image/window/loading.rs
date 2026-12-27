@@ -110,7 +110,6 @@ impl ImageWindow {
             live_reload_in_flight: false,
             export_picker_open: 0,
             exports_running: 0,
-            select_after_save: None,
         };
         let task = window.load_next();
         (window, task)
@@ -279,10 +278,6 @@ impl ImageWindow {
         item.fitted = None;
         item.fitted_failed = None;
         self.last_shown = None;
-        // These describe the file as it was.
-        self.selection = None;
-        self.inspector = None;
-        self.color = ColorAdjust::default();
         let copy = image.reduced.take();
         let mut shown = Box::new(Shown::new(image));
         let reduced = queue_reduced(index, load_id, &mut shown, copy);
@@ -290,12 +285,7 @@ impl ImageWindow {
         item.early = None;
         self.frame = 0;
         self.next_frame = None;
-        Task::batch([
-            reduced,
-            self.schedule(),
-            self.restart_animation(),
-            self.refresh_inspector(),
-        ])
+        Task::batch([reduced, self.schedule(), self.restart_animation()])
     }
 
     pub(super) fn on_loaded(

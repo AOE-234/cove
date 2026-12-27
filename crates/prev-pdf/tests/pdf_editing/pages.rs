@@ -330,6 +330,89 @@ q 200 0 0 100 72 400 cm /Im1 Do Q\n\
     ])
 }
 
+/// A tag can say in words what the letters inside it mean: in the page, in a
+/// list of the resources, or in the outline of the document's parts.
+#[test]
+fn redaction_removes_the_words_that_stand_in_for_letters() {
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 6 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /StructParents 0 \
+/Resources << /Font << /F1 5 0 R >> /Properties << /MC0 << /ActualText (SECRET-2) >> >> >> >>"
+            .to_vec(),
+        stream_object(
+            "",
+            b"BT /F1 18 Tf 72 700 Td (Visible text) Tj ET\n\
+/Span << /ActualText (SECRET-1) /Alt (SECRET-1) /E (SECRET-1) >> BDC BT /F1 18 Tf 72 640 Td (SECRET-1) Tj ET EMC\n\
+/Span /MC0 BDC BT /F1 18 Tf 72 620 Td (SECRET-2) Tj ET EMC\n\
+/P << /MCID 0 >> BDC BT /F1 18 Tf 72 600 Td (SECRET-3) Tj ET EMC\n",
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /StructTreeRoot /K 7 0 R /ParentTree << /Nums [0 [7 0 R]] >> >>".to_vec(),
+        b"<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K 0 /ActualText (SECRET-3) >>".to_vec(),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(&dir, "tagged.pdf", &pdf);
+    edit_doc(
+        &handle,
+        0,
+        Edit::Add(mark(Rect::new(60.0, 130.0, 300.0, 200.0)), None),
+    );
+    assert_eq!(
+        page_edit(&handle, PageEdit::ApplyRedactions).outcome,
+        PageOutcome::Redacted(1)
+    );
+    save_handle(&handle, &path);
+    let mut parts = decoded_streams(&path);
+    parts.push(std::fs::read(&path).unwrap());
+    for part in &parts {
+        assert!(
+            !contains(part, b"SECRET"),
+            "{}",
+            String::from_utf8_lossy(part)
+        );
+    }
+    assert!(parts.iter().any(|part| contains(part, b"Visible text")));
+}
+
+#[test]
+fn marks_written_in_the_page_itself_are_all_flattened() {
+    let square = |color: &str| {
+        stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 20 20]",
+            format!("{color} rg 0 0 20 20 re f").as_bytes(),
+        )
+    };
+    let mark = |x: i32, picture: i32| {
+        format!(
+            "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{x} 0 {} 20] /AP << /N {picture} 0 R >> >>",
+            x + 20
+        )
+    };
+    let marks = [mark(0, 4), mark(40, 5), mark(80, 6)].concat();
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 20] /Annots [{marks}] >>")
+            .into_bytes(),
+        square("1 0 0"),
+        square("0 1 0"),
+        square("0 0 1"),
+    ]);
+    // Straight through MuPDF: opened in Cove, each mark first gets a number.
+    let mut document = mupdf::pdf::PdfDocument::from_bytes(&pdf).unwrap();
+    document.bake(true, false).unwrap();
+    let mut saved = Vec::new();
+    document.write_to(&mut saved).unwrap();
+    let flat = MupdfEngine.open_bytes(&saved).unwrap();
+    assert!(flat.annotations(0).unwrap().is_empty());
+    let display = flat.display(0).unwrap();
+    assert_eq!(
+        [10, 50, 90].map(|x| render_pixel(&*display, x, 10)),
+        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]
+    );
+}
+
 #[test]
 fn redaction_removes_content_partial_images_and_custom_fills() {
     use mupdf::Matrix;

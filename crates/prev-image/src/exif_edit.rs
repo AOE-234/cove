@@ -73,19 +73,11 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    /// The first directory and all that follow it: further pages, and the
-    /// small preview.
-    fn directories(&self) -> Option<Vec<usize>> {
-        let mut found = Vec::new();
-        let mut ifd = self.first_ifd()?;
-        while ifd != 0 {
-            if found.contains(&ifd) {
-                return None;
-            }
-            found.push(ifd);
-            ifd = self.u32(ifd + 2 + usize::from(self.u16(ifd)?) * ENTRY)? as usize;
-        }
-        Some(found)
+    fn find(&self, ifd: usize, tag: u16) -> Option<usize> {
+        self.entries(ifd)?
+            .1
+            .into_iter()
+            .find(|entry| self.u16(*entry) == Some(tag))
     }
 
     /// Bytes of an entry's value when it does not fit in the entry itself.
@@ -107,19 +99,12 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// Where the XMP packets of a TIFF file are, in any of its directories.
-pub(crate) fn xmp_packets(tiff: &mut [u8]) -> Vec<std::ops::Range<usize>> {
-    let Some(tiff) = Tiff::new(tiff) else {
-        return Vec::new();
-    };
-    let directories = tiff.directories().unwrap_or_default();
-    let entries = directories.iter().filter_map(|ifd| tiff.entries(*ifd));
-    entries
-        .flat_map(|(_, entries)| entries)
-        .filter(|entry| tiff.u16(*entry) == Some(XMP))
-        .filter_map(|entry| tiff.external_value(entry))
-        .map(|(offset, length)| offset..offset + length)
-        .collect()
+/// The XMP packet inside a TIFF file.
+pub(crate) fn xmp_packet(tiff: &mut [u8]) -> Option<&mut [u8]> {
+    let tiff = Tiff::new(tiff)?;
+    let entry = tiff.find(tiff.first_ifd()?, XMP)?;
+    let (offset, length) = tiff.external_value(entry)?;
+    tiff.data.get_mut(offset..offset + length)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,11 +124,18 @@ pub fn remove_gps(tiff: &mut [u8]) -> Result<bool, ExifError> {
     let Some(mut tiff) = Tiff::new(tiff) else {
         return Err(malformed);
     };
+    let mut ifd = tiff.first_ifd().ok_or(ExifError)?;
+    let mut seen = std::collections::HashSet::new();
     let mut removed = false;
-    for ifd in tiff.directories().ok_or(ExifError)? {
+    while ifd != 0 {
+        if !seen.insert(ifd) {
+            return Err(ExifError);
+        }
         while remove_directory_gps(&mut tiff, ifd)? {
             removed = true;
         }
+        let count = usize::from(tiff.u16(ifd).ok_or(ExifError)?);
+        ifd = tiff.u32(ifd + 2 + count * ENTRY).ok_or(ExifError)? as usize;
     }
     Ok(removed)
 }

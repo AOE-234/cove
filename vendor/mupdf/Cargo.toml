@@ -9,6 +9,7 @@ repository = "https://github.com/messense/mupdf-rs"
 [dependencies]
 bitflags = "2.0.2"
 font-kit = "0.14.1"
+memmap2 = "0.9"
 mupdf-sys = "0.8.0"
 
 [lints.clippy]

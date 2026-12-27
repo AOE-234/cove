@@ -101,8 +101,7 @@ pdf_test_outline(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_mark_bit
 		}
 
 		first = pdf_dict_get(ctx, dict, PDF_NAME(First));
-		/* Cove: fz_load_outline reads no deeper either. */
-		if (first && depth < 256)
+		if (first && depth < FZ_MAX_OUTLINE_DEPTH)
 			pdf_test_outline(ctx, doc, first, marks, dict, fixed, depth + 1);
 
 		expected_prev = dict;
@@ -557,14 +556,14 @@ fz_outline_iterator *pdf_new_outline_iterator(fz_context *ctx, pdf_document *doc
 			fz_try(ctx)
 			{
 				/* Pass through the outlines once, fixing inconsistencies */
-				pdf_test_outline(ctx, doc, first, marks, obj, &fixed, 1);
+				pdf_test_outline(ctx, doc, first, marks, obj, &fixed, 0);
 				if (fixed)
 				{
 					fz_warn(ctx, "repaired broken tree structure in outline");
 					/* If a fix was performed, pass through again,
 					 * this time throwing if it's still not correct. */
 					pdf_mark_bits_reset(ctx, marks);
-					pdf_test_outline(ctx, doc, first, marks, obj, NULL, 1);
+					pdf_test_outline(ctx, doc, first, marks, obj, NULL, 0);
 					pdf_end_operation(ctx, doc);
 				}
 			}

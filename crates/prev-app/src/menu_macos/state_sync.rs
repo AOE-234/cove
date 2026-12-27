@@ -200,7 +200,9 @@ impl MenuState {
             "notes" => self.notes,
             "bookmarks" => self.bookmarks,
             "zoom-in" | "zoom-out" | "larger-text" | "smaller-text" | "actual-size"
-            | "image-fit" | "zoom-to-fit" | "fit-width" => self.peer_zoom.unwrap_or(self.zoom),
+            | "image-fit" | "zoom-to-fit" | "fit-width" => self
+                .peer_zoom
+                .unwrap_or(self.zoom && !self.reading.locks.zoom),
             "inspector" | "inspector:editing" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
@@ -251,6 +253,7 @@ impl MenuState {
 
 pub(super) fn set_close_whole_window_visible(visible: bool) {
     use objc2::MainThreadMarker;
+    use objc2_app_kit::NSEventModifierFlags;
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -258,12 +261,16 @@ pub(super) fn set_close_whole_window_visible(visible: bool) {
     let Some(file) = native::file_menu(mtm) else {
         return;
     };
-    // With one tab, Close has the same name and comes just before it.
     let title = crate::fl!("menu-close-whole-window");
-    let items = file.itemArray();
-    let same_title = |item: &objc2_app_kit::NSMenuItem| item.title().to_string() == title;
-    if let Some(item) = items.iter().filter(|item| same_title(item)).last() {
-        item.setHidden(!visible);
+    for item in file.itemArray().iter() {
+        let same_title = item.title().to_string() == title;
+        let has_shift = item
+            .keyEquivalentModifierMask()
+            .contains(NSEventModifierFlags::Shift);
+        if same_title && has_shift {
+            item.setHidden(!visible);
+            break;
+        }
     }
 }
 

@@ -614,7 +614,7 @@ fn one_read_feeds_both_decoders_and_protects_reverted_or_replaced_files() {
     let (mut window, old) = opened_early(&path);
     let first = window.display_handle().unwrap().id();
     std::fs::write(&path, &restored).unwrap();
-    let reload = super::super::meta_tests::restored(&mut window);
+    let reload = window.update(Message::Reverted(Ok(())));
     assert!(
         window.items[0].early.is_none() && window.display_handle().map(Handle::id) != Some(first)
     );

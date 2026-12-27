@@ -51,15 +51,18 @@ fn keyboard_form_survives_immediate_close() {
     type_text_in_app(&mut app, FIRST);
     app.settle(vec![named_key(Named::Enter)]);
     type_text_in_app(&mut app, LAST);
+    pictures(&mut app, "comment");
     assert!(app.pdf().blocks_shortcut_input());
     press_key(&mut app, Named::Tab);
     press_key(&mut app, Named::Space);
     assert!(!app.pdf().blocks_shortcut_input(), "letter shortcuts");
     press_key(&mut app, Named::Tab);
+    pictures(&mut app, "radio");
     press_key(&mut app, Named::Tab);
     press_key(&mut app, Named::Space);
     press_key(&mut app, Named::Tab);
     press_key(&mut app, Named::ArrowDown);
+    pictures(&mut app, "choice");
     press_key(&mut app, Named::Tab);
     finish(&mut app);
     let viewer = app.viewer();
@@ -77,6 +80,9 @@ fn keyboard_form_survives_immediate_close() {
     let mut driver = Driver::new();
     driver.prev = app.prev;
     driver.close_and_wait(app.id, LIMIT);
+    if let Some(folder) = std::env::var_os("COVE_FORM_SAMPLE") {
+        std::fs::copy(&path, Path::new(&folder).join("Review.pdf")).unwrap();
+    }
     let fields = qpdf_fields(&path);
     for (name, expected) in [
         ("score", "100"),
@@ -108,6 +114,20 @@ fn check_appearance(path: &Path) {
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("Passed") && text.contains(LAST), "{text}");
+}
+
+pub(super) fn pictures(app: &mut prev_test_kit::AppHarness, view: &str) {
+    if let Some(folder) = std::env::var_os("COVE_FORM_SAMPLE") {
+        finish(app);
+        for dark in [false, true] {
+            let (w, h, rgba) = render_app_rgba(app, cove_theme(dark));
+            let mode = if dark { "dark" } else { "light" };
+            ::image::RgbaImage::from_raw(w, h, rgba)
+                .unwrap()
+                .save(Path::new(&folder).join(format!("{view}-{mode}.png")))
+                .unwrap();
+        }
+    }
 }
 
 #[test]
@@ -178,6 +198,7 @@ fn an_answer_is_typed_on_the_pages_own_paper() {
         for paper in [PaperMode::Night, PaperMode::Hearth, PaperMode::Original] {
             app.shortcut(Action::Paper(paper));
             finish(&mut app);
+            pictures(&mut app, &format!("{view}-{paper:?}"));
             let canvas = app.scroller().0;
             let viewer = app.viewer();
             let field = viewer.edit.field.as_ref().expect("still typing").field.rect;

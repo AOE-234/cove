@@ -106,10 +106,6 @@ impl PdfWindow {
         if self.split_viewer.is_some() {
             self.carry_place();
             self.split_viewer = None;
-            // Its picture is no longer on screen.
-            if self.sharpen.as_ref().is_some_and(|open| open.split) {
-                self.close_overflow();
-            }
             self.reading.linked = Default::default();
             self.reading.pane = Default::default();
             self.split_drag_start = None;

@@ -12,7 +12,6 @@ use iced::widget::text_editor;
 use iced::{Font, Theme};
 use prev_store::atomic::{self, FileIdentity};
 
-use crate::shortcuts;
 use crate::ui::Scheme;
 
 mod changes;
@@ -23,16 +22,6 @@ pub enum EditPane {
     Source,
     Split,
     Preview,
-}
-
-/// What the formatting bar found at the caret, until the words or the
-/// selection change.
-#[derive(Default)]
-struct Lit {
-    text: Arc<String>,
-    at: Option<(text_editor::Cursor, Option<String>)>,
-    selected: Range<usize>,
-    formats: Vec<(shortcuts::Format, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +158,6 @@ pub struct EditState {
     /// succeeds while it still shows.
     pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
-    lit: std::cell::RefCell<Lit>,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     pub(super) typing: Option<Instant>,
@@ -199,7 +187,6 @@ impl Default for EditState {
             discarded_for_close: false,
             last_save_failed: false,
             save_failed_notice: None,
-            lit: Default::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             typing: None,
@@ -230,28 +217,6 @@ impl EditState {
         self.kept = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
-    }
-
-    /// Whether the words at the caret, or all those selected, have `format`.
-    pub(super) fn has_format(&self, format: shortcuts::Format) -> bool {
-        let text = self.text();
-        // The caret alone does not tell a double click from a triple one.
-        let at = (self.content.as_ref()).map(|b| (b.editor.cursor(), b.editor.selection()));
-        let mut lit = self.lit.borrow_mut();
-        if !Arc::ptr_eq(&lit.text, text) || lit.at != at {
-            *lit = Lit {
-                text: Arc::clone(text),
-                at,
-                selected: self.selected(),
-                formats: Vec::new(),
-            };
-        }
-        if let Some((_, on)) = lit.formats.iter().find(|(known, _)| *known == format) {
-            return *on;
-        }
-        let on = crate::format::active(text, &lit.selected, format);
-        lit.formats.push((format, on));
-        on
     }
 
     fn buffer(&mut self) -> &mut Buffer {

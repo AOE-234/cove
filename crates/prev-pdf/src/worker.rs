@@ -30,13 +30,12 @@ pub(crate) use save_checked::opened_whole;
 pub use protocol::*;
 
 const DISPLAY_CACHE_PAGES: usize = 48;
-/// Twice the main thread's: MuPDF calls itself once for each level of a nested
-/// file. Only what is touched takes memory.
-const WORKER_STACK: usize = 16 << 20;
 /// Pages Find has open at once, waiting for or being read by a worker.
 const SEARCH_AHEAD: usize = 16;
-/// The longest a search holds up the other requests while it waits for a page.
-const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
+/// Bytes of stack for a thread that reads or draws a page. The engine follows
+/// forms inside forms and patterns inside patterns by calling itself, and the
+/// usual 2 MiB are too few for the depth it allows.
+pub const WORKER_STACK: usize = 16 << 20;
 
 /// Marks work as no longer wanted. Cancelled jobs are skipped and their
 /// futures resolve to `Err(Canceled)`.

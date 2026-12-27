@@ -11,7 +11,7 @@ struct PhotoPane<'a> {
     primary: bool,
     id: iced::widget::Id,
     offset: (f32, f32),
-    bars: Option<&'a laser::NotedBars>,
+    bars: &'a laser::NotedBars,
 }
 
 impl ImageWindow {
@@ -78,10 +78,7 @@ impl ImageWindow {
         } else {
             reading_scroll::decorate(scroll, Bar::Page)
         };
-        match pane.bars {
-            Some(bars) => laser::note_bars(scroll, laser::READING, bars),
-            None => scroll,
-        }
+        laser::note_bars(scroll, laser::READING, pane.bars)
     }
 
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
@@ -107,7 +104,7 @@ impl ImageWindow {
                     primary: true,
                     id: self.canvas_id.clone(),
                     offset: (self.view.0, self.view.1),
-                    bars: Some(&self.main_bars),
+                    bars: &self.main_bars,
                 }),
                 None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
             },
@@ -177,7 +174,7 @@ impl ImageWindow {
                 primary: false,
                 id: pane.scroll_id.clone(),
                 offset: (pane.view.0, pane.view.1),
-                bars: None,
+                bars: &self.split_bars,
             });
             let split_layout = self.split_controls.view(
                 [primary_canvas, split_scroll],
@@ -222,7 +219,7 @@ impl ImageWindow {
         use ui::reading::frame;
         let bottom = markup_bar.is_some();
         let canvas = ui::probe::probe(self.with_canvas_chrome(canvas), &self.split_bounds);
-        let filmstrip = (self.filmstrip_shown() && !self.chrome.narrow.get())
+        let filmstrip = (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get())
             .then(|| frame::sidebar(self.sidebar_view(), SIDEBAR_WIDTH));
         // The photo moves over as these come and go.
         let panels = u8::from(filmstrip.is_some())
@@ -230,18 +227,19 @@ impl ImageWindow {
             | u8::from(side.is_some()) << 2
             | u8::from(bottom) << 3
             | u8::from(self.folder.sidebar_shown()) << 4;
-        let canvas = if self.filmstrip_shown() && filmstrip.is_none() {
-            iced::widget::stack![
-                mouse_area(canvas).on_press(Message::ToggleSidebar),
-                container(self.sidebar_view())
-                    .width(132)
-                    .height(Fill)
-                    .style(ui::reading::menu_surface),
-            ]
-            .into()
-        } else {
-            canvas
-        };
+        let canvas =
+            if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.order.len() > 1 {
+                iced::widget::stack![
+                    mouse_area(canvas).on_press(Message::ToggleSidebar),
+                    container(self.sidebar_view())
+                        .width(132)
+                        .height(Fill)
+                        .style(ui::reading::menu_surface),
+                ]
+                .into()
+            } else {
+                canvas
+            };
         let laser_paused = self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()

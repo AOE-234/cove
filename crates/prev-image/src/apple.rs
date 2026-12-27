@@ -120,11 +120,6 @@ unsafe extern "C" {
         index: usize,
         options: CFTypeRef,
     ) -> CFTypeRef;
-    fn CGImageMetadataCopyTagWithPath(
-        metadata: CFTypeRef,
-        parent: CFTypeRef,
-        path: CFTypeRef,
-    ) -> CFTypeRef;
     fn CGImageMetadataCreateMutableCopy(metadata: CFTypeRef) -> CFTypeRef;
     fn CGImageMetadataRemoveTagWithPath(
         metadata: CFTypeRef,
@@ -637,30 +632,6 @@ fn with_image<T>(
         ))?;
         use_image(&image)
     }
-}
-
-/// Whether macOS finds a place in the notes of any of a photo's pictures.
-pub(crate) fn names_a_place(bytes: &Arc<Vec<u8>>) -> Option<bool> {
-    use std::ptr::null;
-    let source = open(bytes)?.source;
-    // SAFETY: the source, the notes and the path outlive every call, and
-    // each index is below the source's count.
-    unsafe {
-        for index in 0..CGImageSourceGetCount(source.0) {
-            let Some(notes) = Owned::new(CGImageSourceCopyMetadataAtIndex(source.0, index, null()))
-            else {
-                continue;
-            };
-            for path in [c"exif:GPSLatitude", c"exif:GPSLongitude"] {
-                let path = CFStringCreateWithCString(null(), path.as_ptr(), CF_STRING_UTF8);
-                let path = Owned::new(path)?;
-                if Owned::new(CGImageMetadataCopyTagWithPath(notes.0, null(), path.0)).is_some() {
-                    return Some(true);
-                }
-            }
-        }
-    }
-    Some(false)
 }
 
 /// Save upright pixels in their source RGB space, or in sRGB for a gray or

@@ -1065,13 +1065,34 @@ int GetInterval(cmsFloat64Number In, const cmsUInt16Number LutTable[], const str
     return -1;
 }
 
-// Reverse a gamma table
+// Cove: in a table that never goes down GetInterval finds the last entry not
+// above In, and for a rising In that is never before the previous one.
+static
+cmsBool IsRising(const cmsUInt16Number LutTable[], const struct _cms_interp_struc* p)
+{
+    cmsUInt32Number i;
+
+    for (i=0; i < p -> Domain[0]; i++)
+        if (LutTable[i] > LutTable[i+1]) return FALSE;
+
+    return LutTable[0] < LutTable[p ->Domain[0]];
+}
+
+static
+int GetNextInterval(cmsFloat64Number In, const cmsUInt16Number LutTable[], const struct _cms_interp_struc* p, int* i)
+{
+    while (*i + 1 < (int) p -> Domain[0] && LutTable[*i+1] <= In)
+        (*i)++;
+
+    return In >= LutTable[*i] && In <= LutTable[*i+1] ? *i : -1;
+}
+
 cmsToneCurve* CMSEXPORT cmsReverseToneCurveEx(cmsContext ContextID, cmsUInt32Number nResultSamples, const cmsToneCurve* InCurve)
 {
     cmsToneCurve *out;
     cmsFloat64Number a = 0, b = 0, y, x1, y1, x2, y2;
     int i, j;
-    int Ascending;
+    int Ascending, Rising, Last = 0;
 
     _cmsAssert(InCurve != NULL);
 
@@ -1093,6 +1114,7 @@ cmsToneCurve* CMSEXPORT cmsReverseToneCurveEx(cmsContext ContextID, cmsUInt32Num
 
     // We want to know if this is an ascending or descending table
     Ascending = !cmsIsToneCurveDescending(ContextID, InCurve);
+    Rising = IsRising(InCurve->Table16, InCurve->InterpParams);
 
     // Iterate across Y axis
     for (i=0; i < (int) nResultSamples; i++) {
@@ -1100,7 +1122,10 @@ cmsToneCurve* CMSEXPORT cmsReverseToneCurveEx(cmsContext ContextID, cmsUInt32Num
         y = (cmsFloat64Number) i * 65535.0 / (nResultSamples - 1);
 
         // Find interval in which y is within.
-        j = GetInterval(y, InCurve->Table16, InCurve->InterpParams);
+        if (Rising)
+            j = GetNextInterval(y, InCurve->Table16, InCurve->InterpParams, &Last);
+        else
+            j = GetInterval(y, InCurve->Table16, InCurve->InterpParams);
         if (j >= 0) {
 
 

@@ -111,15 +111,6 @@ impl PdfWindow {
     }
 
     pub(super) fn clear_bookmarks(&mut self) -> Task<Message> {
-        self.clear_bookmarks_if(confirm)
-    }
-
-    /// The question stays up as long as the reader likes, so the list, which
-    /// every window shares, is held only once it is answered.
-    pub(super) fn clear_bookmarks_if(
-        &mut self,
-        agreed: impl FnOnce(&str, &str, &str) -> bool,
-    ) -> Task<Message> {
         if self.bookmarks().is_empty() || self.rename_in_progress() {
             return Task::none();
         }
@@ -127,12 +118,16 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pdf-bookmarks-no-home"));
             return Task::none();
         };
-        let count = self.bookmarks().len();
-        if agreed(
-            &crate::fl!("bookmarks-clear-title", count = count),
-            &crate::fl!("bookmarks-clear-detail", file = self.current_file_name()),
-            &crate::fl!("bookmarks-clear-confirm"),
-        ) && let Some((_lock, mut store)) = self.bookmark_store(&path)
+        let Some((_lock, mut store)) = self.bookmark_store(&path) else {
+            return Task::none();
+        };
+        let count = store.get(&self.path).len();
+        if count > 0
+            && confirm(
+                &crate::fl!("bookmarks-clear-title", count = count),
+                &crate::fl!("bookmarks-clear-detail", file = self.current_file_name()),
+                &crate::fl!("bookmarks-clear-confirm"),
+            )
         {
             store.clear(&self.path);
             if self.save_bookmarks(&path, &store) {

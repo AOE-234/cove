@@ -57,6 +57,7 @@ fz_icc_link *fz_new_icc_link(fz_context *ctx,
 	int format,
 	int copy_spots,
 	int premult);
+fz_icc_link *fz_new_icc_link_with_8_bits(fz_context *ctx, fz_icc_link *link, fz_colorspace *src, fz_colorspace *dst);
 void fz_drop_icc_link_imp(fz_context *ctx, fz_storable *link);
 void fz_drop_icc_link(fz_context *ctx, fz_icc_link *link);
 fz_icc_link *fz_find_icc_link(fz_context *ctx,

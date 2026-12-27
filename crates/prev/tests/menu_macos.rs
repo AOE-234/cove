@@ -79,7 +79,7 @@ mod macos {
         use prev::image::window::{Edit, Message};
         use prev::undo::{Label, UndoState};
         use prev_test_kit::formats::photo_fixture;
-        use prev_test_kit::reading::{finish, label_bounds, move_pointer, press_at};
+        use prev_test_kit::reading::{finish, label_bounds, move_pointer, press_at, reading_image};
         use std::time::{Duration, Instant};
 
         let sync = |edits| {
@@ -158,6 +158,13 @@ mod macos {
                 let _ = app.pass(&[iced::Event::Window(iced::window::Event::RedrawRequested(
                     time,
                 ))]);
+                if let Some(out) = std::env::var_os("COVE_UNDO_PICTURES") {
+                    let picture = reading_image(&mut app, false);
+                    assert_eq!(picture.width(), 2 * app.size.width as u32);
+                    picture
+                        .save(std::path::PathBuf::from(out).join(format!("{format}-{button}.png")))
+                        .unwrap();
+                }
                 assert_eq!(label_bounds(&mut app, button).unwrap().center(), pos);
                 assert!(
                     label_bounds(&mut app, &title).is_some(),
@@ -461,7 +468,6 @@ mod macos {
                             "Sharpen Image",
                             "Recognize Text",
                             "Apply Redactions…",
-                            "Export Clean Copy…",
                         ],
                     );
                 }

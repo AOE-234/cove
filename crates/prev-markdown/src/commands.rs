@@ -183,11 +183,6 @@ impl MarkdownWindow {
         self.edit.disk_identity.is_none() && self.error.is_none()
     }
 
-    /// The whole note as it stands, saved or not.
-    pub fn shared_text(&self) -> std::sync::Arc<String> {
-        std::sync::Arc::clone(self.edit.text())
-    }
-
     pub fn has_content(&self) -> bool {
         !self.items.is_empty()
             || ((self.edit.active || self.edit.is_dirty())

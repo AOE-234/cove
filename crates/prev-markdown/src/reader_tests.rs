@@ -226,14 +226,12 @@ fn local_targets_image_discovery_scaling_and_inline_math() {
     );
     assert!(fitting_scale(40000.0, 1.0) * 40000.0 <= PICTURE_SIDE);
 
-    let items: Vec<markdown::Item> = markdown::parse(
-        "![one](a.png)\n\n> ![two](b.png)\n\n- item\n\n  ![three](c.svg)\n\n\
-         | ![four](d.png) | Notes |\n| --- | --- |\n| Lab 1 | ![five](e.png) |\n",
-    )
-    .collect();
+    let items: Vec<markdown::Item> =
+        markdown::parse("![one](a.png)\n\n> ![two](b.png)\n\n- item\n\n  ![three](c.svg)\n")
+            .collect();
     let mut urls = Vec::new();
     image_urls(&items, &mut urls);
-    assert_eq!(urls, ["a.png", "b.png", "c.svg", "d.png", "e.png"]);
+    assert_eq!(urls, ["a.png", "b.png", "c.svg"]);
 
     let style = settings(&Theme::Light, 16.).style;
     let plain = |md: &str| -> String {
@@ -862,53 +860,4 @@ fn local_link_queries_are_not_file_names() {
         Some("/book/a.png".into())
     );
     assert_eq!(local_target(doc, "a%3Fb.png"), Some("/book/a?b.png".into()));
-}
-
-/// The note was closed while its save was still on the way, so it asked what
-/// to do. Once that save is in and nothing is left to write, it goes.
-#[test]
-fn a_question_asked_during_a_save_is_answered_when_the_save_lands() {
-    use iced::futures::{StreamExt, executor::block_on};
-    for typed_more in [false, true] {
-        let (dir, path, mut window) = open_md("first.md", "initial");
-        let next = dir.path().join("second.md");
-        std::fs::write(&next, "next").unwrap();
-        window.edit.content = Some(typed("grade A"));
-        let saving = window.start_save();
-        window.edit.pending_leave = Some(edit::PendingLeave::FollowLink {
-            path: next.clone(),
-            section: None,
-        });
-        if typed_more {
-            window.edit.content = Some(typed("grade A, late"));
-        }
-        let mut stream = iced_runtime::task::into_stream(saving).unwrap();
-        while let Some(action) = block_on(stream.next()) {
-            if let iced_runtime::Action::Output(saved @ Message::SaveFinished(_)) = action {
-                let _ = window.update(saved);
-            }
-        }
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "grade A");
-        // Words typed since still need an answer.
-        assert_eq!(window.edit.pending_leave.is_some(), typed_more);
-        assert_eq!(window.path() == next, !typed_more);
-        assert_eq!(window.has_unsaved_edits(), typed_more);
-    }
-}
-
-#[test]
-fn return_leaves_find_alone_behind_a_question_or_a_menu() {
-    let (_dir, _, mut window) = open_md("notes.md", "Tea and tea\n");
-    let _ = window.update(Message::FocusSearch);
-    assert!(window.search_accepts_return());
-    window.reading.split_options = true;
-    assert!(!window.search_accepts_return());
-    window.reading.split_options = false;
-    window.laser.options_open = true;
-    assert!(!window.search_accepts_return());
-    window.laser.options_open = false;
-    window.edit.conflict_sheet = true;
-    assert!(!window.search_accepts_return());
-    window.edit.conflict_sheet = false;
-    assert!(window.search_accepts_return());
 }

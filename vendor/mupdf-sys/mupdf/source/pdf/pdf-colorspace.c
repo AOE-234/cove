@@ -419,23 +419,20 @@ pdf_load_colorspace_imp(fz_context *ctx, pdf_obj *obj, pdf_cycle_list *cycle_up)
 
 			else
 			{
+				pdf_obj *key = obj;
+
 				sub = pdf_array_get(ctx, obj, 1);
 
-				if (pdf_is_indirect(ctx, obj))
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, obj)) != NULL)
-						return cs;
-				}
-				else if (pdf_is_indirect(ctx, sub))
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, sub)) != NULL)
-						return cs;
-				}
-				else
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, obj)) != NULL)
-						return cs;
-				}
+				/* Cove: only these three are the same whenever their second
+				 * part is. Two palettes can share the colors they are made of. */
+				if (!pdf_is_indirect(ctx, obj) && pdf_is_indirect(ctx, sub) &&
+					(pdf_name_eq(ctx, name, PDF_NAME(ICCBased)) ||
+					pdf_name_eq(ctx, name, PDF_NAME(CalGray)) ||
+					pdf_name_eq(ctx, name, PDF_NAME(CalRGB))))
+					key = sub;
+
+				if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, key)) != NULL)
+					return cs;
 
 				if (pdf_name_eq(ctx, name, PDF_NAME(ICCBased)))
 					cs = load_icc_based(ctx, sub, 1, &cycle);
@@ -464,12 +461,7 @@ pdf_load_colorspace_imp(fz_context *ctx, pdf_obj *obj, pdf_cycle_list *cycle_up)
 				else
 					fz_throw(ctx, FZ_ERROR_SYNTAX, "unknown colorspace %s", pdf_to_name(ctx, name));
 
-				if (pdf_is_indirect(ctx, obj))
-					pdf_store_item(ctx, obj, cs, 1000);
-				else if (pdf_is_indirect(ctx, sub))
-					pdf_store_item(ctx, sub, cs, 1000);
-				else
-					pdf_store_item(ctx, obj, cs, 1000);
+				pdf_store_item(ctx, key, cs, 1000);
 
 				return cs;
 			}

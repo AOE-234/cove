@@ -26,6 +26,12 @@
 typedef struct {
     uint32_t n_symbols;
     Jbig2Image **glyphs;
+    /* What the arithmetic decoder had learned at the end, when a later
+       dictionary goes on from there (7.4.2.2). Or NULL. */
+    Jbig2ArithCx *GB_stats;
+    Jbig2ArithCx *GR_stats;
+    int SDTEMPLATE;
+    bool SDRTEMPLATE;
 } Jbig2SymbolDict;
 
 /* decode a symbol dictionary segment and store the results */

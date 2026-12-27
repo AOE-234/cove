@@ -200,8 +200,7 @@ impl PdfWindow {
                 if let Some((open_palette, picker)) = self.color_picker.as_mut()
                     && *open_palette == palette
                 {
-                    // The custom color beside the row is no slot to replace.
-                    if picker.replace_mode && index != usize::MAX {
+                    if picker.replace_mode {
                         let picked = picker.rgb();
                         let hex = crate::ui::color_picker::format_hex(picked);
                         self.color_prefs
@@ -310,7 +309,16 @@ impl PdfWindow {
                         self.expanded_notes.insert(key);
                     }
                 } else if self.modifiers.shift() {
-                    let ordered = self.shown_notes();
+                    let ordered: Vec<(usize, String)> = self
+                        .notes
+                        .iter()
+                        .flat_map(|(p, notes)| {
+                            notes
+                                .iter()
+                                .filter(|a| Self::note_in_sidebar(a))
+                                .map(move |n| (*p, n.id.clone()))
+                        })
+                        .collect();
                     let target_idx = ordered.iter().position(|entry| entry == &key);
                     let anchor_idx = ordered
                         .iter()

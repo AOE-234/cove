@@ -72,32 +72,3 @@ fn command_shift_t_reopens_a_saved_tab_in_its_slot_without_replaying_the_grade()
     assert_eq!(field_on_disk(&files[0], "name").value, "");
     assert_eq!(field_on_disk(&files[2], "name").value, "");
 }
-
-/// Compares the last tab opened with another, and gives the three as the row
-/// shows them: the two pages at its ends and the waiting tab between them.
-fn compare(d: &mut Driver, window: window::Id) -> [DocId; 3] {
-    let last = d.tabs(window)[2];
-    d.send(Message::Strip(window, tabs::StripMessage::Select(last)));
-    d.send(Message::Perform(window, Action::CompareTabs));
-    let w = &d.prev.windows[&window];
-    assert!(w.pair().is_some());
-    let row = w.row_order().into_iter().map(|at| w.tabs[at].id);
-    row.collect::<Vec<_>>().try_into().unwrap()
-}
-
-#[test]
-fn a_tab_closed_between_two_pages_side_by_side_reopens_in_its_place() {
-    let (_dir, mut d, window, files) = three_tabs();
-    let waiting = compare(&mut d, window)[1];
-    assert_ne!(
-        d.tabs(window)[2],
-        waiting,
-        "it must have a place to return to"
-    );
-    d.send(Message::Strip(window, tabs::StripMessage::Close(waiting)));
-    assert!(d.run_until(LIMIT, |d| d.prev.tab(waiting).is_none()));
-    assert!(d.prev.windows[&window].pair().is_some());
-    d.send(reopen(window));
-    assert!(d.run_until(LIMIT, |d| paths(d, window).len() == 3));
-    assert_eq!(paths(&d, window), files);
-}

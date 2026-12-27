@@ -249,7 +249,7 @@ pub(super) fn heading_pointer<M>(
         ) -> Option<iced::widget::canvas::Action<M>> {
             let previous = *state;
             let bounds = Rectangle {
-                width: self.1.name.1 + super::CHEVRON_SPACE + super::PLATE_X,
+                width: self.1.name.1 + super::CHEVRON_SPACE,
                 height: self.1.name_baseline + super::PLATE_BOTTOM,
                 ..bounds
             };

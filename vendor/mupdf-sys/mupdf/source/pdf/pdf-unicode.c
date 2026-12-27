@@ -28,12 +28,51 @@
 /* Load or synthesize ToUnicode map for fonts */
 
 static void
+remap_part(fz_context *ctx, pdf_cmap *ucs_from_gid, unsigned int cpt, unsigned int gid, unsigned int n,
+	unsigned int low, unsigned int high, unsigned int out)
+{
+	unsigned int from = low > cpt ? low : cpt;
+	unsigned int to = high < cpt + n ? high : cpt + n;
+	if (from <= to)
+		pdf_map_range_to_range(ctx, ucs_from_gid, gid + (from - cpt), gid + (to - cpt), out + (from - low));
+}
+
+static void
 pdf_remap_cmap_range(fz_context *ctx, pdf_cmap *ucs_from_gid,
 	unsigned int cpt, unsigned int gid, unsigned int n, pdf_cmap *ucs_from_cpt)
 {
 	unsigned int k;
 	int ucsbuf[PDF_MRANGE_CAP];
 	int ucslen;
+	int i;
+
+	/* Cove: a font often covers all 65536 codes and maps a few of them. Go
+	 * through the shorter list. A code is in only one of a sorted map's three. */
+	if (!ucs_from_cpt->usecmap && n > (unsigned int)(ucs_from_cpt->rlen + ucs_from_cpt->xlen + ucs_from_cpt->mlen))
+	{
+		for (i = 0; i < ucs_from_cpt->rlen; i++)
+		{
+			pdf_range *r = &ucs_from_cpt->ranges[i];
+			remap_part(ctx, ucs_from_gid, cpt, gid, n, r->low, r->high, r->out);
+		}
+		for (i = 0; i < ucs_from_cpt->xlen; i++)
+		{
+			pdf_xrange *r = &ucs_from_cpt->xranges[i];
+			remap_part(ctx, ucs_from_gid, cpt, gid, n, r->low, r->high, r->out);
+		}
+		for (i = 0; i < ucs_from_cpt->mlen; i++)
+		{
+			unsigned int low = ucs_from_cpt->mranges[i].low;
+			int *many = &ucs_from_cpt->dict[ucs_from_cpt->mranges[i].out];
+			if (low < cpt || low > cpt + n)
+				continue;
+			if (many[0] == 1)
+				pdf_map_range_to_range(ctx, ucs_from_gid, gid + (low - cpt), gid + (low - cpt), many[1]);
+			else if (many[0] > 1)
+				pdf_map_one_to_many(ctx, ucs_from_gid, gid + (low - cpt), many + 1, many[0]);
+		}
+		return;
+	}
 
 	for (k = 0; k <= n; ++k)
 	{

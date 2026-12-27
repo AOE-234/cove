@@ -220,10 +220,6 @@ impl Prev {
                 if let Some(md) = self.markdown_mut(doc) {
                     return md.file_identity() != observed.as_ref();
                 }
-                if let Some(images) = self.images_mut(doc) {
-                    let opened = images.file_identity(path);
-                    return opened.is_some() && opened != *observed;
-                }
                 self.pdf_mut(doc)
                     .and_then(|pdf| pdf.file_stamp())
                     .is_some_and(|stamp| Some(&pdf_file_identity(stamp)) != observed.as_ref())
@@ -314,7 +310,7 @@ impl Prev {
         }
         if dont_ask && self.settings.ask_before_trash {
             self.settings.ask_before_trash = false;
-            self.save_settings_if_writable();
+            self.save_settings();
         }
         self.begin_trash(question)
     }

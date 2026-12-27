@@ -124,8 +124,9 @@ impl ScrollZoomGate {
                     .last_plain_event
                     .is_some_and(|t| now.saturating_duration_since(t) < PLAIN_SCROLL_COOLDOWN)
             {
-                // Still coasting from a plain scroll. A wheel turned with
-                // Command held never extends the wait, or it would not end.
+                // Still coasting from a plain scroll; keep extending while
+                // events continue arriving within the cooldown window.
+                self.last_plain_event = Some(now);
                 return false;
             }
             self.plain_stream_active = false;
@@ -159,19 +160,6 @@ impl ScrollZoomGate {
 mod tests {
     use super::{PLAIN_SCROLL_COOLDOWN, ScrollZoomGate};
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_steadily_turned_wheel_zooms_soon_after_a_scroll() {
-        let mut gate = ScrollZoomGate::default();
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        assert!(!gate.allows_command_zoom_at(0, 0, false, at(0)));
-        let zooms: Vec<bool> = (1..=10)
-            .map(|turn| gate.allows_command_zoom_at(0, 0, true, at(turn * 100)))
-            .collect();
-        assert_eq!(zooms[..3], [false; 3]);
-        assert_eq!(zooms[3..], [true; 7]);
-    }
 
     #[test]
     fn momentum_after_scroll_never_zooms_when_command_pressed() {

@@ -206,11 +206,13 @@ fn settings_switches(dark: bool) {
     for (tab, switches) in pages {
         let mut app = settings_over(fixture(960.), 960., tab);
         for labels in switches {
-            // Rows fade out at the bottom of Settings, and may start below
-            // it. Scroll each clear of there before testing its pixels.
-            let y = switch_bounds(&mut app, labels[0]).unwrap().center_y();
-            if y > 450. {
-                wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);
+            // Updates can put the Edge-Drag row below the Settings footer.
+            // Scroll it into view before testing every choice and its pixels.
+            if labels[0] == "Brief Hold" {
+                let y = label_bounds(&mut app, labels[0]).unwrap().center_y();
+                if y > 450. {
+                    wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);
+                }
             }
             if !(dark && labels[0] == "Warm Cream") {
                 press_through(&mut app, &[labels], 472., dark, "Settings");

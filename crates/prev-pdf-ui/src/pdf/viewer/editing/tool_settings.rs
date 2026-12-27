@@ -208,7 +208,7 @@ impl PdfViewer {
         let before = before.clone();
         let mut after = before.clone();
         change.apply(&mut after.style);
-        if before.kind == Kind::Stamp || before.style == after.style || self.marks_wait() {
+        if before.kind == Kind::Stamp || before.style == after.style {
             return Task::none();
         }
         if after.kind == Kind::FreeText {

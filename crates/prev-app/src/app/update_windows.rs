@@ -20,9 +20,9 @@ impl Prev {
             self.control = false;
             prev::dnd::set_prefer_move(false);
         }
-        let window = self.windows.get_mut(&id).unwrap();
-        window.set_modifiers(Modifiers::empty());
-        window.interrupt_hand_drags();
+        if let Some(images) = self.images_mut(doc) {
+            images.set_modifiers(Modifiers::empty());
+        }
         let mut tasks = Vec::new();
         if self
             .window_drop
@@ -32,6 +32,7 @@ impl Prev {
             tasks.push(self.cancel_window_drop());
         }
         if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.set_modifiers(Modifiers::empty());
             if pdf.has_sibling_tabs() {
                 tasks.push(pdf.commit_typing().map(move |m| Message::Pdf(doc, m)));
             }
@@ -39,6 +40,9 @@ impl Prev {
             pdf.toolbar_focus_lost();
             pdf.cancel_thumbnail_drag();
             pdf.cancel_note_gesture();
+            if let Some(viewer) = pdf.viewer() {
+                viewer.interrupt_hand_drag();
+            }
             if pdf.viewer().is_some_and(|v| v.eraser_active()) {
                 tasks.push(
                     pdf.update(pdf_window::Message::Viewer(
@@ -49,6 +53,7 @@ impl Prev {
             }
         }
         if let Some(md) = self.markdown_mut(doc) {
+            md.set_modifiers(Modifiers::empty());
             md.dismiss_selection_pill();
         }
         Task::batch(tasks)
@@ -264,14 +269,6 @@ impl Prev {
             self.closing.remove(&tab.id);
             self.close_prompts.remove(&tab.id);
             let doc = tab.id;
-            // The tab has left its window, so the place still waiting to be
-            // written is kept here. A PDF may also hold a new sidebar.
-            if let Content::Document(document) = &tab.content
-                && document.pdf.is_none()
-            {
-                let path = document.shown_path().to_owned();
-                self.stage_place(doc, &path);
-            }
             if let Some(pdf) = tab.pdf_mut() {
                 if let Some(place) = pdf.take_pending_sidebar_place() {
                     self.dirty_places.remove(&doc);
@@ -300,7 +297,11 @@ impl Prev {
                 saves.push(write.map(move |reply| Message::FinalSaveDone(doc, reply)));
             } else if !window.closing_native
                 && let Content::Document(document) = &tab.content
-                && document.has_unsaved_edits()
+                && (document.save_state() != SaveState::Saved
+                    || document
+                        .images
+                        .as_ref()
+                        .is_some_and(|images| images.has_unexported_markup()))
             {
                 // A requested close already asked about discarding markup.
                 // An unexpected native close never gave the reader that choice.
@@ -579,15 +580,25 @@ impl Prev {
     }
 
     pub(super) fn on_modifiers(&mut self, id: window::Id, modifiers: Modifiers) -> Task<Message> {
-        if !self.windows.contains_key(&id) {
+        let Some(doc) = self.active(id) else {
             return Task::none();
-        }
+        };
         // Shift, or Command on macOS, moves dropped pages instead of
         // copying them; Ctrl puts drops in the sidebar.
         self.control = prev::dnd::sidebar_shortcut(modifiers);
         self.modifiers = modifiers;
         prev::dnd::set_prefer_move(modifiers.shift() || modifiers.logo());
-        self.windows.get_mut(&id).unwrap().set_modifiers(modifiers);
+        if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.set_modifiers(modifiers);
+        }
+        if let Some(images) = self.images_mut(doc) {
+            images.set_modifiers(modifiers);
+        }
+        // A key press and release can share a frame. Forward both in
+        // order even when the article is covered or being edited.
+        if let Some(md) = self.markdown_mut(doc) {
+            md.set_modifiers(modifiers);
+        }
         Task::none()
     }
 

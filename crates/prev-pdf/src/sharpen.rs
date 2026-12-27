@@ -95,8 +95,7 @@ pub enum Follow {
 }
 
 pub(crate) use replay::{
-    ANNOTATIONS, FigureIndex, diagram_pixels, enhanced, figure_at, follow, page_list, pixels,
-    whole_figure,
+    FigureIndex, diagram_pixels, enhanced, figure_at, follow, page_list, pixels, whole_figure,
 };
 
 /// Called only on a private, whole-document copy. MuPDF assigns a fresh

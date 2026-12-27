@@ -45,6 +45,7 @@ typedef struct pdf_obj pdf_obj;
 
 pdf_obj *pdf_new_int(fz_context *ctx, int64_t i);
 pdf_obj *pdf_new_real(fz_context *ctx, float f);
+pdf_obj *pdf_new_exact_real(fz_context *ctx, float f, double exact); /* Cove: `f`, unrounded for pdf_to_double. */
 pdf_obj *pdf_new_name(fz_context *ctx, const char *str);
 pdf_obj *pdf_new_string(fz_context *ctx, const char *str, size_t len);
 
@@ -106,6 +107,7 @@ typedef struct pdf_cycle_list pdf_cycle_list;
 struct pdf_cycle_list {
 	pdf_cycle_list *up;
 	int num;
+	int depth;
 };
 int pdf_cycle(fz_context *ctx, pdf_cycle_list *here, pdf_cycle_list *prev, pdf_obj *obj);
 
@@ -145,6 +147,8 @@ int pdf_to_bool(fz_context *ctx, pdf_obj *obj);
 int pdf_to_int(fz_context *ctx, pdf_obj *obj);
 int64_t pdf_to_int64(fz_context *ctx, pdf_obj *obj);
 float pdf_to_real(fz_context *ctx, pdf_obj *obj);
+/* Cove: with all the digits it is written with, if it was read from a file. */
+double pdf_to_double(fz_context *ctx, pdf_obj *obj);
 const char *pdf_to_name(fz_context *ctx, pdf_obj *obj);
 const char *pdf_to_text_string(fz_context *ctx, pdf_obj *obj);
 const char *pdf_to_string(fz_context *ctx, pdf_obj *obj, size_t *sizep);

@@ -109,6 +109,9 @@ void fz_drop_outline_iterator(fz_context *ctx, fz_outline_iterator *iter);
 
 /** Structure based API */
 
+/* Cove: bookmarks further down than this are left out. */
+#define FZ_MAX_OUTLINE_DEPTH 256
+
 /**
 	fz_outline is a tree of the outline of a document (also known
 	as table of contents).

@@ -563,15 +563,12 @@ impl Commands {
         second: (Icon, String, crate::shortcuts::Action, Option<M>),
         edits: crate::undo::UndoState,
     ) -> Element<'a, M> {
-        let width = |name: &str, action| {
-            let key = crate::shortcuts::label(action).unwrap_or_default();
-            47. + document::measure(name, 12., ui::font::TEXT)
-                + document::measure(&key, bar::MENU_SHORTCUT_SIZE, ui::font::TEXT)
-        };
         let command =
             |(icon, name, action, message): (Icon, String, crate::shortcuts::Action, Option<M>)| {
                 let key = crate::shortcuts::label(action).unwrap_or_default();
-                let width = width(&name, action);
+                let width = 50.
+                    + document::measure(&name, 12., ui::font::TEXT)
+                    + document::measure(&key, bar::MENU_SHORTCUT_SIZE, ui::font::TEXT);
                 use crate::shortcuts::Action;
                 let help = match action {
                     Action::Undo | Action::Redo => &edits.title(action == Action::Redo),
@@ -592,26 +589,16 @@ impl Commands {
                     ),
                 )
             };
-        // Undo, Export and Tips stand above one another in every menu, so
-        // the symbols beside them line up too.
-        use crate::shortcuts::Action;
-        let widest = [
-            (crate::fl!("menu-undo"), Action::Undo),
-            (crate::fl!("menu-export"), Action::Export),
-            (crate::fl!("reading-cove-tips"), Action::Tips),
-        ]
-        .map(|(name, action)| width(&name, action))
-        .into_iter()
-        .fold(113., f32::max);
         let (left, first) = command(first);
         let (right, second) = command(second);
         if left + right > 234. {
             column![first, second].into()
         } else {
             row![
-                container(first).width(widest.max(left).min(234. - right)),
+                container(first).width(113_f32.max(left).min(234. - right)),
                 second
             ]
+            .spacing(2)
             .into()
         }
     }

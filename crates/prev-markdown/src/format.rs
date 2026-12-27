@@ -438,36 +438,26 @@ fn inline(text: &str, selection: &Range<usize>, format: Format) -> Edits {
         };
         parts = vec![word];
     }
-    // One line's words can be marked together with the next line's.
-    let mut wholes: Vec<Range<usize>> = Vec::new();
     for part in parts {
         if holding(&found, &part).is_some() {
             continue;
         }
-        let mut whole = part.clone();
-        for span in found.iter().filter(|span| overlap(span, &part)) {
-            whole = whole.start.min(span.start)..whole.end.max(span.end);
-        }
-        match wholes.last_mut() {
-            Some(last) if overlap(last, &whole) => last.end = last.end.max(whole.end),
-            _ => wholes.push(whole),
-        }
-    }
-    for whole in wholes {
+        let inside: Vec<_> = found
+            .iter()
+            .filter(|span| span.start < part.end && part.start < span.end)
+            .collect();
+        let start = inside.iter().map(|span| span.start).min();
+        let end = inside.iter().map(|span| span.end).max();
+        let whole = start.map_or(part.start, |s| s.min(part.start))
+            ..end.map_or(part.end, |e| e.max(part.end));
         let mark = mark(&text[whole.clone()], format);
         edits.push((whole.start..whole.start, mark.clone()));
-        for span in found.iter().filter(|span| overlap(span, &whole)) {
+        for span in inside {
             without(&mut edits, span);
         }
         edits.push((whole.end..whole.end, mark));
     }
-    // Marks inside marks come outer pair first; the text is rebuilt in order.
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
     edits
-}
-
-fn overlap(one: &Range<usize>, other: &Range<usize>) -> bool {
-    one.start < other.end && other.start < one.end
 }
 
 fn fence(text: &str, selection: &Range<usize>) -> Edits {

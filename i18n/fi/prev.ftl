@@ -25,17 +25,18 @@ settings-appearance = Ulkoasu
 settings-colors = Värit
 settings-windows = Ikkunat
 settings-default-app = Oletussovellus
-settings-default-app-label = Avaa tiedostot Covella
+settings-default-app-label = Avaa tiedostot previllä
 settings-default-app-note-macos = macOS pyytää vahvistamaan jokaisen tyypin: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP ja AVIF.
-settings-default-app-status = { $set }/{ $total } tiedostotyyppiä avautuu Covella.
+settings-default-app-status = { $set }/{ $total } tiedostotyyppiä avautuu previllä.
 settings-default-app-button = Aseta oletukseksi
-settings-default-app-no-bundle = Avaa Cove kohteesta Cove.app, jotta voit asettaa sen oletukseksi.
-settings-default-app-failed = Coven asettaminen oletukseksi epäonnistui: { $error }
+settings-default-app-no-bundle = Avaa prev kohteesta prev.app, jotta voit asettaa sen oletukseksi.
+settings-default-app-failed = previn asettaminen oletukseksi epäonnistui: { $error }
 settings-storage = Tallennus
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Valitse
 markup-tool-area = Suorakulmainen valinta
 markup-tool-highlight = Korosta
 markup-tool-note = Muistiinpano
@@ -48,6 +49,7 @@ markup-fill-color = Täyttöväri
 markup-text-style = Tekstin tyyli
 markup-text-bold = Lihavointi
 markup-text-italic = Kursivointi
+markup-text-box-color = Laatikon väri
 markup-delete = Poista
 markup-undo = Kumoa
 markup-redo = Tee uudelleen
@@ -120,14 +122,14 @@ signature-no-data-folder = ei datakansiota: HOME-arvoa ei ole asetettu
 signature-removing-stopped = poistaminen keskeytyi
 signature-saving-stopped = tallentaminen keskeytyi
 signature-reading-stopped = lukeminen keskeytyi
-signature-not-an-image = tiedosto ei ole kuva, jota Cove osaa lukea
+signature-not-an-image = tiedosto ei ole kuva, jota prev osaa lukea
 signature-no-frames = kuvassa ei ole ruutuja
 signature-not-found = kuvasta ei löytynyt allekirjoitusta
 
 ## Dragging
 
 drag-pages-need-document = Sivuja voi pudottaa asiakirjaan.
-drag-image-unsupported = Cove ei voi avata tätä kuvaa.
+drag-image-unsupported = prev ei voi avata tätä kuvaa.
 drag-area-failed = Alueen vetäminen epäonnistui: { $error }
 drag-pages-failed = Sivujen vetäminen epäonnistui: { $error }
 drag-start-failed = Vetämisen aloittaminen epäonnistui.
@@ -135,11 +137,12 @@ drag-file-pages = Sivut
 drag-file-one-page = { $name } (sivu { $page })
 drag-file-page-range = { $name } (sivut { $first }–{ $last })
 drag-file-image = Kuva
+}
 
 ## PDF window
 
 pdf-opening = Avataan…
-pdf-open-failed = Cove ei voi avata tätä asiakirjaa
+pdf-open-failed = prev ei voi avata tätä asiakirjaa
 pdf-no-pages = Asiakirjassa ei ole sivuja.
 pdf-document-closed = asiakirja suljettiin
 pdf-keep-original-failed = alkuperäisen version säilyttäminen epäonnistui: { $error }
@@ -245,8 +248,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Aiempien versioiden poistaminen epäonnistui: { $error }
 pages-redact-title = Toteutetaanko mustaukset?
 pages-redact-body = { $count ->
-    [one] Mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnästä tulee musta laatikko. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
-   *[other] { $count } mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnöistä tulee mustia laatikoita. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
+    [one] Mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnästä tulee musta laatikko. Tätä ei voi kumota, ja previn säilyttämät tämän tiedoston aiemmat versiot poistetaan.
+   *[other] { $count } mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnöistä tulee mustia laatikoita. Tätä ei voi kumota, ja previn säilyttämät tämän tiedoston aiemmat versiot poistetaan.
 }
 pages-redact-apply = Toteuta
 
@@ -289,8 +292,8 @@ pages-export-stopped = vieminen keskeytyi
 
 app-start-open = Avaa…
 app-viewer-missing = { $kind }: tätä katseluohjelmaa ei ole vielä tehty.
-app-cannot-open = Cove ei voi avata tämäntyyppistä tiedostoa.
-app-cannot-read = Cove ei voi lukea tätä tiedostoa: { $error }
+app-cannot-open = prev ei voi avata tämäntyyppistä tiedostoa.
+app-cannot-read = prev ei voi lukea tätä tiedostoa: { $error }
 app-kind-pdf = PDF-asiakirja
 app-kind-image = { $format }-kuva
 app-kind-svg = SVG-piirros
@@ -340,6 +343,7 @@ dialog-filter-svg = SVG-piirrokset
 dialog-filter-markdown = Markdown-tiedostot
 dialog-choose-signatures = Valitse allekirjoitusten kansio
 dialog-choose-versions = Valitse versiohistorian kansio
+dialog-choose-bookmarks = Valitse kirjanmerkkitiedosto
 
 ## Command line
 
@@ -368,6 +372,7 @@ settings-appearance-system = Järjestelmä
 settings-appearance-light = Vaalea
 settings-appearance-dark = Tumma
 settings-system-accent-note = Värit muodostetaan järjestelmän korostusväristä.
+settings-system-accent-none = Järjestelmässä ei ole korostusväriä, joten prev käyttää alla valittua.
 settings-accent-chosen-note = Värit muodostetaan alla valitusta väristä.
 settings-animations = Animaatiot
 settings-animations-note = Liukuvat palkit, paneelit ja sivut sekä pehmeästi häivytetyt valikot ja valintaikkunat.
@@ -380,14 +385,14 @@ settings-storage-versions = Versiohistorian kansio
 settings-storage-bookmarks = Kirjanmerkkitiedosto
 settings-storage-apply = Käytä
 settings-storage-choose = Valitse…
-settings-storage-note = Vanhaan paikkaan jo tallennetut tiedostot jäävät sinne; siirrä ne uuteen paikkaan, jos haluat käyttää niitä edelleen. Coven asetukset tallennetaan tiedostoon { $file }.
+settings-storage-note = Vanhaan paikkaan jo tallennetut tiedostot jäävät sinne; siirrä ne uuteen paikkaan, jos haluat käyttää niitä edelleen. previn asetukset tallennetaan tiedostoon { $file }.
 settings-save-failed = Asetusten tallentaminen epäonnistui: { $error }
 settings-no-location = Asetuksille ei ole sijaintia: HOME-arvoa ei ole asetettu
-settings-full-path = Käytä koko polkua, esimerkiksi ~/Documents/Cove.
+settings-full-path = Käytä koko polkua, esimerkiksi ~/Documents/prev.
 settings-path-is-folder = { $path } on kansio, ei tiedosto.
 settings-folder-missing = Kansiota { $path } ei ole. Luo se ensin tai valitse jokin muu.
 settings-path-is-file = { $path } on tiedosto, ei kansio.
-settings-cannot-write = Cove ei voi kirjoittaa kansioon { $path }: { $error }.
+settings-cannot-write = prev ei voi kirjoittaa kansioon { $path }: { $error }.
 
 ## Export dialog
 
@@ -396,6 +401,8 @@ export-format = Tiedostomuoto
 export-quality = Laatu
 export-size = Koko
 export-choose = Vie…
+export-menu-export = Vie…
+export-menu-print = Tulosta…
 export-format-webp = WebP (häviötön)
 export-format-unknown = kuva
 export-quality-low = Matala
@@ -412,6 +419,8 @@ export-stopped = vieminen keskeytyi
 
 ## Image window
 
+image-marked-no-edit = Kuvia, joissa on merkintöjä, ei voi muokata. Säilytä merkinnät viemällä kuva tai poista ne ja sulje merkintäpalkki.
+
 image-loading-stopped = lataaminen keskeytyi
 image-reverting-stopped = palauttaminen keskeytyi
 image-rendering-stopped = piirtäminen keskeytyi
@@ -424,6 +433,7 @@ image-keep-original-failed = Alkuperäisen version säilyttäminen epäonnistui:
 image-save-failed = Tiedoston { $path } tallentaminen epäonnistui: { $error }
 image-markup-start-failed = Merkinnän aloittaminen epäonnistui: { $error }
 image-cannot-edit = Animaatioita ja SVG-piirroksia ei voi muokata.
+image-cannot-mark-up = Animaatioihin ja SVG-piirroksiin ei voi lisätä merkintöjä.
 image-mark-up-wait = Odota, että muokkaus valmistuu, ja lisää sitten merkinnät.
 image-crop-needs-selection = Vedä ensin valinta (Valitse-työkalu) ja rajaa sitten.
 image-size-needed = Anna leveys ja korkeus pikseleinä.
@@ -433,7 +443,7 @@ image-cannot-export-animation = Animaatioita ei voi vielä viedä.
 image-drop-pages = Sivuja voi pudottaa asiakirjaan.
 image-drag-failed = Vetämisen aloittaminen epäonnistui.
 image-picture-save-failed = Kuvan tallentaminen Lataukset-kansioon epäonnistui.
-image-open-failed = Cove ei voi avata tätä kuvaa
+image-open-failed = prev ei voi avata tätä kuvaa
 image-opening = Avataan…
 image-name-mismatch-title = Nimi ei vastaa tiedostomuotoa
 image-name-mismatch = ”{ $name }” tallennetaan { $format }-tiedostona, mutta nimen pääte on .{ $extension }. Muut sovellukset eivät ehkä pysty avaamaan sitä.
@@ -494,7 +504,7 @@ image-close-anyway = Sulje silti
 ## Markdown
 
 markdown-reading-stopped = lukeminen keskeytyi
-markdown-read-failed = Cove ei voi lukea tätä tiedostoa
+markdown-read-failed = prev ei voi lukea tätä tiedostoa
 markdown-draw-failed = Asiakirjan piirtäminen epäonnistui
 markdown-export-size = Koko asiakirja, { $width } × { $height } pikseliä
 markdown-match = { $current }/{ $total }
@@ -576,7 +586,7 @@ error-exif-malformed = EXIF-tiedot ovat virheellisiä
 error-settings-read = asetuksia ei voi lukea: { $detail }
 error-settings-invalid = virheelliset asetukset: { $detail }
 error-remove-location = sijainnin poistaminen epäonnistui: { $error }
-error-location-unsupported = sijaintitiedot voi poistaa JPEG-, PNG-, HEIC-, WebP- ja TIFF-tiedostoista
+error-location-unsupported = sijaintitiedot voi poistaa JPEG-, PNG-, WebP- ja TIFF-tiedostoista
 error-xmp-unsupported = avainsanoja ja kuvauksia voi tallentaa vain JPEG-, PNG- ja WebP-tiedostoihin
 
 ## Formats
@@ -584,13 +594,13 @@ error-xmp-unsupported = avainsanoja ja kuvauksia voi tallentaa vain JPEG-, PNG- 
 format-camera-raw = Kameran RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Tietoja: Cove
+menu-about = Tietoja: prev
 menu-settings = Asetukset…
 menu-services = Palvelut
-menu-hide = Kätke Cove
+menu-hide = Kätke prev
 menu-hide-others = Kätke muut
 menu-show-all = Näytä kaikki
-menu-quit = Lopeta Cove
+menu-quit = Lopeta prev
 menu-file = Arkisto
 menu-open = Avaa…
 menu-clear-recent = Tyhjennä valikko
@@ -610,6 +620,8 @@ menu-find-next = Etsi seuraava
 menu-find-previous = Etsi edellinen
 menu-view = Näytä
 menu-hide-sidebar = Kätke sivupalkki
+menu-thumbnails = Pienoiskuvat
+menu-contents = Sisällysluettelo
 menu-notes = Korostukset ja muistiinpanot
 menu-bookmarks = Kirjanmerkit
 menu-zoom-in = Lähennä
@@ -642,13 +654,13 @@ menu-bring-all-to-front = Tuo kaikki eteen
 settings-tab-general = Yleiset
 settings-tab-agents = Agentit
 settings-allow-outside-control = Salli ulkoinen ohjaus
-settings-allow-outside-control-note = Tekoälyagentit voivat lukea ja muuttaa tiedostojasi Covessa komennon prev --mcp kautta. Cove kysyy ennen jokaista uutta agenttia.
+settings-allow-outside-control-note = Tekoälyagentit voivat lukea ja muuttaa tiedostojasi previssä komennon prev --mcp kautta. prev kysyy ennen jokaista uutta agenttia.
 # $agents is a list of agent names.
 settings-allowed-agents = Sallitut: { $agents }
 settings-forget-agents = Unohda
 # $agent is the agent's name.
-agent-prompt-title = Saako { $agent } ohjata Covea?
-agent-prompt-body = { $agent } pyytää käyttää Coven ulkoista ohjausta avoimien tiedostojesi lukemiseen ja muuttamiseen. Voit poistaa ulkoisen ohjauksen käytöstä Asetuksissa.
+agent-prompt-title = Saako { $agent } ohjata previä?
+agent-prompt-body = { $agent } pyytää käyttää previn ulkoista ohjausta avoimien tiedostojesi lukemiseen ja muuttamiseen. Voit poistaa ulkoisen ohjauksen käytöstä Asetuksissa.
 agent-prompt-allow = Salli
 agent-prompt-deny = Älä salli
 settings-ask-before-note = Kysy ennen kuin agentti:
@@ -660,7 +672,7 @@ agent-ask-read = Saako { $agent } lukea tämän tiedoston?
 agent-ask-view = Saako { $agent } muuttaa näkymää?
 agent-ask-markup = Saako { $agent } lisätä tähän tiedostoon merkintöjä?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } pyytää käyttää toimintoa ”{ $tool }”. Asetuksissa valitset, mistä Cove kysyy.
+agent-ask-body = { $agent } pyytää käyttää toimintoa ”{ $tool }”. Asetuksissa valitset, mistä prev kysyy.
 
 ## The assistant
 
@@ -692,7 +704,7 @@ settings-assistant-change-key = Vaihda avain
 settings-assistant-key-refused = { $provider } hylkäsi tämän avaimen. Tarkista, että se kopioitiin kokonaan ja oikealta tililtä.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } on käynnissä osoitteessa { $address }.
-settings-assistant-no-server = Cove ei löytänyt tältä tietokoneelta käynnissä olevaa { $provider }-palvelinta. Käynnistä se tai anna sen osoite alla.
+settings-assistant-no-server = prev ei löytänyt tältä tietokoneelta käynnissä olevaa { $provider }-palvelinta. Käynnistä se tai anna sen osoite alla.
 settings-assistant-get-server = Hanki { $provider }
 settings-assistant-look-again = Etsi uudelleen
 # Shows the address field, to use a server on another computer.
@@ -748,7 +760,7 @@ assistant-problem-rate-said = { $provider } pyytää hidastamaan: { $message }
 assistant-problem-credit = { $provider } ilmoittaa, ettei tilillä ole saldoa. Uudelle tilille on ensin ostettava saldoa { $provider }-palvelun sivustolta, ennen kuin avain toimii; yritä sitten uudelleen.
 assistant-problem-model = Palvelussa { $provider } ei ole mallia nimeltä { $model }. Tarkista nimi Asetuksissa.
 assistant-problem-unavailable = { $provider } on ruuhkautunut tai siinä on ongelmia. Yritä hetken kuluttua uudelleen.
-assistant-problem-unreachable = Cove ei saanut yhteyttä palveluun { $provider }. Tarkista yhteytesi tai se, että palvelin on käynnissä.
+assistant-problem-unreachable = prev ei saanut yhteyttä palveluun { $provider }. Tarkista yhteytesi tai se, että palvelin on käynnissä.
 assistant-problem-refused = { $model } kieltäytyi vastaamasta.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } ei vastannut: { $message }

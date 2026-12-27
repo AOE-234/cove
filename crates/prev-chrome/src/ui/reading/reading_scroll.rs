@@ -12,8 +12,6 @@ use iced::time::{Duration, Instant};
 use iced::widget::scrollable;
 use iced::{Color, Element, Event, Point, Rectangle, Size, Theme, Vector, window};
 
-use crate::ui::motion::Glide;
-
 /// A pointer this close to the right edge widens a page or sidebar bar, at once.
 pub(crate) const ZONE: f32 = 22.;
 /// A press this close to the right edge takes hold of the bar. Farther in it
@@ -71,48 +69,11 @@ pub fn decorate<'a, M: 'a>(child: impl Into<Element<'a, M>>, kind: Kind) -> Elem
     Element::new(ReadingScroll {
         child: child.into(),
         kind,
-        bar: true,
-        fades: (kind == Kind::Menu).then_some(crate::ui::reading::menu_fill),
-        covered: kind == Kind::Page && COVERED.get(),
     })
 }
-
-/// A list in a dialog, fading out where it goes on past an edge, as menus
-/// do. It draws the list's bar only when `bar` says so; otherwise iced does.
-pub fn on_dialog<'a, M: 'a>(
-    child: impl Into<Element<'a, M>>,
-    kind: Kind,
-    bar: bool,
-) -> Element<'a, M> {
-    Element::new(ReadingScroll {
-        child: child.into(),
-        kind,
-        bar,
-        fades: Some(|theme| crate::ui::Scheme::of(theme).chrome),
-        covered: false,
-    })
-}
-
-thread_local! {
-    static COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Builds a window whose page bar is out of sight while a menu hangs from
-/// the right end of its toolbar, where the two would touch.
-pub(super) fn with_page_bar_covered<R>(covered: bool, build: impl FnOnce() -> R) -> R {
-    let before = COVERED.replace(covered);
-    let built = build();
-    COVERED.set(before);
-    built
-}
-
 struct ReadingScroll<'a, M> {
     child: Element<'a, M>,
     kind: Kind,
-    bar: bool,
-    /// The surface that rows past the top and bottom edges fade into.
-    fades: Option<fn(&Theme) -> Color>,
-    covered: bool,
 }
 
 #[derive(Default)]
@@ -211,11 +172,10 @@ impl Motion {
     }
 }
 
+#[derive(Default)]
 struct State {
     offset: f32,
     motion: Motion,
-    /// How much of the bar shows: none under a menu.
-    shown: Glide,
     grabbed: Option<f32>,
     pointer_left: bool,
 }

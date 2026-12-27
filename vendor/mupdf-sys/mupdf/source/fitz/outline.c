@@ -87,9 +87,6 @@ void fz_drop_outline_iterator(fz_context *ctx, fz_outline_iterator *iter)
 	fz_free(ctx, iter);
 }
 
-/* Cove: bookmarks nested deeper are left out; each level is a call of its own. */
-#define MAX_OUTLINE_DEPTH 256
-
 static void
 load_outline_sub(fz_context *ctx, fz_outline_iterator *iter, fz_outline **tail, char **t, char **u, int depth)
 {
@@ -120,9 +117,7 @@ load_outline_sub(fz_context *ctx, fz_outline_iterator *iter, fz_outline **tail, 
 
 		onode->page = fz_resolve_link(ctx, iter->doc, onode->uri, &onode->x, &onode->y);
 
-		if (depth >= MAX_OUTLINE_DEPTH)
-			continue;
-		res = fz_outline_iterator_down(ctx, iter);
+		res = depth < FZ_MAX_OUTLINE_DEPTH ? fz_outline_iterator_down(ctx, iter) : -1;
 		if (res == 0)
 			load_outline_sub(ctx, iter, &onode->down, t, u, depth + 1);
 		if (res >= 0)
@@ -143,7 +138,7 @@ fz_load_outline_from_iterator(fz_context *ctx, fz_outline_iterator *iter)
 		return NULL;
 
 	fz_try(ctx)
-		load_outline_sub(ctx, iter, tail, &title, &uri, 1);
+		load_outline_sub(ctx, iter, tail, &title, &uri, 0);
 	fz_always(ctx)
 		fz_drop_outline_iterator(ctx, iter);
 	fz_catch(ctx)

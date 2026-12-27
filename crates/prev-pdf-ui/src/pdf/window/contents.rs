@@ -1,7 +1,5 @@
 //! Compact, measured Contents rows. Only abbreviated titles need a tooltip.
 use super::*;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 const PAD: f32 = 5.;
@@ -19,7 +17,6 @@ pub(super) fn list(
 ) -> Element<'static, Message> {
     let mut rows = Vec::new();
     let mut path = vec![];
-    let nested = (viewer.info.outline.iter()).any(|item| !item.children.is_empty());
     let mut stack = vec![viewer.info.outline.iter().enumerate()];
     while let Some(level) = stack.last_mut() {
         let Some((index, item)) = level.next() else {
@@ -27,10 +24,10 @@ pub(super) fn list(
             path.pop();
             continue;
         };
-        // A leaf lines up with titles that have a disclosure before them.
-        // Flat outlines need no extra gutter.
+        // A leaf below a disclosure starts one step beyond its parent's
+        // title, not to the left of it. Flat outlines need no extra gutter.
         let inset = indent(path.len())
-            + if (nested || !path.is_empty()) && item.children.is_empty() {
+            + if !path.is_empty() && item.children.is_empty() {
                 18.
             } else {
                 0.
@@ -41,8 +38,7 @@ pub(super) fn list(
         // Reserve the divider, scroll track, list padding and title insets.
         let available = width - 1. - 8. - PAD * 2. - 20.;
         let room = available - inset - if branch { 18. } else { 0. };
-        let (title, clipped) =
-            (window.contents_fits).fit(&item.title, room, size, available >= WRAP_AT);
+        let (title, clipped) = fit(&item.title, room, size, available >= WRAP_AT);
         let target = match &item.target {
             Some(LinkTarget::Page { index, point }) => Some((*index, *point)),
             Some(LinkTarget::Uri(_)) | None => None,
@@ -67,28 +63,6 @@ pub(super) fn list(
         }
     }
     column(rows).padding(PAD).width(Fill).into()
-}
-
-/// Titles already fitted at this panel width, so that opening or closing one
-/// does not measure all the others again.
-#[derive(Default)]
-pub(super) struct Fits(RefCell<FitsAt>);
-
-type FitsAt = ((u32, bool), HashMap<(String, u32), (String, bool)>);
-
-impl Fits {
-    fn fit(&self, title: &str, room: f32, size: f32, wrap: bool) -> (String, bool) {
-        let (at, known) = &mut *self.0.borrow_mut();
-        // A panel being dragged wider passes many widths.
-        if *at != (size.to_bits(), wrap) || known.len() > 20_000 {
-            *at = (size.to_bits(), wrap);
-            known.clear();
-        }
-        known
-            .entry((title.to_owned(), room.to_bits()))
-            .or_insert_with(|| fit(title, room, size, wrap))
-            .clone()
-    }
 }
 
 pub(super) fn fit(title: &str, room: f32, size: f32, wrap: bool) -> (String, bool) {

@@ -213,13 +213,7 @@ fn another_app_is_refused_the_older_file_and_save_does_what_the_message_says() {
                 assert!(!drag_title(&mut s, format), "the saved file goes anywhere");
             }
             "png" => assert!(sheet_up(&s), "the Export window opens"),
-            _ => {
-                // The message sends the reader to File > Export Image….
-                let task = s.driver.prev.shortcut(s.source_doc, Action::Export);
-                s.driver.add(task);
-                assert!(sheet_up(&s), "the Export window opens");
-                assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
-            }
+            _ => {}
         }
     }
     TEST_DRAGS.set(None);

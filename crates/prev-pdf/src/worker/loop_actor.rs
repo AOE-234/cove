@@ -525,11 +525,8 @@ impl DocumentThread {
                 }));
             }
         } else if let Some(next) = search.ahead.pop_front() {
-            // An edit or a page to show goes ahead of a slow page.
-            match next.recv_timeout(SEARCH_WAIT) {
-                Ok(found) => search.report(found),
-                Err(mpsc::RecvTimeoutError::Timeout) => search.ahead.push_front(next),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+            if let Ok(found) = next.recv() {
+                search.report(found);
             }
         } else {
             let _ = search.events.unbounded_send(SearchEvent::Finished);

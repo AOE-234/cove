@@ -311,7 +311,9 @@ index_load(fz_context *ctx, index_t *index, const uint8_t *base, uint32_t len, u
 	data_offset = 3 + (index->count+1) * os - 1;
 	index->data_offset = data_offset + offset;
 
-	/* The last offset ends where the data starts, and the data is never empty. */
+	/* Cove (CVE-2026-7233): both limits count from the start of the font,
+	 * not from the start of this index. data_offset is the last byte of the
+	 * offset table. */
 	if (index->data_offset >= len)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "Truncated index");
 

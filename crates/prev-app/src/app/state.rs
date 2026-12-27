@@ -251,30 +251,6 @@ impl Window {
         self.accepts_tabs() || matches!(self.active_tab().content, Content::Start(_))
     }
 
-    /// Tells both pages of a comparison which keys are down.
-    pub(super) fn set_modifiers(&mut self, modifiers: Modifiers) {
-        let active = self.active_tab().id;
-        let other = self.pair().and_then(|pair| pair.other(active));
-        for tab in &mut self.tabs {
-            if (tab.id == active || Some(tab.id) == other)
-                && let Content::Document(document) = &mut tab.content
-            {
-                document.set_modifiers(modifiers);
-            }
-        }
-    }
-
-    /// The button came up, or the window went behind, where neither page saw.
-    pub(super) fn interrupt_hand_drags(&self) {
-        for tab in &self.tabs {
-            if let Content::Document(document) = &tab.content
-                && let Some(viewer) = document.pdf.as_ref().and_then(|pdf| pdf.viewer())
-            {
-                viewer.interrupt_hand_drag();
-            }
-        }
-    }
-
     pub fn show_fullscreen(&mut self, fullscreen: bool) {
         self.fullscreen = fullscreen;
         for tab in &mut self.tabs {
@@ -448,10 +424,6 @@ impl Document {
         on_reader!(mut self, r => r.set_fullscreen(fullscreen));
     }
 
-    fn set_modifiers(&mut self, modifiers: Modifiers) {
-        on_reader!(mut self, r => r.set_modifiers(modifiers));
-    }
-
     pub(super) fn set_pointer_inside(&mut self, inside: bool) {
         on_reader!(mut self, r => r.set_pointer_inside(inside));
     }
@@ -598,12 +570,6 @@ impl Document {
         self.images
             .as_ref()
             .map_or(SaveState::Saved, |images| images.save_state())
-    }
-
-    /// Whether the window shows anything its file does not hold.
-    pub(super) fn has_unsaved_edits(&self) -> bool {
-        self.save_state() != SaveState::Saved
-            || (self.images.as_ref()).is_some_and(|images| images.has_unexported_markup())
     }
 
     pub(super) fn ask_unsaved(&mut self) {

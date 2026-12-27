@@ -27,6 +27,7 @@
 #include <math.h>
 
 #include "mupdf/ucdn.h"
+#include "pdf-cove.h"
 
 #define TILE
 
@@ -160,10 +161,12 @@ struct pdf_run_processor
 	 * An entry x, where x < 0 means that -x clips have happened at this
 	 * position. */
 	int nest_depth;
-	int nest_mark[1024];
+	int nest_cap; /* Cove: was 1024, the marks beyond which were an error */
+	int *nest_mark;
 
 	int process_layers;
 	int process_structure;
+	int only_drawing; /* Cove: leaves out what only text needs */
 };
 
 /* Forward definition */
@@ -189,6 +192,17 @@ push_begin_layer(fz_context *ctx, pdf_run_processor *proc, const char *str)
 }
 
 static void
+make_room_for_nest_mark(fz_context *ctx, pdf_run_processor *proc)
+{
+	if (proc->nest_depth == proc->nest_cap)
+	{
+		int cap = fz_maxi(proc->nest_cap * 2, 64);
+		proc->nest_mark = fz_realloc_array(ctx, proc->nest_mark, cap, int);
+		proc->nest_cap = cap;
+	}
+}
+
+static void
 flush_begin_layer(fz_context *ctx, pdf_run_processor *proc)
 {
 	begin_layer_stack *s;
@@ -200,9 +214,7 @@ flush_begin_layer(fz_context *ctx, pdf_run_processor *proc)
 	{
 		s = proc->begin_layer;
 
-		if (proc->nest_depth == nelem(proc->nest_mark))
-			fz_throw(ctx, FZ_ERROR_LIMIT, "layer/clip nesting too deep");
-
+		make_room_for_nest_mark(ctx, proc);
 		proc->nest_mark[proc->nest_depth++] = ++proc->mc_depth;
 
 		fz_begin_layer(ctx, proc->dev, s->layer);
@@ -215,8 +227,7 @@ flush_begin_layer(fz_context *ctx, pdf_run_processor *proc)
 
 static void nest_layer_clip(fz_context *ctx, pdf_run_processor *proc)
 {
-	if (proc->nest_depth == nelem(proc->nest_mark))
-		fz_throw(ctx, FZ_ERROR_LIMIT, "layer/clip nesting too deep");
+	make_room_for_nest_mark(ctx, proc);
 	if (proc->nest_depth > 0 && proc->nest_mark[proc->nest_depth-1] < 0)
 	{
 		/* The last mark was a clip. Just increase that count. */
@@ -257,8 +268,46 @@ typedef struct
 	pdf_obj *softmask;
 	fz_colorspace *softmask_cs;
 	pdf_obj *page_resources;
+	pdf_obj *tr;
 	fz_matrix ctm;
 } softmask_save;
+
+static void
+drop_softmask_save(fz_context *ctx, softmask_save *save)
+{
+	pdf_drop_obj(ctx, save->softmask);
+	fz_drop_colorspace(ctx, save->softmask_cs);
+	pdf_drop_obj(ctx, save->page_resources);
+	pdf_drop_obj(ctx, save->tr);
+}
+
+/* Cove: a form or a pattern has a path of its own. One left unfinished in it, or
+ * a W that nothing followed, has no effect on what comes after. */
+typedef struct
+{
+	fz_path *path;
+	int clip, clip_even_odd;
+} path_save;
+
+static void
+begin_own_path(fz_context *ctx, pdf_run_processor *pr, path_save *save)
+{
+	fz_path *own = fz_new_path(ctx);
+	save->path = pr->path;
+	save->clip = pr->clip;
+	save->clip_even_odd = pr->clip_even_odd;
+	pr->path = own;
+	pr->clip = 0;
+}
+
+static void
+end_own_path(fz_context *ctx, pdf_run_processor *pr, path_save *save)
+{
+	fz_drop_path(ctx, pr->path);
+	pr->path = save->path;
+	pr->clip = save->clip;
+	pr->clip_even_odd = save->clip_even_odd;
+}
 
 static fz_function *
 load_transfer_function(fz_context *ctx, pdf_obj *obj)
@@ -283,12 +332,34 @@ begin_softmask(fz_context *ctx, pdf_run_processor *pr, softmask_save *save, fz_r
 	fz_function *tr = NULL;
 	float save_alpha_fill;
 	float save_alpha_stroke;
+	float outside = 0; /* what the mask is where its form has nothing */
 
 	fz_var(tr);
 
-	save->softmask = softmask;
 	if (softmask == NULL)
 		return gstate;
+
+	if (gstate->softmask_tr)
+	{
+		fz_try(ctx)
+			tr = load_transfer_function(ctx, gstate->softmask_tr);
+		fz_catch(ctx)
+		{
+			fz_rethrow_if(ctx, FZ_ERROR_TRYLATER);
+			fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+			fz_report_error(ctx);
+			fz_warn(ctx, "ignoring broken transfer function of soft mask");
+		}
+		if (tr)
+		{
+			const float nothing = 0;
+			fz_eval_function(ctx, tr, &nothing, 1, &outside, 1);
+		}
+	}
+
+	save->softmask = softmask;
+	save->tr = gstate->softmask_tr;
+	gstate->softmask_tr = NULL;
 	save->softmask_cs = softmask_cs;
 	save->page_resources = gstate->softmask_resources;
 	save->ctm = gstate->softmask_ctm;
@@ -303,7 +374,7 @@ begin_softmask(fz_context *ctx, pdf_run_processor *pr, softmask_save *save, fz_r
 	if (gstate->luminosity && !mask_colorspace)
 		mask_colorspace = fz_device_gray(ctx);
 
-	if (gstate->luminosity)
+	if (gstate->luminosity || outside != 0)
 		mask_bbox = fz_infinite_rect;
 	else
 	{
@@ -324,13 +395,6 @@ begin_softmask(fz_context *ctx, pdf_run_processor *pr, softmask_save *save, fz_r
 
 	fz_try(ctx)
 	{
-		if (gstate->softmask_tr)
-		{
-			tr = load_transfer_function(ctx, gstate->softmask_tr);
-			pdf_drop_obj(ctx, gstate->softmask_tr);
-			gstate->softmask_tr = NULL;
-		}
-
 		fz_begin_mask(ctx, pr->dev, mask_bbox, gstate->luminosity, mask_colorspace, gstate->softmask_bc, gstate->fill.color_params);
 		gstate->blendmode = 0;
 		pdf_run_xobject(ctx, pr, softmask, save->page_resources, fz_identity, 1);
@@ -366,9 +430,12 @@ end_softmask(fz_context *ctx, pdf_run_processor *pr, softmask_save *save)
 	gstate->softmask = save->softmask;
 	gstate->softmask_cs = save->softmask_cs;
 	gstate->softmask_resources = save->page_resources;
+	gstate->softmask_tr = save->tr;
 	gstate->softmask_ctm = save->ctm;
 	save->softmask = NULL;
+	save->softmask_cs = NULL;
 	save->page_resources = NULL;
+	save->tr = NULL;
 
 	fz_pop_clip(ctx, pr->dev);
 }
@@ -413,15 +480,13 @@ pdf_show_shade(fz_context *ctx, pdf_run_processor *pr, fz_shade *shd)
 
 		/* FIXME: The gstate->ctm in the next line may be wrong; maybe
 		 * it should be the parent gstates ctm? */
-		fz_fill_shade(ctx, pr->dev, shd, gstate->ctm, gstate->fill.alpha, gstate->fill.color_params);
+		pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, shd, gstate->ctm, gstate->fill.alpha, gstate->fill.color_params);
 
 		pdf_end_group(ctx, pr, &softmask);
 	}
 	fz_catch(ctx)
 	{
-		pdf_drop_obj(ctx, softmask.softmask);
-		fz_drop_colorspace(ctx, softmask.softmask_cs);
-		pdf_drop_obj(ctx, softmask.page_resources);
+		drop_softmask_save(ctx, &softmask);
 		fz_rethrow(ctx);
 	}
 }
@@ -613,8 +678,127 @@ pdf_grestore(fz_context *ctx, pdf_run_processor *pr)
 	}
 }
 
-static pdf_gstate *
-pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int pat_gstate_num, fz_rect area, int what)
+/* Cove: draws one cell of a pattern, and has the device repeat it. */
+static void
+show_pattern_tile(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int id, fz_rect area, fz_matrix ptm)
+{
+	int cached = fz_begin_tile_tid(ctx, pr->dev, area, pat->bbox, pat->xstep, pat->ystep, ptm, id, pat->document->super.id);
+	if (!cached)
+	{
+		int oldbot = pr->gbot;
+		/* The cell is not where any one of its copies is on the page. */
+		fz_cove_target *target = ctx->cove_target;
+
+		pr->gstate[pr->gtop].ctm = ptm;
+		pr->gbot = pr->gtop;
+
+		pdf_gsave(ctx, pr);
+		ctx->cove_target = NULL;
+		fz_try(ctx)
+			pdf_process_contents(ctx, (pdf_processor*)pr, pat->document, pat->resources, pat->contents, NULL, NULL);
+		fz_always(ctx)
+			ctx->cove_target = target;
+		fz_catch(ctx)
+			fz_rethrow(ctx);
+		pdf_grestore(ctx, pr);
+
+		while (pr->gtop > pr->gbot)
+			pdf_grestore(ctx, pr);
+		pr->gbot = oldbot;
+	}
+	fz_end_tile(ctx, pr->dev);
+}
+
+/* Cove: cells smaller than this are never seen, at any zoom. */
+#define TINY_CELL 0.01f
+
+/* Cove: whether the cells of a pattern show only as their average color.
+ * Cells that overlap have none. */
+static int
+is_tiny_pattern(const pdf_pattern *pat, fz_matrix ptm)
+{
+	float xstep = fabsf(pat->xstep), ystep = fabsf(pat->ystep);
+
+	return xstep > 0 && hypotf(ptm.a, ptm.b) * xstep < TINY_CELL && xstep >= (pat->bbox.x1 - pat->bbox.x0) * 0.999f
+		&& ystep > 0 && hypotf(ptm.c, ptm.d) * ystep < TINY_CELL && ystep >= (pat->bbox.y1 - pat->bbox.y0) * 0.999f;
+}
+
+/* Cove: the color of a pattern as seen from far away: that of a single pixel,
+ * drawn apart, that holds one cell. Drawing the cells themselves would also run
+ * into the smallest numbers a matrix can have, and patterns that hold patterns
+ * can have more of them than there is time for. */
+static void
+find_tiny_pattern_color(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int id, unsigned char rgba[4])
+{
+	fz_matrix cell = fz_pre_translate(fz_scale(1 / fabsf(pat->xstep), 1 / fabsf(pat->ystep)), -pat->bbox.x0, -pat->bbox.y0);
+	fz_device *dev = pr->dev;
+	int layers = pr->process_layers, structure = pr->process_structure;
+	int gtop = pr->gtop, gbot = pr->gbot;
+	fz_pixmap *pixel = NULL;
+	fz_device *pixel_dev = NULL;
+
+	fz_var(pixel);
+	fz_var(pixel_dev);
+
+	fz_try(ctx)
+	{
+		pixel = fz_new_pixmap(ctx, fz_device_rgb(ctx), 1, 1, NULL, 1);
+		fz_clear_pixmap(ctx, pixel);
+		pixel_dev = fz_new_draw_device(ctx, fz_identity, pixel);
+		if (pr->default_cs)
+			fz_set_default_colorspaces(ctx, pixel_dev, pr->default_cs);
+
+		pr->dev = pixel_dev;
+		pr->process_layers = pr->process_structure = 0;
+		pr->gstate[pr->gparent].ctm = cell;
+		show_pattern_tile(ctx, pr, pat, id, pat->bbox, cell);
+		fz_close_device(ctx, pixel_dev);
+		memcpy(rgba, pixel->samples, 4);
+	}
+	fz_always(ctx)
+	{
+		pr->gbot = gtop;
+		while (pr->gtop > gtop)
+			pdf_grestore(ctx, pr);
+		pr->gbot = gbot;
+		pr->dev = dev;
+		pr->process_layers = layers;
+		pr->process_structure = structure;
+		fz_drop_device(ctx, pixel_dev);
+		fz_drop_pixmap(ctx, pixel);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
+static void
+show_tiny_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int id, fz_rect area)
+{
+	unsigned char rgba[4];
+	float color[3];
+	fz_path *path;
+
+	find_tiny_pattern_color(ctx, pr, pat, id, rgba);
+	if (rgba[3] == 0)
+		return;
+	color[0] = (float)rgba[0] / rgba[3];
+	color[1] = (float)rgba[1] / rgba[3];
+	color[2] = (float)rgba[2] / rgba[3];
+
+	path = fz_new_path(ctx);
+	fz_try(ctx)
+	{
+		fz_rectto(ctx, path, area.x0, area.y0, area.x1, area.y1);
+		fz_fill_path(ctx, pr->dev, path, 0, fz_identity, fz_device_rgb(ctx), color, rgba[3] / 255.0f, fz_default_color_params);
+	}
+	fz_always(ctx)
+		fz_drop_path(ctx, path);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
+static void
+show_pattern_cells(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int pat_gstate_num, fz_rect area, int what)
 {
 	pdf_gstate *gstate;
 	pdf_gstate *pat_gstate;
@@ -623,7 +807,6 @@ pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int p
 	int x0, y0, x1, y1;
 	float fx0, fy0, fx1, fy1;
 	fz_rect local_area;
-	int oldbot;
 	int id;
 
 	pdf_gsave(ctx, pr);
@@ -698,6 +881,9 @@ pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int p
 		float t = fy0; fy0 = fy1; fy1 = t;
 	}
 
+	if (is_tiny_pattern(pat, ptm))
+		show_tiny_pattern(ctx, pr, pat, id, area);
+	else
 #ifdef TILE
 	/* We have tried various formulations in the past, but this one is
 	 * best we've found; only use it as a tile if a whole repeat is
@@ -707,28 +893,10 @@ pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int p
 #else
 	if (0)
 #endif
-	{
-		int cached = fz_begin_tile_tid(ctx, pr->dev, local_area, pat->bbox, pat->xstep, pat->ystep, ptm, id, pat->document->super.id);
-		if (!cached)
-		{
-			gstate->ctm = ptm;
-
-			oldbot = pr->gbot;
-			pr->gbot = pr->gtop;
-
-			pdf_gsave(ctx, pr);
-			pdf_process_contents(ctx, (pdf_processor*)pr, pat->document, pat->resources, pat->contents, NULL, NULL);
-			pdf_grestore(ctx, pr);
-
-			while (pr->gtop > pr->gbot)
-				pdf_grestore(ctx, pr);
-			pr->gbot = oldbot;
-		}
-		fz_end_tile(ctx, pr->dev);
-	}
+		show_pattern_tile(ctx, pr, pat, id, local_area, ptm);
 	else
 	{
-		int x, y;
+		int x, y, oldbot;
 
 		/* When calculating the number of tiles required, we adjust by
 		 * a small amount to allow for rounding errors. By choosing
@@ -785,6 +953,54 @@ pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int p
 	pr->gparent = gparent_save;
 
 	pdf_grestore(ctx, pr);
+}
+
+/* Share the fallback budget across processors, including Type 3 glyphs. */
+static void
+count_expansion(fz_context *ctx, fz_device *dev)
+{
+	if (dev->pdf_expansions >= 1000000)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "too many PDF forms or patterns");
+	dev->pdf_expansions++;
+}
+
+static pdf_gstate *
+pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int pat_gstate_num, fz_rect area, int what)
+{
+	pdf_cycle_list cycle_here;
+	pdf_cycle_list *cycle_up = pr->cycle;
+	path_save own_path;
+
+	/* Cove: the cells of a pattern that is enlarged enough are each larger
+	 * than the page, and most of what they are filled with does not show. */
+	area = fz_intersect_rect(area, fz_device_current_scissor(ctx, pr->dev));
+
+	if (area.x0 <= area.x1 && area.y0 <= area.y1 && !pr->super.hidden)
+	{
+		pdf_gstate *gstate = pr->gstate + pr->gtop;
+		pdf_material *mat = what == PDF_FILL ? &gstate->fill : &gstate->stroke;
+		int n = pat->ismask && pdf_cove_is_plain(ctx, pr->default_cs, mat->colorspace) ? fz_colorspace_n(ctx, mat->colorspace) : 0;
+		if (pdf_cove_run_pattern(ctx, pr->dev, pr->default_cs, pat, area, pr->gstate[pat_gstate_num].ctm, n, mat->v, mat->color_params))
+			return gstate;
+	}
+
+	/* Cove: a pattern may not be inside itself, and has to move from cell to cell. */
+	if (area.x0 <= area.x1 && area.y0 <= area.y1 && pat->xstep != 0 && pat->ystep != 0
+		&& !pdf_cycle(ctx, &cycle_here, cycle_up, pat->contents))
+	{
+		count_expansion(ctx, pr->dev);
+		begin_own_path(ctx, pr, &own_path);
+		pr->cycle = &cycle_here;
+		fz_try(ctx)
+			show_pattern_cells(ctx, pr, pat, pat_gstate_num, area, what);
+		fz_always(ctx)
+		{
+			end_own_path(ctx, pr, &own_path);
+			pr->cycle = cycle_up;
+		}
+		fz_catch(ctx)
+			fz_rethrow(ctx);
+	}
 
 	return pr->gstate + pr->gtop;
 }
@@ -800,7 +1016,8 @@ pdf_show_image_imp(fz_context *ctx, pdf_run_processor *pr, fz_image *image, fz_m
 
 	if (image->colorspace)
 	{
-		fz_fill_image(ctx, pr->dev, image, image_ctm, gstate->fill.alpha, cp);
+		if (!pdf_cove_fill_image(ctx, pr->dev, pr->default_cs, image, image_ctm, gstate->fill.alpha, cp))
+			fz_fill_image(ctx, pr->dev, image, image_ctm, gstate->fill.alpha, cp);
 	}
 	else if (gstate->fill.kind == PDF_MAT_COLOR)
 	{
@@ -808,14 +1025,20 @@ pdf_show_image_imp(fz_context *ctx, pdf_run_processor *pr, fz_image *image, fz_m
 	}
 	else if (gstate->fill.kind == PDF_MAT_PATTERN && gstate->fill.pattern)
 	{
+		if (gstate->fill.alpha == 0)
+			return;
+		if (gstate->fill.alpha != 1)
+			fz_begin_group(ctx, pr->dev, bbox, NULL, 0, 0, FZ_BLEND_NORMAL, gstate->fill.alpha);
 		fz_clip_image_mask(ctx, pr->dev, image, image_ctm, bbox);
 		gstate = pdf_show_pattern(ctx, pr, gstate->fill.pattern, gstate->fill.gstate_num, bbox, PDF_FILL);
 		fz_pop_clip(ctx, pr->dev);
+		if (gstate->fill.alpha != 1)
+			fz_end_group(ctx, pr->dev);
 	}
 	else if (gstate->fill.kind == PDF_MAT_SHADE && gstate->fill.shade)
 	{
 		fz_clip_image_mask(ctx, pr->dev, image, image_ctm, bbox);
-		fz_fill_shade(ctx, pr->dev, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, cp);
+		pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, cp);
 		fz_pop_clip(ctx, pr->dev);
 	}
 }
@@ -869,9 +1092,7 @@ pdf_show_image(fz_context *ctx, pdf_run_processor *pr, fz_image *image)
 		}
 		fz_catch(ctx)
 		{
-			pdf_drop_obj(ctx, softmask.softmask);
-			fz_drop_colorspace(ctx, softmask.softmask_cs);
-			pdf_drop_obj(ctx, softmask.page_resources);
+			drop_softmask_save(ctx, &softmask);
 			fz_rethrow(ctx);
 		}
 	}
@@ -943,8 +1164,10 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
 			case PDF_MAT_NONE:
 				break;
 			case PDF_MAT_COLOR:
-				fz_fill_path(ctx, pr->dev, path, even_odd, gstate->ctm,
-					gstate->fill.colorspace, gstate->fill.v, gstate->fill.alpha, gstate->fill.color_params);
+				if (!pdf_cove_fill_path(ctx, pr->dev, pr->default_cs, path, even_odd, gstate->ctm,
+						gstate->fill.colorspace, gstate->fill.v, gstate->fill.alpha, gstate->fill.color_params))
+					fz_fill_path(ctx, pr->dev, path, even_odd, gstate->ctm,
+						gstate->fill.colorspace, gstate->fill.v, gstate->fill.alpha, gstate->fill.color_params);
 				break;
 			case PDF_MAT_PATTERN:
 				if (!gstate->fill.pattern)
@@ -964,7 +1187,7 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
 				{
 					fz_clip_path(ctx, pr->dev, path, even_odd, gstate->ctm, bbox);
 					/* The cluster and page 2 of patterns.pdf shows that fz_fill_shade should NOT be called with gstate->ctm. */
-					fz_fill_shade(ctx, pr->dev, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, gstate->fill.color_params);
+					pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, gstate->fill.color_params);
 					fz_pop_clip(ctx, pr->dev);
 				}
 				break;
@@ -978,8 +1201,10 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
 			case PDF_MAT_NONE:
 				break;
 			case PDF_MAT_COLOR:
-				fz_stroke_path(ctx, pr->dev, path, gstate->stroke_state, gstate->ctm,
-					gstate->stroke.colorspace, gstate->stroke.v, gstate->stroke.alpha, gstate->stroke.color_params);
+				if (!pdf_cove_stroke_path(ctx, pr->dev, pr->doc, pr->default_cs, path, gstate->stroke_state, gstate->ctm,
+						gstate->stroke.colorspace, gstate->stroke.v, gstate->stroke.alpha, gstate->stroke.color_params))
+					fz_stroke_path(ctx, pr->dev, path, gstate->stroke_state, gstate->ctm,
+						gstate->stroke.colorspace, gstate->stroke.v, gstate->stroke.alpha, gstate->stroke.color_params);
 				break;
 			case PDF_MAT_PATTERN:
 				if (!gstate->stroke.pattern)
@@ -998,7 +1223,7 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
 				if (gstate->stroke.shade)
 				{
 					fz_clip_stroke_path(ctx, pr->dev, path, gstate->stroke_state, gstate->ctm, bbox);
-					fz_fill_shade(ctx, pr->dev, gstate->stroke.shade, pr->gstate[gstate->stroke.gstate_num].ctm, gstate->stroke.alpha, gstate->stroke.color_params);
+					pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, gstate->stroke.shade, pr->gstate[gstate->stroke.gstate_num].ctm, gstate->stroke.alpha, gstate->stroke.color_params);
 					fz_pop_clip(ctx, pr->dev);
 				}
 				break;
@@ -1025,9 +1250,7 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
 	}
 	fz_catch(ctx)
 	{
-		pdf_drop_obj(ctx, softmask.softmask);
-		fz_drop_colorspace(ctx, softmask.softmask_cs);
-		pdf_drop_obj(ctx, softmask.page_resources);
+		drop_softmask_save(ctx, &softmask);
 		fz_rethrow(ctx);
 	}
 }
@@ -1117,11 +1340,15 @@ pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 					gstate->fill.colorspace, gstate->fill.v, gstate->fill.alpha, gstate->fill.color_params);
 				break;
 			case PDF_MAT_PATTERN:
-				if (gstate->fill.pattern)
+				if (gstate->fill.pattern && gstate->fill.alpha != 0)
 				{
+					if (gstate->fill.alpha != 1)
+						fz_begin_group(ctx, pr->dev, tb, NULL, 0, 0, FZ_BLEND_NORMAL, gstate->fill.alpha);
 					fz_clip_text(ctx, pr->dev, text, gstate->ctm, tb);
 					gstate = pdf_show_pattern(ctx, pr, gstate->fill.pattern, gstate->fill.gstate_num, tb, PDF_FILL);
 					fz_pop_clip(ctx, pr->dev);
+					if (gstate->fill.alpha != 1)
+						fz_end_group(ctx, pr->dev);
 				}
 				break;
 			case PDF_MAT_SHADE:
@@ -1129,7 +1356,7 @@ pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 				{
 					fz_clip_text(ctx, pr->dev, text, gstate->ctm, tb);
 					/* Page 2 of patterns.pdf shows that fz_fill_shade should NOT be called with gstate->ctm */
-					fz_fill_shade(ctx, pr->dev, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, gstate->fill.color_params);
+					pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, gstate->fill.shade, pr->gstate[gstate->fill.gstate_num].ctm, gstate->fill.alpha, gstate->fill.color_params);
 					fz_pop_clip(ctx, pr->dev);
 				}
 				break;
@@ -1147,18 +1374,22 @@ pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 					gstate->stroke.colorspace, gstate->stroke.v, gstate->stroke.alpha, gstate->stroke.color_params);
 				break;
 			case PDF_MAT_PATTERN:
-				if (gstate->stroke.pattern)
+				if (gstate->stroke.pattern && gstate->stroke.alpha != 0)
 				{
+					if (gstate->stroke.alpha != 1)
+						fz_begin_group(ctx, pr->dev, tb, NULL, 0, 0, FZ_BLEND_NORMAL, gstate->stroke.alpha);
 					fz_clip_stroke_text(ctx, pr->dev, text, gstate->stroke_state, gstate->ctm, tb);
 					gstate = pdf_show_pattern(ctx, pr, gstate->stroke.pattern, gstate->stroke.gstate_num, tb, PDF_STROKE);
 					fz_pop_clip(ctx, pr->dev);
+					if (gstate->stroke.alpha != 1)
+						fz_end_group(ctx, pr->dev);
 				}
 				break;
 			case PDF_MAT_SHADE:
 				if (gstate->stroke.shade)
 				{
 					fz_clip_stroke_text(ctx, pr->dev, text, gstate->stroke_state, gstate->ctm, tb);
-					fz_fill_shade(ctx, pr->dev, gstate->stroke.shade, pr->gstate[gstate->stroke.gstate_num].ctm, gstate->stroke.alpha, gstate->stroke.color_params);
+					pdf_cove_fill_shade(ctx, pr->dev, pr->default_cs, gstate->stroke.shade, pr->gstate[gstate->stroke.gstate_num].ctm, gstate->stroke.alpha, gstate->stroke.color_params);
 					fz_pop_clip(ctx, pr->dev);
 				}
 				break;
@@ -1184,9 +1415,7 @@ pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 	}
 	fz_catch(ctx)
 	{
-		pdf_drop_obj(ctx, softmask.softmask);
-		fz_drop_colorspace(ctx, softmask.softmask_cs);
-		pdf_drop_obj(ctx, softmask.page_resources);
+		drop_softmask_save(ctx, &softmask);
 		fz_rethrow(ctx);
 	}
 
@@ -1284,9 +1513,9 @@ pdf_show_char(fz_context *ctx, pdf_run_processor *pr, int cid, fz_text_language 
 		pdf_gstate *stroke_gstate = NULL;
 		pdf_gsave(ctx, pr);
 		gstate = pr->gstate + pr->gtop;
-		if (gstate->fill.kind == PDF_MAT_PATTERN && gstate->fill.gstate_num >= 0)
+		if ((gstate->fill.kind == PDF_MAT_PATTERN || gstate->fill.kind == PDF_MAT_SHADE) && gstate->fill.gstate_num >= 0)
 			fill_gstate = pr->gstate + gstate->fill.gstate_num;
-		if (gstate->stroke.kind == PDF_MAT_PATTERN && gstate->stroke.gstate_num >= 0)
+		if ((gstate->stroke.kind == PDF_MAT_PATTERN || gstate->stroke.kind == PDF_MAT_SHADE) && gstate->stroke.gstate_num >= 0)
 			stroke_gstate = pr->gstate + gstate->stroke.gstate_num;
 		pdf_drop_font(ctx, gstate->text.font);
 		gstate->text.font = NULL; /* don't inherit the current font... */
@@ -1295,6 +1524,13 @@ pdf_show_char(fz_context *ctx, pdf_run_processor *pr, int cid, fz_text_language 
 		pdf_grestore(ctx, pr);
 		/* Render text invisibly so that it can still be extracted. */
 		pr->tos.text_mode = 3;
+	}
+
+	if (pr->only_drawing)
+	{
+		fz_show_glyph_aux(ctx, pr->tos.text, fontdesc->font, trm, adv, gid, FZ_REPLACEMENT_CHARACTER, cid, fontdesc->wmode, 0, FZ_BIDI_NEUTRAL, lang);
+		pdf_tos_move_after_char(ctx, &pr->tos);
+		return;
 	}
 
 	ucslen = 0;
@@ -1399,7 +1635,7 @@ lookup_mcid(fz_context *ctx, pdf_run_processor *proc, pdf_obj *val)
 	pdf_obj *mcid;
 	int id;
 
-	if (proc->struct_parent == -1)
+	if (proc->struct_parent == -1 || proc->only_drawing)
 		return NULL;
 
 	mcid = pdf_dict_get(ctx, val, PDF_NAME(MCID));
@@ -1418,7 +1654,7 @@ find_lang_from_mc(fz_context *ctx, pdf_run_processor *pr)
 {
 	marked_content_stack *mc;
 
-	for (mc = pr->marked_content; mc != NULL; mc = mc->next)
+	for (mc = pr->only_drawing ? NULL : pr->marked_content; mc != NULL; mc = mc->next)
 	{
 		size_t len;
 		const char *lang;
@@ -1686,8 +1922,12 @@ pdf_set_pattern(fz_context *ctx, pdf_run_processor *pr, int what, pdf_pattern *p
 static void
 begin_metatext(fz_context *ctx, pdf_run_processor *proc, pdf_obj *val, pdf_obj *mcid, fz_metatext meta, pdf_obj *name)
 {
-	pdf_obj *text = pdf_dict_get(ctx, val, name);
+	pdf_obj *text;
 
+	if (proc->only_drawing)
+		return;
+
+	text = pdf_dict_get(ctx, val, name);
 	if (!text)
 		text = pdf_dict_get(ctx, mcid, name);
 	if (!text)
@@ -1701,8 +1941,12 @@ begin_metatext(fz_context *ctx, pdf_run_processor *proc, pdf_obj *val, pdf_obj *
 static void
 end_metatext(fz_context *ctx, pdf_run_processor *proc, pdf_obj *val, pdf_obj *mcid, pdf_obj *name)
 {
-	pdf_obj *text = pdf_dict_get(ctx, val, name);
+	pdf_obj *text;
 
+	if (proc->only_drawing)
+		return;
+
+	text = pdf_dict_get(ctx, val, name);
 	if (!text)
 		text = pdf_dict_get(ctx, mcid, name);
 	if (!text)
@@ -2020,12 +2264,19 @@ send_begin_structure(fz_context *ctx, pdf_run_processor *proc, pdf_obj *mc_dict)
 		pdf_obj *tag;
 		int idx;
 		pdf_obj *slowptr = send;
-		int slow = 0;
+		int slow = 0, depth = 0;
 
 		/* Run up the ancestor stack, looking for the first child of mcid_sent.
 		 * That's the one we need to send next. */
 		while (1) {
 			pdf_obj *p = pdf_dict_get(ctx, send, PDF_NAME(P));
+
+			if (++depth > 1000)
+			{
+				fz_warn(ctx, "Structure tree too deep. Ignoring structure.");
+				proc->broken_struct_tree = 1;
+				return 0;
+			}
 
 			/* If we ever fail to find a dict, then do not step down lest
 			 * we can't get back later! */
@@ -2266,7 +2517,24 @@ set_struct_parent(fz_context *ctx, pdf_run_processor *pr, int sp)
 {
 	pr->struct_parent = sp;
 	pr->mcids = NULL;
+	/* Cove: looking for -1 would go through the whole table. */
+	if (sp < 0 || pr->only_drawing)
+		return;
 	pr->mcids = pdf_lookup_number(ctx, pdf_dict_getl(ctx, pdf_trailer(ctx, pr->doc), PDF_NAME(Root), PDF_NAME(StructTreeRoot), PDF_NAME(ParentTree), NULL), sp);
+}
+
+/* Whether marks are painted as they are, without alpha, blending or a mask. */
+static int
+is_plain_gstate(fz_context *ctx, const pdf_gstate *gstate)
+{
+	/* The root of a recorded scene starts with black ink and the default pen. */
+	const fz_stroke_state *s = gstate->stroke_state;
+	return gstate->fill.alpha == 1 && gstate->stroke.alpha == 1 && !gstate->blendmode && !gstate->softmask &&
+		gstate->fill.kind == PDF_MAT_COLOR && gstate->fill.colorspace == fz_device_gray(ctx) && gstate->fill.v[0] == 0 &&
+		gstate->stroke.kind == PDF_MAT_COLOR && gstate->stroke.colorspace == fz_device_gray(ctx) && gstate->stroke.v[0] == 0 &&
+		!gstate->stroke.color_params.op && !s->dash_len && s->linewidth == 1 && s->miterlimit == 10 &&
+		s->start_cap == FZ_LINECAP_BUTT && s->end_cap == FZ_LINECAP_BUTT && s->dash_cap == FZ_LINECAP_BUTT &&
+		s->linejoin == FZ_LINEJOIN_MITER;
 }
 
 static void
@@ -2277,6 +2545,7 @@ pdf_run_xobject(fz_context *ctx, pdf_run_processor *pr, pdf_obj *xobj, pdf_obj *
 	int oldtop = 0;
 	int oldbot = -1;
 	softmask_save softmask = { NULL };
+	path_save own_path;
 	int gparent_save;
 	fz_matrix gparent_save_ctm;
 	pdf_obj *resources;
@@ -2296,10 +2565,12 @@ pdf_run_xobject(fz_context *ctx, pdf_run_processor *pr, pdf_obj *xobj, pdf_obj *
 	pdf_cycle_list *cycle_up = pr->cycle;
 	if (xobj == NULL || pdf_cycle(ctx, &cycle_here, cycle_up, xobj))
 		return;
-	pr->cycle = &cycle_here;
 
 	pop_any_pending_mcid_changes(ctx, pr);
 	flush_begin_layer(ctx, pr);
+
+	begin_own_path(ctx, pr, &own_path);
+	pr->cycle = &cycle_here;
 
 	fz_var(cs);
 	fz_var(xobj_default_cs);
@@ -2397,7 +2668,14 @@ pdf_run_xobject(fz_context *ctx, pdf_run_processor *pr, pdf_obj *xobj, pdf_obj *
 		oldbot = pr->gbot;
 		pr->gbot = pr->gtop;
 
-		pdf_process_contents(ctx, (pdf_processor*)pr, doc, resources, xobj, pr->cookie, NULL);
+		gstate = pr->gstate + pr->gtop;
+		if (!(ctx->cove_target && !pr->super.hidden && !gstate->ismask && !pr->cookie && is_plain_gstate(ctx, gstate) &&
+			pdf_cove_run_form(ctx, pr->dev, pr->default_cs, doc, xobj, resources, gstate->ctm, gstate->fill.color_params,
+				!transparency)))
+		{
+			count_expansion(ctx, pr->dev);
+			pdf_process_contents(ctx, (pdf_processor*)pr, doc, resources, xobj, pr->cookie, NULL);
+		}
 
 		/* Undo any gstate mismatches due to the pdf_process_contents call */
 		if (oldbot != -1)
@@ -2439,15 +2717,14 @@ pdf_run_xobject(fz_context *ctx, pdf_run_processor *pr, pdf_obj *xobj, pdf_obj *
 		pr->default_cs = save_default_cs;
 		fz_drop_default_colorspaces(ctx, xobj_default_cs);
 		fz_drop_colorspace(ctx, cs);
+		end_own_path(ctx, pr, &own_path);
 		pr->cycle = cycle_up;
 		pr->struct_parent = save_struct_parent;
 		pr->mcids = save_mcids;
 	}
 	fz_catch(ctx)
 	{
-		pdf_drop_obj(ctx, softmask.softmask);
-		fz_drop_colorspace(ctx, softmask.softmask_cs);
-		pdf_drop_obj(ctx, softmask.page_resources);
+		drop_softmask_save(ctx, &softmask);
 		/* Note: Any SYNTAX errors should have been swallowed
 		 * by pdf_process_contents, but in case any escape from other
 		 * functions, recast the error type here to be safe. */
@@ -3196,6 +3473,7 @@ pdf_drop_run_processor(fz_context *ctx, pdf_processor *proc)
 		pr->gtop--;
 	}
 
+	fz_free(ctx, pr->nest_mark);
 	fz_drop_path(ctx, pr->path);
 	fz_drop_text(ctx, pr->tos.text);
 
@@ -3235,6 +3513,57 @@ pdf_drop_run_processor(fz_context *ctx, pdf_processor *proc)
 
 	gstate: The initial graphics state.
 */
+/* Cove: see pdf-cove.h */
+int
+pdf_cove_run_state(fz_context *ctx, pdf_processor *proc, fz_cove_state *state, fz_device **dev)
+{
+	pdf_run_processor *pr = (pdf_run_processor *)proc;
+	const fz_stroke_state *stroke;
+	const pdf_gstate *gstate;
+	int i;
+
+	if (proc->op_w != pdf_run_w || !ctx->cove_target ||
+		!pdf_cove_is_plain(ctx, pr->default_cs, fz_device_rgb(ctx)) ||
+		!pdf_cove_is_plain(ctx, pr->default_cs, fz_device_gray(ctx)))
+		return 0;
+	gstate = pr->gstate + pr->gtop;
+	stroke = gstate->stroke_state;
+	if (proc->hidden || pr->clip || gstate->ismask || gstate->blendmode || gstate->softmask || gstate->text.render ||
+		gstate->fill.alpha != 1 || gstate->stroke.alpha != 1 ||
+		gstate->fill.color_params.op || gstate->stroke.color_params.op)
+		return 0;
+	if (stroke->start_cap != stroke->dash_cap || stroke->end_cap != stroke->dash_cap || stroke->dash_cap > FZ_LINECAP_SQUARE ||
+		stroke->linejoin > FZ_LINEJOIN_BEVEL || stroke->dash_len < 0 || stroke->dash_len > (int)nelem(state->dash))
+		return 0;
+
+	memset(state, 0, sizeof *state);
+	pdf_cove_to_pixels(ctx, state->ctm, gstate->ctm, ctx->cove_target->box);
+	if (gstate->fill.kind == PDF_MAT_COLOR && pdf_cove_is_plain(ctx, pr->default_cs, gstate->fill.colorspace))
+		state->fill_space = fz_colorspace_n(ctx, gstate->fill.colorspace);
+	if (gstate->stroke.kind == PDF_MAT_COLOR && pdf_cove_is_plain(ctx, pr->default_cs, gstate->stroke.colorspace))
+		state->line_space = fz_colorspace_n(ctx, gstate->stroke.colorspace);
+	for (i = 0; i < 3; i++)
+	{
+		state->fill[i] = gstate->fill.v[state->fill_space == 1 ? 0 : i];
+		state->line[i] = gstate->stroke.v[state->line_space == 1 ? 0 : i];
+	}
+	state->width = stroke->linewidth;
+	state->miter = stroke->miterlimit;
+	state->cap = stroke->dash_cap;
+	state->join = stroke->linejoin;
+	state->phase = stroke->dash_phase;
+	state->dashes = stroke->dash_len;
+	for (i = 0; i < stroke->dash_len; i++)
+		state->dash[i] = stroke->dash_list[i];
+	state->spacing = gstate->text.char_space;
+	state->word = gstate->text.word_space;
+	state->scale = gstate->text.scale;
+	state->leading = gstate->text.leading;
+	state->rise = gstate->text.rise;
+	*dev = pr->dev;
+	return 1;
+}
+
 pdf_processor *
 pdf_new_run_processor(fz_context *ctx, pdf_document *doc, fz_device *dev, fz_matrix ctm, int struct_parent, const char *usage, pdf_gstate *gstate, fz_default_colorspaces *default_cs, fz_cookie *cookie, pdf_gstate *fill_gstate, pdf_gstate *stroke_gstate)
 {
@@ -3394,7 +3723,8 @@ pdf_new_run_processor(fz_context *ctx, pdf_document *doc, fz_device *dev, fz_mat
 
 	if (dev->begin_layer || dev->end_layer)
 		proc->process_layers = 1;
-	if (dev->begin_structure || dev->end_structure)
+	proc->only_drawing = ctx->cove_only_drawing;
+	if ((dev->begin_structure || dev->end_structure) && !proc->only_drawing)
 		proc->process_structure = 1;
 
 
@@ -3430,7 +3760,7 @@ pdf_new_run_processor(fz_context *ctx, pdf_document *doc, fz_device *dev, fz_mat
 		if (fill_gstate)
 			proc->gstate[proc->gtop].fill.gstate_num = 0;
 		if (stroke_gstate)
-			proc->gstate[proc->gtop].stroke.gstate_num = (fill_gstate != NULL);
+			proc->gstate[proc->gtop].fill.gstate_num = (fill_gstate != NULL);
 
 		/* We need to save an extra level to allow for the parent gstate level. */
 		pdf_gsave(ctx, proc);

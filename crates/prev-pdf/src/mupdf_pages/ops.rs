@@ -387,15 +387,11 @@ pub(crate) fn is_signed(document: &PdfDocument) -> Result<bool> {
     let Some(fields) = form.get_dict("Fields")? else {
         return Ok(false);
     };
-    let mut stack: Vec<PdfObject> = (0..fields.len()?)
+    let mut stack: Vec<(PdfObject, u32)> = (0..fields.len()?)
         .filter_map(|index| fields.get_array(index as i32).ok().flatten())
+        .map(|field| (field, 0))
         .collect();
-    // Each field once: a form may hold itself, or one field in many places.
-    let mut seen = HashSet::new();
-    while let Some(field) = stack.pop() {
-        if field.as_indirect().is_ok_and(|n| n > 0 && !seen.insert(n)) {
-            continue;
-        }
+    while let Some((field, depth)) = stack.pop() {
         let signature = field
             .get_dict_inheritable("FT")
             .ok()
@@ -405,10 +401,12 @@ pub(crate) fn is_signed(document: &PdfDocument) -> Result<bool> {
         if signature && field.get_dict("V")?.is_some() {
             return Ok(true);
         }
-        if let Some(kids) = field.get_dict("Kids")? {
+        if depth < FIELD_DEPTH
+            && let Some(kids) = field.get_dict("Kids")?
+        {
             for index in 0..kids.len()? {
                 if let Some(kid) = kids.get_array(index as i32)? {
-                    stack.push(kid);
+                    stack.push((kid, depth + 1));
                 }
             }
         }

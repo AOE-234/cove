@@ -95,8 +95,6 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         true,
         &[&item("new-tab", "Open from Finder…".to_owned(), &mut items)],
     )?;
-    // Also in Page Tools, as in the page's own menu.
-    let clean_copy = item("export-clean", fl!("menu-export-clean"), &mut items);
     let file = Submenu::with_items(
         fl!("menu-file"),
         true,
@@ -130,7 +128,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &separator(),
             &item("export", fl!("menu-export"), &mut items),
             &item("export-flattened", fl!("menu-export-flattened"), &mut items),
-            &clean_copy,
+            &item("export-clean", fl!("menu-export-clean"), &mut items),
             &separator(),
             &item("print", fl!("menu-print"), &mut items),
         ],
@@ -442,7 +440,6 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &sharpen,
             &item("recognize-text", "Recognize Text".into(), &mut items),
             &item("redact", fl!("pages-apply-redactions"), &mut items),
-            &clean_copy,
         ],
     )?;
     let image_tools = Submenu::with_items(

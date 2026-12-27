@@ -367,6 +367,9 @@ void fz_gamma_pixmap(fz_context *ctx, fz_pixmap *pix, float gamma);
 */
 fz_pixmap *fz_convert_pixmap(fz_context *ctx, const fz_pixmap *pix, fz_colorspace *cs_des, fz_colorspace *prf, fz_default_colorspaces *default_cs, fz_color_params color_params, int keep_alpha);
 
+/* Cove: the same, but converts only the rows from <from> up to <to>. The others keep unknown values. */
+fz_pixmap *fz_convert_pixmap_rows(fz_context *ctx, const fz_pixmap *pix, int from, int to, fz_colorspace *cs_des, fz_colorspace *prf, fz_default_colorspaces *default_cs, fz_color_params color_params, int keep_alpha);
+
 /**
 	Check if the pixmap is a 1-channel image containing samples with
 	only values 0 and 255

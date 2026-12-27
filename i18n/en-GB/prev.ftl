@@ -24,8 +24,6 @@ markup-menu-color = Colour
 
 pdf-file-dialog-failed = Could not show the file dialogue: { $error }
 
-pages-insert-cancelled = Page insertion was cancelled because the document's pages changed.
-
 ## Start window
 
 app-file-dialog-failed = Could not show the file dialogue: { $error }
@@ -56,12 +54,51 @@ image-meta-color-space = Colour space
 menu-adjust-color = Adjust Colour…
 
 menu-minimize = Minimise
-markup-text-box-color = Back to the box’s colour
+markup-text-box-color = Box colour
 assistant-compacting = Summarising the earlier chat
 assistant-compacted = The chat was getting too long for { $model } to read at once, so its earlier part was summarised. The assistant may read some pages again.
 
+pdf-look-up = Look Up “{ $text }”
+pdf-open-link = Open Link
+
+settings-recent-previews = Show previews of recent files
+settings-recent-previews-note = Start shows a small preview of each recent PDF, photo, drawing or Markdown file. Turn this off to show file icons without reading files for previews.
+settings-tone-light-only = Used in light mode.
+
+
 toolbar-customize = Customise Toolbar…
 toolbar-customize-title = Customise Toolbar
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-svg = SVG
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday
+app-start-open = Open…
 
 color-picker-eyedropper = Pick a colour from the screen
 color-picker-replace-hint = Click a swatch to put this colour in its place.

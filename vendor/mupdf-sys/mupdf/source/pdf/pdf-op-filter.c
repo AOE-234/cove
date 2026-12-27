@@ -338,7 +338,7 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 		}
 		if (gstate->pending.cs.cs == fz_device_rgb(ctx) && !gstate->pending.sc.pat && !gstate->pending.sc.shd && gstate->pending.sc.n == 3 &&
 			(gstate->sent.cs.cs != fz_device_rgb(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->sent.sc.n != 3 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
-				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[2] != gstate->sent.sc.c[2]))
+				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[1] != gstate->sent.sc.c[1]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_rg)
@@ -346,7 +346,7 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 			goto done_sc;
 		}
 		if (gstate->pending.cs.cs == fz_device_cmyk(ctx) && !gstate->pending.sc.pat && !gstate->pending.sc.shd && gstate->pending.sc.n == 4 &&
-			(gstate->sent.cs.cs != fz_device_cmyk(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->sent.sc.n != 4 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
+			(gstate->sent.cs.cs != fz_device_cmyk(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->pending.sc.n != 4 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
 				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[2] != gstate->sent.sc.c[2] || gstate->pending.sc.c[3] != gstate->sent.sc.c[3]))
 		{
 			gstate = ensure_pushed(ctx, p);
@@ -412,7 +412,7 @@ done_sc:
 	if (flush & FLUSH_COLOR_S)
 	{
 		if (gstate->pending.CS.cs == fz_device_gray(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 1 &&
-			(gstate->sent.CS.cs != fz_device_gray(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 1 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0]))
+			(gstate->sent.CS.cs != fz_device_gray(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 0 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_G)
@@ -421,7 +421,7 @@ done_sc:
 		}
 		if (gstate->pending.CS.cs == fz_device_rgb(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 3 &&
 			(gstate->sent.CS.cs != fz_device_rgb(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 3 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
-				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[2] != gstate->sent.SC.c[2]))
+				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[1] != gstate->sent.SC.c[1]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_RG)
@@ -429,7 +429,7 @@ done_sc:
 			goto done_SC;
 		}
 		if (gstate->pending.CS.cs == fz_device_cmyk(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 4 &&
-			(gstate->sent.CS.cs != fz_device_cmyk(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 4 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
+			(gstate->sent.CS.cs != fz_device_cmyk(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->pending.SC.n != 4 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
 				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[2] != gstate->sent.SC.c[2] || gstate->pending.SC.c[3] != gstate->sent.SC.c[3]))
 		{
 			gstate = ensure_pushed(ctx, p);
@@ -668,7 +668,6 @@ filter_show_char(fz_context *ctx, pdf_sanitize_processor *p, int cid, int *unico
 	}
 
 	pdf_tos_move_after_char(ctx, &p->tos);
-	p->options->removed += !!remove;
 
 	return remove;
 }
@@ -736,50 +735,6 @@ walk_string(fz_context *ctx, int uni, int remove, editable_str *str)
 	while (rune != uni);
 }
 
-/* Cove: forget every description a structure element and those around it give
- * of their content, since each can repeat words that were removed. */
-static void
-forget_struct_text(fz_context *ctx, pdf_obj *obj)
-{
-	int depth;
-
-	for (depth = 0; obj && depth < 100; ++depth)
-	{
-		pdf_dict_del(ctx, obj, PDF_NAME(E));
-		pdf_dict_del(ctx, obj, PDF_NAME(T));
-		pdf_dict_del(ctx, obj, PDF_NAME(Alt));
-		pdf_dict_del(ctx, obj, PDF_NAME(ActualText));
-		obj = pdf_dict_get(ctx, obj, PDF_NAME(P));
-	}
-}
-
-static void
-forget_tag_text(fz_context *ctx, tag_record *tr)
-{
-	forget_struct_text(ctx, tr->mcid_obj);
-	pdf_drop_obj(ctx, tr->mcid_obj);
-	tr->mcid_obj = NULL;
-	fz_free(ctx, tr->alt.utf8);
-	tr->alt.utf8 = NULL;
-	fz_free(ctx, tr->actualtext.utf8);
-	tr->actualtext.utf8 = NULL;
-}
-
-/* Cove: a picture or form that lost something cannot be matched letter by
- * letter with the words its tags give for it. */
-static void
-forget_tags_if_removed(fz_context *ctx, pdf_sanitize_processor *p, int removed_before)
-{
-	tag_record *tr;
-
-	if (p->options->removed == removed_before)
-		return;
-	for (tr = p->pending_tags; tr != NULL; tr = tr->prev)
-		forget_tag_text(ctx, tr);
-	for (tr = p->current_tags; tr != NULL; tr = tr->prev)
-		forget_tag_text(ctx, tr);
-}
-
 /* For a given character we've processed (removed or not)
  * consider it in the tag_record. Try and step over it in
  * the Alt or ActualText strings, removing if possible.
@@ -799,7 +754,6 @@ mcid_char_imp(fz_context *ctx, pdf_sanitize_processor *p, tag_record *tr, int un
 		pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(E));
 		/* Remove the structure title, if there is one. */
 		pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(T));
-		forget_struct_text(ctx, pdf_dict_get(ctx, tr->mcid_obj, PDF_NAME(P)));
 	}
 
 	/* Edit the Alt string */
@@ -822,9 +776,17 @@ mcid_char_imp(fz_context *ctx, pdf_sanitize_processor *p, tag_record *tr, int un
 	if (remove)
 	{
 		/* Anything else we have to err on the side of caution and
-		 * delete everything that might leak info. Cove: both strings,
-		 * as an edit to the one that did match is not written yet. */
-		forget_tag_text(ctx, tr);
+		 * delete everything that might leak info. */
+		if (tr->actualtext.pos == -1)
+			pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(ActualText));
+		if (tr->alt.pos == -1)
+			pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(Alt));
+		pdf_drop_obj(ctx, tr->mcid_obj);
+		tr->mcid_obj = NULL;
+		fz_free(ctx, tr->alt.utf8);
+		tr->alt.utf8 = NULL;
+		fz_free(ctx, tr->actualtext.utf8);
+		tr->actualtext.utf8 = NULL;
 	}
 }
 
@@ -842,25 +804,18 @@ mcid_char(fz_context *ctx, pdf_sanitize_processor *p, int uni, int remove)
 }
 
 static void
-update_struct_text(fz_context *ctx, pdf_obj *obj, pdf_obj *key, editable_str *str)
+update_mcid(fz_context *ctx, pdf_sanitize_processor *p)
 {
-	if (!str->edited)
-		return;
-	/* Cove: words left over after the last letter may belong to the
-	 * removed ones, so an unfinished string goes altogether. */
-	if (str->pos == -1 || str->utf8[str->pos])
-		pdf_dict_del(ctx, obj, key);
-	else
-		pdf_dict_put_text_string(ctx, obj, key, str->utf8);
-}
+	tag_record *tag = p->current_tags;
 
-static void
-update_mcid(fz_context *ctx, tag_record *tag)
-{
-	if (tag == NULL || tag->mcid_obj == NULL)
+	if (tag == NULL)
 		return;
-	update_struct_text(ctx, tag->mcid_obj, PDF_NAME(Alt), &tag->alt);
-	update_struct_text(ctx, tag->mcid_obj, PDF_NAME(ActualText), &tag->actualtext);
+	if (tag->mcid_obj == NULL)
+		return;
+	if (tag->alt.edited)
+		pdf_dict_put_text_string(ctx, tag->mcid_obj, PDF_NAME(Alt), tag->alt.utf8 ? tag->alt.utf8 : "");
+	if (tag->actualtext.edited)
+		pdf_dict_put_text_string(ctx, tag->mcid_obj, PDF_NAME(ActualText), tag->actualtext.utf8 ? tag->actualtext.utf8 : "");
 }
 
 /* Process a string (from buf, of length len), from position *pos onwards.
@@ -2553,11 +2508,7 @@ pdf_filter_BI(fz_context *ctx, pdf_processor *proc, fz_image *image, const char 
 		if (p->options->image_filter)
 		{
 			fz_matrix ctm = fz_concat(p->gstate->sent.ctm, p->transform);
-			fz_image *original = image;
-			int removed = p->options->removed;
 			image = p->options->image_filter(ctx, p->options->opaque, ctm, "<inline>", image, p->gstate->clip_rect);
-			p->options->removed += image != original;
-			forget_tags_if_removed(ctx, p, removed);
 			if (image)
 			{
 				fz_try(ctx)
@@ -2641,10 +2592,7 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 		if (p->options->image_filter)
 		{
 			fz_matrix ctm = fz_concat(p->gstate->sent.ctm, p->transform);
-			int removed = p->options->removed;
 			new_image = p->options->image_filter(ctx, p->options->opaque, ctm, name, image, p->gstate->clip_rect);
-			p->options->removed += new_image != image;
-			forget_tags_if_removed(ctx, p, removed);
 		}
 		else
 		{
@@ -2653,10 +2601,6 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 
 		if (new_image == image)
 		{
-			/* As for an inline image, an unchanged one comes back kept. We
-			 * still have the caller's own, so let the filter's go. */
-			if (p->options->image_filter)
-				fz_drop_image(ctx, new_image);
 			if (p->global_options->instance_forms)
 			{
 				/* Make up a unique name when instancing forms so we don't accidentally clash. */
@@ -2722,7 +2666,6 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 		/* Copy an instance of the form with a new unique name. */
 		pdf_obj *new_xobj;
 		char buf[40];
-		int removed = p->options->removed;
 		create_resource_name(ctx, p, PDF_NAME(XObject), "Fm", buf, sizeof buf);
 		transform = fz_concat(p->gstate->sent.ctm, p->transform);
 		/* A form with no Resources reads its parent's original names. The
@@ -2732,7 +2675,6 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 			transform, p->global_options, p->image_ancestors);
 		fz_try(ctx)
 		{
-			forget_tags_if_removed(ctx, p, removed);
 			add_resource(ctx, p, PDF_NAME(XObject), buf, new_xobj);
 			record_image_call(ctx, p, name, buf);
 			if (p->super.chain->op_Do_form)
@@ -2799,6 +2741,39 @@ pdf_filter_BMC(fz_context *ctx, pdf_processor *proc, const char *tag)
 	p->pending_tags = bmc;
 }
 
+/* Cove: the properties of a tag, without the words that stand in for its
+ * letters. Letters may be about to be removed from inside the tag, and these
+ * words would still say what they were. A copy of a list from the resources is
+ * written in the page itself, where nothing can refer to another object. */
+static pdf_obj *
+drop_words_of_tag(fz_context *ctx, pdf_obj *raw, pdf_obj *cooked)
+{
+	pdf_obj *copy;
+	int i;
+
+	if (!pdf_dict_get(ctx, cooked, PDF_NAME(ActualText)) &&
+		!pdf_dict_get(ctx, cooked, PDF_NAME(Alt)) &&
+		!pdf_dict_get(ctx, cooked, PDF_NAME(E)))
+		return pdf_keep_obj(ctx, raw);
+
+	copy = pdf_copy_dict(ctx, cooked);
+	fz_try(ctx)
+	{
+		pdf_dict_del(ctx, copy, PDF_NAME(ActualText));
+		pdf_dict_del(ctx, copy, PDF_NAME(Alt));
+		pdf_dict_del(ctx, copy, PDF_NAME(E));
+		for (i = pdf_dict_len(ctx, copy) - 1; i >= 0; i--)
+			if (pdf_is_indirect(ctx, pdf_dict_get_val(ctx, copy, i)))
+				pdf_dict_del(ctx, copy, pdf_dict_get_key(ctx, copy, i));
+	}
+	fz_catch(ctx)
+	{
+		pdf_drop_obj(ctx, copy);
+		fz_rethrow(ctx);
+	}
+	return copy;
+}
+
 static void
 pdf_filter_BDC(fz_context *ctx, pdf_processor *proc, const char *tag, pdf_obj *raw, pdf_obj *cooked)
 {
@@ -2814,19 +2789,7 @@ pdf_filter_BDC(fz_context *ctx, pdf_processor *proc, const char *tag, pdf_obj *r
 	{
 		bdc->bdc = 1;
 		bdc->tag = fz_strdup(ctx, tag);
-		/* Cove: this goes out with the first letter kept, before we know
-		 * whether a later one is removed. While letters are being removed
-		 * it cannot carry its own copy of the words. */
-		if (p->options->text_filter && (pdf_dict_get(ctx, cooked, PDF_NAME(ActualText)) ||
-			pdf_dict_get(ctx, cooked, PDF_NAME(Alt)) || pdf_dict_get(ctx, cooked, PDF_NAME(E))))
-		{
-			bdc->raw = pdf_copy_dict(ctx, cooked);
-			pdf_dict_del(ctx, bdc->raw, PDF_NAME(ActualText));
-			pdf_dict_del(ctx, bdc->raw, PDF_NAME(Alt));
-			pdf_dict_del(ctx, bdc->raw, PDF_NAME(E));
-		}
-		else
-			bdc->raw = pdf_keep_obj(ctx, raw);
+		bdc->raw = p->options->text_filter ? drop_words_of_tag(ctx, raw, cooked) : pdf_keep_obj(ctx, raw);
 		bdc->cooked = pdf_keep_obj(ctx, bdc->raw);
 	}
 	fz_catch(ctx)
@@ -2883,14 +2846,10 @@ pdf_filter_EMC(fz_context *ctx, pdf_processor *proc)
 	/* If we have any pending tags, pop one of those. If not,
 	 * pop one of the current ones, and pass the EMC on. */
 	if (p->pending_tags != NULL)
-	{
-		/* Cove: a tag still pending here may have lost all its words. */
-		update_mcid(ctx, p->pending_tags);
 		pop_tag(ctx, p, &p->pending_tags);
-	}
 	else if (p->current_tags)
 	{
-		update_mcid(ctx, p->current_tags);
+		update_mcid(ctx, p);
 		copy_resource(ctx, p, PDF_NAME(Properties), pdf_to_name(ctx, p->current_tags->raw));
 		pop_tag(ctx, p, &p->current_tags);
 		if (p->super.chain->op_EMC)
@@ -2933,13 +2892,6 @@ static void
 pdf_close_sanitize_processor(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
-	tag_record *tr;
-
-	/* Cove: tags the content never closed. */
-	for (tr = p->pending_tags; tr != NULL; tr = tr->prev)
-		update_mcid(ctx, tr);
-	for (tr = p->current_tags; tr != NULL; tr = tr->prev)
-		update_mcid(ctx, tr);
 	while (!filter_pop(ctx, p))
 	{
 		/* Nothing to do in the loop, all work done above */

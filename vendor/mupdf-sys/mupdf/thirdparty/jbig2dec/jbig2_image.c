@@ -75,8 +75,9 @@ jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
 Jbig2Image *
 jbig2_image_reference(Jbig2Ctx *ctx, Jbig2Image *image)
 {
+    /* threads share the symbols of a global dictionary */
     if (image)
-        image->refcount++;
+        __atomic_add_fetch(&image->refcount, 1, __ATOMIC_RELAXED);
     return image;
 }
 
@@ -86,8 +87,7 @@ jbig2_image_release(Jbig2Ctx *ctx, Jbig2Image *image)
 {
     if (image == NULL)
         return;
-    image->refcount--;
-    if (image->refcount == 0)
+    if (__atomic_sub_fetch(&image->refcount, 1, __ATOMIC_ACQ_REL) == 0)
         jbig2_image_free(ctx, image);
 }
 

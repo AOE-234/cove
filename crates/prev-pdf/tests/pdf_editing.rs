@@ -17,8 +17,6 @@ mod second_save;
 mod shared_ap;
 #[path = "pdf_editing/shrink.rs"]
 mod shrink;
-#[path = "pdf_editing/tagged_redaction.rs"]
-mod tagged_redaction;
 #[path = "pdf_editing/undo_carry.rs"]
 mod undo_carry;
 #[path = "pdf_editing/worker.rs"]

@@ -46,6 +46,10 @@ pub enum CanvasEvent {
         factor: f32,
         anchor: (f32, f32),
     },
+    Pan {
+        dx: f32,
+        dy: f32,
+    },
     Tick(Instant),
     /// A selection being drawn; `None` when a new drag starts.
     Selection(Option<Selection>),
@@ -429,13 +433,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                // The event has window coordinates; the cursor given to this
-                // widget is moved by the scroll offset, and past the view's
-                // edge the scrollable hands it on as levitating.
-                let Some(position) = cursor.land().position() else {
-                    return;
-                };
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some((
                     original,
                     markup::Handle::Edge {
@@ -445,7 +443,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                     from,
                 )) = state.resize
                 {
-                    let (x, y) = self.to_image(bounds, position);
+                    let (x, y) = self.to_image(bounds, cursor.position().unwrap_or(*position));
                     let (width, height) = self.image_size();
                     let (dx, dy) = (x.clamp(0.0, width) - from.0, y.clamp(0.0, height) - from.1);
                     let keep_ratio = state.input.modifiers.shift();
@@ -454,7 +452,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                         rect.x0, rect.y0, rect.x1, rect.y1,
                     )))));
                 } else if let Some((x0, y0)) = state.select_from {
-                    let (x1, y1) = self.to_image(bounds, position);
+                    // The event has window coordinates; the cursor given to
+                    // this widget is moved by the scroll offset.
+                    let (x1, y1) = self.to_image(bounds, cursor.position().unwrap_or(*position));
                     shell.publish((self.on_event)(CanvasEvent::Selection(Some((
                         x0, y0, x1, y1,
                     )))));
@@ -768,9 +768,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 let height = bottom - top;
                 for (x, y, w, h) in [
                     (left, top, width, 1.5),
-                    (left, bottom - 1.5, width, 1.5),
+                    (left, bottom, width, 1.5),
                     (left, top, 1.5, height),
-                    (right - 1.5, top, 1.5, height),
+                    (right, top, 1.5, height),
                 ] {
                     if !area(x, y, w, h).bounds.intersects(viewport) {
                         continue;
@@ -998,51 +998,6 @@ mod tests {
             select.handle_at(bounds, iced::Point::new(107.0, 99.0)),
             Some(markup::Handle::Edge { x: 0, y: -1 })
         );
-    }
-
-    #[test]
-    fn a_crop_corner_dragged_past_a_scrolled_view_follows_the_pointer() {
-        use iced::advanced::renderer::Headless;
-        use iced_runtime::user_interface::{Cache, UserInterface};
-        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
-            crate::ui::font::TEXT,
-            iced::Pixels(16.),
-            Some("tiny-skia"),
-        ))
-        .unwrap();
-        let placement = canvas(2., (0., 0., 1., 1.), false).placement;
-        let picture = ImageCanvas::new(None, placement, None, |event| match event {
-            CanvasEvent::Selection(Some(selection)) => selection,
-            _ => Default::default(),
-        })
-        .selection(true, Some((100., 80., 300., 220.)))
-        .cropping(true);
-        let size = Size::new(800., 600.);
-        let mut ui = UserInterface::build(picture, size, Cache::default(), &mut renderer);
-        let mut chosen = vec![];
-        // The view is scrolled by (300, 200): the pointer is at (320, 290) in
-        // the window, below the view, which the scrollable says is levitating.
-        for (event, cursor) in [
-            (
-                mouse::Event::ButtonPressed(mouse::Button::Left),
-                Cursor::Available(iced::Point::new(600., 440.)),
-            ),
-            (
-                mouse::Event::CursorMoved {
-                    position: iced::Point::new(320., 290.),
-                },
-                Cursor::Levitating(iced::Point::new(620., 490.)),
-            ),
-        ] {
-            let _ = ui.update(
-                &[Event::Mouse(event)],
-                cursor,
-                &mut renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut chosen,
-            );
-        }
-        assert_eq!(chosen.last(), Some(&(100., 80., 310., 245.)));
     }
 
     #[test]

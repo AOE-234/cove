@@ -29,17 +29,18 @@ settings-appearance = Mwonekano
 settings-colors = Rangi
 settings-windows = Madirisha
 settings-default-app = Programu chaguomsingi
-settings-default-app-label = Fungua faili kwa Cove
+settings-default-app-label = Fungua faili kwa prev
 settings-default-app-note-macos = macOS hukuomba uthibitishe kila aina: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP na AVIF.
-settings-default-app-status = Aina za faili { $set } kati ya { $total } hufunguka kwa Cove.
+settings-default-app-status = Aina za faili { $set } kati ya { $total } hufunguka kwa prev.
 settings-default-app-button = Fanya Chaguomsingi
-settings-default-app-no-bundle = Fungua Cove kutoka Cove.app ili uifanye kuwa chaguomsingi.
-settings-default-app-failed = Imeshindwa kufanya Cove kuwa chaguomsingi: { $error }
+settings-default-app-no-bundle = Fungua prev kutoka prev.app ili uifanye kuwa chaguomsingi.
+settings-default-app-failed = Imeshindwa kufanya prev kuwa chaguomsingi: { $error }
 settings-storage = Hifadhi ya faili
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Chagua
 markup-tool-area = Uteuzi wa mstatili
 markup-tool-highlight = Angazia
 markup-tool-note = Dokezo
@@ -52,6 +53,7 @@ markup-fill-color = Rangi ya kujaza
 markup-text-style = Mtindo wa maandishi
 markup-text-bold = Herufi nzito
 markup-text-italic = Italiki
+markup-text-box-color = Rangi ya kisanduku
 markup-delete = Futa
 markup-undo = Tendua
 markup-redo = Rudia
@@ -124,14 +126,14 @@ signature-no-data-folder = hakuna folda ya data: HOME haijawekwa
 signature-removing-stopped = kuondoa kumesimama
 signature-saving-stopped = kuhifadhi kumesimama
 signature-reading-stopped = kusoma kumesimama
-signature-not-an-image = faili hiyo si picha ambayo Cove inaweza kusoma
+signature-not-an-image = faili hiyo si picha ambayo prev inaweza kusoma
 signature-no-frames = picha haina fremu
 signature-not-found = hakuna sahihi iliyopatikana kwenye picha
 
 ## Dragging
 
 drag-pages-need-document = Kurasa zinaweza kudondoshwa kwenye hati.
-drag-image-unsupported = Cove haiwezi kufungua picha hii.
+drag-image-unsupported = prev haiwezi kufungua picha hii.
 drag-area-failed = Imeshindwa kuburuta eneo: { $error }
 drag-pages-failed = Imeshindwa kuburuta kurasa: { $error }
 drag-start-failed = Imeshindwa kuanza kuburuta.
@@ -139,11 +141,12 @@ drag-file-pages = Kurasa
 drag-file-one-page = { $name } (ukurasa { $page })
 drag-file-page-range = { $name } (kurasa { $first }–{ $last })
 drag-file-image = Picha
+}
 
 ## PDF window
 
 pdf-opening = Inafungua…
-pdf-open-failed = Cove haiwezi kufungua hati hii
+pdf-open-failed = prev haiwezi kufungua hati hii
 pdf-no-pages = Hati haina kurasa.
 pdf-document-closed = hati imefungwa
 pdf-keep-original-failed = imeshindwa kuhifadhi toleo asili: { $error }
@@ -249,8 +252,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Imeshindwa kufuta matoleo ya awali: { $error }
 pages-redact-title = Tekeleza ufichaji?
 pages-redact-body = { $count ->
-    [one] Maandishi, picha na michoro iliyo chini ya alama inaondolewa kwenye hati kabisa, na alama inakuwa kisanduku cheusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
-   *[other] Maandishi, picha na michoro iliyo chini ya alama { $count } inaondolewa kwenye hati kabisa, na alama zinakuwa visanduku vyeusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
+    [one] Maandishi, picha na michoro iliyo chini ya alama inaondolewa kwenye hati kabisa, na alama inakuwa kisanduku cheusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo prev huhifadhi yanafutwa.
+   *[other] Maandishi, picha na michoro iliyo chini ya alama { $count } inaondolewa kwenye hati kabisa, na alama zinakuwa visanduku vyeusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo prev huhifadhi yanafutwa.
 }
 pages-redact-apply = Tekeleza
 
@@ -296,8 +299,8 @@ pages-export-stopped = kuhamisha kumesimama
 
 app-start-open = Fungua…
 app-viewer-missing = { $kind }: kitazamaji hiki bado hakijatengenezwa.
-app-cannot-open = Cove haiwezi kufungua aina hii ya faili.
-app-cannot-read = Cove haiwezi kusoma faili hii: { $error }
+app-cannot-open = prev haiwezi kufungua aina hii ya faili.
+app-cannot-read = prev haiwezi kusoma faili hii: { $error }
 app-kind-pdf = Hati ya PDF
 app-kind-image = Picha ya { $format }
 app-kind-svg = Mchoro wa SVG
@@ -347,6 +350,7 @@ dialog-filter-svg = Michoro ya SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Chagua folda ya sahihi
 dialog-choose-versions = Chagua folda ya historia ya matoleo
+dialog-choose-bookmarks = Chagua faili ya alamisho
 
 ## Command line
 
@@ -375,6 +379,7 @@ settings-appearance-system = Mfumo
 settings-appearance-light = Angavu
 settings-appearance-dark = Giza
 settings-system-accent-note = Rangi zinatokana na rangi ya msisitizo ya mfumo.
+settings-system-accent-none = Mfumo hauna rangi ya msisitizo, kwa hivyo prev inatumia rangi iliyochaguliwa hapa chini.
 settings-accent-chosen-note = Rangi zinatokana na rangi iliyochaguliwa hapa chini.
 settings-animations = Uhuishaji
 settings-animations-note = Pau, paneli na kurasa zinazoteleza, na menyu na vidirisha vinavyofifia taratibu.
@@ -387,14 +392,14 @@ settings-storage-versions = Folda ya historia ya matoleo
 settings-storage-bookmarks = Faili ya alamisho
 settings-storage-apply = Tekeleza
 settings-storage-choose = Chagua…
-settings-storage-note = Faili ambazo tayari ziko mahali pa zamani zinabaki pale; zihamishe ili uendelee kuzitumia. Mipangilio ya programu ya Cove huhifadhiwa katika { $file }.
+settings-storage-note = Faili ambazo tayari ziko mahali pa zamani zinabaki pale; zihamishe ili uendelee kuzitumia. Mipangilio ya programu ya prev huhifadhiwa katika { $file }.
 settings-save-failed = Imeshindwa kuhifadhi mipangilio: { $error }
 settings-no-location = Hakuna mahali pa mipangilio: HOME haijawekwa
-settings-full-path = Tumia njia kamili, kama ~/Documents/Cove.
+settings-full-path = Tumia njia kamili, kama ~/Documents/prev.
 settings-path-is-folder = { $path } ni folda, si faili.
 settings-folder-missing = Hakuna folda { $path }. Iunde kwanza, au uchague nyingine.
 settings-path-is-file = { $path } ni faili, si folda.
-settings-cannot-write = Cove haiwezi kuandika katika { $path }: { $error }.
+settings-cannot-write = prev haiwezi kuandika katika { $path }: { $error }.
 
 ## Export dialog
 
@@ -403,6 +408,8 @@ export-format = Umbizo
 export-quality = Ubora
 export-size = Ukubwa
 export-choose = Hamisha…
+export-menu-export = Hamisha…
+export-menu-print = Chapisha…
 export-format-webp = WebP (bila upotevu)
 export-format-unknown = picha
 export-quality-low = Chini
@@ -419,6 +426,8 @@ export-stopped = kuhamisha kumesimama
 
 ## Image window
 
+image-marked-no-edit = Picha zenye alama haziwezi kuhaririwa. Hamisha ili kuhifadhi alama, au zifute na ufunge upau wa alama.
+
 image-loading-stopped = kupakia kumesimama
 image-reverting-stopped = kurejesha kumesimama
 image-rendering-stopped = kuonyesha kumesimama
@@ -431,6 +440,7 @@ image-keep-original-failed = Imeshindwa kuhifadhi toleo asili: { $error }
 image-save-failed = Imeshindwa kuhifadhi { $path }: { $error }
 image-markup-start-failed = Imeshindwa kuanzisha uwekaji alama: { $error }
 image-cannot-edit = Uhuishaji na michoro ya SVG haiwezi kuhaririwa.
+image-cannot-mark-up = Uhuishaji na michoro ya SVG haiwezi kuwekewa alama.
 image-mark-up-wait = Subiri uhariri ukamilike, kisha uweke alama.
 image-crop-needs-selection = Kwanza buruta uteuzi (zana ya Chagua), kisha upunguze.
 image-size-needed = Weka upana na urefu kwa pikseli.
@@ -440,7 +450,7 @@ image-cannot-export-animation = Uhuishaji bado hauwezi kuhamishwa.
 image-drop-pages = Kurasa zinaweza kudondoshwa kwenye hati.
 image-drag-failed = Imeshindwa kuanza kuburuta.
 image-picture-save-failed = Imeshindwa kuhifadhi picha kwenye folda yako ya Vipakuliwa.
-image-open-failed = Cove haiwezi kufungua picha hii
+image-open-failed = prev haiwezi kufungua picha hii
 image-opening = Inafungua…
 image-name-mismatch-title = Jina halilingani na umbizo
 image-name-mismatch = “{ $name }” itahifadhiwa kama faili ya { $format }, lakini jina lake linaishia na .{ $extension }. Huenda programu nyingine zisiifungue.
@@ -501,7 +511,7 @@ image-close-anyway = Funga Hata Hivyo
 ## Markdown
 
 markdown-reading-stopped = kusoma kumesimama
-markdown-read-failed = Cove haiwezi kusoma faili hii
+markdown-read-failed = prev haiwezi kusoma faili hii
 markdown-draw-failed = Imeshindwa kuchora hati
 markdown-export-size = Hati nzima, pikseli { $width } × { $height }
 markdown-match = { $current } kati ya { $total }
@@ -583,7 +593,7 @@ error-exif-malformed = data ya EXIF ina hitilafu
 error-settings-read = haiwezi kusoma mipangilio: { $detail }
 error-settings-invalid = mipangilio si sahihi: { $detail }
 error-remove-location = imeshindwa kuondoa mahali: { $error }
-error-location-unsupported = taarifa za mahali zinaweza kuondolewa kwenye faili za JPEG, PNG, HEIC, WebP na TIFF
+error-location-unsupported = taarifa za mahali zinaweza kuondolewa kwenye faili za JPEG, PNG, WebP na TIFF
 error-xmp-unsupported = maneno muhimu na maelezo yanaweza kuhifadhiwa katika faili za JPEG, PNG na WebP pekee
 
 ## Formats
@@ -591,13 +601,13 @@ error-xmp-unsupported = maneno muhimu na maelezo yanaweza kuhifadhiwa katika fai
 format-camera-raw = RAW ya kamera
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Kuhusu Cove
+menu-about = Kuhusu prev
 menu-settings = Mipangilio…
 menu-services = Huduma
-menu-hide = Ficha Cove
+menu-hide = Ficha prev
 menu-hide-others = Ficha Nyingine
 menu-show-all = Onyesha Zote
-menu-quit = Ondoka kwenye Cove
+menu-quit = Ondoka kwenye prev
 menu-file = Faili
 menu-open = Fungua…
 menu-close = Funga Dirisha
@@ -616,6 +626,8 @@ menu-find-next = Tafuta Kinachofuata
 menu-find-previous = Tafuta Kilichotangulia
 menu-view = Mwonekano
 menu-hide-sidebar = Ficha Upau wa Pembeni
+menu-thumbnails = Vijipicha
+menu-contents = Jedwali la Yaliyomo
 menu-notes = Viangazio na Madokezo
 menu-bookmarks = Alamisho
 menu-zoom-in = Vuta Karibu
@@ -648,13 +660,13 @@ menu-bring-all-to-front = Leta Zote Mbele
 settings-tab-general = Jumla
 settings-tab-agents = Mawakala
 settings-allow-outside-control = Ruhusu udhibiti wa nje
-settings-allow-outside-control-note = Mawakala wa AI wanaweza kusoma na kubadilisha faili zako katika Cove, kupitia prev --mcp. Cove huuliza kabla ya kila wakala mpya.
+settings-allow-outside-control-note = Mawakala wa AI wanaweza kusoma na kubadilisha faili zako katika prev, kupitia prev --mcp. prev huuliza kabla ya kila wakala mpya.
 # $agents is a list of agent names.
 settings-allowed-agents = Wanaoruhusiwa: { $agents }
 settings-forget-agents = Sahau
 # $agent is the agent's name.
-agent-prompt-title = Ruhusu { $agent } kudhibiti Cove?
-agent-prompt-body = { $agent } anaomba kutumia udhibiti wa nje wa Cove, ili kusoma faili zako zilizofunguliwa na kuzibadilisha. Unaweza kuzima udhibiti wa nje katika Mipangilio.
+agent-prompt-title = Ruhusu { $agent } kudhibiti prev?
+agent-prompt-body = { $agent } anaomba kutumia udhibiti wa nje wa prev, ili kusoma faili zako zilizofunguliwa na kuzibadilisha. Unaweza kuzima udhibiti wa nje katika Mipangilio.
 agent-prompt-allow = Ruhusu
 agent-prompt-deny = Usiruhusu
 settings-ask-before-note = Uliza kwanza wakala anapotaka:
@@ -666,7 +678,7 @@ agent-ask-read = Ruhusu { $agent } kusoma faili hii?
 agent-ask-view = Ruhusu { $agent } kubadilisha mwonekano?
 agent-ask-markup = Ruhusu { $agent } kuweka alama kwenye faili hii?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } anaomba kutumia “{ $tool }”. Katika Mipangilio unachagua mambo ambayo Cove huuliza.
+agent-ask-body = { $agent } anaomba kutumia “{ $tool }”. Katika Mipangilio unachagua mambo ambayo prev huuliza.
 
 ## The assistant
 settings-tab-assistant = Msaidizi
@@ -697,7 +709,7 @@ settings-assistant-change-key = Badilisha ufunguo
 settings-assistant-key-refused = { $provider } imekataa ufunguo huu. Hakikisha umenakiliwa wote, kutoka kwa akaunti sahihi.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } inaendeshwa kwenye { $address }.
-settings-assistant-no-server = Cove haikupata { $provider } ikiendeshwa kwenye kompyuta hii. Iwashe, au weka anwani yake hapa chini.
+settings-assistant-no-server = prev haikupata { $provider } ikiendeshwa kwenye kompyuta hii. Iwashe, au weka anwani yake hapa chini.
 settings-assistant-get-server = Pata { $provider }
 settings-assistant-look-again = Tafuta tena
 # Shows the address field, to use a server on another computer.
@@ -753,7 +765,7 @@ assistant-problem-rate-said = { $provider } inaomba upunguze kasi: { $message }
 assistant-problem-credit = { $provider } inasema akaunti haina salio. Akaunti mpya inahitaji kununua salio kwenye tovuti ya { $provider } kabla ufunguo wake haujafanya kazi; kisha jaribu tena.
 assistant-problem-model = { $provider } haina modeli inayoitwa { $model }. Angalia jina lake katika Mipangilio.
 assistant-problem-unavailable = { $provider } ina shughuli nyingi au ina tatizo. Jaribu tena baada ya muda mfupi.
-assistant-problem-unreachable = Cove haikuweza kufikia { $provider }. Angalia muunganisho wako, au kama seva inaendeshwa.
+assistant-problem-unreachable = prev haikuweza kufikia { $provider }. Angalia muunganisho wako, au kama seva inaendeshwa.
 assistant-problem-refused = { $model } imekataa kujibu.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } haikujibu: { $message }

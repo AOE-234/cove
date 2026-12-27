@@ -25,6 +25,8 @@
 //
 
 #include "lcms2_internal.h"
+#include <dispatch/dispatch.h>
+#include <stdatomic.h>
 
 
 // Allocates an empty multi profile element
@@ -742,40 +744,20 @@ cmsUInt16Number CMSEXPORT _cmsQuantizeVal(cmsFloat64Number i, cmsUInt32Number Ma
 }
 
 
-// This routine does a sweep on whole input space, and calls its callback
-// function on knots. returns TRUE if all ok, FALSE otherwise.
-cmsBool CMSEXPORT cmsStageSampleCLut16bit(cmsContext ContextID, cmsStage* mpe, cmsSAMPLER16 Sampler, void * Cargo, cmsUInt32Number dwFlags)
+static
+cmsBool SamplePoints(cmsContext ContextID, _cmsStageCLutData* clut, cmsSAMPLER16 Sampler, void* Cargo, cmsUInt32Number dwFlags, cmsUInt32Number from, cmsUInt32Number to)
 {
-    int i, t, index, rest;
-    cmsUInt32Number nTotalPoints;
-    cmsUInt32Number nInputs, nOutputs;
-    cmsUInt32Number* nSamples;
+    cmsUInt32Number* nSamples = clut->Params ->nSamples;
+    cmsUInt32Number nInputs  = clut->Params ->nInputs;
+    cmsUInt32Number nOutputs = clut->Params ->nOutputs;
     cmsUInt16Number In[MAX_INPUT_DIMENSIONS+1], Out[MAX_STAGE_CHANNELS];
-    _cmsStageCLutData* clut;
-
-    if (mpe == NULL) return FALSE;
-
-    clut = (_cmsStageCLutData*) mpe->Data;
-
-    if (clut == NULL) return FALSE;
-
-    nSamples = clut->Params ->nSamples;
-    nInputs  = clut->Params ->nInputs;
-    nOutputs = clut->Params ->nOutputs;
-
-    if (nInputs <= 0) return FALSE;
-    if (nOutputs <= 0) return FALSE;
-    if (nInputs > MAX_INPUT_DIMENSIONS) return FALSE;
-    if (nOutputs >= MAX_STAGE_CHANNELS) return FALSE;
+    cmsUInt32Number i, rest, index = from * nOutputs;
+    int t;
 
     memset(In, 0, sizeof(In));
     memset(Out, 0, sizeof(Out));
 
-    nTotalPoints = CubeSize(nSamples, nInputs);
-    if (nTotalPoints == 0) return FALSE;
-
-    index = 0;
-    for (i = 0; i < (int) nTotalPoints; i++) {
+    for (i = from; i < to; i++) {
 
         rest = i;
         for (t = (int)nInputs - 1; t >= 0; --t) {
@@ -807,6 +789,50 @@ cmsBool CMSEXPORT cmsStageSampleCLut16bit(cmsContext ContextID, cmsStage* mpe, c
     }
 
     return TRUE;
+}
+
+// This routine does a sweep on whole input space, and calls its callback
+// function on knots. returns TRUE if all ok, FALSE otherwise.
+cmsBool CMSEXPORT cmsStageSampleCLut16bit(cmsContext ContextID, cmsStage* mpe, cmsSAMPLER16 Sampler, void * Cargo, cmsUInt32Number dwFlags)
+{
+    cmsUInt32Number nTotalPoints;
+    cmsUInt32Number nInputs, nOutputs;
+    cmsUInt32Number* nSamples;
+    _cmsStageCLutData* clut;
+
+    if (mpe == NULL) return FALSE;
+
+    clut = (_cmsStageCLutData*) mpe->Data;
+
+    if (clut == NULL) return FALSE;
+
+    nSamples = clut->Params ->nSamples;
+    nInputs  = clut->Params ->nInputs;
+    nOutputs = clut->Params ->nOutputs;
+
+    if (nInputs <= 0) return FALSE;
+    if (nOutputs <= 0) return FALSE;
+    if (nInputs > MAX_INPUT_DIMENSIONS) return FALSE;
+    if (nOutputs >= MAX_STAGE_CHANNELS) return FALSE;
+
+    nTotalPoints = CubeSize(nSamples, nInputs);
+    if (nTotalPoints == 0) return FALSE;
+
+    /* Cove: no point depends on another, so that every core can take some. */
+    if ((dwFlags & SAMPLER_PARALLEL) && nTotalPoints > SAMPLES_AT_ONCE) {
+
+        __block atomic_bool failed = FALSE;
+
+        dispatch_apply((nTotalPoints + SAMPLES_AT_ONCE - 1) / SAMPLES_AT_ONCE, DISPATCH_APPLY_AUTO, ^(size_t part) {
+            cmsUInt32Number from = (cmsUInt32Number) part * SAMPLES_AT_ONCE;
+            cmsUInt32Number to = from + SAMPLES_AT_ONCE < nTotalPoints ? from + SAMPLES_AT_ONCE : nTotalPoints;
+            if (!SamplePoints(ContextID, clut, Sampler, Cargo, dwFlags, from, to))
+                failed = TRUE;
+        });
+        return !failed;
+    }
+
+    return SamplePoints(ContextID, clut, Sampler, Cargo, dwFlags, 0, nTotalPoints);
 }
 
 // Same as anterior, but for floating point

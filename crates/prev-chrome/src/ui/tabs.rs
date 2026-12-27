@@ -832,7 +832,13 @@ fn plus_recents_menu<'a>(
                 StripMessage::OpenRecent(doc, path.clone()),
             ));
         }
-        items = items.push(container(bar::rule()).padding([4, 0]));
+        items = items.push(
+            container(space())
+                .width(Fill)
+                .height(1)
+                .padding([4, 0])
+                .style(|theme| container::Style::default().background(bar::hairline(theme))),
+        );
     }
 
     let finder_label = "Open from Finder…";

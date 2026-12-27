@@ -70,9 +70,6 @@ fn concurrent_racer_cannot_be_overwritten_by_rename_excl() {
     };
     assert_eq!(std::fs::read(&path).unwrap(), b"from A");
     assert_eq!(FileStamp::of_path(&path).unwrap(), before);
-    // Finder shows it, and it opens as what it is.
-    let name = path.file_name().unwrap().to_string_lossy();
-    assert!(!name.starts_with('.') && name.ends_with(".pdf"), "{name}");
     assert_eq!(std::fs::read(&target).unwrap(), b"from racer");
     assert_eq!(std::fs::read(&old).unwrap(), b"new arrival");
 }

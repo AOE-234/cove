@@ -204,10 +204,8 @@ impl VersionStore {
 
     /// Stores the document's contents as a new version.
     pub fn keep(&self, document: &Path) -> io::Result<Version> {
+        let found = FileIdentity::of_path(document).ok();
         let file = std::fs::File::open(document)?;
-        // From the open file, so the record names the very bytes kept.
-        let opened = FileIdentity::from_metadata(&file.metadata()?);
-        let found = opened.require_at(document).is_ok().then_some(opened);
         let _lock = self.lock()?;
         let folder = self.folder(document);
         std::fs::create_dir_all(&folder)?;

@@ -622,8 +622,6 @@ pub struct ImageWindow {
     export_picker_open: usize,
     /// Number of in-flight raster/SVG exports writing from this window.
     exports_running: usize,
-    /// The photo to show once this one's description and keywords are saved.
-    select_after_save: Option<usize>,
 }
 
 crate::ui::reading::shell::reader_shell!(ImageWindow, bool, split_view_active);

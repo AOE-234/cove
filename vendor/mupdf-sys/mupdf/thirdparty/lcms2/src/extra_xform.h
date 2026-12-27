@@ -337,6 +337,12 @@ void FUNCTION_NAME(cmsContext ContextID,
     if (PixelsPerLine == 0)
         return;
 
+#ifdef ROWS_OF
+    /* Cove: whole rows at once when the pipeline is one grid (cmsintrp.c). */
+    if (_cmsTransformRows8(eval, data, NUMINCHANNELS, ROWS_OF, in, out, PixelsPerLine, LineCount, Stride))
+        return;
+#endif
+
 #ifdef NO_UNPACK
     prevIn = (XFORM_TYPE *)p->Cache.CacheIn;
 #else
@@ -522,3 +528,4 @@ void FUNCTION_NAME(cmsContext ContextID,
 #undef NUMINCHANNELS
 #undef NUMOUTCHANNELS
 #undef NUMEXTRAS
+#undef ROWS_OF

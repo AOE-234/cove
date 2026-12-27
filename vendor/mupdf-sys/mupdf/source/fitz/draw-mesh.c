@@ -36,7 +36,7 @@ static void paint_scan(fz_pixmap *FZ_RESTRICT pix, int y, int fx0, int fx1, int 
 	unsigned char *p;
 	int c[MAXN], dc[MAXN];
 	int k, w;
-	float div, mul;
+	float div;
 	int x0, x1, pa;
 
 	/* Ensure that fx0 is left edge, and fx1 is right */
@@ -50,75 +50,72 @@ static void paint_scan(fz_pixmap *FZ_RESTRICT pix, int y, int fx0, int fx1, int 
 		return;
 
 	/* Clip fx0, fx1 to range */
-	if (fx0 >= cx1)
-		return;
-	if (fx1 <= cx0)
-		return;
-	x0 = (fx0 > cx0 ? fx0 : cx0);
-	x1 = (fx1 < cx1 ? fx1 : cx1);
-
-	w = x1 - x0;
-	if (w == 0)
+	x0 = fz_maxi(fx0, cx0);
+	x1 = fz_mini(fx1, cx1);
+	if (x0 >= x1)
 		return;
 
 	div = 1.0f / (fx1 - fx0);
-	mul = (x0 - fx0);
 	for (k = 0; k < n; k++)
-	{
 		dc[k] = (v1[k] - v0[k]) * div;
-		c[k] = v0[k] + dc[k] * mul;
-	}
 
 	p = pix->samples + ((x0 - pix->x) * pix->n) + ((y - pix->y) * pix->stride);
 	pa = pix->alpha;
-	do
+	/* Cove: worked out anew at every column that is a multiple of 256, as in
+	 * fz_paint_image_imp. */
+	while (x0 < x1)
 	{
+		int base = fz_maxi(x0 & ~255, fx0);
 		for (k = 0; k < n; k++)
+			c[k] = v0[k] + (int)((v1[k] - v0[k]) * (div * (base - fx0))) + dc[k] * (x0 - base);
+		w = fz_mini(x1, (x0 & ~255) + 256) - x0;
+		x0 += w;
+		do
 		{
-			*p++ = c[k]>>16;
-			c[k] += dc[k];
+			for (k = 0; k < n; k++)
+			{
+				*p++ = fz_clampi(c[k] >> 16, 0, 255); /* Cove: it can step a little past either end */
+				c[k] += dc[k];
+			}
+			if (pa)
+				*p++ = 255;
 		}
-		if (pa)
-			*p++ = 255;
+		while (--w);
 	}
-	while (--w);
 }
 
 typedef struct
 {
+	const float *top;
+	float r;
+	float diff[MAXN];
 	float x;
-	float dx;
-	int v[2*MAXN];
+	int v[MAXN];
 } edge_data;
 
-static inline void prepare_edge(const float *FZ_RESTRICT vtop, const float *FZ_RESTRICT vbot, edge_data *FZ_RESTRICT edge, float y, int n)
+static inline void prepare_edge(const float *FZ_RESTRICT vtop, const float *FZ_RESTRICT vbot, edge_data *FZ_RESTRICT edge, int n)
 {
-	float r = 1.0f / (vbot[1] - vtop[1]);
-	float t = (y - vtop[1]) * r;
-	float diff = vbot[0] - vtop[0];
 	int i;
 
-	edge->x = vtop[0] + diff * t;
-	edge->dx = diff * r;
-
+	edge->top = vtop;
+	edge->r = 1.0f / (vbot[1] - vtop[1]);
+	edge->diff[0] = vbot[0] - vtop[0];
 	for (i = 0; i < n; i++)
-	{
-		diff = vbot[i+2] - vtop[i+2];
-		edge->v[i] = (int)(65536.0f * (vtop[i+2] + diff * t));
-		edge->v[i+MAXN] = (int)(65536.0f * diff * r);
-	}
+		edge->diff[i+1] = vbot[i+2] - vtop[i+2];
 }
 
-static inline void step_edge(edge_data *edge, int n)
+/* Cove: worked out for each row, not added up from the first row drawn. A
+ * triangle then looks the same whichever tile or strip of it is drawn. */
+static inline void edge_at_row(edge_data *edge, float y, int n)
 {
+	const float *top = edge->top;
+	float t = (y - top[1]) * edge->r;
 	int i;
 
-	edge->x += edge->dx;
-
+	/* An upright edge at 200 can come out as 199.99998 on some rows. */
+	edge->x = top[0] + edge->diff[0] * t + 1.0f / 512;
 	for (i = 0; i < n; i++)
-	{
-		edge->v[i] += edge->v[i + MAXN];
-	}
+		edge->v[i] = (int)(65536.0f * (top[i+2] + edge->diff[i+1] * t));
 }
 
 static void
@@ -151,16 +148,16 @@ fz_paint_triangle(fz_pixmap *pix, float *v[3], int n, fz_irect bbox)
 	y1 = ceilf(fz_min(bbox.y1, v[mid][1]));
 
 	n -= 2;
-	prepare_edge(v[top], v[bot], &e0, y, n);
+	prepare_edge(v[top], v[bot], &e0, n);
 	if (y < y1)
 	{
-		prepare_edge(v[top], v[mid], &e1, y, n);
+		prepare_edge(v[top], v[mid], &e1, n);
 
 		do
 		{
+			edge_at_row(&e0, y, n);
+			edge_at_row(&e1, y, n);
 			paint_scan(pix, y, (int)e0.x, (int)e1.x, minx, maxx, &e0.v[0], &e1.v[0], n);
-			step_edge(&e0, n);
-			step_edge(&e1, n);
 			y ++;
 		}
 		while (y < y1);
@@ -169,18 +166,16 @@ fz_paint_triangle(fz_pixmap *pix, float *v[3], int n, fz_irect bbox)
 	y1 = ceilf(fz_min(bbox.y1, v[bot][1]));
 	if (y < y1)
 	{
-		prepare_edge(v[mid], v[bot], &e1, y, n);
+		prepare_edge(v[mid], v[bot], &e1, n);
 
 		do
 		{
+			edge_at_row(&e0, y, n);
+			edge_at_row(&e1, y, n);
 			paint_scan(pix, y, (int)e0.x, (int)e1.x, minx, maxx, &e0.v[0], &e1.v[0], n);
 			y ++;
-			if (y >= y1)
-				break;
-			step_edge(&e0, n);
-			step_edge(&e1, n);
 		}
-		while (1);
+		while (y < y1);
 	}
 }
 

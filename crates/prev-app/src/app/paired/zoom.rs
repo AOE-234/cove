@@ -62,9 +62,7 @@ pub(in crate::app) fn bar_zoom(message: &Message) -> Option<(DocId, Action)> {
             (doc, Action::ActualSize)
         }
         Message::Image(doc, Photo::FitToWindow) => (doc, Action::ZoomToFit),
-        Message::Image(doc, Photo::FitWidth) | Message::Markdown(doc, Text::ToggleFullWidth) => {
-            (doc, Action::FitWidth)
-        }
+        Message::Image(doc, Photo::FitWidth) => (doc, Action::FitWidth),
         _ => return None,
     })
 }

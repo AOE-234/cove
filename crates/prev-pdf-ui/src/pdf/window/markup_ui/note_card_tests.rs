@@ -221,7 +221,7 @@ fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
 fn a_long_unbroken_title_stays_inside_its_card() {
     use iced::advanced::renderer::{Headless, Style};
     use iced_runtime::user_interface::UserInterface;
-    const WORD: &str = "Sample_Report_4_coastal_field_survey_final_figures_revised.pdf";
+    const WORD: &str = "BIO201_Exam4_carbohydrate_metabolism_final_answers_revised.pdf";
     let (_dir, mut w) = super::super::tests::open_test_pdf();
     let _ = w.toggle_bookmark(0);
     w.rename_bookmark(0, WORD, false);
@@ -258,49 +258,4 @@ fn a_long_unbroken_title_stays_inside_its_card() {
         assert!(ink(100..430) > 200, "{name}: the title shows");
         assert_eq!(ink(card_edge..460), 0, "{name}: words past the card's edge");
     }
-}
-
-#[test]
-fn shift_click_opens_only_the_notes_shown_between_two_cards() {
-    use iced::keyboard::Modifiers;
-    let (_dir, mut w) = super::super::tests::open_test_pdf();
-    let marks = [
-        ("loose", Kind::Note),
-        ("box", Kind::Square),
-        ("filed", Kind::Note),
-        ("tucked", Kind::Note),
-        ("last", Kind::Note),
-    ]
-    .map(|(id, kind)| {
-        let mut note = Annotation::new(id, kind, Rect::new(0., 0., 24., 24.));
-        note.named = true;
-        note
-    });
-    w.replace_notes(0, vec![(0, marks.to_vec())]);
-    let folder = |id, collapsed, note: &str| prev_store::note_folders::NoteFolder {
-        id,
-        name: "Lab".into(),
-        collapsed,
-        notes: vec![note.into()],
-    };
-    w.note_folders = vec![folder(1, false, "filed"), folder(2, true, "tucked")];
-    w.note_filter = super::super::NoteFilter::NotesAndText;
-    for (id, keys) in [("filed", Modifiers::empty()), ("last", Modifiers::SHIFT)] {
-        w.modifiers = keys;
-        let _ = w.update(Message::ToggleNoteExpanded(0, id.into()));
-    }
-    let mut open: Vec<_> = w.expanded_notes.iter().map(|(_, id)| id.as_str()).collect();
-    open.sort_unstable();
-    assert_eq!(open, ["filed", "last", "loose"]);
-}
-
-#[test]
-fn choosing_the_custom_color_while_replacing_changes_no_slot() {
-    let (_dir, mut w) = super::super::tests::open_test_pdf();
-    let palette = super::ColorPalette::Note;
-    let color = Rgb::from_channels([20, 90, 200]);
-    let _ = w.update(Message::OpenColorPicker(palette, color));
-    w.color_picker.as_mut().unwrap().1.replace_mode = true;
-    let _ = w.update(Message::MarkupSwatchClicked(palette, usize::MAX, color));
-    assert!(w.color_prefs.palette_overrides.is_empty());
 }

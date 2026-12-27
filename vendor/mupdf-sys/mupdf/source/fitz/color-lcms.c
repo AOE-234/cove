@@ -283,6 +283,59 @@ void fz_drop_icc_link(fz_context *ctx, fz_icc_link *link)
 	fz_drop_storable(ctx, &link->storable);
 }
 
+static cmsUInt32Number
+pixel_format(fz_context *ctx, fz_colorspace *cs, int extras, int format)
+{
+	GLOINIT
+	int bgr = (cs->type == FZ_COLORSPACE_BGR);
+	cmsColorSpaceSignature sig = cmsGetColorSpace(GLO cs->u.icc.profile);
+	cmsUInt32Number fmt;
+
+	fmt = COLORSPACE_SH(_cmsLCMScolorSpace(GLO sig));
+	fmt |= CHANNELS_SH(cmsChannelsOf(GLO sig));
+	fmt |= DOSWAP_SH(bgr);
+	fmt |= SWAPFIRST_SH(bgr && (extras > 0));
+#if LCMS_USE_FLOAT
+	fmt |= BYTES_SH(format ? 4 : 1);
+	fmt |= FLOAT_SH(format ? 1 : 0);
+#else
+	fmt |= BYTES_SH(format ? 2 : 1);
+#endif
+	fmt |= EXTRA_SH(extras);
+	return fmt;
+}
+
+static fz_icc_link *
+wrap_transform(fz_context *ctx, cmsHTRANSFORM transform)
+{
+	GLOINIT
+	fz_icc_link *link;
+
+	fz_try(ctx)
+	{
+		link = fz_malloc_struct(ctx, fz_icc_link);
+		FZ_INIT_STORABLE(link, 1, fz_drop_icc_link_imp);
+		link->handle = transform;
+	}
+	fz_catch(ctx)
+	{
+		cmsDeleteTransform(GLO transform);
+		fz_rethrow(ctx);
+	}
+	return link;
+}
+
+fz_icc_link *
+fz_new_icc_link_with_8_bits(fz_context *ctx, fz_icc_link *link, fz_colorspace *src, fz_colorspace *dst)
+{
+	GLOINIT
+	cmsHTRANSFORM transform = cmsCloneTransformChangingFormats(GLO link->handle,
+			pixel_format(ctx, src, 0, 0), pixel_format(ctx, dst, 0, 0));
+	if (!transform)
+		fz_throw(ctx, FZ_ERROR_LIBRARY, "cmsCloneTransformChangingFormats(%s,%s) failed", src->name, dst->name);
+	return wrap_transform(ctx, transform);
+}
+
 fz_icc_link *
 fz_new_icc_link(fz_context *ctx,
 	fz_colorspace *src, int src_extras,
@@ -297,41 +350,12 @@ fz_new_icc_link(fz_context *ctx,
 	cmsHPROFILE src_pro = src->u.icc.profile;
 	cmsHPROFILE dst_pro = dst->u.icc.profile;
 	cmsHPROFILE prf_pro = prf ? prf->u.icc.profile : NULL;
-	int src_bgr = (src->type == FZ_COLORSPACE_BGR);
-	int dst_bgr = (dst->type == FZ_COLORSPACE_BGR);
-	cmsColorSpaceSignature src_cs, dst_cs;
-	cmsUInt32Number src_fmt, dst_fmt;
+	cmsUInt32Number src_fmt = pixel_format(ctx, src, src_extras, format);
+	cmsUInt32Number dst_fmt = pixel_format(ctx, dst, dst_extras, format);
 	cmsUInt32Number flags;
 	cmsHTRANSFORM transform;
-	fz_icc_link *link;
 
 	flags = cmsFLAGS_LOWRESPRECALC;
-
-	src_cs = cmsGetColorSpace(GLO src_pro);
-	src_fmt = COLORSPACE_SH(_cmsLCMScolorSpace(GLO src_cs));
-	src_fmt |= CHANNELS_SH(cmsChannelsOf(GLO src_cs));
-	src_fmt |= DOSWAP_SH(src_bgr);
-	src_fmt |= SWAPFIRST_SH(src_bgr && (src_extras > 0));
-#if LCMS_USE_FLOAT
-	src_fmt |= BYTES_SH(format ? 4 : 1);
-	src_fmt |= FLOAT_SH(format ? 1 : 0)
-#else
-	src_fmt |= BYTES_SH(format ? 2 : 1);
-#endif
-	src_fmt |= EXTRA_SH(src_extras);
-
-	dst_cs = cmsGetColorSpace(GLO dst_pro);
-	dst_fmt = COLORSPACE_SH(_cmsLCMScolorSpace(GLO dst_cs));
-	dst_fmt |= CHANNELS_SH(cmsChannelsOf(GLO dst_cs));
-	dst_fmt |= DOSWAP_SH(dst_bgr);
-	dst_fmt |= SWAPFIRST_SH(dst_bgr && (dst_extras > 0));
-#if LCMS_USE_FLOAT
-	dst_fmt |= BYTES_SH(format ? 4 : 1);
-	dst_fmt |= FLOAT_SH(format ? 1 : 0);
-#else
-	dst_fmt |= BYTES_SH(format ? 2 : 1);
-#endif
-	dst_fmt |= EXTRA_SH(dst_extras);
 
 	/* flags */
 	if (rend.bp)
@@ -400,18 +424,7 @@ fz_new_icc_link(fz_context *ctx,
 			fz_throw(ctx, FZ_ERROR_LIBRARY, "cmsCreateMultiprofileTransform(src,proof,dst) failed");
 	}
 
-	fz_try(ctx)
-	{
-		link = fz_malloc_struct(ctx, fz_icc_link);
-		FZ_INIT_STORABLE(link, 1, fz_drop_icc_link_imp);
-		link->handle = transform;
-	}
-	fz_catch(ctx)
-	{
-		cmsDeleteTransform(GLO transform);
-		fz_rethrow(ctx);
-	}
-	return link;
+	return wrap_transform(ctx, transform);
 }
 
 void
@@ -427,15 +440,15 @@ fz_icc_transform_color(fz_context *ctx, fz_color_converter *cc, const float *src
 	int i;
 	if (cc->ss->type == FZ_COLORSPACE_LAB)
 	{
-		s16[0] = src[0] * 655.35f;
-		s16[1] = (src[1] + 128) * 257;
-		s16[2] = (src[2] + 128) * 257;
+		s16[0] = fz_clamp(src[0], 0, 100) * 655.35f;
+		s16[1] = fz_clamp(src[1] + 128, 0, 255) * 257;
+		s16[2] = fz_clamp(src[2] + 128, 0, 255) * 257;
 	}
 	else
 	{
 		int sn = cc->ss->n;
 		for (i = 0; i < sn; ++i)
-			s16[i] = src[i] * 65535;
+			s16[i] = fz_clamp(src[i], 0, 1) * 65535 + 0.5f; /* Cove: more than all wrapped round to none */
 	}
 	cmsDoTransform(GLO cc->link->handle, s16, d16, 1);
 	for (i = 0; i < dn; ++i)

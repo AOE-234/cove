@@ -103,7 +103,7 @@ impl ImageWindow {
     }
 
     pub fn dismiss_overflow(&mut self) {
-        let _ = self.update(Message::CloseOverflow);
+        self.overflow = false;
         self.chrome.context = None;
         self.chrome.filmstrip_context = None;
     }
@@ -409,8 +409,7 @@ impl ImageWindow {
             }
             Action::Escape
                 if (self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty())
-                    && !self.modal_blocks_key()
-                    && (self.chrome.search.focused || !self.tool_or_panel_open()) =>
+                    && !self.modal_blocks_key() =>
             {
                 return Some(self.dismiss_search());
             }
@@ -479,16 +478,8 @@ impl ImageWindow {
             }
             Action::NextPage => self.step_photo(1),
             Action::PreviousPage => self.step_photo(-1),
-            Action::FirstPage | Action::LastPage => {
-                let end = if action == Action::FirstPage {
-                    self.order.first()
-                } else {
-                    self.order.last()
-                };
-                // Empty once the last photo has gone to the Trash.
-                end.copied()
-                    .map_or_else(Task::none, |index| self.select(index))
-            }
+            Action::FirstPage => self.select(self.order[0]),
+            Action::LastPage => self.select(self.order[self.order.len() - 1]),
             Action::RotateLeft => self.update(Message::Edit(Edit::RotateLeft)),
             Action::RotateRight => self.update(Message::Edit(Edit::RotateRight)),
             Action::Crop => self.update(Message::StartCrop),
@@ -530,7 +521,7 @@ impl ImageWindow {
         } else if self.export_dialog_open() {
             return Some(self.update(Message::ExportCancel));
         } else if self.overflow {
-            return Some(self.update(Message::CloseOverflow));
+            self.overflow = false;
         } else if self.reverting() {
             return Some(self.update(Message::CancelRevert));
         } else if self.tips {
@@ -550,12 +541,7 @@ impl ImageWindow {
         Some(Task::none())
     }
 
-    /// Escape leaves these before it clears a search made earlier.
-    fn tool_or_panel_open(&self) -> bool {
-        self.cropping || self.laser.active || self.laser.options_open || self.panel.is_some()
-    }
-
-    pub(super) fn modal_blocks_key(&self) -> bool {
+    fn modal_blocks_key(&self) -> bool {
         self.export_dialog_open()
             || self.chrome.name.is_some()
             || self.reverting()

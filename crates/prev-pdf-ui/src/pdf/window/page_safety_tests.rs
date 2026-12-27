@@ -579,18 +579,3 @@ fn undo_inside_a_note_leaves_the_first_words_on_disk() {
     save(&mut a);
     assert_eq!(notes_on_disk(&path), ["Grade"]);
 }
-
-#[test]
-fn a_second_tab_of_the_same_file_shows_its_note_folders() {
-    let (_dir, _, mut a) = open(&WIDTHS);
-    a.sidebar = Some(Sidebar::Notes);
-    a.note_folders.push(prev_store::note_folders::NoteFolder {
-        id: 1,
-        name: "Late work".into(),
-        collapsed: false,
-        notes: vec![],
-    });
-    let (b, _) = a.duplicate_tab().unwrap();
-    assert_eq!(b.sidebar, Some(Sidebar::Notes));
-    assert_eq!(b.note_folders.len(), 1);
-}

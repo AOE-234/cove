@@ -135,8 +135,8 @@ fn many_threads_draw_the_same_pixels_as_one() {
     });
 }
 
-/// The decoder works on eight values at a time on a Mac. The expected sums
-/// come from the decoder as its authors wrote it.
+/// The decoder works on many values at a time on a Mac. The expected sums come
+/// from the same library built without that.
 #[test]
 fn a_scan_keeps_its_exact_pixels() {
     let (width, height) = SCAN;
@@ -174,7 +174,10 @@ fn a_scan_keeps_its_exact_pixels() {
             (sum ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
         })
     });
-    assert_eq!(sums, [5_769_187_014_915_359_214, 9_372_231_255_945_157_173]);
+    assert_eq!(
+        sums,
+        [17_100_080_121_765_408_881, 5_606_870_567_751_100_651]
+    );
 }
 
 /// A screenshot pasted into a document. Its tiles used to decode only their

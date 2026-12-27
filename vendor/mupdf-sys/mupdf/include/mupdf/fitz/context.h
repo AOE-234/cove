@@ -281,6 +281,8 @@ enum {
 	FZ_LOCK_ALLOC = 0,
 	FZ_LOCK_FREETYPE,
 	FZ_LOCK_GLYPHCACHE,
+	FZ_LOCK_JPX, /* Cove: OpenJPEG's own. It shared FreeType's, and text waited for pictures. */
+	FZ_LOCK_LINK, /* Cove: held while a color conversion is worked out, which others wait for. */
 	FZ_LOCK_DECODE, /* Cove: eight, shared out among pictures by address. */
 	FZ_LOCK_MAX = FZ_LOCK_DECODE + 8
 };
@@ -880,9 +882,13 @@ struct fz_context
 #if FZ_ENABLE_ICC
 	int icc_enabled;
 	int cove_display; /* Only while replaying a page for the viewer. */
+	int cove_share_images; /* Only while drawing one strip of a page among others. */
+	struct fz_cove_target *cove_target; /* Only while recording a page for one size, see cove.h. */
+	int cove_only_drawing; /* The same, also inside the letters of Type 3 fonts: nobody will ask for the text. */
 #endif
 	int throw_on_repair;
 	fz_recent_glyphs *recent_glyphs; /* Cove: made when first needed. */
+	struct fz_letter_pen *letter_pen; /* Cove: the same, see font.c. */
 
 	/* TODO: should these be unshared? */
 	fz_document_handler_context *handler;

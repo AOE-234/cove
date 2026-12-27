@@ -309,7 +309,7 @@ pdf-no-bookmarks-detail = Press { $keys } to bookmark a page.
 # When no shortcut is set for bookmarking.
 pdf-no-bookmarks-detail-unbound = Bookmarked pages show here.
 pdf-bookmark-page-badge = p. { $page }
-pdf-rename-bookmark = Rename Bookmark
+pdf-rename-bookmark = Rename bookmark
 reading-bookmarked = Remove Bookmark
 reading-remove-bookmark = Remove Bookmark
 pdf-remove-bookmark = Remove Bookmark
@@ -343,7 +343,7 @@ pages-copy-failed = Could not copy the pages: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = reading stopped
 pages-read-failed = Could not read the file: { $error }
-pages-insert-cancelled = Page insertion was canceled because the document's pages changed.
+pages-insert-cancelled = Page insertion was cancelled because the document's pages changed.
 pages-insert-busy = Wait for the current page change to finish before dropping more pages.
 pages-at-least-one = A document needs at least one page.
 pages-crop-needs-area = Choose an area with the rectangular selection tool first.
@@ -569,6 +569,10 @@ export-quality = Quality
 export-size = Size
 # Button that goes on to choose where to save the export.
 export-choose = Export…
+# The export button's menu in every window: the export dialog, and
+# the system's print dialog.
+export-menu-export = Export…
+export-menu-print = Print…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (lossless)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -816,7 +820,7 @@ error-exif-malformed = the EXIF data is malformed
 error-settings-read = cannot read settings: { $detail }
 error-settings-invalid = invalid settings: { $detail }
 error-remove-location = could not remove the location: { $error }
-error-location-unsupported = location info can be removed from JPEG, PNG, HEIC, WebP and TIFF files
+error-location-unsupported = location info can be removed from JPEG, PNG, WebP and TIFF files
 error-xmp-unsupported = keywords and descriptions can only be saved in JPEG, PNG and WebP files
 
 ## Formats
@@ -1254,8 +1258,9 @@ share-web-app-notice = { $app } is open, and “{ $file }” is selected in Find
 settings-share-menu = Share Menu
 settings-share-note = Choose which apps appear in the Share menu and put them in your preferred order. Cove saves your edits first before handing the file to another app.
 settings-share-customize = Customize Share Menu…
-# Short enough for one line in its fixed 40-point row; the row's title
-# already names the app.
+settings-share-web = Web app: opens { $app } and selects the file in Finder to drag in.
+# The same, short enough for one line in its fixed 40-point row; the row's
+# title already names the app.
 settings-share-web-short = Web app: drag in the file from Finder
 settings-share-browser = Opens the file in a browser tab.
 settings-share-missing = Not found

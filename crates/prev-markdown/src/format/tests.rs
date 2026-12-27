@@ -201,39 +201,3 @@ fn links_keep_parentheses_and_spaces_in_the_destination() {
     check(Link, "‹https://a.edu/x(1)›", "[‹](<https://a.edu/x(1)>)");
     check(Link, "‹https://a.edu/a b›", "[‹](<https://a.edu/a b>)");
 }
-
-/// Marks inside marks. Whatever is selected, no format loses a word or stops
-/// Cove, which would take unsaved writing with it.
-#[test]
-fn nested_marks_keep_every_word_whatever_is_selected() {
-    let words = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
-    for text in [
-        "a __b__ c",
-        "*a __b__ c*",
-        "**a *b* c**",
-        "***a* b**",
-        "_a **b** c_ d",
-        "**a** *b __c__ d* `e`",
-        "__é *ü* ß__",
-        "x __a **b** c__ y",
-        "x _a *b* c_ y",
-        "one\n__two **three** four__\nfive",
-    ] {
-        let at: Vec<usize> = (0..=text.len())
-            .filter(|at| text.is_char_boundary(*at))
-            .collect();
-        for (from, start) in at.iter().enumerate() {
-            for end in &at[from..] {
-                for format in [Bold, Italic, Code] {
-                    let Some((changed, selected)) = apply(text, *start..*end, format) else {
-                        continue;
-                    };
-                    let told = format!("{format:?} on {start}..{end} of {text:?}");
-                    assert_eq!(words(&changed), words(text), "{told}");
-                    assert!(changed.get(selected).is_some(), "{told}");
-                }
-            }
-        }
-    }
-    check(Bold, "‹a __b__ c›", "**‹a b c›**");
-}

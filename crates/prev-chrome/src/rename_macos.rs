@@ -249,21 +249,8 @@ fn move_exclusive(
             return Err(RenameMove::Refused(map_move_errno(err, old_flags)));
         }
         if intact() {
-            // Finder hides a name that starts with a dot, and this is the file
-            // the reader is told to look for.
-            let temp = Path::new(std::ffi::OsStr::from_bytes(temp_c.as_bytes()));
-            let stem = temp.file_stem().unwrap_or_default().to_string_lossy();
-            let mut shown = parent.join(stem.replacen(".prev-rename-", "Recovered file ", 1));
-            if let Some(extension) = old_path.extension() {
-                shown.add_extension(extension);
-            }
-            let moved =
-                path_cstring(&shown).is_some_and(|shown_c| rename_excl(&temp_c, &shown_c).is_ok());
-            return Err(RenameMove::Recovery(if moved {
-                shown
-            } else {
-                temp.to_owned()
-            }));
+            let path = Path::new(std::ffi::OsStr::from_bytes(temp_c.as_bytes()));
+            return Err(RenameMove::Recovery(path.to_owned()));
         }
     }
     Err(RenameMove::Stopped(crate::fl!("rename-unsafe")))

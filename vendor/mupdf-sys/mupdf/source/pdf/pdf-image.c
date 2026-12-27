@@ -29,12 +29,20 @@
 static fz_image *pdf_load_jpx_as_compressed_image(fz_context *ctx, pdf_document *doc, pdf_obj *dict);
 static fz_image *pdf_load_jpx_as_compressed_image_mask(fz_context *ctx, pdf_document *doc, pdf_obj *dict);
 
-static size_t
-multiply_size(fz_context *ctx, size_t a, size_t b)
+/* Cove: the bits of a value where the picture does not say. A fax and a JBIG2
+ * picture are black and white. */
+int
+pdf_cove_default_depth(fz_context *ctx, pdf_obj *dict)
 {
-	if (b != 0 && a > SIZE_MAX / b)
-		fz_throw(ctx, FZ_ERROR_SYNTAX, "image is too large");
-	return a * b;
+	pdf_obj *filter = pdf_dict_geta(ctx, dict, PDF_NAME(Filter), PDF_NAME(F));
+
+	if (pdf_is_array(ctx, filter))
+		filter = pdf_array_get(ctx, filter, pdf_array_len(ctx, filter) - 1);
+	if (pdf_name_eq(ctx, filter, PDF_NAME(CCITTFaxDecode)) ||
+		pdf_name_eq(ctx, filter, PDF_NAME(CCF)) ||
+		pdf_name_eq(ctx, filter, PDF_NAME(JBIG2Decode)))
+		return 1;
+	return 8;
 }
 
 static fz_image *
@@ -52,7 +60,7 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 	fz_colorspace *colorspace = NULL;
 	float decode[FZ_MAX_COLORS * 2];
 	int colorkey[FZ_MAX_COLORS * 2];
-	size_t samples;
+	size_t stride;
 	pdf_obj *intent;
 
 	int i;
@@ -72,7 +80,7 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 	h = pdf_to_int(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(Height), PDF_NAME(H)));
 	bpc = pdf_to_int(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(BitsPerComponent), PDF_NAME(BPC)));
 	if (bpc == 0)
-		bpc = 8;
+		bpc = pdf_cove_default_depth(ctx, dict);
 	imagemask = pdf_to_bool(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(ImageMask), PDF_NAME(IM)));
 	interpolate = pdf_to_bool(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(Interpolate), PDF_NAME(I)));
 	intent = pdf_dict_get(ctx, dict, PDF_NAME(Intent));
@@ -91,7 +99,10 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 		fz_throw(ctx, FZ_ERROR_SYNTAX, "image depth is zero (or less)");
 	if (bpc > 16)
 		fz_throw(ctx, FZ_ERROR_SYNTAX, "image depth is too large: %d", bpc);
-	samples = multiply_size(ctx, multiply_size(ctx, (bpc + 7) / 8, w), h);
+	if (SIZE_MAX / w < (size_t)(bpc+7)/8)
+		fz_throw(ctx, FZ_ERROR_SYNTAX, "image is too large");
+	if (SIZE_MAX / h < w * (size_t)((bpc+7)/8))
+		fz_throw(ctx, FZ_ERROR_SYNTAX, "image is too large");
 
 	fz_var(mask);
 	fz_var(image);
@@ -120,7 +131,8 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 			n = 1;
 		}
 
-		multiply_size(ctx, samples, n);
+		if (SIZE_MAX / n < h * ((size_t)w) * ((bpc+7)/8))
+			fz_throw(ctx, FZ_ERROR_SYNTAX, "image is too large");
 
 		obj = pdf_dict_geta(ctx, dict, PDF_NAME(Decode), PDF_NAME(D));
 		if (obj)
@@ -194,11 +206,11 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 		else
 		{
 			/* Inline stream */
-			size_t length = multiply_size(ctx, ((size_t)w * n * bpc + 7) / 8, h);
-			if (length > INT_MAX)
-				fz_throw(ctx, FZ_ERROR_SYNTAX, "image is too large");
+			stride = ((size_t)w * n * bpc + 7) / 8;
+			if (stride > INT_MAX / (size_t)h)
+				fz_throw(ctx, FZ_ERROR_SYNTAX, "inline image is too large");
 			image = fz_new_image_from_compressed_buffer(ctx, w, h, bpc, colorspace, 96, 96, interpolate, imagemask, decode, use_colorkey ? colorkey : NULL, NULL, mask);
-			pdf_load_compressed_inline_image(ctx, doc, dict, (int)length, cstm, indexed, (fz_compressed_image *)image);
+			pdf_load_compressed_inline_image(ctx, doc, dict, stride * h, cstm, indexed, (fz_compressed_image *)image);
 		}
 		if (pdf_name_eq(ctx, intent, PDF_NAME(Perceptual)))
 			image->has_intent = 1, image->intent = FZ_RI_PERCEPTUAL;

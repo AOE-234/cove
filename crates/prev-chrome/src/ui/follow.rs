@@ -23,7 +23,6 @@ pub struct Follow<'a, Message> {
     of: u64,
     subject: Option<Rectangle>,
     whole: bool,
-    from_top: bool,
     backdrop: Option<container::StyleFn<'a, Theme>>,
 }
 
@@ -39,7 +38,6 @@ pub fn follow<'a, Message: 'a>(
         of: 0,
         subject: None,
         whole: false,
-        from_top: false,
         backdrop: None,
     }
 }
@@ -54,13 +52,6 @@ impl<'a, Message> Follow<'a, Message> {
     /// The area as it is, stretched to the room it has.
     pub fn whole(mut self) -> Self {
         self.whole = true;
-        self
-    }
-
-    /// For a page of text, which keeps its place below the top of its area
-    /// when a row of tools comes or goes above it.
-    pub fn from_top(mut self) -> Self {
-        self.from_top = true;
         self
     }
 
@@ -183,14 +174,7 @@ impl<Message> Follow<'_, Message> {
         Place {
             pane,
             subject: self.subject.map_or_else(
-                || {
-                    let y = if self.from_top {
-                        pane.y
-                    } else {
-                        pane.center_y()
-                    };
-                    Rectangle::new(Point::new(pane.center_x(), y), Size::new(1.0, 1.0))
-                },
+                || Rectangle::new(pane.center(), Size::new(1.0, 1.0)),
                 |subject| subject + Vector::new(pane.x, pane.y),
             ),
         }

@@ -592,25 +592,6 @@ fn compare_draws_the_original_and_the_file_never_hears_of_it() {
 }
 
 #[test]
-fn a_panel_opened_from_the_second_pane_closes_with_it() {
-    let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
-    let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-    let _ = w.toggle_split_view();
-    load_display(w.split_viewer.as_mut().unwrap());
-    let task = w.image_action(0, id, ImageAction::Sharpen, true);
-    settle(&mut w, task);
-    assert!(w.open_panel().is_some());
-    let _ = w.toggle_split_view();
-    assert!(w.open_panel().is_none() && w.overflow.is_none());
-    // One opened from the first pane stays.
-    let task = w.image_action(0, id, ImageAction::Sharpen, false);
-    settle(&mut w, task);
-    let _ = w.toggle_split_view();
-    let _ = w.toggle_split_view();
-    assert!(w.open_panel().is_some());
-}
-
-#[test]
 fn the_last_of_several_quick_choices_wins_and_each_command_opens_one_panel() {
     let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
     // The menu bar, ⋯ and a shortcut mean the page in view.
@@ -655,18 +636,4 @@ fn the_last_of_several_quick_choices_wins_and_each_command_opens_one_panel() {
         Some("There is no picture on this page to sharpen.")
     );
     assert_eq!(w.save_state(), SaveState::Saved);
-}
-
-/// A sharpened figure is owed to the file like any edit. Rename writes it
-/// instead of waiting for a save nobody began.
-#[test]
-fn rename_writes_a_sharpened_figure_first() {
-    let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
-    let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-    let sharpen = w.image_action(0, id, ImageAction::Sharpen, false);
-    drain(&mut w, sharpen);
-    assert!(!w.is_settled());
-    let write = w.write_owed_for_rename();
-    drain(&mut w, write);
-    assert!(w.is_settled());
 }

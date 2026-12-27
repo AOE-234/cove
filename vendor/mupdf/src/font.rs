@@ -48,6 +48,11 @@ impl Font {
         .map(|inner| Self { inner })
     }
 
+    /// Whether this is what the font calls itself, by its PostScript name.
+    pub(crate) fn is_named(&self, name: &CStr) -> bool {
+        unsafe { fz_cove_font_is(context(), self.inner, name.as_ptr()) != 0 }
+    }
+
     pub(crate) fn is_bold(&self) -> bool {
         unsafe { fz_font_is_bold(context(), self.inner) > 0 }
     }

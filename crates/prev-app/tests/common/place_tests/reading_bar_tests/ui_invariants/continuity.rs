@@ -194,17 +194,6 @@ fn ui_invariant_oversized_photo_pdf_opens_whole_and_keeps_actual_size_and_fit() 
     whole(&app);
 }
 
-/// Two fingers moving the page by `dx`, then by `dy`.
-fn drag_view(app: &mut App, dx: f32, dy: f32) {
-    for (x, y) in [(-dx, 0.), (0., -dy)] {
-        app.pointer = mouse::Cursor::Available(app.scroller().0.center());
-        app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
-            delta: mouse::ScrollDelta::Pixels { x, y },
-        })]);
-    }
-    app.pointer = mouse::Cursor::Unavailable;
-}
-
 pub(super) fn tall_reader(ext: &str) -> App {
     let mut app = App::open_with(
         &format!("Tall.{ext}"),
@@ -405,7 +394,10 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         app.prev.places = Places::new(Some(disk.clone()));
         app.send_image(I::ToggleSidebar);
         app.send_image(I::ZoomTo(3.));
-        drag_view(&mut app, 55., 160.);
+        app.send_image(I::Canvas(prev::image::canvas::CanvasEvent::Pan {
+            dx: 55.,
+            dy: 160.,
+        }));
         finish(&mut app);
         let offset = app.offset();
         assert!(offset.y > 100. && offset.x > 10.);
@@ -1218,7 +1210,10 @@ fn cleared_photo_and_svg_places_stay_forgotten_on_resize_and_close() {
         let disk = app._dir.path().join("places.toml");
         app.prev.places = Places::new(Some(disk.clone()));
         app.send_image(I::ZoomTo(3.));
-        drag_view(&mut app, 280., 160.);
+        app.send_image(I::Canvas(prev::image::canvas::CanvasEvent::Pan {
+            dx: 280.,
+            dy: 160.,
+        }));
         app.prev.flush_place(id, &path);
         assert!(Places::new(Some(disk.clone())).get(&path).unwrap().x > 0.);
         let _ = app.prev.clear_start_recents(None);
@@ -1309,10 +1304,8 @@ fn command_hand_reaches_the_window_on_the_input_that_changed_it() {
         deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false);
         deliver(cmd(), false);
         deliver(press(), false);
-        // The page stays in the hand past the window's edge.
-        deliver(Event::Mouse(Mouse::CursorLeft), false);
-        assert_eq!(deliver(moved(), false), CursorIcon::Grabbing, "{ext}");
-        deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false);
+        normal(deliver(Event::Mouse(Mouse::CursorLeft), false));
+        deliver(moved(), false);
         deliver(cmd(), false);
         assert_eq!(deliver(press(), false), CursorIcon::Grabbing, "{ext}");
         normal(deliver(Event::Window(window::Event::Unfocused), false));
@@ -1421,11 +1414,12 @@ fn generated_pointer_sequences_end_on_release_or_focus_loss() {
             } else {
                 Mode::Scale { locked: false }
             };
-            iced_winit::input::note_button_events(std::slice::from_ref(&event));
             let result = input.handle(&event, cursor, view, hand, mode);
             match event {
                 Event::Mouse(Mouse::ButtonPressed(_)) => dragging = hand || command,
-                Event::Mouse(Mouse::ButtonReleased(_)) | Event::Window(_) => dragging = false,
+                Event::Mouse(Mouse::ButtonReleased(_) | Mouse::CursorLeft) | Event::Window(_) => {
+                    dragging = false
+                }
                 Event::Keyboard(_) if !hand && !command => dragging = false,
                 Event::Mouse(Mouse::WheelScrolled { .. }) if dragging => {
                     assert!(matches!(result, Gesture::Zoom { .. } | Gesture::Capture))

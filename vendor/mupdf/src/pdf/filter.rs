@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::mem::{self, ManuallyDrop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -46,7 +46,7 @@ impl PdfPage {
             ctx: *mut fz_context,
             opaque: *mut c_void,
             ctm: fz_matrix,
-            _: *const c_char,
+            name: *const c_char,
             raw: *mut fz_image,
             _: fz_rect,
         ) -> *mut fz_image {
@@ -77,8 +77,13 @@ impl PdfPage {
                     }
                 }
             }
-            // MuPDF drops what a filter returns, an unchanged picture too.
-            unsafe { fz_keep_image(ctx, raw) }
+            // pdf_filter_BI drops even the unchanged inline image, whereas
+            // pdf_filter_Do_image only drops a replacement.
+            if !name.is_null() && unsafe { CStr::from_ptr(name) }.to_bytes() == b"<inline>" {
+                unsafe { fz_keep_image(ctx, raw) }
+            } else {
+                raw
+            }
         }
         let mut state = State {
             replace: &mut replace,

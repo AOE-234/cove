@@ -306,7 +306,6 @@ pub struct MarkdownWindow {
     load_generation: u64,
     content_revision: u64,
     matches: find::Index,
-    text_hashes: viewer_blocks::TextHashes,
     paper_theme: RefCell<Option<(iced::Color, Theme)>>,
     path: PathBuf,
     items: Vec<markdown::Item>,
@@ -437,14 +436,6 @@ fn image_urls(items: &[markdown::Item], urls: &mut Vec<String>) {
                     let (markdown::Bullet::Point { items } | markdown::Bullet::Task { items, .. }) =
                         bullet;
                     image_urls(items, urls);
-                }
-            }
-            markdown::Item::Table { columns, rows } => {
-                for column in columns {
-                    image_urls(&column.header, urls);
-                }
-                for cell in rows.iter().flat_map(|row| row.cells()) {
-                    image_urls(cell, urls);
                 }
             }
             _ => {}
@@ -632,7 +623,6 @@ impl MarkdownWindow {
             load_generation: 0,
             content_revision: 0,
             matches: Default::default(),
-            text_hashes: Default::default(),
             paper_theme: RefCell::new(None),
             images_requested: Default::default(),
             pending_picture: None,

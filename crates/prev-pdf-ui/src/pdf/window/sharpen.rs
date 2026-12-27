@@ -14,7 +14,7 @@ use prev_pdf::{
 pub(super) struct Open {
     page: usize,
     epoch: u64,
-    pub(super) split: bool,
+    split: bool,
     /// One picture with every strip and mask that belongs to it, or all the
     /// pictures of the page.
     images: Vec<ImageId>,
@@ -218,7 +218,7 @@ impl PdfWindow {
         {
             return Task::none();
         }
-        let Some((page, point)) = viewer.layout.hit_nearest(x, y) else {
+        let Some((page, point)) = viewer.layout.hit(x, y) else {
             return Task::none();
         };
         if let Some(load) = self.request_context_page(viewer, page, (x, y), point, true) {

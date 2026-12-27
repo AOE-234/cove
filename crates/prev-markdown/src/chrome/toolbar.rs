@@ -187,26 +187,17 @@ impl MarkdownWindow {
                     .style(|t| bar::search_drop_surface(t, doc::SCALE))
                     .into()
                 }),
-                // Under the rows below the bar, so the shown
-                // tab's name and close button and the edit bar stay in sight.
+                // Under the tab row when one shows, so the
+                // shown tab's name and close button stay in sight.
                 popover::Placement::Search {
-                    top: 58.
-                        + if tabs { bar::TAB_ROW_HEIGHT } else { 0. }
-                        + if self.edit.active {
-                            self.edit_strip_height(width)
-                        } else {
-                            0.
-                        },
+                    top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
                 },
                 true,
                 Message::FoldFind,
                 Message::EscapeDismiss(Box::new(Message::DismissSearch)),
             )
         } else {
-            self.search_pill(
-                layout.search_width,
-                StatusAttach::inline(tabs || self.edit.active),
-            )
+            self.search_pill(layout.search_width, StatusAttach::inline(tabs))
         };
         let more = self.shell.more_button(
             Message::More(!self.overflow),
@@ -441,10 +432,6 @@ impl MarkdownWindow {
             && self.chrome.context.is_none()
             && !self.tips
             && !self.export_open()
-            && self.edit_sheet_id().is_none()
-            && self.chrome.history_menu.is_none()
-            && !self.laser.options_open
-            && !self.reading.split_options
     }
 
     fn search_pill(&self, width: f32, attach: StatusAttach) -> Element<'_, Message> {
@@ -647,7 +634,7 @@ impl MarkdownWindow {
                     Icon::ChevronLeft,
                     crate::fl!("reading-back"),
                     "",
-                    (self.results.open || self.can_go_back()).then_some(Message::Back),
+                    self.can_go_back().then_some(Message::Back),
                     "Return to the previous reading position.",
                 ))
                 .push(commands.row(
@@ -761,12 +748,8 @@ impl MarkdownWindow {
         let stay = Message::Reading(Control::Show(panel));
         let rows = match panel {
             Group::Layout => {
-                // Like the zoom buttons, these mean the page pointed at.
-                let wide = self.peer_zoom.get().map_or(self.full_width, |peer| {
-                    peer.selected == Some(crate::shortcuts::Action::FitWidth)
-                });
                 let width_option = |full, name: String, help| {
-                    let selected = wide == full;
+                    let selected = self.full_width == full;
                     let action = if selected {
                         stay.clone()
                     } else {

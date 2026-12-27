@@ -989,33 +989,3 @@ fn blank_split_export_share_page_and_quit_use_only_the_filled_document() {
         assert_eq!((page.width, page.height), (792., 612.), "{action}");
     }
 }
-
-#[test]
-fn both_pages_of_a_comparison_hear_the_command_key_and_losing_the_window() {
-    let (dir, first) = prev_test_kit::save::form_in_folder();
-    let note = dir.path().join("Rubric.md");
-    std::fs::write(&note, "# Rubric\n").unwrap();
-    let (mut d, window) = Driver::new().with_file(&first);
-    d.send(Message::WindowFocused(window));
-    let pdf = d.prev.doc(window);
-    d.send(Message::External(External::OpenPaths(vec![note.clone()])));
-    assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()));
-    let text = d.prev.doc(window);
-    d.send(Message::Strip(window, StripMessage::Select(pdf)));
-    assert!(d.run_until(LIMIT, |d| d.pdf(window).unwrap().viewer().is_some()));
-    d.send(Message::External(External::Menu(Action::ToggleSplitView)));
-    let ticket = d.prev.windows[&window].choosing().unwrap().ticket;
-    d.send(Message::Choose(ticket, paired::Choice::Tab(text)));
-    assert!(d.prev.windows[&window].pair().is_some());
-    let panning = |d: &mut Driver| {
-        let Content::Document(document) = &d.prev.tab(text).unwrap().content else {
-            unreachable!()
-        };
-        document.markdown.as_ref().unwrap().is_command_panning()
-    };
-    d.send(Message::Modifiers(window, Modifiers::COMMAND));
-    assert_eq!(d.prev.doc(window), pdf);
-    assert!(panning(&mut d));
-    d.send(Message::WindowUnfocused(window));
-    assert!(!panning(&mut d));
-}

@@ -622,7 +622,7 @@ pdf_parse_array(fz_context *ctx, pdf_document *doc, fz_stream *file, pdf_lexbuf 
 				pdf_array_push_name(ctx, ary, buf->scratch);
 				break;
 			case PDF_TOK_REAL:
-				pdf_array_push_real(ctx, ary, buf->f);
+				pdf_array_push_drop(ctx, ary, pdf_new_lexed_real(ctx, buf));
 				break;
 			case PDF_TOK_STRING:
 				pdf_array_push_string(ctx, ary, buf->scratch, buf->len);
@@ -698,7 +698,7 @@ pdf_parse_dict(fz_context *ctx, pdf_document *doc, fz_stream *file, pdf_lexbuf *
 				break;
 
 			case PDF_TOK_NAME: val = pdf_new_name(ctx, buf->scratch); break;
-			case PDF_TOK_REAL: val = pdf_new_real(ctx, buf->f); break;
+			case PDF_TOK_REAL: val = pdf_new_lexed_real(ctx, buf); break;
 			case PDF_TOK_STRING: val = pdf_new_string(ctx, buf->scratch, buf->len); break;
 			case PDF_TOK_TRUE: val = PDF_TRUE; break;
 			case PDF_TOK_FALSE: val = PDF_FALSE; break;
@@ -766,7 +766,7 @@ pdf_parse_stm_obj(fz_context *ctx, pdf_document *doc, fz_stream *file, pdf_lexbu
 	case PDF_TOK_OPEN_DICT:
 		return pdf_parse_dict(ctx, doc, file, buf);
 	case PDF_TOK_NAME: return pdf_new_name(ctx, buf->scratch);
-	case PDF_TOK_REAL: return pdf_new_real(ctx, buf->f);
+	case PDF_TOK_REAL: return pdf_new_lexed_real(ctx, buf);
 	case PDF_TOK_STRING: return pdf_new_string(ctx, buf->scratch, buf->len);
 	case PDF_TOK_TRUE: return PDF_TRUE;
 	case PDF_TOK_FALSE: return PDF_FALSE;
@@ -845,7 +845,7 @@ pdf_parse_ind_obj_or_newobj(fz_context *ctx, pdf_document *doc, fz_stream *file,
 		break;
 
 	case PDF_TOK_NAME: obj = pdf_new_name(ctx, buf->scratch); break;
-	case PDF_TOK_REAL: obj = pdf_new_real(ctx, buf->f); break;
+	case PDF_TOK_REAL: obj = pdf_new_lexed_real(ctx, buf); break;
 	case PDF_TOK_STRING: obj = pdf_new_string(ctx, buf->scratch, buf->len); break;
 	case PDF_TOK_TRUE: obj = PDF_TRUE; break;
 	case PDF_TOK_FALSE: obj = PDF_FALSE; break;

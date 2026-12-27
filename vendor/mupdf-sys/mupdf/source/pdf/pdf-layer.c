@@ -94,6 +94,7 @@ struct pdf_ocg_descriptor
 
 	int num_ui_entries;
 	pdf_ocg_ui *ui;
+	int ui_pending; /* Cove: the menu of layers is made when somebody asks for it */
 };
 
 int
@@ -408,7 +409,23 @@ pdf_select_layer_config(fz_context *ctx, pdf_document *doc, int config)
 	desc->current = config;
 
 	drop_ui(ctx, desc);
-	load_ui(ctx, desc, ocprops, cobj);
+	desc->num_ui_entries = 0;
+	desc->ui_pending = 1;
+}
+
+static pdf_ocg_descriptor *
+read_ocg_with_ui(fz_context *ctx, pdf_document *doc)
+{
+	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	if (desc->ui_pending)
+	{
+		pdf_obj *ocprops = pdf_dict_getp(ctx, pdf_trailer(ctx, doc), "Root/OCProperties");
+		pdf_obj *config = desc->current < 0 ? pdf_dict_get(ctx, ocprops, PDF_NAME(D)) :
+			pdf_array_get(ctx, pdf_dict_get(ctx, ocprops, PDF_NAME(Configs)), desc->current);
+		desc->ui_pending = 0;
+		load_ui(ctx, desc, ocprops, config);
+	}
+	return desc;
 }
 
 static pdf_obj *
@@ -528,13 +545,13 @@ clear_radio_group(fz_context *ctx, pdf_document *doc, int config_num, pdf_obj *o
 
 int pdf_count_layer_config_ui(fz_context *ctx, pdf_document *doc)
 {
-	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	pdf_ocg_descriptor *desc = read_ocg_with_ui(ctx, doc);
 	return desc ? desc->num_ui_entries : 0;
 }
 
 void pdf_select_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 {
-	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	pdf_ocg_descriptor *desc = read_ocg_with_ui(ctx, doc);
 	pdf_ocg_ui *entry;
 
 	if (ui < 0 || ui >= desc->num_ui_entries)
@@ -555,7 +572,7 @@ void pdf_select_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 
 void pdf_toggle_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 {
-	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	pdf_ocg_descriptor *desc = read_ocg_with_ui(ctx, doc);
 	pdf_ocg_ui *entry;
 	int selected;
 
@@ -579,7 +596,7 @@ void pdf_toggle_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 
 void pdf_deselect_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 {
-	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	pdf_ocg_descriptor *desc = read_ocg_with_ui(ctx, doc);
 	pdf_ocg_ui *entry;
 
 	if (ui < 0 || ui >= desc->num_ui_entries)
@@ -598,7 +615,7 @@ void pdf_deselect_layer_config_ui(fz_context *ctx, pdf_document *doc, int ui)
 void
 pdf_layer_config_ui_info(fz_context *ctx, pdf_document *doc, int ui, pdf_layer_config_ui *info)
 {
-	pdf_ocg_descriptor *desc = pdf_read_ocg(ctx, doc);
+	pdf_ocg_descriptor *desc = read_ocg_with_ui(ctx, doc);
 	pdf_ocg_ui *entry;
 
 	if (!info)
@@ -654,6 +671,37 @@ ocg_intents_include(fz_context *ctx, pdf_ocg_descriptor *desc, const char *name)
 			return 1;
 	}
 	return 0;
+}
+
+static int pdf_is_ocg_hidden_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, const char *usage, pdf_obj *ocg, pdf_cycle_list *cycle_up);
+
+/* A visibility expression: [/And ...], [/Or ...] or [/Not x], each operand a
+ * group or another expression. Operands can be shared, so a small file can
+ * describe an endless expression: what is left when *left runs out shows. */
+static int
+pdf_is_expression_hidden(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, const char *usage, pdf_obj *expression, pdf_cycle_list *cycle_up, int *left)
+{
+	pdf_cycle_list cycle;
+	const char *operation;
+	int i, n, any;
+
+	if (!pdf_is_array(ctx, expression))
+		return pdf_is_ocg_hidden_imp(ctx, doc, rdb, usage, expression, cycle_up);
+	if (--*left < 0 || pdf_cycle(ctx, &cycle, cycle_up, expression))
+		return 0;
+
+	operation = pdf_array_get_name(ctx, expression, 0);
+	if (!strcmp(operation, "Not"))
+		return !pdf_is_expression_hidden(ctx, doc, rdb, usage, pdf_array_get(ctx, expression, 1), &cycle, left);
+
+	any = !strcmp(operation, "Or");
+	if (!any && strcmp(operation, "And"))
+		return 0;
+	n = pdf_array_len(ctx, expression);
+	for (i = 1; i < n; i++)
+		if (pdf_is_expression_hidden(ctx, doc, rdb, usage, pdf_array_get(ctx, expression, i), &cycle, left) != any)
+			return !any;
+	return any && n > 1;
 }
 
 static int
@@ -762,59 +810,33 @@ pdf_is_ocg_hidden_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rd
 	}
 	else if (pdf_name_eq(ctx, type, PDF_NAME(OCMD)))
 	{
-		/* An Optional Content Membership Dictionary */
-		pdf_obj *name;
-		int combine, on = 0;
+		/* An Optional Content Membership Dictionary, ISO 32000-1 8.11.2.2.
+		 * It shows when any or all of its groups are on or off. */
+		int left = 1000;
+		int all, off, i, n, counted = 0;
+		pdf_obj *policy;
 
 		obj = pdf_dict_get(ctx, ocg, PDF_NAME(VE));
-		if (pdf_is_array(ctx, obj)) {
-			/* FIXME: Calculate visibility from array */
-			return 0;
-		}
-		name = pdf_dict_get(ctx, ocg, PDF_NAME(P));
-		/* Set combine; Bit 0 set => AND, Bit 1 set => true means
-		 * Off, otherwise true means On */
-		if (pdf_name_eq(ctx, name, PDF_NAME(AllOn)))
-		{
-			combine = 1;
-		}
-		else if (pdf_name_eq(ctx, name, PDF_NAME(AnyOff)))
-		{
-			combine = 2;
-		}
-		else if (pdf_name_eq(ctx, name, PDF_NAME(AllOff)))
-		{
-			combine = 3;
-		}
-		else /* Assume it's the default (AnyOn) */
-		{
-			combine = 0;
-		}
+		if (pdf_is_array(ctx, obj))
+			return pdf_is_expression_hidden(ctx, doc, rdb, usage, obj, &cycle, &left);
+
+		policy = pdf_dict_get(ctx, ocg, PDF_NAME(P));
+		all = pdf_name_eq(ctx, policy, PDF_NAME(AllOn)) || pdf_name_eq(ctx, policy, PDF_NAME(AllOff));
+		off = pdf_name_eq(ctx, policy, PDF_NAME(AnyOff)) || pdf_name_eq(ctx, policy, PDF_NAME(AllOff));
 
 		obj = pdf_dict_get(ctx, ocg, PDF_NAME(OCGs));
-		on = combine & 1;
-		if (pdf_is_array(ctx, obj)) {
-			int i, len;
-			len = pdf_array_len(ctx, obj);
-			for (i = 0; i < len; i++)
-			{
-				int hidden = pdf_is_ocg_hidden_imp(ctx, doc, rdb, usage, pdf_array_get(ctx, obj, i), &cycle);
-				if ((combine & 1) == 0)
-					hidden = !hidden;
-				if (combine & 2)
-					on &= hidden;
-				else
-					on |= hidden;
-			}
-		}
-		else
+		n = pdf_is_array(ctx, obj) ? pdf_array_len(ctx, obj) : 1;
+		for (i = 0; i < n; i++)
 		{
-			on = pdf_is_ocg_hidden_imp(ctx, doc, rdb, usage, obj, &cycle);
-			if ((combine & 1) == 0)
-				on = !on;
+			pdf_obj *group = pdf_is_array(ctx, obj) ? pdf_array_get(ctx, obj, i) : obj;
+			/* Deleted groups have no say. Without any group everything shows. */
+			if (!pdf_is_dict(ctx, group))
+				continue;
+			counted = 1;
+			if ((pdf_is_ocg_hidden_imp(ctx, doc, rdb, usage, group, &cycle) == off) != all)
+				return all;
 		}
-
-		return !on;
+		return counted && !all;
 	}
 	/* No idea what sort of object this is - be visible */
 	return 0;

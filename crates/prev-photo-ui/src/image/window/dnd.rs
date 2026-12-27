@@ -90,18 +90,7 @@ impl ImageWindow {
 
     /// Whether a drop at `x` lands on the sidebar.
     pub fn drops_on_sidebar(&self, x: f32) -> bool {
-        self.filmstrip_shown() && x <= super::SIDEBAR_WIDTH
-    }
-
-    /// Whether the photo sidebar shows: beside the photo, or over it in a
-    /// narrow window.
-    pub(super) fn filmstrip_shown(&self) -> bool {
-        let open = if self.chrome.narrow.get() {
-            self.chrome.filmstrip_overlay
-        } else {
-            self.sidebar
-        };
-        open && self.order.len() > 1
+        self.sidebar && self.order.len() > 1 && x <= super::SIDEBAR_WIDTH
     }
 
     pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
@@ -256,19 +245,6 @@ impl Item {
 
     pub(super) fn discovered(path: PathBuf, source: Source) -> Self {
         Self::with_visited(path, source, false)
-    }
-
-    /// The file holds another version now. What was made from the old picture
-    /// and is still on its way carries the old load number.
-    pub(super) fn reload_after_revert(&mut self) {
-        self.state = ItemState::Waiting;
-        self.load = super::next_load();
-        self.reloading_after_revert = true;
-        self.early = None;
-        self.fitted = None;
-        self.fitted_failed = None;
-        self.markup_starting = false;
-        self.on_open = None;
     }
 
     fn with_visited(path: PathBuf, source: Source, visited: bool) -> Self {

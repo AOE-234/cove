@@ -268,7 +268,8 @@ impl MarkdownWindow {
             )
         };
         let size = peer.map_or(Some(self.font_size), |p| p.text_size);
-        let enabled = size.is_none_or(|v| step_size(v, higher) != v);
+        let enabled =
+            !peer.is_some_and(|p| p.locked) && size.is_none_or(|v| step_size(v, higher) != v);
         let tip = if size.is_some() {
             chrome_style::zoom_hint(name, action)
         } else {

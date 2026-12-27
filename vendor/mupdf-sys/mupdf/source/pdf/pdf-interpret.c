@@ -22,6 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
+#include "pdf-cove.h"
 
 #include <string.h>
 #include <math.h>
@@ -871,6 +872,21 @@ parse_inline_image(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, fz_stream
 	return img;
 }
 
+/* /BM can list blend modes in order of preference (ISO 32000-1, table 58).
+ * Compatible is a known mode: another name for Normal. */
+static const char *
+pdf_first_known_blendmode(fz_context *ctx, pdf_obj *modes)
+{
+	int i, n = pdf_array_len(ctx, modes);
+	for (i = 0; i < n; i++)
+	{
+		const char *mode = pdf_array_get_name(ctx, modes, i);
+		if (!strcmp(mode, "Compatible") || !strcmp(mode, fz_blendmode_name(fz_lookup_blendmode(mode))))
+			return mode;
+	}
+	return "Normal";
+}
+
 static void
 pdf_process_extgstate(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, pdf_obj *dict)
 {
@@ -969,9 +985,9 @@ pdf_process_extgstate(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, pdf_ob
 		proc->op_gs_ca(ctx, proc, pdf_to_real(ctx, obj));
 
 	obj = pdf_dict_get(ctx, dict, PDF_NAME(BM));
-	if (pdf_is_array(ctx, obj))
-		obj = pdf_array_get(ctx, obj, 0);
-	if (pdf_is_name(ctx, obj) && proc->op_gs_BM)
+	if (proc->op_gs_BM && pdf_is_array(ctx, obj))
+		proc->op_gs_BM(ctx, proc, pdf_first_known_blendmode(ctx, obj));
+	else if (proc->op_gs_BM && pdf_is_name(ctx, obj))
 		proc->op_gs_BM(ctx, proc, pdf_to_name(ctx, obj));
 
 	obj = pdf_dict_get(ctx, dict, PDF_NAME(SMask));
@@ -1597,6 +1613,7 @@ pdf_process_stream(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, fz_stream
 									pdf_process_keyword(ctx, proc, csi, stm, buf->scratch);
 								}
 							}
+							break;
 						}
 						/* Deliberate Fallthrough! */
 					default:
@@ -1804,6 +1821,19 @@ pdf_obj *pdf_processor_pop_resources(fz_context *ctx, pdf_processor *proc)
 	return res;
 }
 
+/* Cove: some of the contents, which end behind an operator. */
+static void
+process_bytes(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, const unsigned char *data, size_t length)
+{
+	fz_stream *stm = fz_open_memory(ctx, data, length);
+	fz_try(ctx)
+		pdf_process_stream(ctx, proc, csi, stm);
+	fz_always(ctx)
+		fz_drop_stream(ctx, stm);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
 void
 pdf_process_raw_contents(fz_context *ctx, pdf_processor *proc, pdf_document *doc, pdf_obj *stmobj, fz_cookie *cookie)
 {
@@ -1822,8 +1852,11 @@ pdf_process_raw_contents(fz_context *ctx, pdf_processor *proc, pdf_document *doc
 	fz_try(ctx)
 	{
 		fz_defer_reap_start(ctx);
-		stm = pdf_open_contents_stream(ctx, doc, stmobj);
-		pdf_process_stream(ctx, proc, &csi, stm);
+		if (!pdf_cove_read_contents(ctx, proc, &csi, stmobj, process_bytes))
+		{
+			stm = pdf_open_contents_stream(ctx, doc, stmobj);
+			pdf_process_stream(ctx, proc, &csi, stm);
+		}
 		pdf_process_end(ctx, proc, &csi);
 	}
 	fz_always(ctx)
@@ -2022,7 +2055,7 @@ pdf_tos_make_trm(fz_context *ctx, pdf_text_object_state *tos, pdf_text_state *te
 	{
 		pdf_vmtx v = pdf_lookup_vmtx(ctx, fontdesc, cid);
 		float w1 = *adv = v.w * 0.001f;
-		tsm.e -= v.x * fabsf(text->size) * 0.001f;
+		tsm.e -= v.x * fabsf(text->size) * text->scale * 0.001f;
 		tsm.f -= v.y * text->size * 0.001f;
 		tos->char_tx = 0;
 		tos->char_ty = w1 * text->size + text->char_space;
@@ -2033,6 +2066,8 @@ pdf_tos_make_trm(fz_context *ctx, pdf_text_object_state *tos, pdf_text_state *te
 	tos->cid = cid;
 	tos->gid = pdf_font_cid_to_gid(ctx, fontdesc, cid);
 	tos->fontdesc = fontdesc;
+
+	pdf_read_type3_glyph(ctx, fontdesc, tos->gid);
 
 	/* Compensate for the glyph cache limited positioning precision */
 	tos->char_bbox = fz_expand_rect(fz_bound_glyph(ctx, fontdesc->font, tos->gid, *trm), 1);

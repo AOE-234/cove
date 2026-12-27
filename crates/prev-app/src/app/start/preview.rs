@@ -264,6 +264,7 @@ fn worker<T: Default + Send + 'static>(
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     let _ = std::thread::Builder::new()
         .name("prev-start-preview".into())
+        .stack_size(prev_pdf::worker::WORKER_STACK)
         .spawn(move || {
             let _ = tx.send(work());
         });

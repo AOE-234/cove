@@ -595,9 +595,9 @@ static float intersect_cloud(fz_point p0, fz_point p1, float r, int sel)
 static void start_cloud(fz_context *ctx, struct cloud_list *list, fz_buffer *buf, float border, float intensity, int fill)
 {
 	// Constants measured from Acrobat Reader
-	/* Cove: with next to no spacing the line below never ends. */
-	list->spacing = fz_max(0.1f, intensity * 6.666667f + border * 0.8333333f);
-	list->radius = intensity * 4.0f + border * 0.5f;
+	/* Cove: with no space between them there is no end to the clouds. */
+	list->spacing = fz_max(intensity * 6.666667f + border * 0.8333333f, 0.1f);
+	list->radius = fz_max(intensity * 4.0f + border * 0.5f, 0);
 	list->phase = 0;
 	list->len = 0;
 	list->first = 1;
@@ -642,20 +642,15 @@ static void add_cloud_line(fz_context *ctx, struct cloud_list *list, fz_buffer *
 	float dx = x1 - x0;
 	float dy = y1 - y0;
 	float total = hypotf(dx, dy);
-	/* Cove: at most 10,000 clouds, however long the side is. */
-	float spacing = fz_max(list->spacing, total / 10000);
 	float used = 0;
 	float t;
 
-	/* Cove: a longer side before this one may have left more than one step. */
-	if (list->phase >= spacing)
-		list->phase = 0;
 	if (list->phase == 0)
 		add_cloud(ctx, list, buf, x0, y0);
 
-	while (total - used > spacing - list->phase)
+	while (total - used > list->spacing - list->phase)
 	{
-		used += spacing - list->phase;
+		used += list->spacing - list->phase;
 		t = used / total;
 		add_cloud(ctx, list, buf, x0 + dx * t, y0 + dy * t);
 		list->phase = 0;
@@ -1282,12 +1277,9 @@ pdf_write_squiggly_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf,
 			v = fz_make_point(quad[LR].x - quad[LL].x, quad[LR].y - quad[LL].y);
 			w = sqrtf(v.x * v.x + v.y * v.y);
 			x = 0;
-
-			/* Cove: a box with no height would add nothing at each step, and
-			 * the line would never end. */
-			if (!(h > 0 && w > 0))
-				continue;
 			step = fz_max(h/7, w/2000);
+			if (!(h > 0 && w > 0 && x + step > 0))
+				continue; /* a line of no size */
 
 			fz_append_printf(ctx, buf, "%g w\n", h/16);
 			fz_append_printf(ctx, buf, "%g %g m\n", quad[LL].x, quad[LL].y);
@@ -2773,11 +2765,9 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 		if (has_bc && maxlen > 1)
 		{
 			float cell_w = (w - 2 * b) / maxlen;
-			/* Cove: MaxLen can be two billion. Lines this close would only
-			 * fill the box. */
-			int cells = maxlen <= 1000 && cell_w >= 0.5f ? maxlen : 0;
 			int i;
-			for (i = 1; i < cells; ++i)
+			/* Cove: no lines if they would touch each other. */
+			for (i = 1; i < maxlen && maxlen <= 1000 && cell_w >= 0.5f; ++i)
 			{
 				float x = b + cell_w * i;
 				fz_append_printf(ctx, buf, "%g %g m %g %g l s\n", x, b, x, h-b);

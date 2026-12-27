@@ -326,10 +326,6 @@ impl Prev {
             return self.update_inner(Message::WidthMargins(choice));
         }
         if let Action::Reading(control) = action {
-            // Lock Zoom, like zooming, means the page pointed at.
-            let peer = self.windows[&window].zoom_peer(id);
-            let peer = peer.filter(|_| control == ReadingControl::Zoom);
-            let id = peer.map_or(id, |tab| tab.id);
             if self.pdf_mut(id).is_some() {
                 return self.update_inner(Message::Pdf(id, pdf_window::Message::Reading(control)));
             }

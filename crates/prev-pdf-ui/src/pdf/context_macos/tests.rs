@@ -310,7 +310,7 @@ fn context_menu_order_submenus_thumbnails_and_sharpen_matrix() {
     );
     let no_paste = thumbnail_entries(true, 3, false, None);
     assert!(
-        order(&no_paste)[..2] == [MenuPick::CopyPages, MenuPick::Page(RemoveBookmark)]
+        order(&no_paste)[..2] == [MenuPick::CopyPages, MenuPick::Page(Bookmark)]
             && !order(&no_paste).contains(&MenuPick::DeletePages)
     );
     assert!(
@@ -372,11 +372,7 @@ fn ellipses_ask_labels_live_availability_shortcuts_and_width_limits() {
         without_ellipses(annotation_entries(&Kind::FreeText)),
         without_ellipses(annotation_entries(&Kind::Redact)),
         without_ellipses(toolbar_entries().into()),
-        without_ellipses(ImageMenu::split_entries(
-            figure.image,
-            figure.ask.clone(),
-            "kidneys",
-        )),
+        without_ellipses(ImageMenu::split_entries(figure.image, figure.ask.clone())),
     ];
     for text in [
         SelectedText::Empty,

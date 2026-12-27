@@ -78,9 +78,8 @@ fn menu_state_disables_inapplicable_items_and_guards_settings() {
     assert!(md_zoom.enabled_for("larger-text"));
     assert!(md_zoom.enabled_for("smaller-text"));
     md_zoom.reading.locks.zoom = true;
-    // Locked, they stay ready to say so and to offer the unlock.
-    assert!(md_zoom.enabled_for("larger-text"));
-    assert!(md_zoom.enabled_for("smaller-text"));
+    assert!(!md_zoom.enabled_for("larger-text"));
+    assert!(!md_zoom.enabled_for("smaller-text"));
 }
 
 /// File ▸ Export… reads Export Image…

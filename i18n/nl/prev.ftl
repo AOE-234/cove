@@ -28,17 +28,18 @@ settings-appearance = Weergave
 settings-colors = Kleuren
 settings-windows = Vensters
 settings-default-app = Standaardapp
-settings-default-app-label = Bestanden openen met Cove
+settings-default-app-label = Bestanden openen met prev
 settings-default-app-note-macos = macOS vraagt je elk type te bevestigen: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP en AVIF.
-settings-default-app-status = { $set } van { $total } bestandstypen openen met Cove.
+settings-default-app-status = { $set } van { $total } bestandstypen openen met prev.
 settings-default-app-button = Als standaard instellen
-settings-default-app-no-bundle = Open Cove vanuit Cove.app om het als standaard in te stellen.
-settings-default-app-failed = Kan Cove niet als standaard instellen: { $error }
+settings-default-app-no-bundle = Open prev vanuit prev.app om het als standaard in te stellen.
+settings-default-app-failed = Kan prev niet als standaard instellen: { $error }
 settings-storage = Opslag
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Selecteren
 markup-tool-area = Rechthoekige selectie
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = Markeren
@@ -54,6 +55,7 @@ markup-fill-color = Vulkleur
 markup-text-style = Tekststijl
 markup-text-bold = Vet
 markup-text-italic = Cursief
+markup-text-box-color = Kleur van het vak
 markup-delete = Verwijderen
 markup-undo = Ongedaan maken
 markup-redo = Opnieuw
@@ -147,14 +149,14 @@ signature-no-data-folder = geen gegevensmap: HOME is niet ingesteld
 signature-removing-stopped = verwijderen is gestopt
 signature-saving-stopped = opslaan is gestopt
 signature-reading-stopped = lezen is gestopt
-signature-not-an-image = dat bestand is geen afbeelding die Cove kan lezen
+signature-not-an-image = dat bestand is geen afbeelding die prev kan lezen
 signature-no-frames = de afbeelding heeft geen frames
 signature-not-found = geen handtekening gevonden in de afbeelding
 
 ## Dragging
 
 drag-pages-need-document = Pagina's kunnen op een document worden neergezet.
-drag-image-unsupported = Cove kan deze afbeelding niet openen.
+drag-image-unsupported = prev kan deze afbeelding niet openen.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = Kan het gebied niet slepen: { $error }
 drag-pages-failed = Kan de pagina's niet slepen: { $error }
@@ -168,11 +170,14 @@ drag-file-page-range = { $name } (pagina's { $first }–{ $last })
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = Afbeelding
+# Asked when PDF files are dropped on a document's page. $name is a
+# file name; $count is 2 or more.
+}
 
 ## PDF window
 
 pdf-opening = Openen…
-pdf-open-failed = Cove kan dit document niet openen
+pdf-open-failed = prev kan dit document niet openen
 pdf-no-pages = Het document heeft geen pagina's.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = het document is gesloten
@@ -297,8 +302,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Kan eerdere versies niet verwijderen: { $error }
 pages-redact-title = Zwartlakkingen toepassen?
 pages-redact-body = { $count ->
-    [one] Tekst, afbeeldingen en tekeningen onder de markering worden definitief uit het document verwijderd, en de markering wordt een zwart vlak. Dit kan niet ongedaan worden gemaakt, en de eerdere versies van dit bestand die Cove bewaart, worden verwijderd.
-   *[other] Tekst, afbeeldingen en tekeningen onder de { $count } markeringen worden definitief uit het document verwijderd, en de markeringen worden zwarte vlakken. Dit kan niet ongedaan worden gemaakt, en de eerdere versies van dit bestand die Cove bewaart, worden verwijderd.
+    [one] Tekst, afbeeldingen en tekeningen onder de markering worden definitief uit het document verwijderd, en de markering wordt een zwart vlak. Dit kan niet ongedaan worden gemaakt, en de eerdere versies van dit bestand die prev bewaart, worden verwijderd.
+   *[other] Tekst, afbeeldingen en tekeningen onder de { $count } markeringen worden definitief uit het document verwijderd, en de markeringen worden zwarte vlakken. Dit kan niet ongedaan worden gemaakt, en de eerdere versies van dit bestand die prev bewaart, worden verwijderd.
 }
 # Button that applies redactions.
 pages-redact-apply = Toepassen
@@ -351,8 +356,8 @@ pages-export-stopped = exporteren is gestopt
 app-start-open = Openen…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: deze viewer bestaat nog niet.
-app-cannot-open = Cove kan dit soort bestand niet openen.
-app-cannot-read = Cove kan dit bestand niet lezen: { $error }
+app-cannot-open = prev kan dit soort bestand niet openen.
+app-cannot-read = prev kan dit bestand niet lezen: { $error }
 app-kind-pdf = PDF-document
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format }-afbeelding
@@ -410,6 +415,7 @@ dialog-filter-svg = SVG-tekeningen
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Kies de map voor handtekeningen
 dialog-choose-versions = Kies de map voor de versiegeschiedenis
+dialog-choose-bookmarks = Kies het bestand voor bladwijzers
 
 ## Command line
 
@@ -444,6 +450,7 @@ settings-appearance-system = Systeem
 settings-appearance-light = Licht
 settings-appearance-dark = Donker
 settings-system-accent-note = De kleuren zijn afgeleid van de accentkleur van het systeem.
+settings-system-accent-none = Het systeem heeft geen accentkleur, dus prev gebruikt de hieronder gekozen kleur.
 settings-accent-chosen-note = De kleuren zijn afgeleid van de hieronder gekozen kleur.
 settings-animations = Animaties
 settings-animations-note = Schuivende balken, panelen en pagina’s, en menu’s en dialoogvensters die zacht in- en uitfaden.
@@ -457,14 +464,14 @@ settings-storage-bookmarks = Bestand voor bladwijzers
 settings-storage-apply = Toepassen
 settings-storage-choose = Kiezen…
 # $file is where the settings file is.
-settings-storage-note = Bestanden die al op een oude plek staan, blijven daar; verplaats ze om ze te blijven gebruiken. De instellingen van Cove worden opgeslagen in { $file }.
+settings-storage-note = Bestanden die al op een oude plek staan, blijven daar; verplaats ze om ze te blijven gebruiken. De instellingen van prev worden opgeslagen in { $file }.
 settings-save-failed = Kan instellingen niet opslaan: { $error }
 settings-no-location = Geen plek voor instellingen: HOME is niet ingesteld
-settings-full-path = Gebruik een volledig pad, zoals ~/Documents/Cove.
+settings-full-path = Gebruik een volledig pad, zoals ~/Documents/prev.
 settings-path-is-folder = { $path } is een map, geen bestand.
 settings-folder-missing = De map { $path } bestaat niet. Maak hem eerst aan of kies er een.
 settings-path-is-file = { $path } is een bestand, geen map.
-settings-cannot-write = Cove kan niet schrijven in { $path }: { $error }.
+settings-cannot-write = prev kan niet schrijven in { $path }: { $error }.
 
 ## Export dialog
 
@@ -476,6 +483,8 @@ export-quality = Kwaliteit
 export-size = Grootte
 # Button that goes on to choose where to save the export.
 export-choose = Exporteren…
+export-menu-export = Exporteren…
+export-menu-print = Afdrukken…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (verliesvrij)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -501,6 +510,9 @@ export-stopped = exporteren is gestopt
 
 ## Image window
 
+# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
+image-marked-no-edit = Afbeeldingen met annotaties kunnen niet worden bewerkt. Exporteer om de annotaties te behouden, of verwijder ze en sluit de annotatiebalk.
+
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = laden is gestopt
 image-reverting-stopped = terugzetten is gestopt
@@ -514,6 +526,7 @@ image-keep-original-failed = Kan de originele versie niet behouden: { $error }
 image-save-failed = Kan { $path } niet opslaan: { $error }
 image-markup-start-failed = Kan annoteren niet starten: { $error }
 image-cannot-edit = Animaties en SVG-tekeningen kunnen niet worden bewerkt.
+image-cannot-mark-up = Animaties en SVG-tekeningen kunnen niet worden geannoteerd.
 image-mark-up-wait = Wacht tot de bewerking klaar is en annoteer dan.
 image-crop-needs-selection = Sleep eerst een selectie (gereedschap Selecteren) en snijd dan bij.
 image-size-needed = Voer een breedte en hoogte in pixels in.
@@ -524,7 +537,7 @@ image-cannot-export-animation = Animaties kunnen nog niet worden geëxporteerd.
 image-drop-pages = Pagina's kunnen op een document worden neergezet.
 image-drag-failed = Kan niet beginnen met slepen.
 image-picture-save-failed = Kan de afbeelding niet opslaan in je map Downloads.
-image-open-failed = Cove kan deze afbeelding niet openen
+image-open-failed = prev kan deze afbeelding niet openen
 image-opening = Openen…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = De naam past niet bij de indeling
@@ -603,7 +616,7 @@ image-close-anyway = Toch sluiten
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = lezen is gestopt
-markdown-read-failed = Cove kan dit bestand niet lezen
+markdown-read-failed = prev kan dit bestand niet lezen
 markdown-draw-failed = Kan het document niet weergeven
 # Under the export's size choices.
 markdown-export-size = Het hele document, { $width } × { $height } pixels
@@ -704,7 +717,7 @@ error-exif-malformed = de EXIF-gegevens zijn ongeldig
 error-settings-read = kan de instellingen niet lezen: { $detail }
 error-settings-invalid = ongeldige instellingen: { $detail }
 error-remove-location = kan de locatie niet verwijderen: { $error }
-error-location-unsupported = locatiegegevens kunnen worden verwijderd uit JPEG-, PNG-, HEIC-, WebP- en TIFF-bestanden
+error-location-unsupported = locatiegegevens kunnen worden verwijderd uit JPEG-, PNG-, WebP- en TIFF-bestanden
 error-xmp-unsupported = trefwoorden en beschrijvingen kunnen alleen worden opgeslagen in JPEG-, PNG- en WebP-bestanden
 
 ## Formats
@@ -713,13 +726,13 @@ error-xmp-unsupported = trefwoorden en beschrijvingen kunnen alleen worden opges
 format-camera-raw = Camera-RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Over Cove
+menu-about = Over prev
 menu-settings = Instellingen…
 menu-services = Voorzieningen
-menu-hide = Verberg Cove
+menu-hide = Verberg prev
 menu-hide-others = Verberg andere
 menu-show-all = Toon alles
-menu-quit = Stop Cove
+menu-quit = Stop prev
 menu-file = Archief
 menu-open = Open…
 menu-clear-recent = Wis menu
@@ -739,6 +752,8 @@ menu-find-next = Zoek volgende
 menu-find-previous = Zoek vorige
 menu-view = Weergave
 menu-hide-sidebar = Verberg navigatiekolom
+menu-thumbnails = Miniaturen
+menu-contents = Inhoudsopgave
 menu-notes = Markeringen en notities
 menu-bookmarks = Bladwijzers
 menu-zoom-in = Zoom in
@@ -771,13 +786,13 @@ menu-bring-all-to-front = Breng alles naar voren
 settings-tab-general = Algemeen
 settings-tab-agents = Agents
 settings-allow-outside-control = Besturing van buitenaf toestaan
-settings-allow-outside-control-note = AI-agents kunnen via prev --mcp je bestanden in Cove lezen en wijzigen. Cove vraagt het eerst bij elke nieuwe agent.
+settings-allow-outside-control-note = AI-agents kunnen via prev --mcp je bestanden in prev lezen en wijzigen. prev vraagt het eerst bij elke nieuwe agent.
 # $agents is a list of agent names.
 settings-allowed-agents = Toegestaan: { $agents }
 settings-forget-agents = Vergeten
 # $agent is the agent's name.
-agent-prompt-title = { $agent } toestaan Cove te besturen?
-agent-prompt-body = { $agent } vraagt om de besturing van buitenaf van Cove te gebruiken, om je geopende bestanden te lezen en te wijzigen. Je kunt besturing van buitenaf uitzetten in Instellingen.
+agent-prompt-title = { $agent } toestaan prev te besturen?
+agent-prompt-body = { $agent } vraagt om de besturing van buitenaf van prev te gebruiken, om je geopende bestanden te lezen en te wijzigen. Je kunt besturing van buitenaf uitzetten in Instellingen.
 agent-prompt-allow = Toestaan
 agent-prompt-deny = Niet toestaan
 settings-ask-before-note = Eerst vragen voordat een agent dit doet:
@@ -789,7 +804,7 @@ agent-ask-read = { $agent } toestaan dit bestand te lezen?
 agent-ask-view = { $agent } toestaan de weergave te wijzigen?
 agent-ask-markup = { $agent } toestaan dit bestand te annoteren?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } vraagt om ‘{ $tool }’ te gebruiken. In Instellingen kies je waarnaar Cove vraagt.
+agent-ask-body = { $agent } vraagt om ‘{ $tool }’ te gebruiken. In Instellingen kies je waarnaar prev vraagt.
 
 ## The assistant
 
@@ -821,7 +836,7 @@ settings-assistant-change-key = Sleutel wijzigen
 settings-assistant-key-refused = { $provider } heeft deze sleutel geweigerd. Controleer of die volledig is gekopieerd, uit het juiste account.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } draait op { $address }.
-settings-assistant-no-server = Cove heeft op deze computer geen draaiende { $provider } gevonden. Start het, of geef hieronder het adres op.
+settings-assistant-no-server = prev heeft op deze computer geen draaiende { $provider } gevonden. Start het, of geef hieronder het adres op.
 settings-assistant-get-server = { $provider } downloaden
 settings-assistant-look-again = Opnieuw zoeken
 # Shows the address field, to use a server on another computer.
@@ -877,7 +892,7 @@ assistant-problem-rate-said = { $provider } vraagt om het rustiger aan te doen: 
 assistant-problem-credit = { $provider } meldt dat het account geen tegoed heeft. Voor een nieuw account moet je eerst tegoed kopen op de site van { $provider } voordat de sleutel werkt; probeer het daarna opnieuw.
 assistant-problem-model = { $provider } heeft geen model met de naam { $model }. Controleer de naam in Instellingen.
 assistant-problem-unavailable = { $provider } is bezet of heeft problemen. Probeer het zo opnieuw.
-assistant-problem-unreachable = Cove kon { $provider } niet bereiken. Controleer je verbinding, of dat de server draait.
+assistant-problem-unreachable = prev kon { $provider } niet bereiken. Controleer je verbinding, of dat de server draait.
 assistant-problem-refused = { $model } weigerde te antwoorden.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } heeft niet geantwoord: { $message }

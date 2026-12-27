@@ -386,7 +386,6 @@ fn ui_invariant_finder_open_never_selects_a_hidden_tab_under_combine() {
 
 #[test]
 fn ui_invariant_focused_save_button_is_distinct_from_its_keyboard_ring() {
-    ui::motion::set_reduced(true);
     let mut app = graded_markdown();
     for _ in 0..3 {
         tab(&mut app, false);

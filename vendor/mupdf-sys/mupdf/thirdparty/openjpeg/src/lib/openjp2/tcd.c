@@ -40,6 +40,10 @@
  */
 
 #include "opj_includes.h"
+
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include "opj_common.h"
 
 // #define DEBUG_RATE_ALLOC
@@ -2331,7 +2335,17 @@ static OPJ_BOOL opj_tcd_dc_level_shift_decode(opj_tcd_t *p_tcd)
             }
         } else {
             for (j = 0; j < l_height; ++j) {
-                for (i = 0; i < l_width; ++i) {
+                i = 0;
+#ifdef __ARM_NEON
+                for (; i + 4 <= l_width; i += 4) {
+                    int32x4_t l_v = vcvtnq_s32_f32(vld1q_f32((const OPJ_FLOAT32 *) l_current_ptr));
+                    l_v = vqaddq_s32(l_v, vdupq_n_s32(l_tccp->m_dc_level_shift));
+                    l_v = vminq_s32(vmaxq_s32(l_v, vdupq_n_s32(l_min)), vdupq_n_s32(l_max));
+                    vst1q_s32(l_current_ptr, l_v);
+                    l_current_ptr += 4;
+                }
+#endif
+                for (; i < l_width; ++i) {
                     OPJ_FLOAT32 l_value = *((OPJ_FLOAT32 *) l_current_ptr);
                     if (l_value > (OPJ_FLOAT32)INT_MAX) {
                         *l_current_ptr = l_max;

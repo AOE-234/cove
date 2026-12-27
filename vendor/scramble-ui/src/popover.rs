@@ -19,6 +19,7 @@ pub struct Popover<'a, Message> {
     content: Option<Element<'a, Message>>,
     on_dismiss: Message,
     dismiss_on_leave: bool,
+    top_room: f32,
 }
 
 /// Shows `content` below `anchor` while it is `Some`.
@@ -32,6 +33,7 @@ pub fn popover<'a, Message: Clone + 'a>(
         content,
         on_dismiss,
         dismiss_on_leave: false,
+        top_room: 0.0,
     }
 }
 
@@ -40,6 +42,13 @@ impl<Message> Popover<'_, Message> {
     /// and the laid-out (possibly flipped or clamped) panel live.
     pub fn dismiss_on_leave(mut self, enabled: bool) -> Self {
         self.dismiss_on_leave = enabled;
+        self
+    }
+
+    /// The room to keep free at the top of the window, such as for its
+    /// title bar: a panel opening upward stops short of it.
+    pub fn top_room(mut self, room: f32) -> Self {
+        self.top_room = room;
         self
     }
 }
@@ -149,6 +158,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover
             },
             on_dismiss: self.on_dismiss.clone(),
             dismiss_on_leave: self.dismiss_on_leave,
+            top_room: self.top_room,
         })))
     }
 }
@@ -178,19 +188,25 @@ struct PopoverOverlay<'a, 'b, Message> {
     anchor: Rectangle,
     on_dismiss: Message,
     dismiss_on_leave: bool,
+    top_room: f32,
 }
 
 impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer>
     for PopoverOverlay<'_, '_, Message>
 {
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
-        let limits = layout::Limits::new(Size::ZERO, bounds);
+        // Below the anchor where it fits, else on the roomier side.
+        let below = bounds.height - (self.anchor.y + self.anchor.height + GAP);
+        let above = self.anchor.y - GAP - self.top_room;
+        let limits = layout::Limits::new(
+            Size::ZERO,
+            Size::new(bounds.width, below.max(above).max(0.0)),
+        );
         let node = self
             .content
             .as_widget_mut()
             .layout(self.tree, renderer, &limits);
         let size = node.size();
-        // Below the anchor, kept inside the window.
         // Lined up with the anchor's start: its right edge in right to left
         // languages.
         let x = if super::dir::rtl() {
@@ -198,14 +214,13 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer>
         } else {
             self.anchor.x
         };
-        let mut position = Point::new(x, self.anchor.y + self.anchor.height + GAP);
-        if position.x + size.width > bounds.width {
-            position.x = (bounds.width - size.width).max(0.0);
-        }
-        if position.y + size.height > bounds.height {
-            position.y = (self.anchor.y - size.height - GAP).max(0.0);
-        }
-        node.move_to(position)
+        let x = x.min(bounds.width - size.width).max(0.0);
+        let y = if size.height <= below || below >= above {
+            self.anchor.y + self.anchor.height + GAP
+        } else {
+            self.anchor.y - GAP - size.height
+        };
+        node.move_to(Point::new(x, y.max(0.0)))
     }
 
     fn draw(

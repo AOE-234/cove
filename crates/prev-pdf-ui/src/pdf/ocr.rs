@@ -146,7 +146,7 @@ mod macos {
     use objc2::{Encoding, RefEncode, msg_send, sel};
     use objc2_foundation::{NSArray, NSDictionary, NSError, NSPoint, NSRange, NSString};
     use prev_pdf::engine::{PageDisplay, page_pixels};
-    use prev_pdf::geometry::{PixelRect, Point, Quad};
+    use prev_pdf::geometry::{PixelRect, Point, Quad, Rect};
     use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
     const TARGET_SCALE: f32 = 2.75; // ~198 DPI — crisp even for small footnotes
@@ -441,16 +441,6 @@ mod macos {
         Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
     }
 
-    /// The part of a line from `t0` to `t1` along it, whichever way it runs.
-    pub(super) fn share_of(quad: Quad, t0: f32, t1: f32) -> Quad {
-        Quad {
-            ul: lerp(quad.ul, quad.ur, t0),
-            ur: lerp(quad.ul, quad.ur, t1),
-            ll: lerp(quad.ll, quad.lr, t0),
-            lr: lerp(quad.ll, quad.lr, t1),
-        }
-    }
-
     fn subdivide_quad(quad: Quad, text: &str, out: &mut Vec<TextChar>) {
         let count = text.chars().count();
         if count == 0 {
@@ -462,7 +452,12 @@ mod macos {
             let t1 = (i + 1) as f32 * inv;
             out.push(TextChar {
                 character: ch,
-                quad: share_of(quad, t0, t1),
+                quad: Quad {
+                    ul: lerp(quad.ul, quad.ur, t0),
+                    ur: lerp(quad.ul, quad.ur, t1),
+                    ll: lerp(quad.ll, quad.lr, t0),
+                    lr: lerp(quad.ll, quad.lr, t1),
+                },
             });
         }
     }
@@ -525,10 +520,6 @@ mod macos {
 
         for idx in 0..runs.len() {
             let run_chars = runs[idx].slice.chars().count();
-            let share = || {
-                let t = |chars| chars as f32 / total_chars as f32;
-                share_of(fallback_quad, t(seen_chars), t(seen_chars + run_chars))
-            };
             let quad = if let Some(quad) = runs[idx].quad {
                 quad
             } else if runs[idx].is_space {
@@ -542,10 +533,27 @@ mod macos {
                         ll: p.lr,
                         lr: n.ll,
                     },
-                    _ => share(),
+                    _ => {
+                        let t0 = seen_chars as f32 / total_chars as f32;
+                        let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
+                        Quad {
+                            ul: lerp(fallback_quad.ul, fallback_quad.ur, t0),
+                            ur: lerp(fallback_quad.ul, fallback_quad.ur, t1),
+                            ll: lerp(fallback_quad.ll, fallback_quad.lr, t0),
+                            lr: lerp(fallback_quad.ll, fallback_quad.lr, t1),
+                        }
+                    }
                 }
             } else {
-                share()
+                let t0 = seen_chars as f32 / total_chars as f32;
+                let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
+                let bounds = Rect::new(
+                    lerp(fallback_quad.ul, fallback_quad.ur, t0).x,
+                    fallback_quad.bounds().y0,
+                    lerp(fallback_quad.ul, fallback_quad.ur, t1).x,
+                    fallback_quad.bounds().y1,
+                );
+                bounds.into()
             };
             subdivide_quad(quad, runs[idx].slice, &mut chars);
             seen_chars += run_chars;
@@ -803,21 +811,4 @@ mod unreadable_tests {
         let recognised = native.clone();
         assert!(unreadable_patch(&native, &recognised).is_empty());
     }
-}
-
-#[cfg(test)]
-#[test]
-fn a_word_keeps_its_width_on_a_line_that_runs_up_the_page() {
-    use prev_pdf::geometry::{Point, Quad};
-    let line = Quad {
-        ul: Point::new(100., 700.),
-        ur: Point::new(100., 500.),
-        ll: Point::new(112., 700.),
-        lr: Point::new(112., 500.),
-    };
-    let word = macos::share_of(line, 0.25, 0.5).bounds();
-    assert_eq!(
-        (word.x0, word.x1, word.y0, word.y1),
-        (100., 112., 600., 650.)
-    );
 }

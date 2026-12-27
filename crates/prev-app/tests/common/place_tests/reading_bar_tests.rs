@@ -590,6 +590,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
                     _,
                     P::Viewer(
                         p @ (PdfMessage::Panning(_)
+                        | PdfMessage::Pan { .. }
                         | PdfMessage::Press { .. }
                         | PdfMessage::Drag { .. }
                         | PdfMessage::Release { .. }),
@@ -647,18 +648,19 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
     check_pan(&app.mouse(ButtonReleased(Left)), 2);
     assert!(app.viewer().selection().is_none());
 
-    // Too narrow for the Hand's button, the Hand still moves the page.
-    app.frame(0., Size::new(960., 700.), true);
-    move_pointer(&mut app, start);
     app.mouse(ButtonPressed(Left));
     assert!(app.viewer().panning());
-    let before = app.offset();
-    let target = iced::Point::new(start.x, start.y - 9.);
-    move_pointer(&mut app, target);
-    assert_ne!(app.offset(), before);
+    app.frame(0., Size::new(960., 700.), true);
+    let moved = move_pointer(&mut app, end);
+    assert!(
+        !moved
+            .iter()
+            .any(|m| matches!(m, Message::Pdf(_, P::Viewer(PdfMessage::Pan { .. }))))
+            && !app.viewer().panning()
+    );
     app.mouse(ButtonReleased(Left));
     app.frame(0., Size::new(1512., 700.), true);
-    assert!(app.viewer().hand_active());
+    press_hand(&mut app);
     let select = click_at(&mut app, 299., 27.);
     assert!(matches!(
         select.as_slice(),
@@ -685,7 +687,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
 }
 
 #[test]
-fn wide_hand_survives_full_screen_changes_and_a_narrow_window() {
+fn wide_hand_survives_full_screen_changes_and_clears_when_the_control_goes_away() {
     use pdf_window::Message as P;
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage as E};
     let mut app = reading_pointer_app(five_pages);
@@ -707,15 +709,11 @@ fn wide_hand_survives_full_screen_changes_and_a_narrow_window() {
             assert!(app.viewer().hand_active());
             app.shortcut(Action::Escape);
         }
-        if exit == "narrow" {
-            // Its button no longer fits; the Hand itself stays chosen.
-            assert!(!hand_shown(&mut app) && app.viewer().hand_active());
-            app.frame(0., Size::new(1512., 700.), true);
-            assert!(hand_shown(&mut app) && app.viewer().hand_active());
-            app.frame(0., Size::new(960., 700.), true);
-            app.shortcut(Action::Escape);
-        }
         assert!(!app.viewer().hand_active(), "{exit}");
+        if exit == "narrow" {
+            app.send_pdf(P::ChooseReadingHand);
+            assert!(!app.viewer().hand_active());
+        }
         app.frame(0., Size::new(1512., 700.), true);
         assert!(!app.viewer().hand_active());
     }
@@ -1081,7 +1079,7 @@ fn hand_pan_ends_on_focus_loss_window_change_or_an_outside_release() {
     app.load(open);
     let other = *app.prev.windows.keys().find(|id| **id != app.id).unwrap();
     press_hand(&mut app);
-    for interruption in 0..3 {
+    for interruption in 0..4 {
         app.deliver(vec![Message::WindowFocused(app.id)]);
         let start = iced::Point::new(580., 370.);
         move_pointer(&mut app, start);
@@ -1090,28 +1088,22 @@ fn hand_pan_ends_on_focus_loss_window_change_or_an_outside_release() {
         let offset = app.scroller().2;
         match interruption {
             0 => app.settle(vec![Event::Window(window::Event::Unfocused)]),
-            1 => app.deliver(vec![Message::WindowFocused(other)]),
+            1 => app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]),
+            2 => app.deliver(vec![Message::WindowFocused(other)]),
             _ => app.deliver(vec![Message::MouseReleased(other)]),
         };
         app.deliver(vec![Message::WindowFocused(app.id)]);
-        move_pointer(&mut app, iced::Point::new(start.x, start.y - 120.));
+        let moved = move_pointer(&mut app, iced::Point::new(start.x, start.y - 120.));
+        assert!(!moved.iter().any(|m| matches!(
+            m,
+            Message::Pdf(_, pdf_window::Message::Viewer(PdfMessage::Pan { .. }))
+        )));
         assert_eq!(
             (app.scroller().2, reading_cursor(&mut app)),
             (offset, mouse::Interaction::Grab)
         );
         app.mouse(ButtonReleased(Left));
     }
-    // Past the window's edge the page stays in the hand.
-    app.deliver(vec![Message::WindowFocused(app.id)]);
-    let start = iced::Point::new(580., 370.);
-    move_pointer(&mut app, start);
-    app.mouse(ButtonPressed(Left));
-    let offset = app.scroller().2;
-    app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
-    move_pointer(&mut app, iced::Point::new(start.x, -80.));
-    assert!(app.viewer().panning() && app.scroller().2.y > offset.y + 300.);
-    app.mouse(ButtonReleased(Left));
-    assert!(!app.viewer().panning());
 }
 
 #[test]
@@ -1272,9 +1264,8 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: -1500. },
     });
     assert!(menu_scroll(&mut app).2.y > before.y && app.offset() == doc_off);
-    let settings = label_bounds(&mut app, "Settings…").unwrap().center_x();
     assert!(
-        click_at(&mut app, settings, bounds.y + bounds.height - 12.)
+        click_at(&mut app, bounds.center_x(), bounds.y + bounds.height - 12.)
             .iter()
             .any(|m| matches!(m, P::OpenSettings))
     );

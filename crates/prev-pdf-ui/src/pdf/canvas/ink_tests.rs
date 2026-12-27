@@ -316,13 +316,15 @@ fn recorded_path(shape: usize, speed: f32) -> (Trace, Trace) {
 
 #[test]
 fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
+    // COVE_INK_PICTURES=<folder> also writes the 2x frames for the user to judge.
+    let out = std::env::var_os("COVE_INK_PICTURES").map(std::path::PathBuf::from);
     // Each stroke stays on the pointer's path, which the pointer itself
     // reports up to 0.71 pt off in whole points. How evenly it bends is
-    // printed for the record.
+    // printed for the record; the pictures are what the user judges.
     let mut worst = vec![];
     for zoom in [1.0, 2.0] {
         for speed in [300., 700.] {
-            let (_dir, mut v, _) = zoomed_pen(zoom);
+            let (_dir, mut v, mut rig) = zoomed_pen(zoom);
             v.edit.tools.pen_width = 2.;
             let area = v.layout.page_area(0).unwrap();
             let (x0, y0) = (area.x.round() + 10., area.y.round() + 10.);
@@ -352,6 +354,22 @@ fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
                     bumps(&truth)
                 );
                 worst.push((off < 1.5, off, bumpy));
+                if shape == 2
+                    && let Some(out) = &out
+                {
+                    // The circle is still live: this is the stroke as drawn.
+                    let pixels = rig.pixels(&v);
+                    let name = format!("ink zoom {zoom} speed {speed}.png");
+                    std::fs::create_dir_all(out).unwrap();
+                    image::save_buffer(
+                        out.join(name),
+                        &pixels,
+                        1400,
+                        1200,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
                 let _ = v.update(PdfMessage::Release {
                     x: x0 + end.0,
                     y: y0 + end.1,
@@ -393,33 +411,4 @@ fn bumps(line: &[(f32, f32)]) -> f32 {
         })
         .collect();
     turns.windows(2).map(|t| (t[1] - t[0]).abs()).sum()
-}
-
-#[test]
-fn a_highlight_dragged_past_the_window_edge_is_still_made() {
-    let (_dir, mut v) = two_page_pdf_with_word();
-    let words = v.texts[&1].clone();
-    v.texts.insert(0, words);
-    v.edit.tool = Tool::Highlight(prev_pdf::annotation::TextMarkup::Highlight);
-    let mut rig = Rig::new();
-    let at = |v: &PdfViewer, x| {
-        let (x, y) = v
-            .layout
-            .to_document(0, prev_pdf::geometry::Point::new(x, 128.))
-            .unwrap();
-        iced::Point::new(x - v.view.x, y - v.view.y)
-    };
-    let (from, out) = (at(&v, 84.), at(&v, 700.));
-    let press = mouse::Event::ButtonPressed(mouse::Button::Left);
-    let release = mouse::Event::ButtonReleased(mouse::Button::Left);
-    rig.input(&mut v, press, Some(from));
-    let dragged = mouse::Event::CursorMoved { position: out };
-    rig.input(&mut v, dragged, Some(out));
-    rig.input(&mut v, mouse::Event::CursorLeft, None);
-    rig.input(&mut v, dragged, Some(out));
-    rig.input(&mut v, release, Some(out));
-    assert!(!v.is_dragging_selection());
-    let marks: Vec<_> = v.pending_overlays(0).collect();
-    assert_eq!(marks.len(), 1);
-    assert!(marks[0].rect.x1 > 300.);
 }

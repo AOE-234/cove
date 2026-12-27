@@ -627,6 +627,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cove-pdf-kernels"
+version = "2.4.2"
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2205,6 +2209,7 @@ version = "0.8.0"
 dependencies = [
  "bitflags 2.13.2",
  "font-kit",
+ "memmap2",
  "mupdf-sys",
 ]
 
@@ -2948,6 +2953,7 @@ name = "prev-pdf"
 version = "2.4.2"
 dependencies = [
  "chrono",
+ "cove-pdf-kernels",
  "futures",
  "futures-channel",
  "image",

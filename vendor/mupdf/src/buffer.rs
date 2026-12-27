@@ -21,6 +21,18 @@ impl Buffer {
         Ok(buf)
     }
 
+    pub(crate) fn from_static(bytes: &'static [u8]) -> Result<Self, Error> {
+        // SAFETY: the bytes outlive the buffer, and MuPDF copies them before a change.
+        unsafe {
+            ffi_try!(mupdf_new_buffer_from_static(
+                context(),
+                bytes.as_ptr(),
+                bytes.len()
+            ))
+        }
+        .map(|inner| Self { inner })
+    }
+
     pub(crate) fn with_capacity(cap: usize) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_new_buffer(context(), cap)) }.map(|inner| Self { inner })
     }

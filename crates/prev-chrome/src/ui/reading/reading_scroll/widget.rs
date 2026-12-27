@@ -1,5 +1,4 @@
 use super::*;
-use iced::advanced::graphics::afterimage;
 
 impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
     crate::delegate_widget!(
@@ -11,13 +10,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         tree::Tag::of::<State>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(State {
-            offset: 0.,
-            motion: Motion::default(),
-            shown: Glide::new(f32::from(!self.covered)),
-            grabbed: None,
-            pointer_left: false,
-        })
+        tree::State::new(State::default())
     }
     fn operate(
         &mut self,
@@ -48,13 +41,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             Event::Window(window::Event::RedrawRequested(t)) => *t,
             _ => Instant::now(),
         };
-        let rail = Rail::from_layout(layout, state.offset, self.kind).filter(|_| self.bar);
-        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
-            (state.shown).go_to(f32::from(!self.covered), Glide::VANISH);
-            if state.shown.advance(now) {
-                shell.request_redraw();
-            }
-        }
+        let rail = Rail::from_layout(layout, state.offset, self.kind);
         match event {
             Event::Window(window::Event::Unfocused) => {
                 state.pointer_left = true;
@@ -157,31 +144,8 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         let Some(clip) = g.native_track.intersection(viewport) else {
             return;
         };
-        if let Some(fill) = self.fades {
-            // A dialog's own bar and buttons already say there is more.
-            let arrow = self.kind == Kind::Menu;
-            let mut bounds = layout.bounds();
-            if !self.bar {
-                // The bar iced drew at the side stays whole.
-                bounds.width -= NATIVE_BAR;
-            }
-            let content = layout.children().next().map_or(0., |c| c.bounds().height);
-            let more = [
-                state.offset > 1.,
-                state.offset + bounds.height < content - 1.,
-            ];
-            if let Some(clip) = bounds.intersection(viewport) {
-                edge_fades(r, theme, fill(theme), bounds, clip, more, arrow);
-            }
-        }
-        let wanted = f32::from(!self.covered);
-        let shown = if state.shown.target() == wanted {
-            state.shown.value()
-        } else {
-            wanted
-        };
-        if !self.bar || shown == 0. {
-            return;
+        if self.kind == Kind::Menu {
+            menu_fades(r, theme, layout, state.offset, viewport);
         }
         let t = state.motion.value;
         let (track, thumb_rect, radius) = g.geometry(t);
@@ -190,7 +154,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             border: iced::border::rounded(radius),
             ..Default::default()
         };
-        let draw_bar = |r: &mut iced::Renderer| {
+        r.with_layer(clip, |r| {
             let dragged = state.grabbed.is_some();
             let under = rail(theme, self.kind, t, dragged);
             if under.a > 0. {
@@ -215,37 +179,33 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
                 };
             }
             r.fill_quad(thumb_quad, thumb);
-        };
-        r.with_layer(clip, |r| afterimage::with_alpha(shown, || draw_bar(r)));
+        });
     }
 }
 
-/// The width of the bar iced draws beside a dialog's list, and its margin.
-const NATIVE_BAR: f32 = 10.;
-
-/// `above` and `below`: whether the list goes on past that edge.
-fn edge_fades(
+fn menu_fades(
     r: &mut iced::Renderer,
     theme: &Theme,
-    fill: Color,
-    bounds: Rectangle,
-    clip: Rectangle,
-    [above, below]: [bool; 2],
-    arrow: bool,
+    layout: Layout<'_>,
+    offset: f32,
+    viewport: &Rectangle,
 ) {
     use crate::ui::{Icon, font, reading as bar};
     use iced::advanced::text::{self, Renderer as _};
     use iced::gradient::Linear;
 
+    let bounds = layout.bounds();
+    let Some(clip) = bounds.intersection(viewport) else {
+        return;
+    };
+    let fill = bar::menu_fill(theme);
     let fade = |y, height, top, bottom| {
         (
             renderer::Quad {
-                // Clear of the outline around the surface.
                 bounds: Rectangle {
-                    x: bounds.x + 1.,
-                    width: bounds.width - 2.,
                     y,
                     height,
+                    ..bounds
                 },
                 ..Default::default()
             },
@@ -255,17 +215,18 @@ fn edge_fades(
         )
     };
     r.with_layer(clip, |r| {
-        if above {
+        if offset > 1. {
             let (quad, gradient) = fade(bounds.y, 16., fill, fill.scale_alpha(0.));
             r.fill_quad(quad, gradient);
         }
-        if below {
+        if layout
+            .children()
+            .next()
+            .is_some_and(|content| offset + bounds.height < content.bounds().height - 1.)
+        {
             let bottom = bounds.y + bounds.height;
             let (quad, gradient) = fade(bottom - 28., 28., fill.scale_alpha(0.), fill);
             r.fill_quad(quad, gradient);
-            if !arrow {
-                return;
-            }
             r.fill_text(
                 text::Text {
                     content: Icon::KeyboardArrowDown.codepoint().to_string(),

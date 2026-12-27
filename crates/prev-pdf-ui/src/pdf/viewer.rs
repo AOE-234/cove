@@ -268,6 +268,11 @@ pub enum PdfMessage {
     SearchOcrFinished(u64),
     LinksReady(usize, Vec<Link>),
     Zoom(Zoom),
+    /// Scroll the view by this much, for a drag that pans.
+    Pan {
+        dx: f32,
+        dy: f32,
+    },
     SetMode(ViewMode),
     GoTo {
         page: usize,
@@ -800,6 +805,9 @@ mod zoom_tests;
 
 #[cfg(test)]
 mod mixed_widths_tests;
+
+#[cfg(test)]
+mod find_rotation_tests;
 
 #[cfg(test)]
 #[path = "paper/viewer_tests.rs"]

@@ -141,7 +141,6 @@ impl PdfWindow {
             viewport: geom.viewport,
             column_right: geom.column_right,
             margin_edge: geom.margin_edge,
-            reach: 160.,
             button_count: actions.len(),
             pointer: geom.pointer,
         });

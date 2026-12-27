@@ -78,7 +78,6 @@ struct MoreBar {
     svg: bool,
     animated: bool,
     markup: bool,
-    laser: bool,
     fullscreen: bool,
 }
 
@@ -484,13 +483,9 @@ impl ImageWindow {
                 let index = self.current;
                 let item = &self.items[index];
                 let load = item.load;
-                let opened = self
-                    .shown()
-                    .and_then(|shown| shown.image.revision.as_ref()?.snapshot());
                 match RenameController::submit(
                     &mut self.chrome.name,
                     &item.path,
-                    opened,
                     move |_, result| Message::ImageRenamed(index, load, result),
                 ) {
                     Ok(Some(task)) => {
@@ -701,7 +696,7 @@ impl ImageWindow {
                     } else {
                         !self.marked() && enabled
                     };
-                    available.then_some(Message::ContextZoom(choice))
+                    (!self.reading.locks.zoom && available).then_some(Message::ContextZoom(choice))
                 };
                 vec![
                     action(

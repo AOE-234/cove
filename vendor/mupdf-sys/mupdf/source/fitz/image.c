@@ -255,6 +255,14 @@ fz_mask_color_key(fz_context *ctx, fz_pixmap *pix, int n, int bpc, const int *co
 	}
 }
 
+static int
+opaque_8(const unsigned char *s)
+{
+	uint64_t eight;
+	memcpy(&eight, s, sizeof eight);
+	return eight == UINT64_MAX;
+}
+
 static void
 fz_unblend_masked_tile(fz_context *ctx, fz_pixmap *tile, fz_image *image, const fz_irect *isa)
 {
@@ -299,6 +307,13 @@ fz_unblend_masked_tile(fz_context *ctx, fz_pixmap *tile, fz_image *image, const 
 			int w = tile->w;
 			do
 			{
+				/* Cove: most of a picture is opaque, and stays as it is. */
+				while (w > 8 && opaque_8(s))
+				{
+					s += 8;
+					d += 8 * n;
+					w -= 8;
+				}
 				if (*s == 0)
 					for (k = 0; k < image->n; k++)
 						d[k] = image->colorkey[k];
@@ -664,6 +679,11 @@ fz_decomp_image_from_stream(fz_context *ctx, fz_stream *stm, fz_compressed_image
 			*l2extra = 0;
 		}
 
+		/* Cove: a few bytes can claim any size, and the missing rows are
+		 * filled in, so refuse what could never be shown. */
+		if ((uint64_t)w * h * (image->n + alpha) > UINT32_MAX)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "image is too large (%d x %d)", w, h);
+
 		tile = fz_new_pixmap(ctx, image->colorspace, w, h, NULL, alpha);
 		if (image->interpolate & FZ_PIXMAP_FLAG_INTERPOLATE)
 			tile->flags |= FZ_PIXMAP_FLAG_INTERPOLATE;
@@ -778,52 +798,12 @@ fz_is_lossy_image(fz_context *ctx, fz_image *image)
 	return 0;
 }
 
-/* Cove: a JPEG whose header gives no height, or too much, is read from a
- * copy with the right one. Other threads may be reading the original. */
-static fz_compressed_buffer *
-jpeg_with_height(fz_context *ctx, fz_compressed_buffer *original, int h)
-{
-	fz_compressed_buffer *patched = NULL;
-	fz_buffer *jpeg = original->buffer;
-	size_t at;
-
-	fz_var(patched);
-	fz_try(ctx)
-	{
-		for (at = 2; at + 9 < jpeg->len && jpeg->data[at] == 0xFF; at += (jpeg->data[at+2] << 8 | jpeg->data[at+3]) + 2)
-		{
-			unsigned char *d = jpeg->data + at;
-			if (d[1] < 0xC0 || (0xC3 < d[1] && d[1] < 0xC9) || 0xCB < d[1])
-				continue;
-			if ((d[5] == 0 && d[6] == 0) || ((d[5] << 8) | d[6]) > h)
-			{
-				if (!patched)
-				{
-					patched = fz_new_compressed_buffer(ctx);
-					patched->params = original->params;
-					patched->buffer = fz_new_buffer_from_copied_data(ctx, jpeg->data, jpeg->len);
-					jpeg = patched->buffer;
-				}
-				jpeg->data[at+5] = (h >> 8) & 0xFF;
-				jpeg->data[at+6] = h & 0xFF;
-			}
-		}
-	}
-	fz_catch(ctx)
-	{
-		fz_drop_compressed_buffer(ctx, patched);
-		fz_rethrow(ctx);
-	}
-	return patched ? patched : fz_keep_compressed_buffer(ctx, original);
-}
-
 static fz_pixmap *
 compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea, int w, int h, int *l2factor)
 {
 	fz_compressed_image *image = (fz_compressed_image *)image_;
 	int native_l2factor;
-	fz_compressed_buffer *buffer;
-	fz_stream *stm = NULL;
+	fz_stream *stm;
 	int indexed;
 	fz_pixmap *tile;
 	int can_sub = 0;
@@ -861,7 +841,10 @@ compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea
 		tile = fz_load_jxr(ctx, image->buffer->buffer->data, image->buffer->buffer->len);
 		break;
 	case FZ_IMAGE_JPX:
-		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->super.colorspace);
+		/* Cove: for one drawing, the decoder makes the picture smaller itself. That
+		 * is not quite the average that fz_subsample_pixmap makes. */
+		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->super.colorspace,
+			ctx->cove_share_images && !image->super.use_colorkey ? l2factor : NULL);
 		if (image->super.use_decode &&
 			!fz_colorspace_is_indexed(ctx, image->super.colorspace) &&
 			!fz_colorspace_is_lab(ctx, image->super.colorspace)
@@ -871,18 +854,28 @@ compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea
 	case FZ_IMAGE_PSD:
 		tile = fz_load_psd(ctx, image->buffer->buffer->data, image->buffer->buffer->len);
 		break;
+	case FZ_IMAGE_JPEG:
+		/* Scan JPEG stream and patch missing height values in header */
+		{
+			unsigned char *s = image->buffer->buffer->data;
+			unsigned char *e = s + image->buffer->buffer->len;
+			unsigned char *d;
+			for (d = s + 2; s < d && d + 9 < e && d[0] == 0xFF; d += (d[2] << 8 | d[3]) + 2)
+			{
+				if (d[1] < 0xC0 || (0xC3 < d[1] && d[1] < 0xC9) || 0xCB < d[1])
+					continue;
+				if ((d[5] == 0 && d[6] == 0) || ((d[5] << 8) | d[6]) > image->super.h)
+				{
+					d[5] = (image->super.h >> 8) & 0xFF;
+					d[6] = image->super.h & 0xFF;
+				}
+			}
+		}
+		/* fall through */
+
 	default:
 		native_l2factor = l2factor ? *l2factor : 0;
-		if (image->buffer->params.type == FZ_IMAGE_JPEG)
-			buffer = jpeg_with_height(ctx, image->buffer, image->super.h);
-		else
-			buffer = fz_keep_compressed_buffer(ctx, image->buffer);
-		fz_try(ctx)
-			stm = fz_open_image_decomp_stream_from_buffer(ctx, buffer, l2factor);
-		fz_always(ctx)
-			fz_drop_compressed_buffer(ctx, buffer);
-		fz_catch(ctx)
-			fz_rethrow(ctx);
+		stm = fz_open_image_decomp_stream_from_buffer(ctx, image->buffer, l2factor);
 		fz_try(ctx)
 		{
 			if (l2factor)
@@ -980,9 +973,14 @@ fz_find_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matri
 		}
 		key->l2factor--;
 	}
-	while (key->l2factor >= 0);
+	/* Cove: whether a finer one is there depends on which strip came first, and
+	 * it gives other pixels. */
+	while (key->l2factor >= 0 && !ctx->cove_share_images);
 	return NULL;
 }
+
+/* Cove: the largest picture that the strips of a page share, as decoded. */
+#define SHARED_BYTES (128 << 20)
 
 /* Decode the part of the image in key->rect, and keep it in the store. */
 static fz_pixmap *
@@ -1117,11 +1115,13 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 	 * rows from the beginning for each crop. Share a bounded RGB or gray
 	 * picture in the existing store. Keep huge images region-based, unless
 	 * their decoder returns the whole picture anyway. */
-	if (ctx->cove_display && subarea)
+	if ((ctx->cove_display || ctx->cove_share_images) && subarea)
 	{
 		fz_compressed_buffer *buf = fz_compressed_image_buffer(ctx, image);
+		int64_t pixels = (int64_t)image->w * image->h;
 		if (buf && (buf->params.type == FZ_IMAGE_JPX ||
-			(image->n <= 3 && (int64_t)image->w * image->h <= 10000000)))
+			(image->n <= 3 && pixels <= 10000000) ||
+			(ctx->cove_share_images && (pixels * image->n) >> (2 * l2factor) <= SHARED_BYTES)))
 		{
 			subarea = NULL;
 			/* A picture with a matte decodes its mask as well. */

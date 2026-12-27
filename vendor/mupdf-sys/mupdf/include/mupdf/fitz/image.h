@@ -348,6 +348,7 @@ struct fz_image
 	unsigned int scalable:1;
 	unsigned int intent:2;
 	unsigned int has_intent:1;
+	unsigned int cove_exact:1; /* One sample for each pixel, see cove.h. */
 	uint8_t orientation;
 	fz_image *mask;
 	int xres; /* As given in the image, not necessarily as rendered */
@@ -434,7 +435,7 @@ void fz_set_pixmap_image_tile(fz_context *ctx, fz_pixmap_image *cimg, fz_pixmap 
 /**
 	Exposed for PDF.
 */
-fz_pixmap *fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *cs);
+fz_pixmap *fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *cs, int *l2factor);
 
 /**
 	Exposed because compression and decompression need to share this.

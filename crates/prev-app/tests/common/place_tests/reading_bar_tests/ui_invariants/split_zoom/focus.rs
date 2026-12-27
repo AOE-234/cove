@@ -321,8 +321,7 @@ fn blocked_peer_wheel_offers_only_a_deliberate_zoom_unlock() {
         let side = state.reading.pane.other().name(state.split_active.unwrap());
         assert!(label_bounds(&mut app, &format!("{side} pane · Zoom is locked")).is_some());
         assert_eq!(app.doc(), owner);
-        // The menu speaks for the page a zoom would reach.
-        assert!(app.prev.menu_state().reading.locks.zoom);
+        assert!(!app.prev.menu_state().reading.locks.zoom);
         toolbar_click_label(&mut app, "Unlock Zoom");
         assert_eq!(app.doc(), owner);
         app.send(Message::Strip(app.id, tabs::StripMessage::Select(doc)));
@@ -375,7 +374,7 @@ fn menu_and_fit_width_follow_the_zoom_destination_in_both_directions() {
             }
             select_first(&mut app, doc);
             let menu = app.prev.menu_state();
-            assert_eq!(menu.reading.locks.zoom, locked);
+            assert_eq!(menu.reading.locks.zoom, !locked);
             for name in [
                 "zoom-out",
                 "zoom-in",
@@ -383,16 +382,12 @@ fn menu_and_fit_width_follow_the_zoom_destination_in_both_directions() {
                 "zoom-to-fit",
                 "fit-width",
             ] {
-                assert!(menu.enabled_for(name), "{name}");
+                assert_eq!(menu.enabled_for(name), !locked, "{name}");
             }
-            if !locked {
-                app.shortcut(Action::ZoomOut);
-            }
-            let before = sizes(&mut app);
-            app.shortcut(Action::FitWidth);
-            finish(&mut app);
-            assert_eq!(sizes(&mut app) == before, locked);
-            assert_eq!(label_bounds(&mut app, "Unlock Zoom").is_some(), locked);
+            assert_eq!(
+                standing::commands(&mut app).iter().any(|m| m == "FitWidth"),
+                !locked
+            );
         }
     }
 }
@@ -481,94 +476,19 @@ fn display_choices_obey_the_other_pages_lock() {
             }
             let owner = if pdf { app.doc() } else { image_id };
             select_first(&mut app, owner);
-            if !locked {
-                for _ in 0..4 {
-                    app.shortcut(Action::ZoomIn);
-                }
-                finish(&mut app);
-            }
             toolbar_click(&mut app, iced::Point::new(1419., 27.));
             toolbar_click_label(&mut app, if pdf { "Page Layout" } else { "Image Display" });
             let at = label_bounds(&mut app, "Fit Width").unwrap().center();
-            let before = sizes(&mut app);
-            toolbar_click(&mut app, at);
-            finish(&mut app);
+            let messages = app.mouse_click(at);
             assert_eq!(
-                (
-                    sizes(&mut app) == before,
-                    label_bounds(&mut app, "Unlock Zoom").is_some()
-                ),
-                (locked, locked),
+                messages.iter().any(|m| matches!(
+                    m,
+                    Message::Image(_, I::FitWidth)
+                        | Message::Pdf(_, P::ReadingShortcut(Action::FitWidth))
+                )),
+                !locked,
                 "pdf={pdf} locked={locked}"
             );
         }
     }
-}
-
-/// Lock Zoom goes where a zoom would go, and nowhere else.
-#[test]
-fn lock_zoom_locks_the_page_pointed_at() {
-    for other in [photo_app(1240.), svg_app(1240.), markdown_app(1240.)] {
-        let doc = other.doc();
-        let (_, mut app) = pair("lock", other);
-        let owner = app.doc();
-        let at = peer(&mut app).center();
-        point(&mut app, at);
-        app.shortcut(Action::Reading(Control::Zoom));
-        assert!(app.prev.menu_state().reading.locks.zoom);
-        assert_eq!(app.doc(), owner);
-        let before = sizes(&mut app);
-        app.shortcut(Action::ZoomOut);
-        assert_eq!(sizes(&mut app), before);
-        let own = panes(&mut app)[app.prev.menu_state().reading.pane as usize]
-            .0
-            .center();
-        point(&mut app, own);
-        assert!(!app.prev.menu_state().reading.locks.zoom);
-        app.send(Message::Strip(app.id, tabs::StripMessage::Select(doc)));
-        assert!(app.prev.menu_state().reading.locks.zoom);
-    }
-}
-
-/// Markdown's Full Width, in its own menu, means the page pointed at too.
-#[test]
-fn markdown_width_choices_go_to_the_page_pointed_at() {
-    let other = markdown_app(1440.);
-    let doc = other.doc();
-    let (_, mut app) = pair("width", other);
-    let pdf = app.doc();
-    app.shortcut(Action::ZoomIn);
-    app.shortcut(Action::ZoomIn);
-    select_first(&mut app, doc);
-    let zoom = |a: &mut App| a.prev.pdf_mut(pdf).unwrap().viewer().unwrap().layout.zoom;
-    let full = |a: &mut App| a.prev.markdown_mut(doc).unwrap().reading_preferences().1;
-    let before = (zoom(&mut app), full(&mut app));
-    app.send(Message::Markdown(
-        doc,
-        prev::markdown::Message::ToggleFullWidth,
-    ));
-    finish(&mut app);
-    assert!(zoom(&mut app) < before.0);
-    assert_eq!(full(&mut app), before.1);
-}
-
-/// That a file was not saved must be read before that a zoom is locked.
-#[test]
-fn a_save_warning_is_never_hidden_by_the_zoom_notice() {
-    let mut other = photo_app(1240.);
-    other.shortcut(Action::Reading(Control::Zoom));
-    let doc = other.doc();
-    let (_, mut app) = pair("warning", other);
-    let at = peer(&mut app).center();
-    point(&mut app, at);
-    app.shortcut(Action::ZoomOut);
-    assert!(label_bounds(&mut app, "Unlock Zoom").is_some());
-    let warning = "Couldn’t save edits.";
-    for id in [app.doc(), doc] {
-        app.prev.tab_mut(id).unwrap().notice = Some(warning.into());
-        assert!(label_bounds(&mut app, warning).is_some(), "{id:?}");
-        assert!(label_bounds(&mut app, "Unlock Zoom").is_none());
-        app.prev.tab_mut(id).unwrap().notice = None;
-    }
-    assert!(label_bounds(&mut app, "Unlock Zoom").is_some());
 }

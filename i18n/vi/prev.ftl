@@ -28,17 +28,18 @@ settings-appearance = Giao diện
 settings-colors = Màu sắc
 settings-windows = Cửa sổ
 settings-default-app = Ứng dụng mặc định
-settings-default-app-label = Mở tệp bằng Cove
+settings-default-app-label = Mở tệp bằng prev
 settings-default-app-note-macos = macOS yêu cầu bạn xác nhận từng loại: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP và AVIF.
-settings-default-app-status = { $set } trên { $total } loại tệp được mở bằng Cove.
+settings-default-app-status = { $set } trên { $total } loại tệp được mở bằng prev.
 settings-default-app-button = Đặt làm mặc định
-settings-default-app-no-bundle = Mở Cove từ Cove.app để đặt làm mặc định.
-settings-default-app-failed = Không thể đặt Cove làm mặc định: { $error }
+settings-default-app-no-bundle = Mở prev từ prev.app để đặt làm mặc định.
+settings-default-app-failed = Không thể đặt prev làm mặc định: { $error }
 settings-storage = Lưu trữ
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Chọn
 markup-tool-area = Vùng chọn chữ nhật
 markup-tool-highlight = Tô sáng
 markup-tool-note = Ghi chú
@@ -51,6 +52,7 @@ markup-fill-color = Màu tô
 markup-text-style = Kiểu văn bản
 markup-text-bold = Đậm
 markup-text-italic = Nghiêng
+markup-text-box-color = Màu hộp
 markup-delete = Xóa
 markup-undo = Hoàn tác
 markup-redo = Làm lại
@@ -123,14 +125,14 @@ signature-no-data-folder = không có thư mục dữ liệu: HOME chưa đượ
 signature-removing-stopped = việc xóa đã dừng
 signature-saving-stopped = việc lưu đã dừng
 signature-reading-stopped = việc đọc đã dừng
-signature-not-an-image = tệp đó không phải là hình ảnh mà Cove có thể đọc
+signature-not-an-image = tệp đó không phải là hình ảnh mà prev có thể đọc
 signature-no-frames = hình ảnh không có khung hình nào
 signature-not-found = không tìm thấy chữ ký trong hình ảnh
 
 ## Dragging
 
 drag-pages-need-document = Chỉ có thể thả trang vào tài liệu.
-drag-image-unsupported = Cove không thể mở hình ảnh này.
+drag-image-unsupported = prev không thể mở hình ảnh này.
 drag-area-failed = Không thể kéo vùng: { $error }
 drag-pages-failed = Không thể kéo các trang: { $error }
 drag-start-failed = Không thể bắt đầu kéo.
@@ -142,7 +144,7 @@ drag-file-image = Hình ảnh
 ## PDF window
 
 pdf-opening = Đang mở…
-pdf-open-failed = Cove không thể mở tài liệu này
+pdf-open-failed = prev không thể mở tài liệu này
 pdf-no-pages = Tài liệu không có trang nào.
 pdf-document-closed = tài liệu đã đóng
 pdf-keep-original-failed = không thể giữ phiên bản gốc: { $error }
@@ -242,7 +244,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Không thể xóa các phiên bản trước: { $error }
 pages-redact-title = Áp dụng vùng che?
 pages-redact-body = { $count ->
-   *[other] Văn bản, hình ảnh và nét vẽ bên dưới { $count } vùng che sẽ bị xóa vĩnh viễn khỏi tài liệu, và vùng che sẽ trở thành ô màu đen. Không thể hoàn tác thao tác này, và các phiên bản trước của tệp này mà Cove lưu giữ sẽ bị xóa.
+   *[other] Văn bản, hình ảnh và nét vẽ bên dưới { $count } vùng che sẽ bị xóa vĩnh viễn khỏi tài liệu, và vùng che sẽ trở thành ô màu đen. Không thể hoàn tác thao tác này, và các phiên bản trước của tệp này mà prev lưu giữ sẽ bị xóa.
 }
 pages-redact-apply = Áp dụng
 
@@ -284,8 +286,8 @@ pages-export-stopped = việc xuất đã dừng
 
 app-start-open = Mở…
 app-viewer-missing = { $kind }: trình xem này chưa được xây dựng.
-app-cannot-open = Cove không thể mở loại tệp này.
-app-cannot-read = Cove không thể đọc tệp này: { $error }
+app-cannot-open = prev không thể mở loại tệp này.
+app-cannot-read = prev không thể đọc tệp này: { $error }
 app-kind-pdf = Tài liệu PDF
 app-kind-image = Hình ảnh { $format }
 app-kind-svg = Bản vẽ SVG
@@ -335,6 +337,7 @@ dialog-filter-svg = Bản vẽ SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Chọn thư mục chữ ký
 dialog-choose-versions = Chọn thư mục lịch sử phiên bản
+dialog-choose-bookmarks = Chọn tệp dấu trang
 
 ## Command line
 
@@ -363,6 +366,7 @@ settings-appearance-system = Hệ thống
 settings-appearance-light = Sáng
 settings-appearance-dark = Tối
 settings-system-accent-note = Màu sắc được tạo từ màu nhấn của hệ thống.
+settings-system-accent-none = Hệ thống không có màu nhấn nên prev dùng màu được chọn bên dưới.
 settings-accent-chosen-note = Màu sắc được tạo từ màu được chọn bên dưới.
 settings-animations = Hiệu ứng động
 settings-animations-note = Thanh, bảng và trang trượt êm, cùng menu và hộp thoại hiện ra mờ dần nhẹ nhàng.
@@ -375,14 +379,14 @@ settings-storage-versions = Thư mục lịch sử phiên bản
 settings-storage-bookmarks = Tệp dấu trang
 settings-storage-apply = Áp dụng
 settings-storage-choose = Chọn…
-settings-storage-note = Các tệp đã lưu ở vị trí cũ vẫn ở đó; hãy di chuyển chúng sang để tiếp tục sử dụng. Cài đặt ứng dụng Cove được lưu trong { $file }.
+settings-storage-note = Các tệp đã lưu ở vị trí cũ vẫn ở đó; hãy di chuyển chúng sang để tiếp tục sử dụng. Cài đặt ứng dụng prev được lưu trong { $file }.
 settings-save-failed = Không thể lưu cài đặt: { $error }
 settings-no-location = Không có vị trí lưu cài đặt: HOME chưa được đặt
-settings-full-path = Hãy dùng đường dẫn đầy đủ, chẳng hạn ~/Documents/Cove.
+settings-full-path = Hãy dùng đường dẫn đầy đủ, chẳng hạn ~/Documents/prev.
 settings-path-is-folder = { $path } là thư mục, không phải tệp.
 settings-folder-missing = Không có thư mục { $path }. Hãy tạo thư mục trước hoặc chọn một thư mục khác.
 settings-path-is-file = { $path } là tệp, không phải thư mục.
-settings-cannot-write = Cove không thể ghi vào { $path }: { $error }.
+settings-cannot-write = prev không thể ghi vào { $path }: { $error }.
 
 ## Export dialog
 
@@ -391,6 +395,8 @@ export-format = Định dạng
 export-quality = Chất lượng
 export-size = Kích thước
 export-choose = Xuất…
+export-menu-export = Xuất…
+export-menu-print = In…
 export-format-webp = WebP (không mất dữ liệu)
 export-format-unknown = hình ảnh
 export-quality-low = Thấp
@@ -407,6 +413,8 @@ export-stopped = việc xuất đã dừng
 
 ## Image window
 
+image-marked-no-edit = Không thể chỉnh sửa hình ảnh có đánh dấu. Hãy xuất để giữ lại phần đánh dấu, hoặc xóa phần đánh dấu rồi đóng thanh đánh dấu.
+
 image-loading-stopped = việc tải đã dừng
 image-reverting-stopped = việc khôi phục đã dừng
 image-rendering-stopped = việc kết xuất đã dừng
@@ -419,6 +427,7 @@ image-keep-original-failed = Không thể giữ phiên bản gốc: { $error }
 image-save-failed = Không thể lưu { $path }: { $error }
 image-markup-start-failed = Không thể bắt đầu đánh dấu: { $error }
 image-cannot-edit = Không thể chỉnh sửa ảnh động và bản vẽ SVG.
+image-cannot-mark-up = Không thể đánh dấu ảnh động và bản vẽ SVG.
 image-mark-up-wait = Hãy đợi chỉnh sửa hoàn tất rồi mới đánh dấu.
 image-crop-needs-selection = Trước tiên, hãy kéo tạo vùng chọn (công cụ Chọn), rồi cắt.
 image-size-needed = Hãy nhập chiều rộng và chiều cao theo pixel.
@@ -428,7 +437,7 @@ image-cannot-export-animation = Chưa thể xuất ảnh động.
 image-drop-pages = Chỉ có thể thả trang vào tài liệu.
 image-drag-failed = Không thể bắt đầu kéo.
 image-picture-save-failed = Không thể lưu hình ảnh vào thư mục Tải xuống của bạn.
-image-open-failed = Cove không thể mở hình ảnh này
+image-open-failed = prev không thể mở hình ảnh này
 image-opening = Đang mở…
 image-name-mismatch-title = Tên không khớp với định dạng
 image-name-mismatch = “{ $name }” sẽ được lưu dưới dạng tệp { $format }, nhưng tên của nó kết thúc bằng .{ $extension }. Các ứng dụng khác có thể không mở được tệp này.
@@ -488,7 +497,7 @@ image-close-anyway = Vẫn đóng
 ## Markdown
 
 markdown-reading-stopped = việc đọc đã dừng
-markdown-read-failed = Cove không thể đọc tệp này
+markdown-read-failed = prev không thể đọc tệp này
 markdown-draw-failed = Không thể vẽ tài liệu
 markdown-export-size = Toàn bộ tài liệu, { $width } × { $height } pixel
 markdown-match = { $current } trên { $total }
@@ -570,7 +579,7 @@ error-exif-malformed = dữ liệu EXIF bị lỗi
 error-settings-read = không thể đọc cài đặt: { $detail }
 error-settings-invalid = cài đặt không hợp lệ: { $detail }
 error-remove-location = không thể xóa vị trí: { $error }
-error-location-unsupported = có thể xóa thông tin vị trí khỏi tệp JPEG, PNG, HEIC, WebP và TIFF
+error-location-unsupported = có thể xóa thông tin vị trí khỏi tệp JPEG, PNG, WebP và TIFF
 error-xmp-unsupported = chỉ có thể lưu từ khóa và mô tả trong tệp JPEG, PNG và WebP
 
 ## Formats
@@ -578,13 +587,13 @@ error-xmp-unsupported = chỉ có thể lưu từ khóa và mô tả trong tệp
 format-camera-raw = RAW máy ảnh
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Giới thiệu về Cove
+menu-about = Giới thiệu về prev
 menu-settings = Cài đặt…
 menu-services = Dịch vụ
-menu-hide = Ẩn Cove
+menu-hide = Ẩn prev
 menu-hide-others = Ẩn các ứng dụng khác
 menu-show-all = Hiển thị tất cả
-menu-quit = Thoát Cove
+menu-quit = Thoát prev
 menu-file = Tệp
 menu-open = Mở…
 menu-clear-recent = Xóa menu
@@ -604,6 +613,8 @@ menu-find-next = Tìm tiếp
 menu-find-previous = Tìm trước
 menu-view = Xem
 menu-hide-sidebar = Ẩn thanh bên
+menu-thumbnails = Hình thu nhỏ
+menu-contents = Mục lục
 menu-notes = Tô sáng và ghi chú
 menu-bookmarks = Dấu trang
 menu-zoom-in = Phóng to
@@ -636,13 +647,13 @@ menu-bring-all-to-front = Đưa tất cả ra trước
 settings-tab-general = Chung
 settings-tab-agents = Tác nhân
 settings-allow-outside-control = Cho phép điều khiển từ bên ngoài
-settings-allow-outside-control-note = Các tác nhân AI có thể đọc và thay đổi tệp của bạn trong Cove, thông qua prev --mcp. Cove sẽ hỏi trước mỗi tác nhân mới.
+settings-allow-outside-control-note = Các tác nhân AI có thể đọc và thay đổi tệp của bạn trong prev, thông qua prev --mcp. prev sẽ hỏi trước mỗi tác nhân mới.
 # $agents is a list of agent names.
 settings-allowed-agents = Đã cho phép: { $agents }
 settings-forget-agents = Quên
 # $agent is the agent's name.
-agent-prompt-title = Cho phép { $agent } điều khiển Cove?
-agent-prompt-body = { $agent } yêu cầu dùng tính năng điều khiển từ bên ngoài của Cove để đọc và thay đổi các tệp bạn đang mở. Bạn có thể tắt điều khiển từ bên ngoài trong Cài đặt.
+agent-prompt-title = Cho phép { $agent } điều khiển prev?
+agent-prompt-body = { $agent } yêu cầu dùng tính năng điều khiển từ bên ngoài của prev để đọc và thay đổi các tệp bạn đang mở. Bạn có thể tắt điều khiển từ bên ngoài trong Cài đặt.
 agent-prompt-allow = Cho phép
 agent-prompt-deny = Không cho phép
 settings-ask-before-note = Hỏi trước khi tác nhân:
@@ -654,7 +665,7 @@ agent-ask-read = Cho phép { $agent } đọc tệp này?
 agent-ask-view = Cho phép { $agent } thay đổi chế độ xem?
 agent-ask-markup = Cho phép { $agent } đánh dấu tệp này?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } yêu cầu dùng “{ $tool }”. Bạn có thể chọn những gì Cove sẽ hỏi trong Cài đặt.
+agent-ask-body = { $agent } yêu cầu dùng “{ $tool }”. Bạn có thể chọn những gì prev sẽ hỏi trong Cài đặt.
 
 ## The assistant
 settings-tab-assistant = Trợ lý
@@ -685,7 +696,7 @@ settings-assistant-change-key = Đổi khóa
 settings-assistant-key-refused = { $provider } đã từ chối khóa này. Hãy kiểm tra xem khóa đã được sao chép đầy đủ và từ đúng tài khoản chưa.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } đang chạy tại { $address }.
-settings-assistant-no-server = Cove không tìm thấy { $provider } nào đang chạy trên máy tính này. Hãy khởi động nó, hoặc nhập địa chỉ của nó bên dưới.
+settings-assistant-no-server = prev không tìm thấy { $provider } nào đang chạy trên máy tính này. Hãy khởi động nó, hoặc nhập địa chỉ của nó bên dưới.
 settings-assistant-get-server = Tải { $provider }
 settings-assistant-look-again = Tìm lại
 # Shows the address field, to use a server on another computer.
@@ -741,7 +752,7 @@ assistant-problem-rate-said = { $provider } yêu cầu giảm tốc độ: { $me
 assistant-problem-credit = { $provider } cho biết tài khoản không còn số dư. Tài khoản mới cần nạp tiền trên trang web của { $provider } thì khóa mới hoạt động; sau đó hãy thử lại.
 assistant-problem-model = { $provider } không có mô hình nào tên { $model }. Hãy kiểm tra tên mô hình trong Cài đặt.
 assistant-problem-unavailable = { $provider } đang bận hoặc gặp sự cố. Hãy thử lại sau giây lát.
-assistant-problem-unreachable = Cove không thể kết nối tới { $provider }. Hãy kiểm tra kết nối mạng, hoặc xem máy chủ có đang chạy không.
+assistant-problem-unreachable = prev không thể kết nối tới { $provider }. Hãy kiểm tra kết nối mạng, hoặc xem máy chủ có đang chạy không.
 assistant-problem-refused = { $model } đã từ chối trả lời.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } không trả lời: { $message }

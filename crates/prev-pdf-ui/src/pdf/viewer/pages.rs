@@ -148,13 +148,6 @@ impl PdfViewer {
         Task::batch([erase, self.send_pages(edit, Some(entry), select, None)])
     }
 
-    /// A mark still under the pointer names its page by number, so the
-    /// pages must hold still until it is let go.
-    pub(in crate::pdf) fn dragging_mark(&self) -> bool {
-        use super::editing::Drag;
-        !matches!(self.edit.drag, None | Some(Drag::Out { .. }))
-    }
-
     pub fn page_change_pending(&self) -> bool {
         self.page_changes_in_flight > 0 || (self.edit.history.shared() && self.peer_changing_pages)
     }
@@ -364,8 +357,6 @@ impl PdfViewer {
     ) -> Task<PdfMessage> {
         let block = if self.edit.text.is_some() || self.edit.field.is_some() {
             Some("Finish typing before changing pages.")
-        } else if self.dragging_mark() {
-            Some("Finish moving or drawing the mark before changing pages.")
         } else if self.edit.history.shared() && (self.peer_drafting || self.peer_changing_pages) {
             Some("Finish the edit in the other tab before changing pages.")
         } else if self.sharpening.is_some() {

@@ -2345,6 +2345,16 @@ static OPJ_BOOL opj_j2k_read_siz(opj_j2k_t *p_j2k,
     }
     l_nb_tiles = l_cp->tw * l_cp->th;
 
+    /* Cove: every tile gets its own settings for every component (about 1 KB
+     * each) before any tile is read, so the header alone could ask for
+     * several gigabytes. */
+    if (l_nb_tiles > (1U << 20) / l_image->numcomps) {
+        opj_event_msg(p_manager, EVT_ERROR,
+                      "Too many tiles (%u) for %u components\n",
+                      l_nb_tiles, l_image->numcomps);
+        return OPJ_FALSE;
+    }
+
     /* Define the tiles which will be decoded */
     if (p_j2k->m_specific_param.m_decoder.m_discard_tiles) {
         p_j2k->m_specific_param.m_decoder.m_start_tile_x =
@@ -4660,8 +4670,12 @@ static OPJ_BOOL opj_j2k_read_sot(opj_j2k_t *p_j2k,
             l_current_part;
 
         if (!p_j2k->m_specific_param.m_decoder.m_tlm.m_is_invalid &&
-                l_num_parts >
-                p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps) {
+                /* Cove: a tile-part may leave out how many there are, and still
+                 * have a number past those that were counted. */
+                (l_num_parts >
+                 p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps ||
+                 l_current_part >=
+                 p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps)) {
             opj_event_msg(p_manager, EVT_WARNING,
                           "SOT marker for tile %u declares more tile-parts than found in TLM marker.",
                           p_j2k->m_current_tile_number);

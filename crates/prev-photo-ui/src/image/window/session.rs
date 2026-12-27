@@ -150,10 +150,6 @@ impl ImageWindow {
         if step != 0 {
             self.travel_dir = step.signum();
         }
-        // The last photo has gone to the Trash and the window is closing.
-        if self.order.is_empty() {
-            return Task::none();
-        }
         let position = self
             .photo_position()
             .saturating_add_signed(step)
@@ -187,16 +183,6 @@ impl ImageWindow {
     /// `position` (0 is "1 of N").
     pub fn index_at(&self, position: usize) -> Option<usize> {
         self.order.get(position).copied()
-    }
-
-    /// The file at `path` as this window read or last wrote it, if it shows it.
-    pub fn file_identity(&self, path: &Path) -> Option<prev_store::atomic::FileIdentity> {
-        self.items
-            .iter()
-            .find(|item| item.path == path)?
-            .known_revision
-            .as_ref()?
-            .snapshot()
     }
 
     /// The path of item number `index`, as `Message::Loaded` numbers items.

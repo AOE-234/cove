@@ -219,7 +219,7 @@ pub(in crate::pdf) fn annotation_entries(kind: &prev_pdf::annotation::Kind) -> V
         entries.extend([
             MenuEntry::item(
                 MenuPick::ApplyRedactions,
-                doc::without_ellipsis(&crate::fl!("pages-apply-redactions")),
+                crate::fl!("pages-apply-redactions"),
             ),
             MenuEntry::Divider,
         ]);
@@ -250,11 +250,15 @@ pub(in crate::pdf) fn thumbnail_entries(
     items.extend([
         MenuEntry::Divider,
         // The bookmark toggles, as the page's own Add Bookmark does.
-        page(if bookmarked {
-            Command::RemoveBookmark
-        } else {
-            Command::Bookmark
-        }),
+        MenuEntry::item(
+            MenuPick::Page(Command::Bookmark),
+            if bookmarked {
+                Command::RemoveBookmark
+            } else {
+                Command::Bookmark
+            }
+            .label(""),
+        ),
         page(Command::RotateLeft),
         page(Command::RotateRight),
         MenuEntry::Divider,
@@ -467,6 +471,6 @@ pub(in crate::pdf) fn folder_entries() -> [MenuEntry; 2] {
 pub(in crate::pdf) fn toolbar_entries() -> [MenuEntry; 1] {
     [MenuEntry::item(
         MenuPick::CustomizeToolbar,
-        doc::without_ellipsis(&crate::fl!("toolbar-customize")),
+        crate::fl!("toolbar-customize"),
     )]
 }

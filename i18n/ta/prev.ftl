@@ -29,17 +29,18 @@ settings-appearance = தோற்றம்
 settings-colors = வண்ணங்கள்
 settings-windows = சாளரங்கள்
 settings-default-app = இயல்புநிலைப் பயன்பாடு
-settings-default-app-label = கோப்புகளை Cove மூலம் திற
+settings-default-app-label = கோப்புகளை prev மூலம் திற
 settings-default-app-note-macos = macOS ஒவ்வொரு வகையையும் உறுதிப்படுத்தக் கேட்கும்: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, AVIF.
-settings-default-app-status = { $total } கோப்பு வகைகளில் { $set } Cove மூலம் திறக்கின்றன.
+settings-default-app-status = { $total } கோப்பு வகைகளில் { $set } prev மூலம் திறக்கின்றன.
 settings-default-app-button = இயல்புநிலையாக்கு
-settings-default-app-no-bundle = Cove-ஐ இயல்புநிலையாக்க, அதை Cove.app-இலிருந்து திறக்கவும்.
-settings-default-app-failed = Cove-ஐ இயல்புநிலையாக்க முடியவில்லை: { $error }
+settings-default-app-no-bundle = prev-ஐ இயல்புநிலையாக்க, அதை prev.app-இலிருந்து திறக்கவும்.
+settings-default-app-failed = prev-ஐ இயல்புநிலையாக்க முடியவில்லை: { $error }
 settings-storage = சேமிப்பிடம்
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = தேர்ந்தெடு
 markup-tool-area = செவ்வகத் தேர்வு
 markup-tool-highlight = தனிப்படுத்து
 markup-tool-note = குறிப்பு
@@ -52,6 +53,7 @@ markup-fill-color = நிரப்பு வண்ணம்
 markup-text-style = உரை நடை
 markup-text-bold = தடிமன்
 markup-text-italic = சாய்வு
+markup-text-box-color = பெட்டியின் நிறம்
 markup-delete = நீக்கு
 markup-undo = செயல்தவிர்
 markup-redo = மீண்டும் செய்
@@ -124,14 +126,14 @@ signature-no-data-folder = தரவுக் கோப்புறை இல்
 signature-removing-stopped = அகற்றுதல் நின்றுவிட்டது
 signature-saving-stopped = சேமித்தல் நின்றுவிட்டது
 signature-reading-stopped = படித்தல் நின்றுவிட்டது
-signature-not-an-image = அந்தக் கோப்பு Cove படிக்கக்கூடிய படம் அல்ல
+signature-not-an-image = அந்தக் கோப்பு prev படிக்கக்கூடிய படம் அல்ல
 signature-no-frames = படத்தில் சட்டகங்கள் இல்லை
 signature-not-found = படத்தில் கையொப்பம் எதுவும் கிடைக்கவில்லை
 
 ## Dragging
 
 drag-pages-need-document = பக்கங்களை ஓர் ஆவணத்தின் மீது மட்டுமே விட முடியும்.
-drag-image-unsupported = Cove-ஆல் இந்தப் படத்தைத் திறக்க முடியாது.
+drag-image-unsupported = prev-ஆல் இந்தப் படத்தைத் திறக்க முடியாது.
 drag-area-failed = பகுதியை இழுக்க முடியவில்லை: { $error }
 drag-pages-failed = பக்கங்களை இழுக்க முடியவில்லை: { $error }
 drag-start-failed = இழுக்கத் தொடங்க முடியவில்லை.
@@ -139,11 +141,12 @@ drag-file-pages = பக்கங்கள்
 drag-file-one-page = { $name } (பக்கம் { $page })
 drag-file-page-range = { $name } (பக்கங்கள் { $first }–{ $last })
 drag-file-image = படம்
+}
 
 ## PDF window
 
 pdf-opening = திறக்கிறது…
-pdf-open-failed = Cove-ஆல் இந்த ஆவணத்தைத் திறக்க முடியாது
+pdf-open-failed = prev-ஆல் இந்த ஆவணத்தைத் திறக்க முடியாது
 pdf-no-pages = ஆவணத்தில் பக்கங்கள் இல்லை.
 pdf-document-closed = ஆவணம் மூடப்பட்டது
 pdf-keep-original-failed = அசல் பதிப்பை வைத்திருக்க முடியவில்லை: { $error }
@@ -249,8 +252,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = முந்தைய பதிப்புகளை நீக்க முடியவில்லை: { $error }
 pages-redact-title = மறைப்புகளைப் பயன்படுத்தவா?
 pages-redact-body = { $count ->
-    [one] குறியின் கீழுள்ள உரை, படங்கள், வரைபடங்கள் ஆவணத்திலிருந்து நிரந்தரமாக அகற்றப்படும், குறி கருப்புப் பெட்டியாக மாறும். இதைச் செயல்தவிர்க்க முடியாது, மேலும் Cove வைத்திருக்கும் இந்தக் கோப்பின் முந்தைய பதிப்புகள் நீக்கப்படும்.
-   *[other] { $count } குறிகளின் கீழுள்ள உரை, படங்கள், வரைபடங்கள் ஆவணத்திலிருந்து நிரந்தரமாக அகற்றப்படும், குறிகள் கருப்புப் பெட்டிகளாக மாறும். இதைச் செயல்தவிர்க்க முடியாது, மேலும் Cove வைத்திருக்கும் இந்தக் கோப்பின் முந்தைய பதிப்புகள் நீக்கப்படும்.
+    [one] குறியின் கீழுள்ள உரை, படங்கள், வரைபடங்கள் ஆவணத்திலிருந்து நிரந்தரமாக அகற்றப்படும், குறி கருப்புப் பெட்டியாக மாறும். இதைச் செயல்தவிர்க்க முடியாது, மேலும் prev வைத்திருக்கும் இந்தக் கோப்பின் முந்தைய பதிப்புகள் நீக்கப்படும்.
+   *[other] { $count } குறிகளின் கீழுள்ள உரை, படங்கள், வரைபடங்கள் ஆவணத்திலிருந்து நிரந்தரமாக அகற்றப்படும், குறிகள் கருப்புப் பெட்டிகளாக மாறும். இதைச் செயல்தவிர்க்க முடியாது, மேலும் prev வைத்திருக்கும் இந்தக் கோப்பின் முந்தைய பதிப்புகள் நீக்கப்படும்.
 }
 pages-redact-apply = பயன்படுத்து
 
@@ -293,8 +296,8 @@ pages-export-stopped = ஏற்றுமதி நின்றுவிட்�
 
 app-start-open = திற…
 app-viewer-missing = { $kind }: இந்தக் காட்டி இன்னும் உருவாக்கப்படவில்லை.
-app-cannot-open = Cove-ஆல் இந்த வகைக் கோப்பைத் திறக்க முடியாது.
-app-cannot-read = Cove-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது: { $error }
+app-cannot-open = prev-ஆல் இந்த வகைக் கோப்பைத் திறக்க முடியாது.
+app-cannot-read = prev-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது: { $error }
 app-kind-pdf = PDF ஆவணம்
 app-kind-image = { $format } படம்
 app-kind-svg = SVG வரைபடம்
@@ -344,6 +347,7 @@ dialog-filter-svg = SVG வரைபடங்கள்
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = கையொப்பக் கோப்புறையைத் தேர்வுசெய்
 dialog-choose-versions = பதிப்பு வரலாற்றுக் கோப்புறையைத் தேர்வுசெய்
+dialog-choose-bookmarks = புத்தகக்குறிக் கோப்பைத் தேர்வுசெய்
 
 ## Command line
 
@@ -372,6 +376,7 @@ settings-appearance-system = கணினி
 settings-appearance-light = வெளிர்
 settings-appearance-dark = அடர்
 settings-system-accent-note = வண்ணங்கள் கணினியின் அக்சென்ட் வண்ணத்திலிருந்து உருவாக்கப்படுகின்றன.
+settings-system-accent-none = கணினியில் அக்சென்ட் வண்ணம் இல்லை, எனவே prev கீழே தேர்ந்தெடுக்கப்பட்ட வண்ணத்தைப் பயன்படுத்துகிறது.
 settings-accent-chosen-note = வண்ணங்கள் கீழே தேர்ந்தெடுக்கப்பட்ட வண்ணத்திலிருந்து உருவாக்கப்படுகின்றன.
 settings-animations = அனிமேஷன்கள்
 settings-animations-note = நகரும் பட்டிகள், பலகங்கள், பக்கங்கள், மென்மையாகத் தோன்றி மறையும் மெனுக்கள், உரையாடல்கள்.
@@ -384,14 +389,14 @@ settings-storage-versions = பதிப்பு வரலாற்றுக்
 settings-storage-bookmarks = புத்தகக்குறிக் கோப்பு
 settings-storage-apply = பயன்படுத்து
 settings-storage-choose = தேர்வுசெய்…
-settings-storage-note = பழைய இடத்தில் ஏற்கெனவே உள்ள கோப்புகள் அங்கேயே இருக்கும்; அவற்றைத் தொடர்ந்து பயன்படுத்த, புதிய இடத்துக்கு நகர்த்தவும். Cove பயன்பாட்டு அமைப்புகள் { $file } இல் சேமிக்கப்படுகின்றன.
+settings-storage-note = பழைய இடத்தில் ஏற்கெனவே உள்ள கோப்புகள் அங்கேயே இருக்கும்; அவற்றைத் தொடர்ந்து பயன்படுத்த, புதிய இடத்துக்கு நகர்த்தவும். prev பயன்பாட்டு அமைப்புகள் { $file } இல் சேமிக்கப்படுகின்றன.
 settings-save-failed = அமைப்புகளைச் சேமிக்க முடியவில்லை: { $error }
 settings-no-location = அமைப்புகளுக்கான இடம் இல்லை: HOME அமைக்கப்படவில்லை
-settings-full-path = முழுப் பாதையைப் பயன்படுத்தவும், எ.கா. ~/Documents/Cove.
+settings-full-path = முழுப் பாதையைப் பயன்படுத்தவும், எ.கா. ~/Documents/prev.
 settings-path-is-folder = { $path } ஒரு கோப்புறை, கோப்பு அல்ல.
 settings-folder-missing = { $path } என்ற கோப்புறை இல்லை. முதலில் அதை உருவாக்கவும், அல்லது ஒன்றைத் தேர்வுசெய்யவும்.
 settings-path-is-file = { $path } ஒரு கோப்பு, கோப்புறை அல்ல.
-settings-cannot-write = Cove-ஆல் { $path } இல் எழுத முடியாது: { $error }.
+settings-cannot-write = prev-ஆல் { $path } இல் எழுத முடியாது: { $error }.
 
 ## Export dialog
 
@@ -400,6 +405,8 @@ export-format = வடிவமைப்பு
 export-quality = தரம்
 export-size = அளவு
 export-choose = ஏற்றுமதி செய்…
+export-menu-export = ஏற்றுமதி செய்…
+export-menu-print = அச்சிடு…
 export-format-webp = WebP (இழப்பற்றது)
 export-format-unknown = படம்
 export-quality-low = குறைவு
@@ -416,6 +423,8 @@ export-stopped = ஏற்றுமதி நின்றுவிட்டத�
 
 ## Image window
 
+image-marked-no-edit = மார்க்அப் உள்ள படங்களைத் திருத்த முடியாது. மார்க்அப்பை வைத்திருக்க ஏற்றுமதி செய்யவும், அல்லது அதை நீக்கி மார்க்அப் பட்டியை மூடவும்.
+
 image-loading-stopped = ஏற்றுதல் நின்றுவிட்டது
 image-reverting-stopped = மீட்டமைத்தல் நின்றுவிட்டது
 image-rendering-stopped = வரைதல் நின்றுவிட்டது
@@ -428,6 +437,7 @@ image-keep-original-failed = அசல் பதிப்பை வைத்த�
 image-save-failed = { $path } ஐச் சேமிக்க முடியவில்லை: { $error }
 image-markup-start-failed = மார்க்அப்பைத் தொடங்க முடியவில்லை: { $error }
 image-cannot-edit = அனிமேஷன்களையும் SVG வரைபடங்களையும் திருத்த முடியாது.
+image-cannot-mark-up = அனிமேஷன்களிலும் SVG வரைபடங்களிலும் மார்க்அப் செய்ய முடியாது.
 image-mark-up-wait = திருத்தம் முடியும் வரை காத்திருந்து, பிறகு மார்க்அப் செய்யவும்.
 image-crop-needs-selection = முதலில் ஒரு தேர்வை இழுக்கவும் (தேர்வுக் கருவி), பிறகு செதுக்கவும்.
 image-size-needed = அகலத்தையும் உயரத்தையும் பிக்சல்களில் உள்ளிடவும்.
@@ -437,7 +447,7 @@ image-cannot-export-animation = அனிமேஷன்களை இன்ன�
 image-drop-pages = பக்கங்களை ஓர் ஆவணத்தின் மீது மட்டுமே விட முடியும்.
 image-drag-failed = இழுக்கத் தொடங்க முடியவில்லை.
 image-picture-save-failed = உங்கள் பதிவிறக்கங்கள் கோப்புறையில் படத்தைச் சேமிக்க முடியவில்லை.
-image-open-failed = Cove-ஆல் இந்தப் படத்தைத் திறக்க முடியாது
+image-open-failed = prev-ஆல் இந்தப் படத்தைத் திறக்க முடியாது
 image-opening = திறக்கிறது…
 image-name-mismatch-title = பெயர் வடிவமைப்புடன் பொருந்தவில்லை
 image-name-mismatch = “{ $name }” ஒரு { $format } கோப்பாகச் சேமிக்கப்படும், ஆனால் அதன் பெயர் .{ $extension } இல் முடிகிறது. பிற பயன்பாடுகள் இதைத் திறக்காமல் போகலாம்.
@@ -498,7 +508,7 @@ image-close-anyway = பரவாயில்லை, மூடு
 ## Markdown
 
 markdown-reading-stopped = படித்தல் நின்றுவிட்டது
-markdown-read-failed = Cove-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது
+markdown-read-failed = prev-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது
 markdown-draw-failed = ஆவணத்தை வரைய முடியவில்லை
 markdown-export-size = முழு ஆவணம், { $width } × { $height } பிக்சல்கள்
 markdown-match = { $total } இல் { $current }
@@ -580,7 +590,7 @@ error-exif-malformed = EXIF தரவு சிதைந்துள்ளது
 error-settings-read = அமைப்புகளைப் படிக்க முடியாது: { $detail }
 error-settings-invalid = தவறான அமைப்புகள்: { $detail }
 error-remove-location = இருப்பிடத்தை அகற்ற முடியவில்லை: { $error }
-error-location-unsupported = இருப்பிடத் தகவலை JPEG, PNG, HEIC, WebP, TIFF கோப்புகளிலிருந்து அகற்றலாம்
+error-location-unsupported = இருப்பிடத் தகவலை JPEG, PNG, WebP, TIFF கோப்புகளிலிருந்து அகற்றலாம்
 error-xmp-unsupported = முக்கியச் சொற்களையும் விளக்கங்களையும் JPEG, PNG, WebP கோப்புகளில் மட்டுமே சேமிக்க முடியும்
 
 ## Formats
@@ -588,13 +598,13 @@ error-xmp-unsupported = முக்கியச் சொற்களையு�
 format-camera-raw = கேமரா RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Cove பற்றி
+menu-about = prev பற்றி
 menu-settings = அமைப்புகள்…
 menu-services = சேவைகள்
-menu-hide = Cove-ஐ மறை
+menu-hide = prev-ஐ மறை
 menu-hide-others = மற்றவற்றை மறை
 menu-show-all = அனைத்தையும் காட்டு
-menu-quit = Cove-இலிருந்து வெளியேறு
+menu-quit = prev-இலிருந்து வெளியேறு
 menu-file = கோப்பு
 menu-open = திற…
 menu-close = சாளரத்தை மூடு
@@ -613,6 +623,8 @@ menu-find-next = அடுத்ததைக் கண்டுபிடி
 menu-find-previous = முந்தையதைக் கண்டுபிடி
 menu-view = காட்சி
 menu-hide-sidebar = பக்கப்பட்டியை மறை
+menu-thumbnails = சிறுபடங்கள்
+menu-contents = உள்ளடக்க அட்டவணை
 menu-notes = தனிப்படுத்தல்களும் குறிப்புகளும்
 menu-bookmarks = புத்தகக்குறிகள்
 menu-zoom-in = பெரிதாக்கு
@@ -645,13 +657,13 @@ menu-bring-all-to-front = அனைத்தையும் முன்னா�
 settings-tab-general = பொது
 settings-tab-agents = முகவர்கள்
 settings-allow-outside-control = வெளிக் கட்டுப்பாட்டை அனுமதி
-settings-allow-outside-control-note = AI முகவர்கள் prev --mcp மூலம் Cove-இல் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் முடியும். ஒவ்வொரு புதிய முகவருக்கும் முன் Cove கேட்கும்.
+settings-allow-outside-control-note = AI முகவர்கள் prev --mcp மூலம் prev-இல் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் முடியும். ஒவ்வொரு புதிய முகவருக்கும் முன் prev கேட்கும்.
 # $agents is a list of agent names.
 settings-allowed-agents = அனுமதிக்கப்பட்டவை: { $agents }
 settings-forget-agents = மறந்துவிடு
 # $agent is the agent's name.
-agent-prompt-title = Cove-ஐக் கட்டுப்படுத்த { $agent } முகவரை அனுமதிக்கவா?
-agent-prompt-body = உங்கள் திறந்த கோப்புகளைப் படிக்கவும் மாற்றவும் Cove-இன் வெளிக் கட்டுப்பாட்டைப் பயன்படுத்த { $agent } கேட்கிறது. அமைப்புகளில் வெளிக் கட்டுப்பாட்டை முடக்கலாம்.
+agent-prompt-title = prev-ஐக் கட்டுப்படுத்த { $agent } முகவரை அனுமதிக்கவா?
+agent-prompt-body = உங்கள் திறந்த கோப்புகளைப் படிக்கவும் மாற்றவும் prev-இன் வெளிக் கட்டுப்பாட்டைப் பயன்படுத்த { $agent } கேட்கிறது. அமைப்புகளில் வெளிக் கட்டுப்பாட்டை முடக்கலாம்.
 agent-prompt-allow = அனுமதி
 agent-prompt-deny = அனுமதிக்காதே
 settings-ask-before-note = முகவர் இவற்றைச் செய்யும் முன் கேள்:
@@ -663,7 +675,7 @@ agent-ask-read = இந்தக் கோப்பைப் படிக்க 
 agent-ask-view = காட்சியை மாற்ற { $agent } முகவரை அனுமதிக்கவா?
 agent-ask-markup = இந்தக் கோப்பில் மார்க்அப் செய்ய { $agent } முகவரை அனுமதிக்கவா?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = “{ $tool }” என்பதைப் பயன்படுத்த { $agent } கேட்கிறது. Cove எவற்றைப் பற்றிக் கேட்கும் என்பதை அமைப்புகளில் தேர்ந்தெடுக்கலாம்.
+agent-ask-body = “{ $tool }” என்பதைப் பயன்படுத்த { $agent } கேட்கிறது. prev எவற்றைப் பற்றிக் கேட்கும் என்பதை அமைப்புகளில் தேர்ந்தெடுக்கலாம்.
 
 ## The assistant
 settings-tab-assistant = உதவியாளர்
@@ -694,7 +706,7 @@ settings-assistant-change-key = விசையை மாற்று
 settings-assistant-key-refused = { $provider } இந்த விசையை ஏற்கவில்லை. சரியான கணக்கிலிருந்து முழுமையாக நகலெடுக்கப்பட்டதா எனச் சரிபார்க்கவும்.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } { $address } இல் இயங்குகிறது.
-settings-assistant-no-server = இந்தக் கணினியில் இயங்கும் { $provider } எதையும் Cove கண்டறியவில்லை. அதைத் தொடங்கவும், அல்லது கீழே அதன் முகவரியைக் கொடுக்கவும்.
+settings-assistant-no-server = இந்தக் கணினியில் இயங்கும் { $provider } எதையும் prev கண்டறியவில்லை. அதைத் தொடங்கவும், அல்லது கீழே அதன் முகவரியைக் கொடுக்கவும்.
 settings-assistant-get-server = { $provider } ஐப் பெறு
 settings-assistant-look-again = மீண்டும் தேடு
 # Shows the address field, to use a server on another computer.
@@ -750,7 +762,7 @@ assistant-problem-rate-said = { $provider } வேகத்தைக் கு�
 assistant-problem-credit = கணக்கில் கிரெடிட் இல்லை என்று { $provider } கூறுகிறது. புதிய கணக்கின் விசை செயல்பட, முதலில் { $provider } தளத்தில் சிறிது கிரெடிட் வாங்க வேண்டும்; பிறகு மீண்டும் முயலவும்.
 assistant-problem-model = { $model } என்ற பெயரில் { $provider } இல் மாடல் எதுவும் இல்லை. அமைப்புகளில் அதன் பெயரைச் சரிபார்க்கவும்.
 assistant-problem-unavailable = { $provider } பரபரப்பாக உள்ளது அல்லது சிக்கலில் உள்ளது. சிறிது நேரத்தில் மீண்டும் முயலவும்.
-assistant-problem-unreachable = Cove-ஆல் { $provider } ஐ அடைய முடியவில்லை. உங்கள் இணைப்பைச் சரிபார்க்கவும், அல்லது சேவையகம் இயங்குகிறதா எனப் பார்க்கவும்.
+assistant-problem-unreachable = prev-ஆல் { $provider } ஐ அடைய முடியவில்லை. உங்கள் இணைப்பைச் சரிபார்க்கவும், அல்லது சேவையகம் இயங்குகிறதா எனப் பார்க்கவும்.
 assistant-problem-refused = { $model } பதிலளிக்க மறுத்துவிட்டது.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } பதிலளிக்கவில்லை: { $message }

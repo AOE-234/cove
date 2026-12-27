@@ -37,7 +37,7 @@ struct info
 	unsigned char *samples;
 	unsigned char palette[256*4];
 	int transparency;
-	int trns[4]; /* Cove: one for each of n */
+	int trns[3];
 	int xres, yres;
 	fz_colorspace *cs;
 };
@@ -47,9 +47,7 @@ static inline unsigned int getuint(const unsigned char *p)
 	return p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
 }
 
-/* Cove: rows are measured in size_t. Their sizes in bits, and in bytes at 16
- * bits a sample, pass 32 bits. */
-static inline int getcomp(const unsigned char *line, size_t x, int bpc)
+static inline int getcomp(const unsigned char *line, int x, int bpc)
 {
 	switch (bpc)
 	{
@@ -62,7 +60,7 @@ static inline int getcomp(const unsigned char *line, size_t x, int bpc)
 	return 0;
 }
 
-static inline void putcomp(unsigned char *line, size_t x, int bpc, int value)
+static inline void putcomp(unsigned char *line, int x, int bpc, int value)
 {
 	int maxval = (1 << bpc) - 1;
 
@@ -185,7 +183,7 @@ static void
 png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsigned int *h, unsigned int *ofs)
 {
 	int p, bpp = info->depth * info->n;
-	size_t total = 0;
+	uint64_t end = 0;
 	ofs[0] = 0;
 	for (p = 0; p < 7; p++)
 	{
@@ -194,10 +192,10 @@ png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsi
 		if (w[p] == 0) h[p] = 0;
 		if (h[p] == 0) w[p] = 0;
 		if (w[p] && h[p])
-			total += h[p] * (1 + ((size_t)w[p] * bpp + 7) / 8);
-		if (total > UINT_MAX)
+			end += h[p] * (1 + ((uint64_t)w[p] * bpp + 7) / 8);
+		if (end > INT_MAX)
 			fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
-		ofs[p + 1] = (unsigned int)total;
+		ofs[p + 1] = (unsigned int)end;
 	}
 }
 
@@ -301,9 +299,6 @@ png_read_ihdr(fz_context *ctx, struct info *info, const unsigned char *p, unsign
 	if (info->interlace != 0 && info->interlace != 1)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "interlace method not supported");
 	if (info->height > UINT_MAX / info->width / info->n / (info->depth / 8 + 1))
-		fz_throw(ctx, FZ_ERROR_LIMIT, "image dimensions might overflow");
-	/* zlib counts the rows and their filter bytes in 32 bits. */
-	if (info->height > UINT_MAX / (1 + ((size_t)info->width * info->n * info->depth + 7) / 8))
 		fz_throw(ctx, FZ_ERROR_LIMIT, "image dimensions might overflow");
 }
 
@@ -478,6 +473,9 @@ png_read_image(fz_context *ctx, struct info *info, const unsigned char *p, size_
 		if (!info->interlace)
 		{
 			info->size = info->height * (1 + ((size_t) info->width * info->n * info->depth + 7) / 8);
+			/* zlib counts in 32 bits. */
+			if (info->size > INT_MAX)
+				fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
 		}
 		else
 		{
@@ -630,7 +628,7 @@ png_mask_transparency(struct info *info, fz_pixmap *dst)
 	for (y = 0; y < info->height; y++)
 	{
 		unsigned char *sp = info->samples + y * stride;
-		unsigned char *dp = dst->samples + y * dst->stride;
+		unsigned char *dp = dst->samples + y * (size_t)dst->stride;
 		for (x = 0; x < info->width; x++)
 		{
 			t = 1;

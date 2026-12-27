@@ -12,39 +12,20 @@ impl Document {
             .zoom_notice
             .then(|| ReadingControl::ZoomBlocked.label())
     }
-
-    /// Whether the document shows a notice of its own, such as a failed save.
-    fn has_own_notice(&self) -> bool {
-        self.pdf.as_ref().is_some_and(|pdf| pdf.notice().is_some())
-            || self
-                .markdown
-                .as_ref()
-                .is_some_and(|md| md.notice().is_some())
-            || (self.images.as_ref()).is_some_and(|images| images.notice_iter().next().is_some())
-    }
 }
 
 impl Window {
     pub(in crate::app) fn notice(&self) -> Element<'_, Message> {
         let tab = self.active_tab();
         let peer = self.pair().and_then(|p| p.other(tab.id));
-        let shown = || std::iter::once(tab).chain(self.tabs.iter().find(|t| Some(t.id) == peer));
-        let own_notice = |t: &Tab| match &t.content {
-            Content::Document(d) => d.has_own_notice(),
-            Content::Start(_) => false,
-        };
-        let locked = shown().find_map(|t| match &t.content {
-            Content::Document(d) => Some((t.id, d, d.zoom_notice()?)),
-            Content::Start(_) => None,
-        });
-        // What became of a file matters more than a locked zoom.
-        let told = shown().find(|t| t.notice.is_some());
-        let room = tab.notice_room();
-        if told.is_some() || shown().any(own_notice) {
-            return told.unwrap_or(tab).notice_card(room);
-        }
+        let locked = std::iter::once(tab)
+            .chain(self.tabs.iter().find(|t| Some(t.id) == peer))
+            .find_map(|t| match &t.content {
+                Content::Document(d) => Some((t.id, d, d.zoom_notice()?)),
+                Content::Start(_) => None,
+            });
         let Some((id, d, label)) = locked else {
-            return tab.notice_card(room);
+            return tab.notice_card();
         };
         let control = ReadingControl::UnlockZoom;
         let unlock = if d.pdf.is_some() {
@@ -77,7 +58,7 @@ impl Window {
         )
         .padding([6, 12])
         .style(style::snackbar);
-        let mut pad = room;
+        let mut pad = d.folder().map(|f| f.notice_room(false)).unwrap_or_default();
         pad.bottom = pad.bottom.max(16.);
         container(ui::bound::Bound::new(id, card))
             .align_bottom(Fill)
@@ -88,22 +69,18 @@ impl Window {
 }
 
 impl Tab {
-    /// The room for the Folder Bar, which only the tab in use shows.
-    fn notice_room(&self) -> iced::Padding {
+    fn notice_card(&self) -> Element<'_, Message> {
         let folder = match &self.content {
             Content::Document(document) => document.folder(),
             Content::Start(_) => None,
         };
-        folder.map(|f| f.notice_room(false)).unwrap_or_default()
-    }
-
-    fn notice_card(&self, room: iced::Padding) -> Element<'_, Message> {
+        let room = folder.map(|folder| folder.notice_room(false));
         let dismiss = Message::DismissNotice(self.id);
         component::snackbar(
             space().width(Fill).height(Fill),
             self.notice.as_deref(),
             dismiss,
-            room,
+            room.unwrap_or_default(),
         )
     }
 }

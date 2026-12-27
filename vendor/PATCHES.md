@@ -6,6 +6,17 @@ The Mac build uses a subset of the crates.io archive. Its original
 SHA-256 is `1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e`.
 MuPDF's license is in `mupdf/COPYING`.
 
+Cove checks TIFF row and tile sizes again at the final sample depth.
+The draw device refreshes the clip stack after drawing glyph outlines,
+applies shading background opacity once and preserves enclosing soft masks.
+The PDF interpreter transfers mask color ownership, carries shading into
+Type 3 glyphs and limits fallback form and pattern expansion to one million
+per device after trying the accelerated paths. It stops following structure
+tags after 1,000 steps. Sampled functions clamp rounded coordinates and
+interpolate the first twelve varying inputs, rounding the rest to the
+nearest sample. Calculator functions honor boolean literals. HTML column
+spans are limited to 1,000.
+
 In `mupdf/source/fitz/font.c`, the Mac fallback for generated appearances
 uses the system CJK fonts with PDF character mappings and tries Zapf
 Dingbats and small subsets of installed STIX Two fonts for otherwise
@@ -48,18 +59,7 @@ annotation its own copy of an appearance (`AP`) dictionary it shares, and
 always makes a new appearance stream. Form boxes on several pages can share
 both, so a grade typed on one page used to show on the others. The whole-file
 writer drops the streams left over. `tests/pdf_editing/shared_ap.rs` in
-`prev-pdf` checks saves, exports and inserted pages. The dictionary of a
-checkbox's states inside it is copied the same way.
-
-When a redaction or a text edit removes letters, the filter in
-`pdf-op-filter.c` also removes what the page's tags say in their place
-(`ActualText`, `Alt`, `E` and `T`), in the content and in the structure tree
-above it. Upstream wrote the edited `ActualText` over `Alt`, and left both in
-place when the letters did not match. `removed` in `pdf_filter_options` counts
-what was taken out, so a picture or form inside a tag clears it too.
-`tests/pdf_editing/tagged_redaction.rs` reads the saved file's own bytes.
-`pdf_filter_xobject_instance` in `pdf-clean.c` starts its pointers at NULL,
-since a failure drops them.
+`prev-pdf` checks saves, exports and inserted pages.
 
 When upgrading, check the upstream destructor and run the existing PDF
 regression tests. `crates/prev-pdf/tests/mupdf_cache_ownership.rs` checks
@@ -108,117 +108,6 @@ effect. This keeps pattern artwork out of the list of replaceable images
 even when a clipped icon shares its image with a figure. Exercise both
 paths with `sharpen_with_a_clipped_pattern_keeps_the_icon_and_other_use_intact`.
 
-### Security fixes from later MuPDF versions (26 Dec 2026)
-
-These faults are in 1.27.2. Drop these changes when moving to a version of
-MuPDF that has its own.
-
-- CVE-2026-3308: a picture that claims an extreme width made the room for one
-  unpacked row far too small, and unpacking wrote past it.
-  `fitz/draw-unpack.c` measures rows in `size_t`, refuses impossible sizes in
-  `fz_unpack_stream`, and checks each sum before asking for memory.
-  `pdf/pdf-image.c` multiplies a picture's size with a check at every step,
-  and refuses an inline picture over 2 GB, which its reader cannot count.
-- CVE-2026-7233: `index_load` in `fitz/subset-cff.c` compared the end of a
-  font table with the font's length but left out where the table starts, so a
-  cut-off font was read past its end. Where upstream allows a table that ends
-  exactly where its data should start, this copy refuses it, because the last
-  offset would already be read one byte too far.
-
-Four later fixes for damaged or hostile files came on the same day. The names
-in brackets are upstream's.
-
-- Shading background (bug 709239, `bf0c4e65`): `fz_draw_fill_shade` in
-  `fitz/draw-device.c` filled the whole clip area, though a half-clear blend
-  draws into a layer only as big as the blend. All four loops now stay inside
-  `bbox`.
-- Colored letters (`616734fa`): `fitz/draw-glyph.c` kept one copy of a colored
-  Type 3 letter for every colorspace, and a group with fewer samples a pixel
-  was written past its end. The key now holds the kind of colorspace, and
-  separation and indexed ones are not kept at all. Only Type 3 letters need
-  this here; a letter with outlines is a mask and still shares one copy.
-- JPEG profiles (bug 709561, `88047647`): `fitz/load-jpeg.c` refuses a photo
-  whose color profile disagrees with its number of samples a pixel.
-- Deep nesting (`5ecaa8a0`): `pdf_cycle` in `pdf/pdf-object.c` stops after 256
-  levels, direct objects included, because each level is a call of its own.
-  `pdf_lookup_page_loc_imp` and `pdf_lookup_page_number_slow` in
-  `pdf/pdf-page.c` mark visited objects as bits, so a deep page tree still
-  opens and takes time in proportion to its depth.
-- The inline picture limit in the first item above covers the length that
-  `pdf_open_inline_stream` takes as an `int`.
-
-`crates/prev-pdf/tests/mupdf_damaged_sizes.rs` checks all of these.
-
-### Files made to hang or crash the reader (26 Dec 2026)
-
-Found by reading MuPDF 1.27.2, not from an upstream fix. Each change carries a
-`Cove:` comment.
-
-- `pdf/pdf-page.c`: a page number that starts near the largest `int` wrapped
-  around, and its letters were written far outside their buffer when the file
-  opened. Numbers are counted in `int64_t` and stop at `INT_MAX`; past 100,000
-  letters and Roman numerals become digits. A label tree that holds itself is
-  read once.
-- `pdf/pdf-appearance.c`: a squiggly line with no height, a cloudy border with
-  no size and a comb field for two billion letters each drew for ever or until
-  memory ran out. Each now has a smallest step or a largest count. A cloudy
-  side also starts afresh when a longer one before it left more than one step
-  over; without that a short side after a very long one drew almost for ever.
-- `pdf/pdf-function.c`: `interpolate_sample` works out one side, not two equal
-  ones, when a value is on a sample. The work doubled with every input.
-- `pdf/pdf-form.c`: walks up and down a form's fields end when a field is its
-  own ancestor or child. `fitz/outline.c` and `pdf/pdf-outline.c` follow
-  bookmarks 256 levels deep; the Rust wrapper keeps 128.
-- `pdf_bake_annot` in `pdf/pdf-form.c` named a mark's picture after its object
-  number. Marks written into `Annots` itself have none, so when flattened each
-  was drawn as the last one. It now takes the next free name.
-
-`crates/prev-pdf/tests/mupdf_endless.rs` checks these. The threads in
-`crates/prev-pdf/src/worker.rs` have 16 MB stacks for the levels that remain.
-
-### Pictures in notes, round line ends and shared tables (26 Dec 2026)
-
-Found by reading MuPDF 1.27.2, not from an upstream fix. Each change carries a
-`Cove:` comment and builds on the Mac and on Windows: shared values use the
-`__atomic` functions, never a lock of one system.
-
-- `html/html-parse.c`: a picture inside a text note (`/RC`) is decoded as its
-  page opens, and its bytes, not its label, chose the reader. Only JPEG, PNG
-  and GIF are read now. TIFF, PNM, BMP and the rest gave a hostile file four
-  ways to read or write outside its memory.
-- Those four sums are also right at the source, for pictures from elsewhere:
-  `fitz/load-tiff.c` (a row with its colors written out, and a tile),
-  `fitz/load-png.c` (rows and interlace passes in `size_t`, and room for a
-  fourth clear color) and `fitz/load-pnm.c` (packed dots move on once a row).
-- `fitz/draw-path.c`: a round line end takes thousands of steps at most, as
-  `fz_add_arc` does. A huge line width asked for billions.
-- `fitz/subset-ttf.c`: the search for a letter's name read one entry past the
-  table while saving superscripts.
-- `fitz/font.c`, `fitz/draw-unpack.c`, `fitz/crypt-aes.c`: another thread sees
-  a shared font or table only when it is complete. Two threads may both make
-  one; the first font is kept and the other let go.
-- `fitz/stream-read.c`: skipping ahead no longer copies into one buffer that
-  all threads share. `fitz/buffer.c`: a buffer of one byte can grow.
-
-`crates/prev-pdf/tests/mupdf_note_pictures.rs` checks these, apart from the
-table lookup, the first use of the two tables and the skipping.
-
-### Small corrections to MuPDF's own slips (26 Dec 2026)
-
-- `pdf-object.c`: looking up the last name of a sorted dictionary (over a
-  hundred entries) said it was missing, and saving wrote it twice.
-  `pdf_obj_refs` reads the count as the threads change it, and
-  `pdf_drop_array` frees an array as an array.
-- `pdf-op-run.c`: a drawn letter's outline pattern was looked up with an
-  index that belonged to the page around it.
-- `pdf-op-filter.c`: a picture that an image filter leaves alone comes back
-  kept, and is now dropped here as an inline one is. Redaction leaked every
-  picture it did not touch. The Rust filter in `vendor/mupdf/src/pdf/filter.rs`
-  keeps every unchanged picture to match; change both together. The checks
-  for a changed fill or stroke color compare the values already written.
-
-`crates/prev-pdf/tests/mupdf_upkeep.rs` checks these.
-
 ### Drawing on many threads (22 Dec 2026)
 
 Threads that drew one typed page used to spend nine tenths of their time
@@ -248,9 +137,6 @@ than on one, and Cove drew typed pages on a single thread.
   would nest the locks. Tiles then match the page drawn in one piece, which
   parts decoded on their own did not
   (`tiles_of_a_picture_match_the_page_drawn_in_one_piece`).
-- `fitz/font.c` fills a font's table of glyph numbers or glyph boxes before
-  other threads can see it. `fitz/image.c` corrects the height in a JPEG's
-  header in a copy, since other threads may be reading the original.
 
 `many_threads_draw_the_same_pixels_as_one` in `prev-pdf` compares tiles
 drawn on eight threads, while other PDFs open and close, with the same tiles
@@ -260,15 +146,25 @@ a change here, also draw tiles on many threads with the C code built with
 lcms2's `cmsD50_xyY`, which writes the same constants every time and did so
 before these patches.
 
-### Faster JPEG scans (22 Dec 2026)
+### libjpeg-turbo for JPEG pictures (26 Dec 2026)
 
-`fitz/filter-dct.c` copies decoded rows whole instead of a byte at a time.
-In `thirdparty/libjpeg`, `jidctint.c` does the 8x8 and 16x16 transforms on
-eight columns or rows at once and `jdcolor.c` converts eight pixels at once,
-on processors with NEON. The arithmetic is the library's own, so the pixels
-do not change; coefficients too large for 32 bits, which only a damaged file
-has, still go to the C code. `a_scan_keeps_its_exact_pixels` holds the sums
-of the unmodified decoder's pixels.
+`thirdparty/libjpeg-turbo` replaces the IJG library and the changes Cove had
+made to it. It holds the parts Cove needs of libjpeg-turbo 3.2.0, unchanged,
+from https://github.com/libjpeg-turbo/libjpeg-turbo/releases (the archive's
+SHA-256 is `6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e`):
+no tools, tests, TurboJPEG interface or code for other processors.
+`scripts/libjpeg-turbo` holds the four headers its own build would write.
+`build.rs` compiles it with everything else, so nothing outside Cove is needed.
+Processors other than arm64 get its plain C code.
+
+- `source/fitz/jmemcust.c`, which gives the library MuPDF's memory, counts in
+  `size_t` as libjpeg-turbo does.
+- `fitz/filter-dct.c` copies decoded rows whole instead of a byte at a time.
+
+A picture with color at half size comes out slightly different at sharp color
+edges, because the two libraries enlarge the color in different ways. This way
+is the one of most browsers. `a_scan_keeps_its_exact_pixels` holds the sums of
+the pixels that libjpeg-turbo's plain C code gives.
 
 ## mupdf 0.8.0 (the Rust wrapper around MuPDF)
 
@@ -287,8 +183,7 @@ draw each page through a Rust drawing device (`NativeDevice`,
 functions for that device are called from C, where a Rust panic cannot
 unwind: it aborts the whole program. Several of them unwrapped values that
 come from the document, so a PDF with alternate text, a structure tag or a
-layer name that is not valid UTF-8 closed Cove (a real-world PDF triggered this
-during testing).
+layer name that is not valid UTF-8 closed Cove.
 
 **Change:** all in `src/device/native.rs`. `with_rust_device` stops any panic
 with `catch_unwind` (the call then does nothing, and returns its default).
@@ -315,9 +210,6 @@ another app truncates the file. The allocator in `mupdf-sys/wrapper/buffer.c`
 catches MuPDF allocation exceptions before returning to Rust. On upgrades,
 check that `fz_open_buffer` still retains the buffer and rerun the signed
 PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
-
-In `src/system_font.rs`, where the Mac keeps a font found by name is remembered,
-so each new PDF does not search the Mac's fonts again.
 
 In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list.
 Without it MuPDF finds no font for Chinese, Japanese
@@ -449,9 +341,7 @@ codes still pass through as native Mac values.
   sized so the view grows by `1 + magnification` each time, as in
   Preview, given prev's 1.1 per 3 points. It is sent only while prev
   says, through `src/platform/pinch.rs` (new), that the pointer is over
-  a page or an image, so a pinch leaves lists and sliders alone. After a
-  plain scroll, Command and the wheel zoom once 380 ms have passed since
-  that scroll, however steadily the wheel turns.
+  a page or an image, so a pinch leaves lists and sliders alone.
 - `src/window.rs`: `set_cursor` shows the standard arrow for
   `CursorIcon::Pointer`. prev shows no pointing hand on controls, and
   iced's own widgets, such as buttons, checkboxes and menus, ask for
@@ -603,12 +493,352 @@ shared display budget. See src/lib.rs and src/image in iced_wgpu.
 pixels, and `src/triangle/msaa.rs` antialiases only that area. The textures
 grow in steps of 256 pixels and shrink once more than twice too large.
 `metal_keeps_ink_at_the_pointer_through_clip_and_resize` in `prev-app` checks
-that ink stays in place as the area moves and grows. A mesh out of sight is
-skipped together with its indices, so the next one keeps its own
-(`metal_draws_the_shape_after_one_that_is_out_of_sight`).
+that ink stays in place as the area moves and grows.
 
 ### Binary size in mupdf-sys (W1-A)
 
 In `vendor/mupdf-sys/build.rs`, `FZ_ENABLE_HYPHEN=0` leaves out the EPUB
 hyphenation data Cove never loads. The same build script sets
 `-fvisibility=hidden` for the Mac wrapper and native libraries.
+
+### Standard conformance in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+`tests/pdf_find_and_render/page_features.rs` in `prev-pdf` checks every
+change below. Compare each with upstream before dropping it in an upgrade.
+
+- `source/pdf/pdf-interpret.c`: a list of blend modes uses the first known one.
+- `source/pdf/pdf-layer.c`: layer membership follows `/P` (upstream had AllOn
+  and AnyOff the wrong way round) and evaluates `/VE`, with a step budget
+  because expressions can refer to themselves. Deleted layers are ignored.
+- `source/fitz/path.c`: the bounds of a stroked path include a point closed at
+  its start, so display lists no longer drop round dots.
+- `thirdparty/jbig2dec`: intermediate halftone and generic regions stay
+  available to later segments; refinement uses the right part of the page,
+  works among Huffman codes and starts template 1 from the right context;
+  symbol dictionaries can keep and reuse bitmap coding contexts; the long
+  form of a segment header has the right length. A dictionary's memory follows
+  the symbols it decodes, not the number it claims. Reference counts are
+  atomic because several drawing threads share a global dictionary.
+  `common/jbig2` holds ten test files from SerenityOS (BSD).
+
+### PDFs of more than 2 GB in mupdf-sys (26 Dec 2026)
+
+`seek_buffer` in `stream-open.c` cut the distance of a jump to 32 bits. In a PDF
+of more than 2 GB held in memory, as Cove holds all of them, a jump from one end
+to the other landed 4 GB away and the program crashed. This is a fault in MuPDF
+1.27.2 itself. `pdf_find_and_render/large_file.rs` in `prev-pdf` checks it.
+
+### Limits on hostile files in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+- `source/fitz/load-jpx.c` refuses JPEG 2000 images above 2^31 samples, and
+  `thirdparty/openjpeg/src/lib/openjp2/j2k.c` more than 2^20 tile components,
+  before allocating either. `source/fitz/image.c` refuses other images above
+  4 GB once reduced for the page.
+- `j2k.c` also wrote past the end of its list of tile-parts when a picture lists
+  them up front (TLM) but has more, without saying how many (`bug_jpx.pdf` of
+  pdf.js). This is a fault in OpenJPEG itself. The list is now built again then.
+- `source/fitz/draw-path.c` skips the dashes that are out of sight and always
+  moves on, so a line of any length ends, and round joins stop at the precision
+  of a float.
+- `source/fitz/draw-device.c` paints at most about a thousand copies of a tile
+  on one pixel. The result of an 8-bit alpha no longer changes after that.
+- From MuPDF 1.28: checks in `subset-cff.c` and `draw-unpack.c`, for shading
+  backgrounds (`draw-device.c`), damaged JPEGs (`load-jpeg.c`) and very wide
+  pictures (`pdf-image.c`), a limit on the depth of `pdf_cycle`, and `Tw` and
+  `Tc` inside a text array (`pdf-interpret.c`).
+- `source/pdf/pdf-page.c` walks up a page tree of any depth once, not once for
+  each inherited entry, and marks the nodes it has seen in a bit set.
+
+### Drawing speed in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+Unless it says otherwise, a change here gives the same bytes as before. To check
+one, draw the same pages with a build from before it and compare every byte.
+
+- `draw-scale-simple.c`, `color-lcms.c`, `draw-unpack.c` and `filter-predict.c`
+  work on many values at once. Each keeps the plain C code for what it does not
+  cover. `filter-flate.c` skips the checksum, whose result was ignored.
+- macOS's own zlib unpacks, nearly twice as fast as the one here, which only packs
+  what is saved. Its files for unpacking are gone (`build.rs`).
+- `pixmap-imp.h` holds a table of colors already converted. Pictures, ink
+  mixtures (`pixmap.c`, `colorspace.c`) and mesh shadings (`draw-mesh.c`,
+  `shade.c`) use it instead of a hash with chains.
+- `colorspace.c` makes each ICC conversion once for all threads, under
+  `FZ_LOCK_LINK`, and lcms2 fills its tables on every core (`cmslut.c`,
+  `cmsintrp.c`). It asks macOS for the display's colors only to draw for the
+  display.
+- `draw-edge.c` keeps the edges of a shape in order from one line to the next,
+  and paints solid and empty stretches without a mask. `draw-path.c` passes over
+  lines above or below what is being drawn.
+- `draw-glyph.c` draws letters without holding the shared cache and keeps
+  outlined ones too. A Type 3 letter is kept per color space, and a thread
+  remembers 2048 letters of up to 4 KB each.
+- `load-jpx.c` lets OpenJPEG use helper threads and gives it its own lock.
+- `pdf-run.c` leaves out the extra layer around a page that never blends. The
+  function that says whether a page has transparency is unchanged, because
+  saving uses it.
+- `pdf-unicode.c` goes through the shorter of a font's two lists of codes.
+- `pdf-lex.c` reads plainly written numbers straight from the buffer. The result
+  equals `fz_atof` to the last bit.
+- FreeType uses `_setjmp`, which does not ask macOS for the signal mask.
+- `mupdf/src/system_font.rs` in the Rust wrapper opens the fonts PDFs name most
+  by their path in macOS, and asks the system for any other.
+
+### A page in strips in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+`crates/prev-pdf/src/banded.rs` draws a page in strips on several threads. The
+strips together must have exactly the bytes of the page in one piece, which is
+only so while nothing depends on where a strip begins or which one came first:
+
+- Edges, dashes, gradients and turned pictures are placed by the page
+  (`draw-edge.c`, `draw-path.c`, `draw-mesh.c`, `draw-affine.c`, `shade.c`).
+  A clip that a strip cuts down to two edges is not taken for a rectangle.
+- `path.c` counts sharp corners and square ends in a stroke's bounds, so a list
+  no longer skips lines whose tips show.
+- `cove_share_images` in the context makes strips share one decoded picture and
+  use a smaller copy only at its own size. `fz_convert_pixmap_rows` converts
+  just the rows a strip shows.
+
+These changed some edges slightly, in the window's tiles too, and drew some
+corners and dashes that were missing before. The window still draws tiles.
+`pdf_find_and_render/strips.rs` in `prev-pdf` checks all of it.
+
+### Extreme pages in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+`pdf_find_and_render/patterns.rs` and `strips.rs` in `prev-pdf` check these. All
+of them change what is drawn, and only for such pages:
+
+- `draw-path.c` draws dashes far smaller than a pixel as one paler line.
+- `draw-clip.c` is new. After 32 clips inside one another, further ones share a
+  mask with 64 samples in a pixel, instead of a mask and a copy of the picture
+  each. Fewer clips work as before.
+- `draw-device.c` paints a pattern whose cells are up to a pixel in their average
+  color, and a turned one with cells of up to 128 pixels as a texture that
+  repeats without a seam. Cells that overlap, and knockout groups, take the old
+  way. Tiles that land a thousandth of a pixel early no longer leave a gap.
+- `pdf-op-run.c` replaces a pattern with cells below 0.01 of a point by its
+  average, however many patterns it holds. It skips what a pattern paints out of
+  sight, and does not draw a pattern inside itself. Clips and layers may be
+  nested to any depth.
+- `device.c` gives the place of a pattern's cell on the page as the clip inside
+  it. It was a rectangle in the pattern's own units. `stext-device.c` reads it too.
+- `draw-edge.c` cuts edges that end more than a million pixels away. Moving their
+  ends turned them.
+- `pdf-lex.c` reads a number with ten or more digits before the point as it is
+  written, up to 3.4e38. Only its last 32 bits were used, as in Acrobat.
+
+### Pages measured to the pixel in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+While `ctx->cove_target` is set, MuPDF records a page for one size only and may
+hand marks to the kernels in `crates/cove-pdf-kernels`, which return finished
+pixels (`include/mupdf/fitz/cove.h` is the contract). A kernel that cannot be
+exact returns 0 and MuPDF draws the mark itself. The window never sets it, so
+nothing in this section changes what the window draws, except the last item.
+
+- `pdf-cove.c` has the hooks: function shadings, crowded fills, large pictures,
+  meshes, deeply nested forms and patterns, and lines with invisible dashes that
+  wait for each other (`pending` in `device.c`, before any other mark is drawn).
+  `pdf-shade.c` does not sample the function of a shading a kernel will take.
+- An image with `cove_exact` holds one sample for each pixel and is copied, not
+  scaled or fitted to the grid.
+- `pdf-cove-content.c` reads page contents of 2 MB or more, compressed, on all
+  threads. What is simple (paths, plain text, colors, chains of clips) is drawn
+  there; `pdf-interpret.c` gets the rest, and operators that lead to the same
+  state. Lines keep their true width. MuPDF makes those under 0.2 pixels wider.
+- `pdf-cove-page.c` finds a page far down a page tree in object streams, with
+  the boxes and resources it inherits, without loading the nodes on the way. It
+  only runs once `fz_cove_large_files` is set, for a file nobody changed, and
+  gives up on anything unusual. `pdf-page.c` stops earlier when it maps a deep
+  tree. A cross-reference stream with 100,000 entries or more is read and checked
+  on all threads too, from `pdf-xref.c`.
+- `pdf-cove-scene.c` keeps a display list for self-contained Form XObjects
+  made only of paths with explicit RGB fills. The document store owns it.
+  MuPDF still applies the caller's placement and clip on each use. Forms
+  that inherit color, use resources or blend go through the existing reader.
+- After the last 32 KiB no longer depend on an earlier part of a compressed
+  stream, the kernels finish the current block and give the next ones to
+  macOS zlib with that dictionary. Z_BLOCK preserves the exact bit where
+  neighboring pieces must meet. The image reader reuses the decoded bytes.
+- A path of millions of thin lines is measured on the graphics processor
+  (`cove_metal_cover_path`), in 16 by 8 pixel tiles, from 16 rows of
+  224 points in each pixel. The exact
+  area beside every side is summed in fixed units of 2^-20 square pixels
+  so the order of the edges cannot affect the result. This shows what the
+  points missed (`settle` in `coverage.rs`). If it can't, the threads do it.
+- `wrapper/metal/cove_metal_ps4_ranges.c` proves for long tables of rounds that
+  small exact floats or 16-bit integers will do. A pixel that begins outside the
+  proven ranges makes the whole shading run again in 32-bit integers.
+- `wrapper/metal/build-kernels.sh` makes `cove_kernels_metallib.h` from
+  `cove_metal_kernels.metal`. `lattice_top` there finds the last triangle of a
+  large lattice mesh over each pixel; `mesh.rs` colors them. A mesh drawn again
+  in the same place is kept (`fz_cove_target.mesh`).
+- `pdf-cove-exact.c` goes over a page's list once more if a kernel drew any of
+  it. Its text, shapes, lines, gradients and turned small pictures then become
+  finished pixels too, as long as they are few (`MARK`, eight pages of pixels).
+  Clips and opaque shapes wait for each other there, and for the finished
+  picture or gradient on top of them. `pile` in
+  `crates/cove-pdf-kernels/src/vector/pile.rs` measures them together, so that
+  nothing from below shows where two of them meet. A clip that cuts nothing off
+  is left out, except inside a tile or soft mask.
+- There is no target inside the cell of a pattern (`pdf-op-run.c`) and the glyph
+  of a Type 3 font (`font.c`): they are recorded once and shown in many places.
+- `pdf-object.c` keeps real numbers as doubles, with all the digits in the file
+  (`pdf_to_double`). `pdf_to_real` still gives the same float to the last bit.
+  Function shadings use them for their matrix, and `wrapper/page.c` for the scale
+  of the page.
+- The graphics processor draws function shadings with 32-bit floats. Pixels that
+  stand out from those beside them are calculated again with doubles
+  (`shade` in `crates/prev-pdf/src/kernels.rs`).
+- `draw-device.c` rounds flat colors to the nearest level. They were rounded
+  down, so that 0.98 came out as 249, not 250. This changes the window too.
+
+### Everyday pages in mupdf-sys (PDF Arena work, 26 Dec 2026)
+
+Threads that draw strips of one page used to wait for each other. All of this
+gives the same bytes as before.
+
+- `font.c` draws letters without the FreeType lock. It keeps each letter's
+  outline with its font, up to 2 MB each, at the one size that FreeType loads all
+  of them at. Turning, moving, outlining and filling it are done by the same
+  functions of FreeType, in a small library that each thread has of its own
+  (`letter_pen` in the context). A letter that is not a plain outline, or whose
+  matrix is extreme, takes the old way.
+- `font.c` finds letters by name in a table (`fz_new_glyph_names`), made while a
+  font's encoding is read. FreeType goes through every name each time.
+- `list-device.c` keeps the color spaces and pens of a list once for each run, not
+  at every change. In `store.c`, dropping a key owner takes the same lock as
+  changing the number of keys. A glyph box is published only once it is complete.
+  `draw-device.c` remembers the last colors it converted and passes over letters
+  above, below or beside the strip, by the boxes measured when the page was
+  recorded. Each lock in `wrapper/context.c` has its own cache line.
+- `load-jpx.c` lets OpenJPEG decode a picture at half its size, a quarter and so
+  on when a page drawn in strips shows it that small (`cove_share_images`). This
+  one does change the pixels a little; the result is as close to other readers as
+  before. The window's tiles, indexed colors and pictures with a color key still
+  decode everything. `dwt.c` and `tcd.c` of OpenJPEG do four or eight values at
+  once with the same results.
+- `cove_only_drawing` in the context is set while a page is recorded for one
+  drawing. `pdf-op-run.c` then leaves out tags, alternative text, languages and
+  the meaning of letters, and `pdf-font.c` and `pdf-type3.c` do not read
+  ToUnicode, except for a font that stands in for another. `pdf_load_font` loads
+  such a font again when somebody wants the text. The window never sets it.
+- `pdf-type3.c` reads a letter of a Type 3 font when a page first shows it, if the
+  font says how large its letters are. `pdf-page.c` and `pdf-link.c` find out
+  where links go, and whether a page overprints, when somebody asks.
+  `pdf-layer.c` makes the menu of layers then too. These also hold for the window.
+- `pdf-xref.c` starts looking for an object in the section where it was last
+  found, and returns one that is in memory without setting up an error frame. The
+  index now notes deleted objects too, so that they stay deleted.
+- `pdf-stream.c` passes on a picture whose only filter is written as a list.
+- `mupdf/src/system_font.rs` remembers which fonts macOS does not have.
+- `filter-dct.c` decodes a large JPEG that has restart markers on every core, some
+  rows of blocks each. It does so only if every marker is in its place and the
+  colors need no smoothing between rows; else, and after any error, the one
+  decoder does it all. `jdhuff.c` of libjpeg-turbo uses its quick way with
+  restart markers too, except for the last block before one.
+- `cmsintrp.c` of lcms2 converts a run of equal CMYK pixels once. Premultiplied
+  samples round to the nearest level and saturate at the alpha value.
+- `draw-blend.c` blends 16 pixels at a time where a layer is empty or opaque.
+- `thread.c` of OpenJPEG collects its jobs and shares them out over the threads
+  that macOS keeps ready. It used to start threads for each picture and wake one
+  for each job. `load-jpx.c` also copies CMYK without a function for each pixel.
+
+- `pdf-cove-fonts.c` unpacks the font files of a page on other cores while the
+  page is read (`pdf-run.c`), and the same file only once. Only for a page that is
+  just drawn, from a file that stays in memory; anything odd is left to
+  `pdf_load_stream`.
+- `mupdf/src/system_font.rs` reads the Mac's own font files where they are instead
+  of copying them, and knows where the East Asian ones are. If one has another
+  name than expected, macOS is asked as before.
+- `banded::warm_up` starts MuPDF and macOS's fonts before a document is opened, as
+  `prepare_gpu` did for the graphics processor.
+- `list-device.c` starts to work out the conversion of a color when a page that is
+  just drawn first uses it (`fz_cove_ready_colors` in `colorspace.c`), on other
+  cores. The recorder waits for these jobs even on error. Page drawing also
+  waits for the calculator compiler and all workers drawing strips.
+- `draw-scale-simple.c`, `draw-device.c`: a picture that is tilted on the page is
+  scaled down only for the rows that a strip shows. Every strip scaled all of it.
+- `image.c`, `draw-unpack.c`: a picture that was mixed with a background color
+  beforehand (Matte) is left alone where its mask is opaque, eight pixels at a
+  time, and gets its place for transparency sixteen pixels at a time.
+- `filter-fax.c` decodes a whole row of a Group 4 fax from the places where the
+  color changes. A row with anything odd in it, or at the end of the bytes at
+  hand, is decoded one code at a time as before.
+
+### Real PDFs that were drawn wrong (PDF Arena work, 26 Dec 2026)
+
+Each of these comes from a file of pdf.js that Cove drew unlike the other
+readers.
+
+- `pdf-xref.c` does not cut a huge number in the head of an old object table to
+  an `int`, but makes the table anew (GHOSTSCRIPT-698804-1-fuzzed).
+- `pdf-shade.c` does not draw a shading whose function wants another number of
+  inputs (axial_shading_many_inputs). `pdf-function.c` refuses a stitching
+  function without parts.
+- `mupdf/src/system_font.rs` and `pdf-font.c` find the Mac's own font for
+  `Arial,Bold` and for the name of a subset, `ABCDEF+TimesNewRoman` (bug1050040).
+  The codes of such a CID font are used as glyph numbers if the widths in the PDF
+  fit those glyphs (issue2840, issue5244). A TrueType font without names of
+  letters takes `g123` as a number (issue13316_reduced). A Japanese or Korean
+  font that is not there gets a stand-in with the serifs its name implies.
+- `pdf-interpret.c` narrows the origin of a letter in vertical text with the text
+  (issue11555).
+- `pdf-page.c` opens a PDF whose page tree is just its only page (issue21436).
+  Adding or taking away a page there fails, as there is no list to change.
+- `pdf-op-run.c` gives each form and pattern a path of its own, so that a clip or
+  line left unfinished in one does not affect what follows (issue6413). A soft
+  mask whose transfer function makes something of nothing covers everything, not
+  only its form, and keeps that function for the next object
+  (smask_alpha_oob_transfer).
+- `draw-device.c` draws a line of width 0 one pixel wide, which ISO 32000 calls
+  the thinnest line of the device (perf_paths_hairlines). It was a fifth of a
+  pixel, and faint. Other thin lines are as before. `path.c` leaves room for
+  that pixel and the sharp corners it makes, or a strip lost their tips.
+
+### Fixes from reading all of the drawing code (PDF Arena work, 26 Dec 2026)
+
+- `html-parse.c` reads only JPEG, PNG and GIF pictures in the rich text of a note,
+  by their bytes. `load-tiff.c`, `load-png.c` and `load-pnm.c` refuse sizes whose
+  sums did not fit in 32 bits, and a packed bitmap that ends too early.
+  `subset-ttf.c` no longer looks one entry past the end of its table of names.
+- Tables and fonts that threads share are finished before another thread can see
+  them (`draw-unpack.c`, `crypt-aes.c`, `font.c`), and `stream-read.c` skips
+  without a buffer that all threads wrote to. The box of a letter is stored only
+  when it is known; a letter made of a gradient lost whole strips, as each thread
+  measured it anew in the shared table (type3_glyph_error). `buffer.c` lets a buffer of one byte
+  grow. `draw-path.c` limits the steps of a round cap on a line of absurd width.
+- `draw-device.c`: a picture that cannot be read leaves out only itself. It ended
+  the strip or tile, with all that came after it (issue22486).
+- `draw-device.c`: a clip of letters keeps what a group already holds under them;
+  a pattern used at another place starts there; outlined and clipping letters
+  left of or above the page are no longer a pixel off.
+- `color-lcms.c` and `draw-mesh.c` keep colors past either end from wrapping round
+  to the other. `draw-affine.c` and `draw-paint.c` paint a solid mask solidly, and
+  the right pixel of a group in a knockout group.
+- `path.c`: a rectangle is the start of what follows it, and a curve that is a
+  line is added once.
+- `draw-clip.c` keeps a copy of a deep clip, for the many clips that may come and
+  go on top of it, and works through a path with millions of edges in parts.
+
+### Fixes from reading all of the PDF code (PDF Arena work, 26 Dec 2026)
+
+- Lists that contain themselves come to an end: page labels (`pdf-page.c`), form
+  fields (`pdf-form.c`) and bookmarks (`pdf-outline.c`, `outline.c`), none deeper
+  than 256. So do the cloudy edge, the wavy line and the comb of a mark with
+  absurd measures (`pdf-appearance.c`), and a page label of two thousand million
+  in Roman numbers. `pdf-function.c` does not add up two equal samples of a
+  sampled function. In `prev-pdf`, the threads that read and draw have 16 MiB of
+  stack, for forms inside forms.
+- `pdf-form.c` gives every mark that is flattened a name of its own. Marks written
+  in the page's own list all have number 0 and showed the picture of the last one.
+- `pdf-op-filter.c`: a redaction also takes away the words that a tag gives for
+  the letters inside it (`ActualText`, `Alt`, `E`), whether they are in the page,
+  in its resources or in the structure of the document. Tags on a page without
+  redaction marks keep theirs.
+- `pdf-colorspace.c` keeps two palettes made of the same colors apart. It took
+  the second for the first, and drew pictures black (internet 5394724).
+- `pdf-repair.c` reads only the newest copy of an object that a damaged file holds
+  more than once. `pdf-object.c` finds the last of more than 100 entries.
+- `pdf-op-run.c` draws a pattern in letters and stencils as see-through as asked,
+  as it did in shapes.
+- `pdf-image.c`, `pdf-stream.c`: a fax or JBIG2 picture that does not say its depth
+  is black and white.

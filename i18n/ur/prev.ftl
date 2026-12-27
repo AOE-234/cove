@@ -27,17 +27,18 @@ settings-appearance = ظاہری شکل
 settings-colors = رنگ
 settings-windows = ونڈوز
 settings-default-app = ڈیفالٹ ایپ
-settings-default-app-label = فائلیں Cove سے کھولیں
+settings-default-app-label = فائلیں prev سے کھولیں
 settings-default-app-note-macos = macOS ہر قسم کی الگ تصدیق مانگتا ہے: PDF، PNG، JPEG، HEIC، GIF، TIFF، WebP اور AVIF۔
-settings-default-app-status = { $total } میں سے { $set } اقسام کی فائلیں Cove سے کھلتی ہیں۔
+settings-default-app-status = { $total } میں سے { $set } اقسام کی فائلیں prev سے کھلتی ہیں۔
 settings-default-app-button = ڈیفالٹ بنائیں
-settings-default-app-no-bundle = Cove کو ڈیفالٹ بنانے کے لیے اسے Cove.app سے کھولیں۔
-settings-default-app-failed = Cove کو ڈیفالٹ نہیں بنایا جا سکا: { $error }
+settings-default-app-no-bundle = prev کو ڈیفالٹ بنانے کے لیے اسے prev.app سے کھولیں۔
+settings-default-app-failed = prev کو ڈیفالٹ نہیں بنایا جا سکا: { $error }
 settings-storage = اسٹوریج
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = منتخب کریں
 markup-tool-area = مستطیل انتخاب
 markup-tool-highlight = نمایاں کریں
 markup-tool-note = نوٹ
@@ -50,6 +51,7 @@ markup-fill-color = بھرائی کا رنگ
 markup-text-style = متن کا انداز
 markup-text-bold = جلی
 markup-text-italic = ترچھا
+markup-text-box-color = خانے کا رنگ
 markup-delete = حذف کریں
 markup-undo = کالعدم کریں
 markup-redo = دوبارہ کریں
@@ -122,14 +124,14 @@ signature-no-data-folder = کوئی ڈیٹا فولڈر نہیں: HOME سیٹ ن
 signature-removing-stopped = ہٹانا رک گیا
 signature-saving-stopped = محفوظ کرنا رک گیا
 signature-reading-stopped = پڑھنا رک گیا
-signature-not-an-image = یہ فائل ایسی تصویر نہیں جسے Cove پڑھ سکے
+signature-not-an-image = یہ فائل ایسی تصویر نہیں جسے prev پڑھ سکے
 signature-no-frames = تصویر میں کوئی فریم نہیں
 signature-not-found = تصویر میں کوئی دستخط نہیں ملا
 
 ## Dragging
 
 drag-pages-need-document = صفحات کسی دستاویز پر ڈراپ کیے جا سکتے ہیں۔
-drag-image-unsupported = Cove یہ تصویر نہیں کھول سکتا۔
+drag-image-unsupported = prev یہ تصویر نہیں کھول سکتا۔
 drag-area-failed = حصہ ڈریگ نہیں کیا جا سکا: { $error }
 drag-pages-failed = صفحات ڈریگ نہیں کیے جا سکے: { $error }
 drag-start-failed = ڈریگ کرنا شروع نہیں ہو سکا۔
@@ -137,11 +139,12 @@ drag-file-pages = صفحات
 drag-file-one-page = { $name } (صفحہ { $page })
 drag-file-page-range = { $name } (صفحات { $first }–{ $last })
 drag-file-image = تصویر
+}
 
 ## PDF window
 
 pdf-opening = کھل رہا ہے…
-pdf-open-failed = Cove یہ دستاویز نہیں کھول سکتا
+pdf-open-failed = prev یہ دستاویز نہیں کھول سکتا
 pdf-no-pages = دستاویز میں کوئی صفحہ نہیں ہے۔
 pdf-document-closed = دستاویز بند ہو گئی
 pdf-keep-original-failed = اصل ورژن نہیں رکھا جا سکا: { $error }
@@ -247,8 +250,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = پچھلے ورژن حذف نہیں کیے جا سکے: { $error }
 pages-redact-title = پوشیدگیاں لاگو کریں؟
 pages-redact-body = { $count ->
-    [one] نشان کے نیچے موجود متن، تصاویر اور ڈرائنگز دستاویز سے ہمیشہ کے لیے ہٹا دی جاتی ہیں، اور نشان سیاہ خانہ بن جاتا ہے۔ اسے کالعدم نہیں کیا جا سکتا، اور اس فائل کے وہ پچھلے ورژن حذف ہو جاتے ہیں جو Cove رکھتا ہے۔
-   *[other] { $count } نشانات کے نیچے موجود متن، تصاویر اور ڈرائنگز دستاویز سے ہمیشہ کے لیے ہٹا دی جاتی ہیں، اور نشانات سیاہ خانے بن جاتے ہیں۔ اسے کالعدم نہیں کیا جا سکتا، اور اس فائل کے وہ پچھلے ورژن حذف ہو جاتے ہیں جو Cove رکھتا ہے۔
+    [one] نشان کے نیچے موجود متن، تصاویر اور ڈرائنگز دستاویز سے ہمیشہ کے لیے ہٹا دی جاتی ہیں، اور نشان سیاہ خانہ بن جاتا ہے۔ اسے کالعدم نہیں کیا جا سکتا، اور اس فائل کے وہ پچھلے ورژن حذف ہو جاتے ہیں جو prev رکھتا ہے۔
+   *[other] { $count } نشانات کے نیچے موجود متن، تصاویر اور ڈرائنگز دستاویز سے ہمیشہ کے لیے ہٹا دی جاتی ہیں، اور نشانات سیاہ خانے بن جاتے ہیں۔ اسے کالعدم نہیں کیا جا سکتا، اور اس فائل کے وہ پچھلے ورژن حذف ہو جاتے ہیں جو prev رکھتا ہے۔
 }
 pages-redact-apply = لاگو کریں
 
@@ -294,8 +297,8 @@ pages-export-stopped = برآمد کرنا رک گیا
 
 app-start-open = کھولیں…
 app-viewer-missing = { $kind }: یہ ویوئر ابھی تیار نہیں ہوا۔
-app-cannot-open = Cove اس قسم کی فائل نہیں کھول سکتا۔
-app-cannot-read = Cove یہ فائل نہیں پڑھ سکتا: { $error }
+app-cannot-open = prev اس قسم کی فائل نہیں کھول سکتا۔
+app-cannot-read = prev یہ فائل نہیں پڑھ سکتا: { $error }
 app-kind-pdf = PDF دستاویز
 app-kind-image = { $format } تصویر
 app-kind-svg = SVG ڈرائنگ
@@ -345,6 +348,7 @@ dialog-filter-svg = SVG ڈرائنگز
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = دستخطوں کا فولڈر منتخب کریں
 dialog-choose-versions = ورژن ہسٹری کا فولڈر منتخب کریں
+dialog-choose-bookmarks = بک مارکس کی فائل منتخب کریں
 
 ## Command line
 
@@ -373,6 +377,7 @@ settings-appearance-system = سسٹم
 settings-appearance-light = روشن
 settings-appearance-dark = تاریک
 settings-system-accent-note = رنگ سسٹم کے ایکسنٹ رنگ سے بنائے جاتے ہیں۔
+settings-system-accent-none = سسٹم میں کوئی ایکسنٹ رنگ نہیں ہے، اس لیے prev نیچے منتخب کیا گیا رنگ استعمال کرتا ہے۔
 settings-accent-chosen-note = رنگ نیچے منتخب کیے گئے رنگ سے بنائے جاتے ہیں۔
 settings-animations = اینیمیشنز
 settings-animations-note = کھسکتی بارز، پینلز اور صفحات، اور نرمی سے ابھرتے مینیو اور ڈائیلاگز۔
@@ -385,14 +390,14 @@ settings-storage-versions = ورژن ہسٹری کا فولڈر
 settings-storage-bookmarks = بک مارکس کی فائل
 settings-storage-apply = لاگو کریں
 settings-storage-choose = منتخب کریں…
-settings-storage-note = پرانی جگہ پر پہلے سے رکھی گئی فائلیں وہیں رہتی ہیں؛ انہیں استعمال کرتے رہنے کے لیے نئی جگہ منتقل کریں۔ Cove ایپ کی ترتیبات { $file } میں محفوظ ہوتی ہیں۔
+settings-storage-note = پرانی جگہ پر پہلے سے رکھی گئی فائلیں وہیں رہتی ہیں؛ انہیں استعمال کرتے رہنے کے لیے نئی جگہ منتقل کریں۔ prev ایپ کی ترتیبات { $file } میں محفوظ ہوتی ہیں۔
 settings-save-failed = ترتیبات محفوظ نہیں کی جا سکیں: { $error }
 settings-no-location = ترتیبات کا کوئی مقام نہیں: HOME سیٹ نہیں ہے
-settings-full-path = پورا پاتھ استعمال کریں، جیسے ~/Documents/Cove۔
+settings-full-path = پورا پاتھ استعمال کریں، جیسے ~/Documents/prev۔
 settings-path-is-folder = { $path } فولڈر ہے، فائل نہیں۔
 settings-folder-missing = { $path } نام کا کوئی فولڈر نہیں ہے۔ پہلے اسے بنائیں، یا کوئی فولڈر منتخب کریں۔
 settings-path-is-file = { $path } فائل ہے، فولڈر نہیں۔
-settings-cannot-write = Cove { $path } میں نہیں لکھ سکتا: { $error }۔
+settings-cannot-write = prev { $path } میں نہیں لکھ سکتا: { $error }۔
 
 ## Export dialog
 
@@ -401,6 +406,8 @@ export-format = فارمیٹ
 export-quality = معیار
 export-size = سائز
 export-choose = برآمد کریں…
+export-menu-export = برآمد کریں…
+export-menu-print = پرنٹ کریں…
 export-format-webp = WebP (بغیر نقصان)
 export-format-unknown = تصویر
 export-quality-low = کم
@@ -417,6 +424,8 @@ export-stopped = برآمد کرنا رک گیا
 
 ## Image window
 
+image-marked-no-edit = مارک اپ والی تصاویر میں ترمیم نہیں کی جا سکتی۔ مارک اپ رکھنے کے لیے برآمد کریں، یا اسے حذف کر کے مارک اپ بار بند کریں۔
+
 image-loading-stopped = لوڈ ہونا رک گیا
 image-reverting-stopped = بحال کرنا رک گیا
 image-rendering-stopped = رینڈر کرنا رک گیا
@@ -429,6 +438,7 @@ image-keep-original-failed = اصل ورژن نہیں رکھا جا سکا: { $e
 image-save-failed = { $path } محفوظ نہیں کیا جا سکا: { $error }
 image-markup-start-failed = مارک اپ شروع نہیں ہو سکا: { $error }
 image-cannot-edit = اینیمیشنز اور SVG ڈرائنگز میں ترمیم نہیں کی جا سکتی۔
+image-cannot-mark-up = اینیمیشنز اور SVG ڈرائنگز پر مارک اپ نہیں کیا جا سکتا۔
 image-mark-up-wait = ترمیم مکمل ہونے کا انتظار کریں، پھر مارک اپ کریں۔
 image-crop-needs-selection = پہلے ڈریگ کر کے انتخاب کریں (انتخاب کا ٹول)، پھر تراشیں۔
 image-size-needed = چوڑائی اور اونچائی پکسلز میں درج کریں۔
@@ -438,7 +448,7 @@ image-cannot-export-animation = اینیمیشنز ابھی برآمد نہیں 
 image-drop-pages = صفحات کسی دستاویز پر ڈراپ کیے جا سکتے ہیں۔
 image-drag-failed = ڈریگ کرنا شروع نہیں ہو سکا۔
 image-picture-save-failed = تصویر آپ کے ڈاؤن لوڈز فولڈر میں محفوظ نہیں کی جا سکی۔
-image-open-failed = Cove یہ تصویر نہیں کھول سکتا
+image-open-failed = prev یہ تصویر نہیں کھول سکتا
 image-opening = کھل رہا ہے…
 image-name-mismatch-title = نام فارمیٹ سے مماثل نہیں ہے
 image-name-mismatch = “{ $name }” بطور { $format } فائل محفوظ ہو گی، لیکن اس کا نام .{ $extension } پر ختم ہوتا ہے۔ ہو سکتا ہے دوسری ایپس اسے نہ کھول سکیں۔
@@ -499,7 +509,7 @@ image-close-anyway = پھر بھی بند کریں
 ## Markdown
 
 markdown-reading-stopped = پڑھنا رک گیا
-markdown-read-failed = Cove یہ فائل نہیں پڑھ سکتا
+markdown-read-failed = prev یہ فائل نہیں پڑھ سکتا
 markdown-draw-failed = دستاویز رینڈر نہیں کی جا سکی
 markdown-export-size = پوری دستاویز، { $width } × { $height } پکسلز
 markdown-match = { $total } میں سے { $current }
@@ -581,7 +591,7 @@ error-exif-malformed = EXIF ڈیٹا خراب ہے
 error-settings-read = ترتیبات نہیں پڑھی جا سکتیں: { $detail }
 error-settings-invalid = غلط ترتیبات: { $detail }
 error-remove-location = مقام نہیں ہٹایا جا سکا: { $error }
-error-location-unsupported = مقام کی معلومات JPEG، PNG، HEIC، WebP اور TIFF فائلوں سے ہٹائی جا سکتی ہیں
+error-location-unsupported = مقام کی معلومات JPEG، PNG، WebP اور TIFF فائلوں سے ہٹائی جا سکتی ہیں
 error-xmp-unsupported = کلیدی الفاظ اور تفصیلات صرف JPEG، PNG اور WebP فائلوں میں محفوظ کی جا سکتی ہیں
 
 ## Formats
@@ -589,13 +599,13 @@ error-xmp-unsupported = کلیدی الفاظ اور تفصیلات صرف JPEG�
 format-camera-raw = کیمرا RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Cove کے بارے میں
+menu-about = prev کے بارے میں
 menu-settings = ترتیبات…
 menu-services = خدمات
-menu-hide = Cove چھپائیں
+menu-hide = prev چھپائیں
 menu-hide-others = دیگر چھپائیں
 menu-show-all = سب دکھائیں
-menu-quit = Cove بند کریں
+menu-quit = prev بند کریں
 menu-file = فائل
 menu-open = کھولیں…
 menu-close = ونڈو بند کریں
@@ -614,6 +624,8 @@ menu-find-next = اگلا تلاش کریں
 menu-find-previous = پچھلا تلاش کریں
 menu-view = منظر
 menu-hide-sidebar = سائڈ بار چھپائیں
+menu-thumbnails = تھمب نیلز
+menu-contents = فہرست مضامین
 menu-notes = نمایاں کاریاں اور نوٹس
 menu-bookmarks = بک مارکس
 menu-zoom-in = زوم ان
@@ -646,13 +658,13 @@ menu-bring-all-to-front = سب کو سامنے لائیں
 settings-tab-general = عمومی
 settings-tab-agents = ایجنٹ
 settings-allow-outside-control = بیرونی کنٹرول کی اجازت دیں
-settings-allow-outside-control-note = AI ایجنٹ prev --mcp کے ذریعے Cove میں آپ کی فائلیں پڑھ اور بدل سکتے ہیں۔ ہر نئے ایجنٹ سے پہلے Cove پوچھتا ہے۔
+settings-allow-outside-control-note = AI ایجنٹ prev --mcp کے ذریعے prev میں آپ کی فائلیں پڑھ اور بدل سکتے ہیں۔ ہر نئے ایجنٹ سے پہلے prev پوچھتا ہے۔
 # $agents is a list of agent names.
 settings-allowed-agents = اجازت یافتہ: { $agents }
 settings-forget-agents = بھول جائیں
 # $agent is the agent's name.
-agent-prompt-title = کیا { $agent } کو Cove کنٹرول کرنے کی اجازت دیں؟
-agent-prompt-body = { $agent } آپ کی کھلی فائلیں پڑھنے اور بدلنے کے لیے Cove کا بیرونی کنٹرول استعمال کرنا چاہتا ہے۔ آپ بیرونی کنٹرول کو ترتیبات میں بند کر سکتے ہیں۔
+agent-prompt-title = کیا { $agent } کو prev کنٹرول کرنے کی اجازت دیں؟
+agent-prompt-body = { $agent } آپ کی کھلی فائلیں پڑھنے اور بدلنے کے لیے prev کا بیرونی کنٹرول استعمال کرنا چاہتا ہے۔ آپ بیرونی کنٹرول کو ترتیبات میں بند کر سکتے ہیں۔
 agent-prompt-allow = اجازت دیں
 agent-prompt-deny = اجازت نہ دیں
 settings-ask-before-note = ایجنٹ کے یہ کام کرنے سے پہلے پوچھیں:
@@ -664,7 +676,7 @@ agent-ask-read = کیا { $agent } کو یہ فائل پڑھنے دیں؟
 agent-ask-view = کیا { $agent } کو منظر بدلنے دیں؟
 agent-ask-markup = کیا { $agent } کو اس فائل پر مارک اپ کرنے دیں؟
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } “{ $tool }” استعمال کرنا چاہتا ہے۔ Cove کن باتوں پر پوچھے، یہ ترتیبات میں منتخب کیا جاتا ہے۔
+agent-ask-body = { $agent } “{ $tool }” استعمال کرنا چاہتا ہے۔ prev کن باتوں پر پوچھے، یہ ترتیبات میں منتخب کیا جاتا ہے۔
 
 ## The assistant
 settings-tab-assistant = اسسٹنٹ
@@ -695,7 +707,7 @@ settings-assistant-change-key = کلید بدلیں
 settings-assistant-key-refused = { $provider } نے یہ کلید قبول نہیں کی۔ دیکھیں کہ یہ پوری اور درست اکاؤنٹ سے کاپی کی گئی ہو۔
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } { $address } پر چل رہا ہے۔
-settings-assistant-no-server = Cove کو اس کمپیوٹر پر کوئی { $provider } چلتا ہوا نہیں ملا۔ اسے شروع کریں، یا نیچے اس کا پتہ دیں۔
+settings-assistant-no-server = prev کو اس کمپیوٹر پر کوئی { $provider } چلتا ہوا نہیں ملا۔ اسے شروع کریں، یا نیچے اس کا پتہ دیں۔
 settings-assistant-get-server = { $provider } حاصل کریں
 settings-assistant-look-again = دوبارہ تلاش کریں
 # Shows the address field, to use a server on another computer.
@@ -751,7 +763,7 @@ assistant-problem-rate-said = { $provider } رفتار کم کرنے کو کہہ
 assistant-problem-credit = { $provider } کے مطابق اکاؤنٹ میں کوئی کریڈٹ نہیں۔ نئے اکاؤنٹ کی کلید کام کرنے سے پہلے { $provider } کی سائٹ پر کچھ کریڈٹ خریدنا ضروری ہے؛ پھر دوبارہ کوشش کریں۔
 assistant-problem-model = { $provider } کے پاس { $model } نام کا کوئی ماڈل نہیں۔ ترتیبات میں اس کا نام دیکھیں۔
 assistant-problem-unavailable = { $provider } مصروف ہے یا اس میں کوئی مسئلہ ہے۔ ذرا دیر بعد دوبارہ کوشش کریں۔
-assistant-problem-unreachable = Cove، { $provider } تک نہیں پہنچ سکا۔ اپنا کنکشن دیکھیں، یا یہ کہ سرور چل رہا ہے۔
+assistant-problem-unreachable = prev، { $provider } تک نہیں پہنچ سکا۔ اپنا کنکشن دیکھیں، یا یہ کہ سرور چل رہا ہے۔
 assistant-problem-refused = { $model } نے جواب دینے سے انکار کر دیا۔
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } نے جواب نہیں دیا: { $message }

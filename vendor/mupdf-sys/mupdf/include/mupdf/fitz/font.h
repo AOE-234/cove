@@ -721,7 +721,13 @@ void fz_decouple_type3_font(fz_context *ctx, fz_font *font, void *t3doc);
 */
 const char *ft_error_string(int err);
 int ft_char_index(void *face, int cid);
-int ft_name_index(void *face, const char *name);
+/* Cove: the names of a font's letters, ready to be looked up, or NULL. For
+ * whoever holds the FreeType lock; fz_free ends it. */
+typedef struct fz_glyph_names fz_glyph_names;
+fz_glyph_names *fz_new_glyph_names(fz_context *ctx, void *face);
+
+/* Without `names` each name is looked for in all of the font. */
+int ft_name_index(void *face, const fz_glyph_names *names, const char *name);
 
 /**
 	Internal functions for our Harfbuzz integration
@@ -803,7 +809,7 @@ struct fz_font
 	int glyph_count;
 
 	/* per glyph bounding box cache. */
-	fz_rect **bbox_table;
+	struct fz_glyph_box **bbox_table;
 	int use_glyph_bbox;
 
 	/* substitute metrics */
@@ -823,7 +829,17 @@ struct fz_font
 
 	/* Which font to use in a collection. */
 	int subfont;
+
+	/* Cove: outlines of letters drawn before, in parts of 256, see font.c. */
+	struct fz_letter ***letters;
+	size_t letters_size;
 };
+
+typedef struct fz_letter fz_letter;
+typedef struct fz_letter_pen fz_letter_pen;
+
+/* Cove: ends what a context needs to draw letters. */
+void fz_drop_letter_pen(fz_context *ctx);
 
 void fz_ft_lock(fz_context *ctx);
 

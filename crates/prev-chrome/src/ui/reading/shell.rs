@@ -47,8 +47,9 @@ pub struct ReaderShell<Overflow = bool> {
     pub split_ratio: f32,
     pub split_drag_start: Option<f32>,
     pub split_controls: split::Bounds,
-    // The laser yields the pointer over the page's scroll bars.
+    // The laser yields the pointer over either pane's scroll bars.
     pub main_bars: laser::NotedBars,
+    pub split_bars: laser::NotedBars,
 }
 
 /// Preserve the readers' public field access and inherent methods. In
@@ -126,6 +127,7 @@ impl<O: Default> Default for ReaderShell<O> {
             split_drag_start: None,
             split_controls: split::Bounds::default(),
             main_bars: Default::default(),
+            split_bars: Default::default(),
         }
     }
 }
@@ -162,10 +164,7 @@ impl<O> ReaderShell<O> {
             || self.overflow.is_open()
             || self.tips
             || extra_overlay;
-        let covered = self.laser.options_open || self.overflow.is_open();
-        super::reading_scroll::with_page_bar_covered(covered, || {
-            crate::ui::component::with_tooltips_suppressed(suppressed, build)
-        })
+        crate::ui::component::with_tooltips_suppressed(suppressed, build)
     }
 
     pub fn set_laser_prefs(

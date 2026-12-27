@@ -175,13 +175,11 @@ impl PdfWindow {
 
     /// Runs a viewer task and handles the requests it left.
     pub(in crate::pdf::window) fn viewer_task(&mut self, task: Task<PdfMessage>) -> Task<Message> {
-        let requests = self.viewer_mut().map(PdfViewer::take_requests);
-        let mut tasks = vec![task.map(Message::Viewer)];
-        for request in requests.into_iter().flatten() {
-            tasks.push(self.perform_request(request));
-        }
-        tasks.push(self.after_viewer_update(None));
-        Task::batch(tasks)
+        let task = task.map(Message::Viewer);
+        Task::batch([
+            task,
+            self.viewer_update(PdfMessage::ScrollBy { dx: 0.0, dy: 0.0 }),
+        ])
     }
 
     pub(in crate::pdf::window) fn pages_copied(

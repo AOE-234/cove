@@ -108,18 +108,17 @@ const char *pdf_field_type_string(fz_context *ctx, pdf_obj *obj)
 	}
 }
 
-/* Cove: more levels than any form has. pdf_cycle stops at the same number. */
+/* Cove: as for pdf_cycle. A field may be its own parent or kid in a damaged file. */
 #define MAX_FIELD_DEPTH 256
 
 /* Find the point in a field hierarchy where all descendants
  * share the same name */
 static pdf_obj *find_head_of_field_group(fz_context *ctx, pdf_obj *obj)
 {
-	/* Cove: a field that is its own ancestor has no head. */
-	int depth;
-	for (depth = 0; obj != NULL && depth < MAX_FIELD_DEPTH; depth++)
+	int steps;
+	for (steps = 0; steps < MAX_FIELD_DEPTH; steps++)
 	{
-		if (pdf_dict_get(ctx, obj, PDF_NAME(T)))
+		if (obj == NULL || pdf_dict_get(ctx, obj, PDF_NAME(T)))
 			return obj;
 		obj = pdf_dict_get(ctx, obj, PDF_NAME(Parent));
 	}
@@ -128,9 +127,9 @@ static pdf_obj *find_head_of_field_group(fz_context *ctx, pdf_obj *obj)
 
 static void mark_field_dirty(fz_context *ctx, pdf_obj *field, pdf_cycle_list *cycle_up)
 {
+	pdf_cycle_list cycle;
 	pdf_document *doc = pdf_get_bound_document(ctx, field);
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
-	pdf_cycle_list cycle;
 	if (pdf_cycle(ctx, &cycle, cycle_up, field))
 		return;
 	if (kids)
@@ -303,10 +302,10 @@ static void reset_form_field(fz_context *ctx, pdf_document *doc, pdf_obj *field)
 	}
 }
 
-static void reset_field(fz_context *ctx, pdf_document *doc, pdf_obj *field, pdf_cycle_list *cycle_up)
+static void reset_field_and_kids(fz_context *ctx, pdf_document *doc, pdf_obj *field, pdf_cycle_list *cycle_up)
 {
-	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 	pdf_cycle_list cycle;
+	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 
 	if (pdf_cycle(ctx, &cycle, cycle_up, field))
 		return;
@@ -318,19 +317,19 @@ static void reset_field(fz_context *ctx, pdf_document *doc, pdf_obj *field, pdf_
 		int i, n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			reset_field(ctx, doc, pdf_array_get(ctx, kids, i), &cycle);
+			reset_field_and_kids(ctx, doc, pdf_array_get(ctx, kids, i), &cycle);
 	}
 }
 
 void pdf_field_reset(fz_context *ctx, pdf_document *doc, pdf_obj *field)
 {
-	reset_field(ctx, doc, field, NULL);
+	reset_field_and_kids(ctx, doc, field, NULL);
 }
 
 static void add_field_hierarchy_to_array(fz_context *ctx, pdf_obj *array, pdf_obj *field, pdf_obj *fields, int exclude, pdf_cycle_list *cycle_up)
 {
-	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 	pdf_cycle_list cycle;
+	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 	int i, n;
 
 	if (pdf_cycle(ctx, &cycle, cycle_up, field))
@@ -481,8 +480,8 @@ static void set_check(fz_context *ctx, pdf_document *doc, pdf_obj *chk, pdf_obj 
  * in the hierarchy */
 static void set_check_grp(fz_context *ctx, pdf_document *doc, pdf_obj *grp, pdf_obj *val, pdf_cycle_list *cycle_up)
 {
-	pdf_obj *kids = pdf_dict_get(ctx, grp, PDF_NAME(Kids));
 	pdf_cycle_list cycle;
+	pdf_obj *kids = pdf_dict_get(ctx, grp, PDF_NAME(Kids));
 
 	if (pdf_cycle(ctx, &cycle, cycle_up, grp))
 		return;
@@ -740,8 +739,8 @@ static int set_validated_field_value(fz_context *ctx, pdf_document *doc, pdf_obj
 
 static void update_checkbox_selector(fz_context *ctx, pdf_document *doc, pdf_obj *field, const char *val, pdf_cycle_list *cycle_up)
 {
-	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 	pdf_cycle_list cycle;
+	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 
 	if (pdf_cycle(ctx, &cycle, cycle_up, field))
 		return;
@@ -850,13 +849,12 @@ void pdf_field_set_button_caption(fz_context *ctx, pdf_obj *field, const char *t
 int pdf_field_display(fz_context *ctx, pdf_obj *field)
 {
 	pdf_obj *kids;
-	int f, res = Display_Visible;
-	int depth = 0;
+	int f, res = Display_Visible, steps = 0;
 
 	/* Base response on first of children. Not ideal,
 	 * but not clear how to handle children with
 	 * differing values */
-	while ((kids = pdf_dict_get(ctx, field, PDF_NAME(Kids))) != NULL && depth++ < MAX_FIELD_DEPTH)
+	while ((kids = pdf_dict_get(ctx, field, PDF_NAME(Kids))) != NULL && steps++ < MAX_FIELD_DEPTH)
 		field = pdf_array_get(ctx, kids, 0);
 
 	f = pdf_dict_get_int(ctx, field, PDF_NAME(F));
@@ -962,8 +960,8 @@ const char *pdf_field_label(fz_context *ctx, pdf_obj *field)
 
 static void set_field_display(fz_context *ctx, pdf_obj *field, int d, pdf_cycle_list *cycle_up)
 {
-	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 	pdf_cycle_list cycle;
+	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
 
 	if (pdf_cycle(ctx, &cycle, cycle_up, field))
 		return;
@@ -2436,6 +2434,7 @@ static void pdf_bake_annot(fz_context *ctx, fz_buffer *buf, pdf_document *doc, p
 	fz_matrix m;
 	pdf_obj *ap;
 	char name[20];
+	int num;
 
 	int flags = pdf_dict_get_int(ctx, annot, PDF_NAME(F));
 	if (flags & (PDF_ANNOT_IS_INVISIBLE | PDF_ANNOT_IS_HIDDEN))
@@ -2444,11 +2443,11 @@ static void pdf_bake_annot(fz_context *ctx, fz_buffer *buf, pdf_document *doc, p
 	ap = get_annot_ap(ctx, annot);
 	if (ap)
 	{
-		/* Cove: a mark written into Annots itself has no number, and the page
-		 * may already use the name. */
-		int n = pdf_to_num(ctx, annot);
+		/* Cove: marks written inside the page's own list all have the
+		 * number 0, so take the next name that is free. */
+		num = pdf_to_num(ctx, annot);
 		do
-			fz_snprintf(name, sizeof name, "Annot%d", n++);
+			fz_snprintf(name, sizeof name, "Annot%d", num++);
 		while (pdf_dict_gets(ctx, res_xobj, name) != NULL);
 		pdf_dict_puts(ctx, res_xobj, name, ap);
 		pdf_dict_put(ctx, ap, PDF_NAME(Type), PDF_NAME(XObject));

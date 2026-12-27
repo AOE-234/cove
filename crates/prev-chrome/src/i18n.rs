@@ -4,7 +4,7 @@
 //! of the repository, in Project Fluent's format. `i18n/en` is the source:
 //! the `fl!` macro checks each key against it when prev is compiled, and
 //! other languages fall back to it for keys they lack. Adding a language
-//! is adding its folder, and once it is complete its tag to [`FINISHED`].
+//! is adding its folder; no code changes.
 
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
@@ -14,16 +14,6 @@ use i18n_embed::unic_langid::{CharacterDirection, LanguageIdentifier};
 use i18n_embed::{DesktopLanguageRequester, LanguageLoader};
 
 struct Localizations;
-
-/// The translations that cover the whole interface. The others wait here
-/// unseen, since half a window in each language helps nobody.
-const FINISHED: [&str; 2] = ["en", "en-GB"];
-
-/// Whether Cove offers `language`, which `PREV_LANG` can also ask for by
-/// its exact tag to try a translation that is being worked on.
-fn offered(language: &str) -> bool {
-    FINISHED.contains(&language) || std::env::var("PREV_LANG").is_ok_and(|tag| tag == language)
-}
 
 static CATALOGS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/translations.rs"));
 
@@ -42,13 +32,7 @@ impl i18n_embed::I18nAssets for Localizations {
     }
 
     fn filenames_iter(&self) -> Box<dyn Iterator<Item = String> + '_> {
-        let offered = |name: &str| name.split('/').next().is_some_and(offered);
-        Box::new(
-            CATALOGS
-                .iter()
-                .filter(move |(name, _)| offered(name))
-                .map(|(name, _)| (*name).to_owned()),
-        )
+        Box::new(CATALOGS.iter().map(|(name, _)| (*name).to_owned()))
     }
 }
 
@@ -314,29 +298,11 @@ macro_rules! fl {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_catalog_parses_without_junk() {
-        for entry in std::fs::read_dir(root()).unwrap() {
-            let path = entry.unwrap().path().join("prev.ftl");
-            let text = std::fs::read_to_string(&path).unwrap();
-            if let Err((_, errors)) = fluent_syntax::parser::parse(text) {
-                panic!("{path:?}: {errors:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn only_finished_translations_are_offered() {
-        let offered: Vec<&str> = super::languages().iter().map(|(tag, _)| &**tag).collect();
-        if cfg!(feature = "all-locales") {
-            assert_eq!(offered, FINISHED);
-        } else {
-            assert_eq!(offered, ["en"]);
-        }
-        // Someone whose Mac speaks French reads English, not half of each.
-        let loader = fluent_language_loader!();
-        i18n_embed::select(&loader, &Localizations, &["fr".parse().unwrap()]).unwrap();
-        assert_eq!(loader.current_language().to_string(), "en");
-        assert_eq!(loader.get("language-name"), "English (US)");
+    fn english_catalog_parses_without_junk() {
+        let english = include_str!("../../../i18n/en/prev.ftl");
+        fluent_syntax::parser::parse(english)
+            .map_err(|(_, errors)| errors)
+            .unwrap();
     }
 
     use std::collections::{BTreeMap, BTreeSet};
@@ -438,6 +404,15 @@ mod tests {
                 .load_languages(&Localizations, &[id])
                 .unwrap_or_else(|error| panic!("{language}: {error}"));
         }
+    }
+
+    #[cfg(not(feature = "all-locales"))]
+    #[test]
+    fn unavailable_language_falls_back_to_english() {
+        let loader = fluent_language_loader!();
+        i18n_embed::select(&loader, &Localizations, &["fr".parse().unwrap()]).unwrap();
+        assert_eq!(loader.current_language().to_string(), "en");
+        assert_eq!(loader.get("language-name"), "English (US)");
     }
 
     /// Count messages render for every language, and pick the forms their

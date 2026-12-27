@@ -26,12 +26,10 @@ fn passive_view(message: &pdf_window::Message) -> bool {
                     | PdfMessage::Zoom(_)
                     | PdfMessage::DeviceScale(_)
                     | PdfMessage::ScrollBy { .. }
+                    | PdfMessage::Pan { .. }
             )
     )
 }
-
-/// The least a pane gets of a wide enough window, filled or not.
-const MIN_PANE: f32 = 180.;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pair {
@@ -220,13 +218,7 @@ impl Window {
 
     pub(super) fn selected_in_pair(&mut self, old: DocId) {
         self.file_split = None;
-        if self
-            .tabs
-            .iter()
-            .any(|t| t.id == old && t.reading_pdf().is_some())
-        {
-            self.previous_pdf = Some(old);
-        }
+        self.previous_pdf = Some(old);
         if self.choosing().is_some() {
             self.set_pair(None);
         }
@@ -493,7 +485,7 @@ impl Prev {
                             .sum()
                     };
                     if dx.is_finite() && width > 1.0 {
-                        let min = (MIN_PANE / width).clamp(0.25, 0.5);
+                        let min = (180. / width).clamp(0.25, 0.5);
                         pair.ratio = (start + dx / width).clamp(min, 1. - min);
                     }
                 }

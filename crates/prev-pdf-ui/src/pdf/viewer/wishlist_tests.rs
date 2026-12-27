@@ -237,6 +237,7 @@ fn wave_one_direct_mutations_respect_locks_but_search_and_page_jumps_work() {
         }),
         PdfMessage::Zoom(Zoom::FitPage),
         PdfMessage::ScrollBy { dx: 89., dy: 33. },
+        PdfMessage::Pan { dx: 37., dy: 44. },
         PdfMessage::UserViewChanged(Area {
             x: before.x + 12.,
             y: before.y + 45.,
@@ -260,13 +261,13 @@ fn wave_one_direct_mutations_respect_locks_but_search_and_page_jumps_work() {
         vertical: false,
         ..locks
     });
-    let _ = v.update(PdfMessage::ScrollBy { dx: 10., dy: -40. });
+    let _ = v.update(PdfMessage::Pan { dx: 10., dy: -40. });
     assert_eq!((v.view.x, v.view.y), (hit.x, hit.y - 40.));
     v.set_locks(ViewLocks {
         horizontal: false,
         ..locks
     });
-    let _ = v.update(PdfMessage::ScrollBy { dx: 10., dy: -40. });
+    let _ = v.update(PdfMessage::Pan { dx: 10., dy: -40. });
     assert_eq!((v.view.x, v.view.y), (hit.x + 10., hit.y - 40.));
     assert_eq!(navigation_pdf().1.locks, ViewLocks::default());
 }

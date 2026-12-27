@@ -27,17 +27,18 @@ settings-appearance = Vzhled
 settings-colors = Barvy
 settings-windows = Okna
 settings-default-app = Výchozí aplikace
-settings-default-app-label = Otevírat soubory v Cove
+settings-default-app-label = Otevírat soubory v prev
 settings-default-app-note-macos = macOS vás požádá o potvrzení každého typu: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP a AVIF.
-settings-default-app-status = V Cove se otevírá { $set } z { $total } typů souborů.
+settings-default-app-status = V prev se otevírá { $set } z { $total } typů souborů.
 settings-default-app-button = Nastavit jako výchozí
-settings-default-app-no-bundle = Chcete-li Cove nastavit jako výchozí, spusťte jej z Cove.app.
-settings-default-app-failed = Cove se nepodařilo nastavit jako výchozí: { $error }
+settings-default-app-no-bundle = Chcete-li prev nastavit jako výchozí, spusťte jej z prev.app.
+settings-default-app-failed = prev se nepodařilo nastavit jako výchozí: { $error }
 settings-storage = Úložiště
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Vybrat
 markup-tool-area = Obdélníkový výběr
 markup-tool-highlight = Zvýraznit
 markup-tool-note = Poznámka
@@ -50,6 +51,7 @@ markup-fill-color = Barva výplně
 markup-text-style = Styl textu
 markup-text-bold = Tučné
 markup-text-italic = Kurzíva
+markup-text-box-color = Barva rámečku
 markup-delete = Smazat
 markup-undo = Zpět
 markup-redo = Znovu
@@ -122,14 +124,14 @@ signature-no-data-folder = chybí složka pro data: proměnná HOME není nastav
 signature-removing-stopped = odstraňování bylo přerušeno
 signature-saving-stopped = ukládání bylo přerušeno
 signature-reading-stopped = čtení bylo přerušeno
-signature-not-an-image = tento soubor není obrázek, který Cove umí přečíst
+signature-not-an-image = tento soubor není obrázek, který prev umí přečíst
 signature-no-frames = obrázek nemá žádné snímky
 signature-not-found = v obrázku nebyl nalezen žádný podpis
 
 ## Dragging
 
 drag-pages-need-document = Stránky lze přetáhnout do dokumentu.
-drag-image-unsupported = Cove tento obrázek neumí otevřít.
+drag-image-unsupported = prev tento obrázek neumí otevřít.
 drag-area-failed = Oblast se nepodařilo přetáhnout: { $error }
 drag-pages-failed = Stránky se nepodařilo přetáhnout: { $error }
 drag-start-failed = Přetahování se nepodařilo zahájit.
@@ -137,11 +139,12 @@ drag-file-pages = Stránky
 drag-file-one-page = { $name } (stránka { $page })
 drag-file-page-range = { $name } (stránky { $first }–{ $last })
 drag-file-image = Obrázek
+}
 
 ## PDF window
 
 pdf-opening = Otevírání…
-pdf-open-failed = Cove tento dokument neumí otevřít
+pdf-open-failed = prev tento dokument neumí otevřít
 pdf-no-pages = Dokument nemá žádné stránky.
 pdf-document-closed = dokument byl zavřen
 pdf-keep-original-failed = původní verzi se nepodařilo zachovat: { $error }
@@ -259,10 +262,10 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Starší verze se nepodařilo smazat: { $error }
 pages-redact-title = Použít začernění?
 pages-redact-body = { $count ->
-    [one] Text, obrázky a kresby pod značkou budou z dokumentu trvale odstraněny a značka se změní v černý obdélník. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-    [few] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-    [many] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-   *[other] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
+    [one] Text, obrázky a kresby pod značkou budou z dokumentu trvale odstraněny a značka se změní v černý obdélník. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které prev uchovává, budou smazány.
+    [few] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které prev uchovává, budou smazány.
+    [many] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které prev uchovává, budou smazány.
+   *[other] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které prev uchovává, budou smazány.
 }
 pages-redact-apply = Použít
 
@@ -307,8 +310,8 @@ pages-export-stopped = export byl přerušen
 
 app-start-open = Otevřít…
 app-viewer-missing = { $kind }: tento prohlížeč zatím není hotový.
-app-cannot-open = Cove tento typ souboru neumí otevřít.
-app-cannot-read = Cove tento soubor neumí přečíst: { $error }
+app-cannot-open = prev tento typ souboru neumí otevřít.
+app-cannot-read = prev tento soubor neumí přečíst: { $error }
 app-kind-pdf = Dokument PDF
 app-kind-image = Obrázek { $format }
 app-kind-svg = Kresba SVG
@@ -363,6 +366,7 @@ dialog-filter-svg = Kresby SVG
 dialog-filter-markdown = Soubory Markdown
 dialog-choose-signatures = Vyberte složku s podpisy
 dialog-choose-versions = Vyberte složku historie verzí
+dialog-choose-bookmarks = Vyberte soubor záložek
 
 ## Command line
 
@@ -391,6 +395,7 @@ settings-appearance-system = Podle systému
 settings-appearance-light = Světlý
 settings-appearance-dark = Tmavý
 settings-system-accent-note = Barvy vycházejí ze zvýrazňující barvy systému.
+settings-system-accent-none = Systém nemá žádnou zvýrazňující barvu, proto prev používá barvu vybranou níže.
 settings-accent-chosen-note = Barvy vycházejí z barvy vybrané níže.
 settings-animations = Animace
 settings-animations-note = Vysouvací lišty a panely, plynulý pohyb stránek a jemně prolínané nabídky a dialogy.
@@ -403,14 +408,14 @@ settings-storage-versions = Složka historie verzí
 settings-storage-bookmarks = Soubor záložek
 settings-storage-apply = Použít
 settings-storage-choose = Vybrat…
-settings-storage-note = Soubory uložené na původním místě tam zůstanou; chcete-li je dál používat, přesuňte je. Nastavení aplikace Cove se ukládá do { $file }.
+settings-storage-note = Soubory uložené na původním místě tam zůstanou; chcete-li je dál používat, přesuňte je. Nastavení aplikace prev se ukládá do { $file }.
 settings-save-failed = Nastavení se nepodařilo uložit: { $error }
 settings-no-location = Chybí umístění nastavení: proměnná HOME není nastavena
-settings-full-path = Použijte úplnou cestu, např. ~/Documents/Cove.
+settings-full-path = Použijte úplnou cestu, např. ~/Documents/prev.
 settings-path-is-folder = { $path } je složka, ne soubor.
 settings-folder-missing = Složka { $path } neexistuje. Nejprve ji vytvořte, nebo vyberte jinou.
 settings-path-is-file = { $path } je soubor, ne složka.
-settings-cannot-write = Cove nemůže zapisovat do { $path }: { $error }.
+settings-cannot-write = prev nemůže zapisovat do { $path }: { $error }.
 
 ## Export dialog
 
@@ -419,6 +424,8 @@ export-format = Formát
 export-quality = Kvalita
 export-size = Velikost
 export-choose = Exportovat…
+export-menu-export = Exportovat…
+export-menu-print = Tisknout…
 export-format-webp = WebP (bezeztrátový)
 export-format-unknown = obrázek
 export-quality-low = Nízká
@@ -435,6 +442,8 @@ export-stopped = export byl přerušen
 
 ## Image window
 
+image-marked-no-edit = Obrázky s anotacemi nelze upravovat. Chcete-li anotace zachovat, obrázek exportujte, nebo anotace smažte a zavřete panel Anotace.
+
 image-loading-stopped = načítání bylo přerušeno
 image-reverting-stopped = obnovování bylo přerušeno
 image-rendering-stopped = vykreslování bylo přerušeno
@@ -447,6 +456,7 @@ image-keep-original-failed = Původní verzi se nepodařilo zachovat: { $error }
 image-save-failed = Nepodařilo se uložit { $path }: { $error }
 image-markup-start-failed = Anotování se nepodařilo spustit: { $error }
 image-cannot-edit = Animace a kresby SVG nelze upravovat.
+image-cannot-mark-up = Animace a kresby SVG nelze anotovat.
 image-mark-up-wait = Počkejte na dokončení úpravy a pak anotujte.
 image-crop-needs-selection = Nejprve tažením vytvořte výběr (nástroj Vybrat), pak ořízněte.
 image-size-needed = Zadejte šířku a výšku v pixelech.
@@ -456,7 +466,7 @@ image-cannot-export-animation = Animace zatím nelze exportovat.
 image-drop-pages = Stránky lze přetáhnout do dokumentu.
 image-drag-failed = Přetahování se nepodařilo zahájit.
 image-picture-save-failed = Obrázek se nepodařilo uložit do složky Stažené.
-image-open-failed = Cove tento obrázek neumí otevřít
+image-open-failed = prev tento obrázek neumí otevřít
 image-opening = Otevírání…
 image-name-mismatch-title = Název neodpovídá formátu
 image-name-mismatch = Soubor „{ $name }“ bude uložen ve formátu { $format }, ale jeho název končí na .{ $extension }. Jiné aplikace ho nemusí otevřít.
@@ -519,7 +529,7 @@ image-close-anyway = Přesto zavřít
 ## Markdown
 
 markdown-reading-stopped = čtení bylo přerušeno
-markdown-read-failed = Cove tento soubor neumí přečíst
+markdown-read-failed = prev tento soubor neumí přečíst
 markdown-draw-failed = Dokument se nepodařilo vykreslit
 markdown-export-size = Celý dokument, { $width } × { $height } pixelů
 markdown-match = { $current } z { $total }
@@ -601,7 +611,7 @@ error-exif-malformed = data EXIF jsou poškozená
 error-settings-read = nastavení nelze přečíst: { $detail }
 error-settings-invalid = neplatné nastavení: { $detail }
 error-remove-location = polohu se nepodařilo odstranit: { $error }
-error-location-unsupported = informace o poloze lze odstranit ze souborů JPEG, PNG, HEIC, WebP a TIFF
+error-location-unsupported = informace o poloze lze odstranit ze souborů JPEG, PNG, WebP a TIFF
 error-xmp-unsupported = klíčová slova a popisy lze uložit jen do souborů JPEG, PNG a WebP
 
 ## Formats
@@ -609,13 +619,13 @@ error-xmp-unsupported = klíčová slova a popisy lze uložit jen do souborů JP
 format-camera-raw = RAW z fotoaparátu
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = O aplikaci Cove
+menu-about = O aplikaci prev
 menu-settings = Nastavení…
 menu-services = Služby
-menu-hide = Skrýt Cove
+menu-hide = Skrýt prev
 menu-hide-others = Skrýt ostatní
 menu-show-all = Zobrazit vše
-menu-quit = Ukončit Cove
+menu-quit = Ukončit prev
 menu-file = Soubor
 menu-open = Otevřít…
 menu-clear-recent = Vyprázdnit nabídku
@@ -635,6 +645,8 @@ menu-find-next = Najít další
 menu-find-previous = Najít předchozí
 menu-view = Zobrazení
 menu-hide-sidebar = Skrýt postranní panel
+menu-thumbnails = Miniatury
+menu-contents = Obsah
 menu-notes = Zvýraznění a poznámky
 menu-bookmarks = Záložky
 menu-zoom-in = Přiblížit
@@ -667,13 +679,13 @@ menu-bring-all-to-front = Přenést vše do popředí
 settings-tab-general = Obecné
 settings-tab-agents = Agenti
 settings-allow-outside-control = Povolit vnější ovládání
-settings-allow-outside-control-note = Agenti AI mohou přes prev --mcp číst a měnit vaše soubory v Cove. Před každým novým agentem se Cove zeptá.
+settings-allow-outside-control-note = Agenti AI mohou přes prev --mcp číst a měnit vaše soubory v prev. Před každým novým agentem se prev zeptá.
 # $agents is a list of agent names.
 settings-allowed-agents = Povoleno: { $agents }
 settings-forget-agents = Zapomenout
 # $agent is the agent's name.
-agent-prompt-title = Povolit agentovi { $agent } ovládat Cove?
-agent-prompt-body = { $agent } žádá o použití vnějšího ovládání Cove, aby mohl číst a měnit vaše otevřené soubory. Vnější ovládání můžete vypnout v Nastavení.
+agent-prompt-title = Povolit agentovi { $agent } ovládat prev?
+agent-prompt-body = { $agent } žádá o použití vnějšího ovládání prev, aby mohl číst a měnit vaše otevřené soubory. Vnější ovládání můžete vypnout v Nastavení.
 agent-prompt-allow = Povolit
 agent-prompt-deny = Nepovolit
 settings-ask-before-note = Zeptat se, než agent:
@@ -685,7 +697,7 @@ agent-ask-read = Povolit agentovi { $agent } přečíst tento soubor?
 agent-ask-view = Povolit agentovi { $agent } změnit zobrazení?
 agent-ask-markup = Povolit agentovi { $agent } přidat do tohoto souboru anotace?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } žádá o použití nástroje „{ $tool }“. V Nastavení zvolíte, na co se Cove ptá.
+agent-ask-body = { $agent } žádá o použití nástroje „{ $tool }“. V Nastavení zvolíte, na co se prev ptá.
 
 ## The assistant
 settings-tab-assistant = Asistent
@@ -772,7 +784,7 @@ assistant-problem-rate-said = Poskytovatel { $provider } žádá o zpomalení: {
 assistant-problem-credit = Poskytovatel { $provider } hlásí, že účet nemá žádný kredit. U nového účtu je třeba nejprve koupit kredit na webu poskytovatele { $provider }, teprve pak bude klíč fungovat. Potom to zkuste znovu.
 assistant-problem-model = Poskytovatel { $provider } nemá model s názvem { $model }. Zkontrolujte jeho název v Nastavení.
 assistant-problem-unavailable = Poskytovatel { $provider } je přetížený nebo má potíže. Zkuste to za chvíli znovu.
-assistant-problem-unreachable = Cove se nepodařilo spojit s poskytovatelem { $provider }. Zkontrolujte připojení, nebo zda server běží.
+assistant-problem-unreachable = prev se nepodařilo spojit s poskytovatelem { $provider }. Zkontrolujte připojení, nebo zda server běží.
 assistant-problem-refused = Model { $model } odmítl odpovědět.
 # $message is what the provider said, untranslated.
 assistant-problem-other = Model { $model } neodpověděl: { $message }

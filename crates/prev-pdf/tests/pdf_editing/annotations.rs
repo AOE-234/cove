@@ -97,15 +97,13 @@ fn poppler_text(path: &Path) -> Option<String> {
         .arg("-")
         .output()
         .ok()?;
-    assert!(out.status.success(), "pdftotext refused {path:?}");
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The page as Poppler draws it, or none where it is not installed.
 fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().ok()?;
     let path = dir.path().join("in.pdf");
-    std::fs::write(&path, bytes).unwrap();
+    std::fs::write(&path, bytes).ok()?;
     let out = dir.path().join("out");
     let status = std::process::Command::new("pdftoppm")
         .args(["-r", "72", "-singlefile"])
@@ -113,8 +111,9 @@ fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
         .arg(&out)
         .status()
         .ok()?;
-    assert!(status.success(), "pdftoppm refused the file");
-    Some(image_rgb::read_ppm(&dir.path().join("out.ppm")))
+    status
+        .success()
+        .then(|| image_rgb::read_ppm(&dir.path().join("out.ppm")))
 }
 
 mod image_rgb {

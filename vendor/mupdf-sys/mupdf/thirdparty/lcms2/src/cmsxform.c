@@ -721,6 +721,9 @@ do {                                            \
 #include "extra_xform.h"
 
 #define FUNCTION_NAME CachedXFORM3to3
+#ifdef __ARM_NEON
+#define ROWS_OF FALSE
+#endif
 #define CACHED
 #define INPACKEDSAMPLESIZE 1
 #define OUTPACKEDSAMPLESIZE 1
@@ -847,6 +850,9 @@ do {                                            \
 #include "extra_xform.h"
 
 #define FUNCTION_NAME CachedXFORM4to3
+#ifdef __ARM_NEON
+#define ROWS_OF FALSE
+#endif
 #define CACHED
 #define INPACKEDSAMPLESIZE 1
 #define OUTPACKEDSAMPLESIZE 1
@@ -1507,6 +1513,9 @@ do {                                            \
 #include "extra_xform.h"
 
 #define FUNCTION_NAME CachedXFORM3to3_P1
+#ifdef __ARM_NEON
+#define ROWS_OF TRUE
+#endif
 #define CACHED
 #define INPACKEDSAMPLESIZE 1
 #define OUTPACKEDSAMPLESIZE 1
@@ -1657,6 +1666,9 @@ do {                                            \
 #include "extra_xform.h"
 
 #define FUNCTION_NAME CachedXFORM4to3_P1
+#ifdef __ARM_NEON
+#define ROWS_OF TRUE
+#endif
 #define CACHED
 #define INPACKEDSAMPLESIZE 1
 #define OUTPACKEDSAMPLESIZE 1

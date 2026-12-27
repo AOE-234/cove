@@ -66,6 +66,10 @@ impl ImageWindow {
                 self.schedule()
             }
             CanvasEvent::ZoomBy { factor, anchor } => self.zoom_split(Zoom::By { factor, anchor }),
+            CanvasEvent::Pan { dx, dy } => operation::scroll_by(
+                pane.scroll_id.clone(),
+                scrollable::AbsoluteOffset { x: dx, y: dy },
+            ),
             CanvasEvent::Selection(_) | CanvasEvent::Tick(_) => Task::none(),
         }
     }

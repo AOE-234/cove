@@ -2,7 +2,6 @@ use super::*;
 
 pub(super) struct BoxSnapshot {
     text: String,
-    title: String,
     cursor: text_editor::Cursor,
     runs: Vec<prev_pdf::annotation::TextRun>,
     annotation: Annotation,
@@ -15,7 +14,6 @@ impl OpenText {
     fn snapshot(&self, edit: &TextEdit) -> BoxSnapshot {
         BoxSnapshot {
             text: edit.content.text(),
-            title: edit.title.clone(),
             cursor: edit.content.cursor(),
             runs: edit.runs.clone(),
             annotation: edit.annotation.clone(),
@@ -35,84 +33,30 @@ impl OpenText {
         }
     }
 
-    /// Performs `change` in the words or the title as an undo step of its
-    /// own, or as more of the word being typed there. Returns whether it
-    /// changed anything.
-    fn typed(
-        &mut self,
-        edit: &mut TextEdit,
-        change: text_editor::Edit,
-        in_title: bool,
-        perform: impl FnOnce(&mut Self, &mut TextEdit, text_editor::Action),
-    ) -> bool {
+    pub(super) fn perform(&mut self, edit: &mut TextEdit, action: text_editor::Action) -> bool {
         use std::time::{Duration, Instant};
-        use text_editor::Edit;
+        use text_editor::{Action, Edit};
 
         let last = self.typing.take();
+        let Action::Edit(change) = &action else {
+            edit.content.perform(action);
+            return false;
+        };
         let now = Instant::now();
         let insert = matches!(change, Edit::Insert(_));
         let word = matches!(change, Edit::Insert(c) if !c.is_whitespace());
-        let goes_on = insert
-            && last.is_some_and(|(at, title)| {
-                title == in_title && now.duration_since(at) < Duration::from_secs(1)
-            });
-        let before = (!goes_on).then(|| self.snapshot(edit));
-        perform(self, edit, text_editor::Action::Edit(change));
+        let starts_group =
+            !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        let before = starts_group.then(|| self.snapshot(edit));
+        edit.content.perform(action);
+        let text = edit.content.text();
         if let Some(before) = before {
-            if before.text == edit.content.text() && before.title == edit.title {
+            if before.text == text {
                 return false;
             }
             self.record(before);
         }
-        self.typing = word.then_some((now, in_title));
-        true
-    }
-
-    pub(super) fn perform_title(&mut self, edit: &mut TextEdit, change: text_editor::Edit) {
-        self.typed(edit, change, true, |open, edit, action| {
-            open.title.perform(action);
-            let raw = open.title.text();
-            let body = raw.trim_end_matches('\n');
-            edit.title = clean_note_title(body);
-            if edit.title != body {
-                open.show_title(&edit.title);
-            }
-        });
-    }
-
-    fn show_title(&mut self, title: &str) {
-        self.title = text_editor::Content::with_text(title);
-        self.title
-            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-    }
-
-    pub(super) fn choose_note_color(&mut self, edit: &mut TextEdit, color: Rgb) {
-        self.colors_open = false;
-        let current = edit.annotation.style.color;
-        if current.unwrap_or(Rgb::CREAM_CORAL) == color {
-            return;
-        }
-        self.record(self.snapshot(edit));
-        let original = *self.color_before.get_or_insert(current);
-        edit.annotation.style.color = if original.unwrap_or(Rgb::CREAM_CORAL) == color {
-            original
-        } else {
-            Some(color)
-        };
-    }
-
-    pub(super) fn perform(&mut self, edit: &mut TextEdit, action: text_editor::Action) -> bool {
-        let text_editor::Action::Edit(change) = action else {
-            self.typing = None;
-            edit.content.perform(action);
-            return false;
-        };
-        if !self.typed(edit, change, false, |_, edit, action| {
-            edit.content.perform(action);
-        }) {
-            return false;
-        }
-        let text = edit.content.text();
+        self.typing = word.then_some(now);
         self.clean = None;
         edit.runs = prev_pdf::rich::retext(&edit.runs, &text);
         true
@@ -132,10 +76,6 @@ impl OpenText {
             self.hover = None;
             edit.content = text_editor::Content::with_text(&saved.text);
             edit.content.move_to(saved.cursor);
-            if edit.title != saved.title {
-                self.show_title(&saved.title);
-                edit.title = saved.title;
-            }
             edit.runs = saved.runs;
             edit.annotation = saved.annotation;
             self.tall = saved.tall;
@@ -189,14 +129,14 @@ impl PdfViewer {
         annotation
     }
 
-    /// Whether an edit must wait, telling the reader so. Marks name their
+    /// Whether a new mark must wait, telling the reader so. Marks name their
     /// page by number, and a page change still on its way to the document may
     /// give that number to another page.
     pub(super) fn marks_wait(&mut self) -> bool {
         let wait = self.page_change_pending();
         if wait {
             self.requests.push(Request::Notice(
-                "Wait for the page change to finish, then try again.".into(),
+                "Wait for the page change to finish, then add this again.".into(),
             ));
         }
         wait
@@ -347,11 +287,15 @@ impl PdfViewer {
         let content = text_editor::Content::with_text(&annotation.contents);
         let title = note_title(annotation).to_owned();
         self.edit.open = OpenText {
+            title: text_editor::Content::with_text(&title),
             tall: annotation.kind == Kind::FreeText && annotation.has_spare_height(),
             clean: Some(content.text()),
             ..Default::default()
         };
-        self.edit.open.show_title(&title);
+        self.edit
+            .open
+            .title
+            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
         self.edit.selected = Some((page, annotation.id.clone()));
         self.edit.text = Some(TextEdit {
             page,

@@ -118,6 +118,12 @@ pdf_drop_function(fz_context *ctx, pdf_function *func)
 	fz_drop_function(ctx, &func->super);
 }
 
+int
+pdf_function_inputs(const pdf_function *func)
+{
+	return func->super.m;
+}
+
 size_t
 pdf_function_size(fz_context *ctx, pdf_function *func)
 {
@@ -340,6 +346,10 @@ ps_run(fz_context *ctx, psobj *code, ps_stack *st, int pc)
 	{
 		switch (code[pc].type)
 		{
+		case PS_BOOL:
+			ps_push_bool(st, code[pc++].u.b);
+			break;
+
 		case PS_INT:
 			ps_push_int(st, code[pc++].u.i);
 			break;
@@ -1083,9 +1093,8 @@ interpolate_sample(pdf_function_sa *func, int *scale, int *e0, int *e1, float *e
 	idx0 = e0[dim] * scale[dim] + idx;
 	idx1 = e1[dim] * scale[dim] + idx;
 
-	/* Cove: on a sample, both sides are the same. Working each one out would
-	 * double the work for every input, and a function may have 32. */
-	if (e0[dim] == e1[dim])
+	/* Cove: twice the same for each of 32 inputs takes for ever. */
+	if (idx0 == idx1)
 		return dim == 0 ? func->samples[idx0] : interpolate_sample(func, scale, e0, e1, efrac, dim - 1, idx0);
 
 	if (dim == 0)
@@ -1109,7 +1118,7 @@ eval_sample_func(fz_context *ctx, fz_function *func_, const float *in, float *ou
 	int e0[MAX_M], e1[MAX_M], scale[MAX_M];
 	float efrac[MAX_M];
 	float x;
-	int i;
+	int i, active = 0;
 
 	/* encode input coordinates */
 	for (i = 0; i < func->super.super.m; i++)
@@ -1120,7 +1129,16 @@ eval_sample_func(fz_context *ctx, fz_function *func_, const float *in, float *ou
 		x = fz_clamp(x, 0, func->size[i] - 1);
 		e0[i] = floorf(x);
 		e1[i] = ceilf(x);
+		/* The upper bound may round up when converted to float. */
+		e0[i] = fz_clampi(e0[i], 0, func->size[i] - 1);
+		e1[i] = fz_clampi(e1[i], 0, func->size[i] - 1);
 		efrac[i] = x - e0[i];
+		/* Bound interpolation to 4096 samples per output. */
+		if (e0[i] != e1[i] && ++active > 12)
+		{
+			e0[i] = e1[i] = efrac[i] < 0.5f ? e0[i] : e1[i];
+			efrac[i] = 0;
+		}
 	}
 
 	scale[0] = func->super.super.n;
@@ -1282,6 +1300,8 @@ load_stitching_func(fz_context *ctx, pdf_function *func_, pdf_obj *dict, pdf_cyc
 		fz_throw(ctx, FZ_ERROR_SYNTAX, "stitching function has no input functions");
 
 	k = pdf_array_len(ctx, obj);
+	if (k == 0)
+		fz_throw(ctx, FZ_ERROR_SYNTAX, "stitching function has no input functions");
 
 	func->funcs = Memento_label(fz_malloc_array(ctx, k, pdf_function*), "stitch_fns");
 	func->bounds = Memento_label(fz_malloc_array(ctx, k - 1, float), "stitch_bounds");

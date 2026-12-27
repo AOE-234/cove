@@ -314,8 +314,12 @@ fn link_snapshot_force_click_and_middle_click_lookup_behavior() {
     );
     assert!(!msgs.iter().any(|m| matches!(
         m,
-        TestMsg::Pdf(PdfMessage::Command(_) | PdfMessage::Panning(_) | PdfMessage::Press { .. })
-            | TestMsg::Context(_, _)
+        TestMsg::Pdf(
+            PdfMessage::Command(_)
+                | PdfMessage::Panning(_)
+                | PdfMessage::Press { .. }
+                | PdfMessage::Pan { .. }
+        ) | TestMsg::Context(_, _)
     )));
     assert!(viewer.selection().is_none() && !viewer.panning() && !viewer.command());
 
@@ -330,7 +334,12 @@ fn link_snapshot_force_click_and_middle_click_lookup_behavior() {
     );
     assert!(!msgs.iter().any(|m| matches!(
         m,
-        TestMsg::Pdf(PdfMessage::Command(_) | PdfMessage::Panning(_) | PdfMessage::Press { .. })
+        TestMsg::Pdf(
+            PdfMessage::Command(_)
+                | PdfMessage::Panning(_)
+                | PdfMessage::Press { .. }
+                | PdfMessage::Pan { .. }
+        )
     )));
     assert!(
         canvas

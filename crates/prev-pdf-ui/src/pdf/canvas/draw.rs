@@ -713,21 +713,13 @@ impl<Message> PageCanvas<'_, Message> {
                     Tool::Select | Tool::Note => {
                         let state = tree.state.downcast_ref::<State>();
                         let at = iced::Point::new(position.x - viewport.x, position.y - viewport.y);
-                        // Laid out once a frame, for the words and the keep area.
-                        let preview = |note, mapping: &Mapping| {
-                            (open_note.is_none())
-                                .then(|| note_preview(note, mapping, viewport.size()))
-                                .flatten()
-                        };
+                        let previews = open_note.is_none();
                         let under = viewer.layout.hit(x, y).and_then(|(page, point)| {
                             let note = viewer
                                 .markup
                                 .get(&page)?
                                 .hit(point, markup::HIT_SLOP / points_to_pixels)?;
-                            let mapping =
-                                (note.kind == Kind::Note).then(|| mapping_for(page))??;
-                            let preview = preview(note, &mapping);
-                            Some((page, note, mapping, preview))
+                            (note.kind == Kind::Note).then_some((page, note, mapping_for(page)?))
                         });
                         // Once shown, the hover stays while the pointer is
                         // within the note's keep area.
@@ -740,25 +732,27 @@ impl<Message> PageCanvas<'_, Message> {
                                 .iter()
                                 .find(|note| note.kind == Kind::Note && note.id == *id)?;
                             let mapping = mapping_for(*page)?;
-                            let preview = preview(note, &mapping);
-                            NoteKeep::new(note, &mapping, preview.as_ref().map(|p| p.1))
+                            NoteKeep::new(note, &mapping, viewport.size(), previews)
                                 .contains(at)
-                                .then_some((*page, note, mapping, preview))
+                                .then_some((*page, note, mapping))
                         });
                         *state.note_keep.borrow_mut() =
-                            shown.as_ref().map(|(page, note, mapping, preview)| {
+                            shown.as_ref().map(|(page, note, mapping)| {
                                 (
                                     (*page, note.id.clone()),
-                                    NoteKeep::new(note, mapping, preview.as_ref().map(|p| p.1)),
+                                    NoteKeep::new(note, mapping, viewport.size(), previews),
                                 )
                             });
-                        if let Some((page, note, mapping, preview)) = shown {
+                        if let Some((page, note, mapping)) = shown {
                             if !selected.is_some_and(|(at, annotation)| {
                                 at == page && annotation.id == note.id
                             }) {
                                 overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
                             }
-                            if let Some((words, pill)) = preview {
+                            if previews
+                                && let Some((words, pill)) =
+                                    note_preview(note, &mapping, viewport.size())
+                            {
                                 let scheme = crate::ui::Scheme::of(theme);
                                 let pill_path = iced::widget::canvas::Path::rounded_rectangle(
                                     pill.position(),

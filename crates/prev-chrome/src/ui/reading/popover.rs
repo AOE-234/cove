@@ -23,8 +23,6 @@ use std::rc::Rc;
 const POPOVER_BAR_GAP: f32 = 6.;
 const WINDOW_INSET: f32 = 12.;
 const POPOVER_WIDTH: f32 = 320.;
-/// What stands beside the name in the Rename box: Show in Finder and padding.
-const NAME_ACTIONS: f32 = 150.;
 
 #[derive(Clone, Copy)]
 pub enum Placement {

@@ -26,6 +26,10 @@
 
 #include "lcms2_internal.h"
 
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
 // This module incorporates several interpolation routines, for 1 to 8 channels on input and
 // up to 65535 channels on output. The user may change those by using the interpolation plug-in
 
@@ -1042,6 +1046,215 @@ void Eval4Inputs(cmsContext ContextID,
     }
 }
 #undef DENS
+
+#ifdef __ARM_NEON
+/* Cove: whole rows of 8-bit pixels with three or four inputs and three outputs,
+ * with the arithmetic of TetrahedralInterp16 and Eval4Inputs above, so the
+ * results are the same to the last bit. Both walk from one corner of a cell to
+ * the opposite one, along the axis with the largest remainder first: with the
+ * axes in that order, the six cases are one. Overflows wrap around, as there. */
+typedef struct { cmsUInt32Number rest, step; } TetraAxis;
+
+cmsINLINE uint16x4_t TetraLoad3(const cmsUInt16Number* p)
+{
+    uint32_t two;
+    memcpy(&two, p, sizeof(two));   // the grid can end right after the third
+    return vcreate_u16(two | (uint64_t) p[2] << 32);
+}
+
+cmsINLINE cmsUInt32Number TetraPlace(cmsUInt16Number v, cmsUInt32Number domain, cmsUInt32Number opta, TetraAxis* axis)
+{
+    cmsUInt32Number a = v * domain, n = a + 0x7fff;
+    a += (n + 1 + (n >> 16)) >> 16;             // _cmsToFixedDomain: n / 0xffff
+    axis->rest = a & 0xFFFFU;
+    axis->step = v == 0xFFFFU ? 0 : opta;
+    return (a >> 16) * opta;
+}
+
+cmsINLINE void TetraOrder(TetraAxis* a, TetraAxis* b)
+{
+    TetraAxis p = *a, q = *b;
+    int swap = p.rest < q.rest;
+    a->rest = swap ? q.rest : p.rest;
+    a->step = swap ? q.step : p.step;
+    b->rest = swap ? p.rest : q.rest;
+    b->step = swap ? p.step : q.step;
+}
+
+/* The corner's color, and what the walk adds to it, times 65536 */
+cmsINLINE uint32x4_t TetraWalk(const cmsUInt16Number* p, const TetraAxis* axis, uint16x4_t* corner)
+{
+    uint32x4_t sum;
+    *corner = TetraLoad3(p);
+    p += axis[0].step;
+    sum = vmull_n_u16(TetraLoad3(p), (uint16_t) (axis[0].rest - axis[1].rest));
+    p += axis[1].step;
+    sum = vmlal_n_u16(sum, TetraLoad3(p), (uint16_t) (axis[1].rest - axis[2].rest));
+    p += axis[2].step;
+    sum = vmlal_n_u16(sum, TetraLoad3(p), (uint16_t) axis[2].rest);
+    return vmlsl_n_u16(sum, *corner, (uint16_t) axis[0].rest);
+}
+
+/* c0 + ROUND_FIXED_TO_INT(_cmsToFixedDomain(Rest)) */
+cmsINLINE uint16x4_t TetraRound4(uint16x4_t corner, uint32x4_t rest)
+{
+    int32x4_t n = vaddq_s32(vreinterpretq_s32_u32(rest), vdupq_n_s32(0x7fff));
+    int32x4_t sign = vshrq_n_s32(n, 31);
+    uint32x4_t m = vreinterpretq_u32_s32(vabsq_s32(n));
+    uint32x4_t q = vshrq_n_u32(vaddq_u32(vsraq_n_u32(m, m, 16), vdupq_n_u32(1)), 16);
+    int32x4_t signedq = vsubq_s32(veorq_s32(vreinterpretq_s32_u32(q), sign), sign);
+    uint32x4_t t = vaddq_u32(vaddq_u32(rest, vreinterpretq_u32_s32(signedq)), vdupq_n_u32(0x8000));
+    return vadd_u16(corner, vshrn_n_u32(t, 16));
+}
+
+/* c0 + ((Rest + 0x8001 + ((Rest + 0x8001) >> 16)) >> 16) */
+cmsINLINE uint16x4_t TetraRound3(uint16x4_t corner, uint32x4_t rest)
+{
+    int32x4_t t = vaddq_s32(vreinterpretq_s32_u32(rest), vdupq_n_s32(0x8001));
+    return vadd_u16(corner, vreinterpret_u16_s16(vshrn_n_s32(vsraq_n_s32(t, t, 16), 16)));
+}
+
+/* LinearInterp */
+cmsINLINE uint16x4_t TetraBetween(uint16x4_t l, uint16x4_t h, cmsUInt32Number a)
+{
+    uint32x4_t dif = vmlsl_n_u16(vmull_n_u16(h, (uint16_t) a), l, (uint16_t) a);
+    return vadd_u16(l, vshrn_n_u32(vaddq_u32(dif, vdupq_n_u32(0x8000)), 16));
+}
+
+/* How many of the next n pixels are the same as this one, or fewer. */
+cmsINLINE cmsUInt32Number SamePixels(const cmsUInt8Number* s, cmsUInt32Number size, cmsUInt32Number n)
+{
+    size_t same = 0, limit = (size_t) (n - 1) * size;
+
+    while (same + 16 <= limit && vminvq_u8(vceqq_u8(vld1q_u8(s + same), vld1q_u8(s + same + size))) == 0xFF)
+        same += 16;
+    return 1 + (cmsUInt32Number) (same / size);
+}
+
+cmsUInt16Number fz_cove_unpremultiply(cmsUInt32Number sample, cmsUInt32Number alpha)
+{
+    if (alpha == 255) return (cmsUInt16Number) (sample * 0x101U);
+    if (sample >= alpha) return 0xFFFFU;
+    return (cmsUInt16Number) ((sample * 0xFFFFU + alpha / 2) / alpha);
+}
+
+cmsINLINE void TetraRows(const cmsInterpParams* p, int inputs, int premultiplied,
+                         const cmsUInt8Number* in, cmsUInt8Number* out,
+                         cmsUInt32Number pixels, cmsUInt32Number lines, const cmsStride* stride)
+{
+    const cmsUInt16Number* table = (const cmsUInt16Number*) p->Table;
+    const cmsUInt32Number size = inputs + (premultiplied ? 1 : 0);
+    int i, k = inputs == 4;      // the first input that is an axis of the walk
+
+    for (; lines > 0; lines--) {
+        const cmsUInt8Number* s = in;
+        cmsUInt8Number* d = out;
+        cmsUInt32Number n, run, last = 0, lastalpha = 0;
+        uint32_t color = 0;
+        int known = 0;
+
+        for (n = pixels; n > 0; n -= run) {
+            cmsUInt32Number alpha = premultiplied ? s[inputs] : 255;
+
+            /* Neighbours of one color are worked out once. */
+            cmsUInt32Number pixel = s[0] | s[1] << 8 | s[2] << 16 | (inputs == 4 ? (cmsUInt32Number) s[3] << 24 : 0);
+            if (alpha == 0) {
+                color = 0;
+                known = 0;
+            }
+            else if (!known || pixel != last || alpha != lastalpha) {
+                TetraAxis axis[3], first = { 0, 0 };
+                const cmsUInt16Number* cell = table;
+                uint16x4_t corner, result;
+                uint32x4_t rest;
+                uint8x8_t bytes;
+
+                if (inputs == 4)
+                    cell += TetraPlace(fz_cove_unpremultiply(s[0], alpha), p->Domain[0], p->opta[3], &first);
+                for (i = 0; i < 3; i++)
+                    cell += TetraPlace(fz_cove_unpremultiply(s[k + i], alpha), p->Domain[k + i], p->opta[2 - i], &axis[i]);
+                TetraOrder(&axis[0], &axis[1]);
+                TetraOrder(&axis[1], &axis[2]);
+                TetraOrder(&axis[0], &axis[1]);
+
+                rest = TetraWalk(cell, axis, &corner);
+                if (inputs == 4) {
+                    uint16x4_t next;
+                    result = TetraRound4(corner, rest);
+                    rest = TetraWalk(cell + first.step, axis, &next);
+                    result = TetraBetween(result, TetraRound4(next, rest), first.rest);
+                }
+                else
+                    result = TetraRound3(corner, rest);
+
+                /* FROM_16_TO_8, then mul255 with the alpha */
+                rest = vmlal_n_u16(vdupq_n_u32(8388608U), result, 65281U);
+                result = vshr_n_u16(vshrn_n_u32(rest, 16), 8);
+                if (premultiplied) {
+                    result = vmla_n_u16(vdup_n_u16(128), result, (uint16_t) alpha);
+                    result = vshr_n_u16(vsra_n_u16(result, result, 8), 8);
+                }
+                bytes = vmovn_u16(vcombine_u16(result, result));
+                color = (vget_lane_u32(vreinterpret_u32_u8(bytes), 0) & 0xFFFFFF) | (premultiplied ? alpha << 24 : 0);
+                last = pixel;
+                lastalpha = alpha;
+                known = 1;
+            }
+
+            run = SamePixels(s, size, n);
+            s += (size_t) run * size;
+            if (premultiplied) {
+                cmsUInt32Number left = run;
+                for (; left >= 4; left -= 4, d += 16)
+                    vst1q_u8(d, vreinterpretq_u8_u32(vdupq_n_u32(color)));
+                for (; left > 0; left--, d += 4)
+                    memcpy(d, &color, 4);
+            }
+            else {
+                cmsUInt32Number left = run;
+                if (left >= 16) {
+                    uint8x16x3_t many = { { vdupq_n_u8(color), vdupq_n_u8(color >> 8), vdupq_n_u8(color >> 16) } };
+                    for (; left >= 16; left -= 16, d += 48)
+                        vst3q_u8(d, many);
+                }
+                for (; left > 0; left--, d += 3) {
+                    d[0] = (cmsUInt8Number) color;
+                    d[1] = (cmsUInt8Number) (color >> 8);
+                    d[2] = (cmsUInt8Number) (color >> 16);
+                }
+            }
+        }
+        in += stride->BytesPerLineIn;
+        out += stride->BytesPerLineOut;
+    }
+}
+
+cmsBool _cmsTransformRows8(_cmsPipelineEval16Fn eval, const void* data, cmsUInt32Number inputs, cmsBool premultiplied,
+                           const void* in, void* out, cmsUInt32Number pixels, cmsUInt32Number lines, const cmsStride* stride)
+{
+    const cmsInterpParams* p = (const cmsInterpParams*) data;
+    cmsUInt32Number i;
+
+    if (eval != (_cmsPipelineEval16Fn) (inputs == 4 ? Eval4Inputs : TetrahedralInterp16))
+        return FALSE;
+    if (p->nInputs != inputs || p->nOutputs != 3)
+        return FALSE;
+    for (i = 0; i < inputs; i++)
+        if (p->Domain[i] > 255)     // keeps the products within 31 bits
+            return FALSE;
+
+    /* Four copies, so that each has only the work it needs. */
+    if (inputs == 4 && premultiplied)
+        TetraRows(p, 4, 1, (const cmsUInt8Number*) in, (cmsUInt8Number*) out, pixels, lines, stride);
+    else if (inputs == 4)
+        TetraRows(p, 4, 0, (const cmsUInt8Number*) in, (cmsUInt8Number*) out, pixels, lines, stride);
+    else if (premultiplied)
+        TetraRows(p, 3, 1, (const cmsUInt8Number*) in, (cmsUInt8Number*) out, pixels, lines, stride);
+    else
+        TetraRows(p, 3, 0, (const cmsUInt8Number*) in, (cmsUInt8Number*) out, pixels, lines, stride);
+    return TRUE;
+}
+#endif
 
 
 // For more that 3 inputs (i.e., CMYK)

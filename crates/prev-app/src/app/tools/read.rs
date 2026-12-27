@@ -422,17 +422,21 @@ pub(super) async fn off_thread<T: Send + 'static>(
     spawn(work).await.map_err(|_| failed("the work stopped"))
 }
 
-/// The words as they stand in the window, saved or not.
 fn read_markdown(
-    note: &prev::markdown::MarkdownWindow,
+    app: &Prev,
+    id: DocId,
     answer: &Answer,
-    transform: impl FnOnce(&str) -> Output + Send + 'static,
+    transform: impl FnOnce(String) -> Output + Send + 'static,
 ) -> Result<Task<Message>, Error> {
-    if note.opening() {
-        return Err(invalid("The file is still loading."));
-    }
-    let text = note.shared_text();
-    answer.later_future(async move { off_thread(move || transform(&text)).await })
+    let path = app
+        .shown_path(id)
+        .ok_or_else(|| failed("the window has no file"))?;
+    answer.later_future(async move {
+        let text = off_thread(move || std::fs::read_to_string(&path))
+            .await?
+            .map_err(failed)?;
+        Ok(transform(text))
+    })
 }
 
 fn render_pdf_png(
@@ -559,7 +563,7 @@ pub fn outline_json(items: &[OutlineItem]) -> Value {
 fn page_text(app: &mut Prev, input: OnPage, answer: &Answer) -> Result<Task<Message>, Error> {
     let (id, shown) = app.shown(input.doc)?;
     match shown {
-        Shown::Markdown(note) => read_markdown(note, answer, |text| Output::Text(text.to_owned())),
+        Shown::Markdown(_) => read_markdown(app, id, answer, Output::Text),
         Shown::Pdf(viewer) => {
             let page = page_index(viewer, input.page)?;
             let (handle, size) = (viewer.handle.clone(), viewer.info.page_sizes[page]);
@@ -599,7 +603,7 @@ fn search(app: &mut Prev, input: Search, answer: &Answer) -> Result<Task<Message
     let limit = input.max_matches.unwrap_or(50).max(1);
     let (id, shown) = app.shown(input.doc)?;
     match shown {
-        Shown::Markdown(note) => read_markdown(note, answer, move |text| {
+        Shown::Markdown(_) => read_markdown(app, id, answer, move |text| {
             let needle = query.to_lowercase();
             let matches: Vec<Value> = text
                 .lines()

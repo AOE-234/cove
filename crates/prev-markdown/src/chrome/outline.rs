@@ -26,8 +26,6 @@ impl MarkdownWindow {
         let paper = self.paper;
         let list = if self.results.open {
             Some(self.search_results(width))
-        } else if self.edit.active {
-            None
         } else {
             self.outline_list(width)
         };
@@ -38,7 +36,6 @@ impl MarkdownWindow {
         let page = row![
             slot(beside, Look::FROM_LEFT).settled(),
             ui::follow::follow(page, panels)
-                .from_top()
                 .backdrop(move |theme| crate::paper_style(paper, theme))
         ]
         .height(Fill);
@@ -188,8 +185,7 @@ impl MarkdownWindow {
             let sidebar = sidebar.padding(iced::Padding::new(10.).right(gap));
             bar::frame::sidebar(sidebar, OUTLINE_WIDTH)
         } else {
-            // Its blank space is still the list, not the page under it.
-            iced::widget::opaque(sidebar.width(OUTLINE_WIDTH).style(bar::menu_surface))
+            sidebar.width(OUTLINE_WIDTH).style(bar::menu_surface).into()
         })
     }
 }

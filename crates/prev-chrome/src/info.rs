@@ -237,7 +237,7 @@ fn size_in(width: f32, height: f32, metric: bool) -> String {
     let millimetres = |points: f32| format!("{:.0}", points / 72.0 * 25.4);
     let (width_in, height_in) = (inches(width), inches(height));
     let (width_mm, height_mm) = (millimetres(width), millimetres(height));
-    let both = if metric {
+    if metric {
         crate::fl!(
             "pdf-inspector-page-size-value",
             width_mm = width_mm,
@@ -253,11 +253,6 @@ fn size_in(width: f32, height: f32, metric: bool) -> String {
             width_in = width_in,
             height_in = height_in
         )
-    };
-    // The size in brackets wraps as one piece, never in the middle.
-    match both.find('(') {
-        Some(at) => format!("{}{}", &both[..at], both[at..].replace(' ', "\u{a0}")),
-        None => both,
     }
 }
 
@@ -407,7 +402,7 @@ mod tests {
 
         let direction_marks = ['\u{2068}', '\u{2069}'];
         let size = |metric| size_in(612., 792., metric).replace(direction_marks, "");
-        assert_eq!(size(false), "8.5 × 11 in (216\u{a0}×\u{a0}279\u{a0}mm)");
-        assert_eq!(size(true), "216 × 279 mm (8.5\u{a0}×\u{a0}11\u{a0}in)");
+        assert_eq!(size(false), "8.5 × 11 in (216 × 279 mm)");
+        assert_eq!(size(true), "216 × 279 mm (8.5 × 11 in)");
     }
 }

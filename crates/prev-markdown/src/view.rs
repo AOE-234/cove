@@ -75,65 +75,6 @@ impl MarkdownWindow {
         // The alternate paper is scoped to the reading panes. Keep chrome,
         // the source editor, exported pictures and print on the app theme.
         *self.theme.borrow_mut() = Some(theme.clone());
-        let page_width = (companion.as_ref()).map_or(body_width, |c| c.primary_width(body_width));
-        let canvas = if self.edit.active {
-            self.edit_body(theme, page_width)
-        } else {
-            self.reading_body(theme, body_width, page_width)
-        };
-        let reading_body = bar::frame::with_companion(canvas, companion, 0, Message::Side);
-        let paper = self.paper;
-        let reading_body = ui::follow::follow(reading_body, u8::from(self.folder.sidebar_shown()))
-            .backdrop(move |theme| crate::paper_style(paper, theme));
-        let reading_body = self.folder.frame(reading_body.into(), 0, Message::Side);
-        // The page moves over, or down, as these come and go.
-        let around = u8::from(self.inspector) << 1
-            | u8::from(side.is_some()) << 2
-            | u8::from(self.edit.active) << 3
-            | u8::from(self.edit.external_change) << 4;
-        let mut top_bars = vec![self.toolbar(width, strip.is_some())];
-        if let Some(strip) = strip {
-            top_bars.push(strip);
-        }
-        let formatting = self.edit.active.then(|| self.edit_strip(width));
-        top_bars.push(bar::frame::top_strip(formatting));
-        let changed = (self.edit.external_change).then(|| self.external_change_banner());
-        top_bars.push(bar::frame::top_strip(changed));
-        let body = self.with_outline(reading_body, body_width, around);
-        let inspector = self.inspector.then(|| {
-            chrome_style::sheet(
-                crate::fl!("markdown-inspector"),
-                self.inspector_view(inspector_width),
-                inspector_width,
-                Message::ToggleInspector,
-                Message::InspectorResized,
-            )
-        });
-        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
-        let notice = self.notice.as_deref();
-        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, false);
-        let tips = self.tips.then(|| self.with_tips(bar::frame::full_layer()));
-        let export = self
-            .export
-            .as_ref()
-            .filter(|choice| choice.open)
-            .map(|choice| self.export_dialog(bar::frame::full_layer(), choice));
-        let question = self.edit_sheet();
-        let page = if question.is_some() {
-            Element::new(ui::bound::Bound::new((), page).block_keyboard(true))
-        } else {
-            page
-        };
-        bar::frame::with_dialog(page, question.or(export).or(tips), None)
-    }
-
-    /// The document as it reads, not while it is edited.
-    fn reading_body(
-        &self,
-        theme: &Theme,
-        body_width: f32,
-        page_width: f32,
-    ) -> Element<'_, Message> {
         let paper_theme = (self.paper != PaperMode::Original).then(|| self.paper_theme(theme));
         let page_theme = paper_theme.as_ref().unwrap_or(theme);
         let reading_body: Element<'_, Message> = match &self.error {
@@ -167,7 +108,12 @@ impl MarkdownWindow {
                 );
                 ui::probe::probe(split_pane, &self.split_viewport_bounds)
             }
-            None => self.document(page_theme, page_width),
+            None => self.document(
+                page_theme,
+                companion
+                    .as_ref()
+                    .map_or(body_width, |c| c.primary_width(body_width)),
+            ),
         };
         let reading_body = ui::probe::probe(reading_body, &self.split_viewport_bounds);
         let reading_body = self.locked_pinch(reading_body);
@@ -179,13 +125,71 @@ impl MarkdownWindow {
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
             || self.export_open();
-        self.shell.laser_layer(
-            reading_body,
-            self.split_active,
-            laser_paused,
-            self.reading.locks.zoom,
-            Message::Laser,
-        )
+        let reading_body = if self.edit.active {
+            reading_body
+        } else {
+            self.shell.laser_layer(
+                reading_body,
+                self.split_active,
+                laser_paused,
+                self.reading.locks.zoom,
+                Message::Laser,
+            )
+        };
+        let canvas = if self.edit.active {
+            let width = companion
+                .as_ref()
+                .map_or(body_width, |c| c.primary_width(body_width));
+            self.edit_body(theme, width)
+        } else {
+            reading_body
+        };
+        let reading_body = bar::frame::with_companion(canvas, companion, 0, Message::Side);
+        let paper = self.paper;
+        let reading_body = ui::follow::follow(reading_body, u8::from(self.folder.sidebar_shown()))
+            .backdrop(move |theme| crate::paper_style(paper, theme));
+        let reading_body = self.folder.frame(reading_body.into(), 0, Message::Side);
+        let around = u8::from(self.inspector) << 1 | u8::from(side.is_some()) << 2;
+        let mut top_bars = vec![self.toolbar(width, strip.is_some())];
+        if let Some(strip) = strip {
+            top_bars.push(strip);
+        }
+        if self.edit.active {
+            top_bars.push(self.edit_strip(width));
+        }
+        if self.edit.external_change {
+            top_bars.push(self.external_change_banner());
+        }
+        let body: Element<'_, Message> = if self.edit.active {
+            if self.results.open {
+                self.with_outline(reading_body, body_width, around)
+            } else {
+                reading_body
+            }
+        } else {
+            self.with_outline(reading_body, body_width, around)
+        };
+        let inspector = self.inspector.then(|| {
+            chrome_style::sheet(
+                crate::fl!("markdown-inspector"),
+                self.inspector_view(inspector_width),
+                inspector_width,
+                Message::ToggleInspector,
+                Message::InspectorResized,
+            )
+        });
+        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
+        let notice = self.notice.as_deref();
+        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, false);
+        let page = self.with_edit_sheets(page);
+        let tips = self.tips.then(|| self.with_tips(bar::frame::full_layer()));
+        let export = self
+            .export
+            .as_ref()
+            .filter(|choice| choice.open)
+            .map(|choice| self.export_dialog(bar::frame::full_layer(), choice));
+        let sheet = export.or(tips).filter(|_| self.edit_sheet_id().is_none());
+        bar::frame::with_dialog(page, sheet, None)
     }
 
     fn paper_theme(&self, theme: &Theme) -> Theme {
@@ -370,11 +374,9 @@ impl MarkdownWindow {
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
         // never replaces the root widget type or resets Rich text drag state.
-        let pill = ui::selection_pill::place_for(self.markdown_pill_overlay(
-            page_width,
-            column_left(page_width, side, width),
-            width,
-        ));
+        let pill = self
+            .markdown_pill_overlay(page_width, column_left(page_width, side, width), width)
+            .unwrap_or_else(|| iced::widget::space().width(0).height(0).into());
         let dark = ui::Scheme::of(theme).dark;
         iced::widget::sensor(iced::widget::stack![base, pill])
             .key(dark)
@@ -413,7 +415,12 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
-        container(Element::new(Pane(split_scroll)))
+        let split_scroll = laser::note_bars(
+            Element::new(Pane(split_scroll)),
+            laser::READING,
+            &self.split_bars,
+        );
+        container(split_scroll)
             .width(Fill)
             .height(Fill)
             .style(move |t| self.page_style(t))

@@ -124,28 +124,27 @@ fn ui_invariant_341_photo_and_svg_bar_has_the_assistant_and_more_the_inspector()
 }
 
 /// B1: the photo bar's one rotate button turns right, as the PDF bar's
-/// does. A wide window shows Rotate Left beside it, in full screen or not,
-/// as on the PDF bar; a narrow one never does.
+/// does. Full screen shows Rotate Left beside it, and so does a window as
+/// wide, as on the PDF bar.
 #[test]
-fn ui_invariant_341_photo_rotate_turns_right_and_a_wide_bar_shows_both() {
+fn ui_invariant_341_photo_rotate_turns_right_and_full_screen_shows_both() {
     use image_window::Edit;
     let left = |m: &Message| matches!(m, Message::Image(_, I::Edit(Edit::RotateLeft)));
     let right = |m: &Message| matches!(m, Message::Image(_, I::Edit(Edit::RotateRight)));
     let mut app = photo_app(1100.);
-    for (width, fullscreen) in [(1100., false), (1100., true), (1512., true), (1512., false)] {
+    assert_eq!(first_on_bar(&mut app, left), None);
+    assert!(first_on_bar(&mut app, right).is_some());
+    for (width, fullscreen) in [(1100., true), (1512., true), (1512., false)] {
         app.frame(
             if fullscreen { 0. } else { TITLE_BAR },
             Size::new(width, 900.),
             fullscreen,
         );
         finish(&mut app);
-        let l = first_on_bar(&mut app, left);
-        let r = first_on_bar(&mut app, right).expect("Rotate Right");
-        if width < 1200. {
-            assert_eq!(l, None);
-            continue;
-        }
-        let l = l.expect("Rotate Left");
+        let (l, r) = (
+            first_on_bar(&mut app, left).expect("Rotate Left"),
+            first_on_bar(&mut app, right).expect("Rotate Right"),
+        );
         assert!(
             l < r && r - l <= 44.,
             "{width} fullscreen={fullscreen}: left {l}, right {r}"
@@ -368,9 +367,12 @@ fn command_hand_changes_on_the_key_and_press_without_waiting_for_motion() {
             Event::Window(window::Event::Unfocused),
             Event::Window(window::Event::Focused),
         ]);
-        let place = app.scroller().2;
-        move_pointer(&mut app, iced::Point::new(500., 350.));
-        assert_eq!(app.scroller().2, place);
+        let hover = move_pointer(&mut app, iced::Point::new(500., 350.));
+        assert!(!hover.iter().any(|m| matches!(
+            m,
+            Message::Pdf(_, P::Viewer(PdfMessage::Pan { .. }))
+                | Message::Image(_, I::Canvas(prev::image::canvas::CanvasEvent::Pan { .. }))
+        )));
         assert!(!matches!(
             reading_cursor(&mut app),
             mouse::Interaction::Grab | mouse::Interaction::Grabbing

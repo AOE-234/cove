@@ -420,6 +420,7 @@ struct fz_colorspace
 			unsigned char md5[16];
 			fz_icc_profile *profile;
 			void *display_transform[2]; /* Only for embedded wide RGB profiles. */
+			int display_pending; /* The two above are made by the first draw for the screen. */
 		} icc;
 #endif
 		struct {

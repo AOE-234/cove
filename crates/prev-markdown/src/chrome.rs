@@ -919,12 +919,8 @@ impl MarkdownWindow {
                         Some("Close the other tabs for this file before renaming it.".into());
                     return Task::none();
                 }
-                match RenameController::submit(
-                    &mut self.chrome.name,
-                    &self.path,
-                    self.edit.disk_identity.clone(),
-                    Message::Renamed,
-                ) {
+                match RenameController::submit(&mut self.chrome.name, &self.path, Message::Renamed)
+                {
                     Ok(Some(task)) => return task,
                     Ok(None) => {}
                     Err(error) => self.notice = Some(error),

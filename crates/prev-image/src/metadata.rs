@@ -176,11 +176,10 @@ fn value_of(label: Label, field: &exif::Field, exif: &exif::Exif) -> Option<Valu
 
 pub fn read(file: &[u8]) -> Details {
     let mut details = Details::default();
-    let exif = exif::Reader::new().read_from_container(&mut Cursor::new(file));
-    if let Ok(exif) = &exif {
+    if let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(file)) {
         for &(section, label, tag) in SHOWN {
             if let Some(field) = exif.get_field(tag, exif::In::PRIMARY)
-                && let Some(value) = value_of(label, field, exif)
+                && let Some(value) = value_of(label, field, &exif)
             {
                 details.fields.push(MetaField {
                     section,
@@ -189,7 +188,7 @@ pub fn read(file: &[u8]) -> Details {
                 });
             }
         }
-        details.location = gps_location(exif);
+        details.location = gps_location(&exif);
         details.description = exif
             .get_field(exif::Tag::ImageDescription, exif::In::PRIMARY)
             .and_then(text_of);
@@ -219,36 +218,18 @@ pub fn read(file: &[u8]) -> Details {
     {
         details.location = xmp_location(&document);
     }
-    if details.location.is_none() {
-        let mut block = exif.map_or_else(|_| Vec::new(), |exif| exif.buf().to_vec());
-        let nested = crate::exif_edit::xmp_packets(&mut block);
-        let nested = nested.into_iter().filter_map(|at| block.get(at));
-        let plain = crate::xmp::heif_packets(file);
-        let plain = plain.into_iter().filter_map(|at| file.get(at));
-        details.location = nested.chain(plain).find_map(|packet| {
-            let text = std::str::from_utf8(packet).ok()?.trim_end_matches('\0');
-            xmp_location(&roxmltree::Document::parse(text).ok()?)
-        });
-    }
     details
 }
 
-/// The first place any of the file's pictures names.
 fn gps_location(exif: &exif::Exif) -> Option<(f64, f64)> {
-    exif.fields()
-        .filter(|field| field.tag == exif::Tag::GPSLatitude)
-        .find_map(|field| picture_location(exif, field.ifd_num))
-}
-
-fn picture_location(exif: &exif::Exif, picture: exif::In) -> Option<(f64, f64)> {
     let degrees = |tag, reference, negative: &str| {
-        let value = match &exif.get_field(tag, picture)?.value {
+        let value = match &exif.get_field(tag, exif::In::PRIMARY)?.value {
             exif::Value::Rational(parts) if parts.len() == 3 => {
                 parts[0].to_f64() + parts[1].to_f64() / 60.0 + parts[2].to_f64() / 3600.0
             }
             _ => return None,
         };
-        let sign = match exif.get_field(reference, picture) {
+        let sign = match exif.get_field(reference, exif::In::PRIMARY) {
             Some(field) if field.display_value().to_string().contains(negative) => -1.0,
             _ => 1.0,
         };
@@ -287,7 +268,7 @@ fn xmp_list(document: &roxmltree::Document, name: &str) -> Vec<String> {
     }
 }
 
-/// XMP GPS values look like "52,30.0N" or "52,30,15N".
+/// XMP GPS values look like "52,30.0N".
 fn xmp_location(document: &roxmltree::Document) -> Option<(f64, f64)> {
     let value = |name| {
         let text = document.descendants().find_map(|node| {
@@ -300,10 +281,8 @@ fn xmp_location(document: &roxmltree::Document) -> Option<(f64, f64)> {
         })?;
         let text = text.trim();
         let (number, direction) = text.split_at_checked(text.len().checked_sub(1)?)?;
-        let mut degrees = 0.0;
-        for (part, share) in number.split(',').zip([1.0, 60.0, 3600.0]) {
-            degrees += part.parse::<f64>().ok()? / share;
-        }
+        let (whole, minutes) = number.split_once(',')?;
+        let degrees = whole.parse::<f64>().ok()? + minutes.parse::<f64>().ok()? / 60.0;
         Some(if matches!(direction, "S" | "W") {
             -degrees
         } else {
@@ -317,7 +296,7 @@ fn xmp_location(document: &roxmltree::Document) -> Option<(f64, f64)> {
 pub enum MetadataError {
     /// The EXIF data could not be edited to remove the location.
     RemoveLocation(crate::exif_edit::ExifError),
-    /// Location info can only be removed from JPEG, PNG, HEIC, WebP and TIFF.
+    /// Location info can only be removed from JPEG, PNG, WebP and TIFF.
     LocationUnsupported,
     /// Keywords and descriptions can only be saved in JPEG, PNG and WebP.
     XmpUnsupported,
@@ -329,9 +308,8 @@ impl std::fmt::Display for MetadataError {
             Self::RemoveLocation(error) => {
                 write!(formatter, "could not remove the location: {error}")
             }
-            Self::LocationUnsupported => formatter.write_str(
-                "location info can be removed from JPEG, PNG, HEIC, WebP and TIFF files",
-            ),
+            Self::LocationUnsupported => formatter
+                .write_str("location info can be removed from JPEG, PNG, WebP and TIFF files"),
             Self::XmpUnsupported => formatter.write_str(
                 "keywords and descriptions can only be saved in JPEG, PNG and WebP files",
             ),
@@ -351,9 +329,6 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
     let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
     let file = Bytes::from(file);
     let Some(mut image) = crate::xmp::open(file.clone()) else {
-        if crate::xmp::is_heif(&file) {
-            return remove_heif_location(file.into());
-        }
         if !crate::tiff_meta::is_tiff(&file) {
             return Err(MetadataError::LocationUnsupported);
         }
@@ -393,47 +368,15 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
 /// An EXIF block is a TIFF too and can have its own second GPS record.
 /// Clear unused bytes as well as the references to the old data.
 fn strip_tiff_location(tiff: &mut [u8]) -> Result<bool, MetadataError> {
-    let mut changed = crate::exif_edit::remove_gps(tiff).map_err(MetadataError::RemoveLocation)?;
-    for at in crate::exif_edit::xmp_packets(tiff) {
-        changed |= blank_location(&mut tiff[at])?;
+    let gps = crate::exif_edit::remove_gps(tiff).map_err(MetadataError::RemoveLocation)?;
+    if let Some(packet) = crate::exif_edit::xmp_packet(tiff)
+        && let Some(text) = without_location(packet)?
+    {
+        packet.fill(b' ');
+        packet[..text.len()].copy_from_slice(text.as_bytes());
+        return Ok(true);
     }
-    Ok(changed)
-}
-
-/// Clears the GPS properties of a packet without changing its length.
-fn blank_location(packet: &mut [u8]) -> Result<bool, MetadataError> {
-    let Some(text) = without_location(packet)? else {
-        return Ok(false);
-    };
-    packet.fill(b' ');
-    packet[..text.len()].copy_from_slice(text.as_bytes());
-    Ok(true)
-}
-
-/// An iPhone photo's notes are cleared where they stand. Its picture, depth
-/// and other parts are found by their place in the file, so nothing moves
-/// and nothing is encoded again.
-fn remove_heif_location(mut file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
-    let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(&file)) {
-        let old = exif.buf();
-        let mut cleaned = old.to_vec();
-        if strip_tiff_location(&mut cleaned)? {
-            let at = file.windows(old.len()).position(|part| part == old);
-            let at = at.ok_or_else(failed)?;
-            file[at..at + cleaned.len()].copy_from_slice(&cleaned);
-        }
-    }
-    for at in crate::xmp::heif_packets(&file) {
-        blank_location(&mut file[at])?;
-    }
-    // macOS reads the notes on its own. Only a photo it finds no place in
-    // may be called clean.
-    let file = std::sync::Arc::new(file);
-    if crate::apple::names_a_place(&file) != Some(false) {
-        return Err(failed());
-    }
-    Ok(std::sync::Arc::unwrap_or_clone(file))
+    Ok(gps)
 }
 
 /// The packet without its GPS properties, if it has any.
@@ -614,5 +557,4 @@ fn update_packet(existing: &str, elements: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod tests;

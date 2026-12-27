@@ -181,6 +181,7 @@ impl Prev {
             Some(Spot::Edge(..)) => paired::edge_now(),
             _ => Instant::now(),
         };
+        window_motion::trace(format_args!("tick over {over:?} spot {spot:?}"));
         let drop = self.window_drop.as_mut().unwrap();
         drop.pointer = pointer;
         drop.over = over;

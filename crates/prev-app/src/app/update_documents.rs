@@ -173,6 +173,7 @@ impl Prev {
             pdf_window::Message::Viewer(
                 prev::pdf::viewer::PdfMessage::UserViewChanged(_)
                     | prev::pdf::viewer::PdfMessage::ScrollBy { .. }
+                    | prev::pdf::viewer::PdfMessage::Pan { .. }
             )
         )
         .then(|| self.linked_y(id))

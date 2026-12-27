@@ -323,9 +323,10 @@ struct pdf_page
 	pdf_obj *obj;
 
 	int transparency;
-	int overprint;
+	int overprint; /* Cove: -1 until somebody asks */
 
 	fz_link *links;
+	int links_pending; /* Cove: not read yet, see pdf_read_pending_links */
 	pdf_annot *annots, **annot_tailp;
 	pdf_annot *widgets, **widget_tailp;
 };
@@ -334,6 +335,7 @@ struct pdf_page
 void pdf_sync_open_pages(fz_context *ctx, pdf_document *doc);
 void pdf_sync_page(fz_context *ctx, pdf_page *page);
 void pdf_sync_links(fz_context *ctx, pdf_page *page);
+void pdf_read_pending_links(fz_context *ctx, pdf_page *page);
 void pdf_sync_annots(fz_context *ctx, pdf_page *page);
 void pdf_nuke_page(fz_context *ctx, pdf_page *page);
 void pdf_nuke_links(fz_context *ctx, pdf_page *page);

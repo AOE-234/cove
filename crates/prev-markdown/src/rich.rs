@@ -116,14 +116,6 @@ pub fn collect_keys(
                     collect_keys(items, dark, font_size, out);
                 }
             }
-            Item::Table { columns, rows } => {
-                for column in columns {
-                    collect_keys(&column.header, dark, font_size, out);
-                }
-                for cell in rows.iter().flat_map(|row| row.cells()) {
-                    collect_keys(cell, dark, font_size, out);
-                }
-            }
             _ => {}
         }
     }

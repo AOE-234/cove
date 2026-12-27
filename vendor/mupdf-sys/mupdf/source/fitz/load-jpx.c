@@ -61,6 +61,8 @@ jpx_ycc_to_rgb(fz_context *ctx, fz_pixmap *pix, int cbsign, int crsign)
 }
 
 #include <openjpeg.h>
+#include <pthread.h>
+#include <sys/sysctl.h>
 
 typedef struct
 {
@@ -100,6 +102,7 @@ typedef struct
  */
 
 static fz_context *fz_opj_secret = NULL;
+static pthread_t opj_thread;
 
 static void set_opj_context(fz_context *ctx)
 {
@@ -113,7 +116,8 @@ static fz_context *get_opj_context(void)
 
 void fz_opj_lock(fz_context *ctx)
 {
-	fz_ft_lock(ctx);
+	fz_lock(ctx, FZ_LOCK_JPX);
+	opj_thread = pthread_self();
 
 	set_opj_context(ctx);
 }
@@ -122,7 +126,14 @@ void fz_opj_unlock(fz_context *ctx)
 {
 	set_opj_context(NULL);
 
-	fz_ft_unlock(ctx);
+	fz_unlock(ctx, FZ_LOCK_JPX);
+}
+
+/* Cove: OpenJPEG's helper threads allocate as well. Only the thread that owns
+ * the context may empty the store for memory; a helper just goes without. */
+static int is_opj_helper(void)
+{
+	return !pthread_equal(pthread_self(), opj_thread);
 }
 
 void *fz_opj_malloc(size_t size)
@@ -131,6 +142,8 @@ void *fz_opj_malloc(size_t size)
 
 	assert(ctx != NULL);
 
+	if (is_opj_helper())
+		return size ? ctx->alloc.malloc(ctx->alloc.user, size) : NULL;
 	return Memento_label(fz_malloc_no_throw(ctx, size), "fz_opj_malloc");
 }
 
@@ -140,6 +153,11 @@ void *fz_opj_calloc(size_t n, size_t size)
 
 	assert(ctx != NULL);
 
+	if (is_opj_helper())
+	{
+		void *p = n && size && n <= SIZE_MAX / size ? ctx->alloc.malloc(ctx->alloc.user, n * size) : NULL;
+		return p ? memset(p, 0, n * size) : NULL;
+	}
 	return fz_calloc_no_throw(ctx, n, size);
 }
 
@@ -149,6 +167,8 @@ void *fz_opj_realloc(void *ptr, size_t size)
 
 	assert(ctx != NULL);
 
+	if (is_opj_helper() && size)
+		return ctx->alloc.realloc(ctx->alloc.user, ptr, size);
 	return fz_realloc_no_throw(ctx, ptr, size);
 }
 
@@ -363,6 +383,54 @@ template_copy_comp(unsigned char *dst0, int w, int h, int stride, const OPJ_INT3
 	}
 }
 
+/* Cove: the usual picture, one sample for each pixel in every plane. Written so
+ * that the compiler does many at once. */
+static int
+copy_plain_jpx(unsigned char * restrict dst, int w, int h, int stride, int comps, const opj_image_t *jpx)
+{
+	const OPJ_INT32 *plane[4];
+	int k, x, y, shift = jpx->comps[0].prec - 8;
+
+	if (comps != 1 && comps != 3 && comps != 4)
+		return 0;
+	for (k = 0; k < comps; k++)
+	{
+		const opj_image_comp_t *comp = &jpx->comps[k];
+		if (comp->dx != 1 || comp->dy != 1 || comp->x0 != jpx->x0 || comp->y0 != jpx->y0 || comp->sgnd || !comp->data ||
+			comp->w != (OPJ_UINT32)w || comp->h != (OPJ_UINT32)h || comp->prec < 8 || comp->prec > 16 || (int)comp->prec - 8 != shift)
+			return 0;
+		plane[k] = comp->data;
+	}
+	for (y = 0; y < h; y++, dst += stride)
+	{
+		const OPJ_INT32 * restrict a = plane[0] + (size_t)y * w;
+		if (comps == 1)
+		{
+			for (x = 0; x < w; x++)
+				dst[x] = a[x] >> shift;
+		}
+		else
+		{
+			const OPJ_INT32 * restrict b = plane[1] + (size_t)y * w, * restrict c = plane[2] + (size_t)y * w;
+			const OPJ_INT32 * restrict d = comps == 4 ? plane[3] + (size_t)y * w : NULL;
+			for (x = 0; !d && x < w; x++)
+			{
+				dst[3 * x] = a[x] >> shift;
+				dst[3 * x + 1] = b[x] >> shift;
+				dst[3 * x + 2] = c[x] >> shift;
+			}
+			for (x = 0; d && x < w; x++)
+			{
+				dst[4 * x] = a[x] >> shift;
+				dst[4 * x + 1] = b[x] >> shift;
+				dst[4 * x + 2] = c[x] >> shift;
+				dst[4 * x + 3] = d[x] >> shift;
+			}
+		}
+	}
+	return 1;
+}
+
 static void
 copy_jpx_to_pixmap(fz_context *ctx, fz_pixmap *img, opj_image_t *jpx)
 {
@@ -375,6 +443,9 @@ copy_jpx_to_pixmap(fz_context *ctx, fz_pixmap *img, opj_image_t *jpx)
 	stride = fz_pixmap_stride(ctx, img);
 	comps = fz_pixmap_components(ctx, img);
 	dst = fz_pixmap_samples(ctx, img);
+
+	if (!fz_colorspace_is_indexed(ctx, img->colorspace) && copy_plain_jpx(dst, w, h, stride, comps, jpx))
+		return;
 
 	for (k = 0; k < comps; k++)
 	{
@@ -410,8 +481,46 @@ copy_jpx_to_pixmap(fz_context *ctx, fz_pixmap *img, opj_image_t *jpx)
 	}
 }
 
+#define JPX_MAX_SAMPLES ((uint64_t)1 << 31)
+
+/* Cove: one helper thread for this much data, which takes about a millisecond
+ * to unpack. Starting one takes some hundredths. */
+#define JPX_BYTES_PER_THREAD 16384
+
+static int
+jpx_threads(size_t size)
+{
+	int cores = 0;
+	size_t len = sizeof cores;
+	if (size < 2 * JPX_BYTES_PER_THREAD || sysctlbyname("hw.perflevel0.physicalcpu", &cores, &len, NULL, 0) != 0)
+		return 0;
+	return (int)fz_minz(size / JPX_BYTES_PER_THREAD, cores);
+}
+
+/* Cove: a JPEG 2000 picture holds itself at half the size, a quarter and so on.
+ * Says how many halvings, up to `wanted`, to leave to the decoder. */
+static int
+jpx_reduction(opj_codec_t *codec, const opj_image_t *jpx, int wanted)
+{
+	opj_codestream_info_v2_t *info = NULL;
+	int k;
+
+	/* Halving a picture that starts elsewhere would move it. */
+	if (wanted <= 0 || jpx->x0 != 0 || jpx->y0 != 0)
+		return 0;
+	info = opj_get_cstr_info(codec);
+	if (!info || !info->m_default_tile_info.tccp_info)
+		wanted = 0;
+	for (k = 0; wanted && k < (int)info->nbcomps; k++)
+		wanted = fz_mini(wanted, (int)info->m_default_tile_info.tccp_info[k].numresolutions - 1);
+	opj_destroy_cstr_info(&info);
+	return wanted > 0 && opj_set_decoded_resolution_factor(codec, wanted) ? wanted : 0;
+}
+
+/* `halvings` says how many times the picture may be halved, and then how many
+ * times it was. */
 static fz_pixmap *
-jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_t size, fz_colorspace *defcs, int onlymeta)
+jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_t size, fz_colorspace *defcs, int onlymeta, int *halvings)
 {
 	fz_pixmap *img = NULL;
 	opj_dparameters_t params;
@@ -447,6 +556,8 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 		opj_destroy_codec(codec);
 		fz_throw(ctx, FZ_ERROR_LIBRARY, "j2k decode failed");
 	}
+	if (!onlymeta && jpx_threads(size) > 1)
+		opj_codec_set_threads(codec, jpx_threads(size));
 
 	stream = opj_stream_default_create(OPJ_TRUE);
 	sb.data = data;
@@ -467,8 +578,23 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 		fz_throw(ctx, FZ_ERROR_LIBRARY, "Failed to read JPX header");
 	}
 
+	*halvings = onlymeta || fz_colorspace_is_indexed(ctx, defcs) ? 0 : jpx_reduction(codec, jpx, *halvings);
+
 	if (!onlymeta)
 	{
+		/* Cove: OpenJPEG keeps four bytes per sample and allocates them all
+		 * before it reads any image data. A hundred bytes can ask for any size. */
+		uint64_t samples = 0;
+		for (k = 0; k < (int)jpx->numcomps; k++)
+			samples += (uint64_t)jpx->comps[k].w * jpx->comps[k].h;
+		if (samples > JPX_MAX_SAMPLES)
+		{
+			opj_stream_destroy(stream);
+			opj_destroy_codec(codec);
+			opj_image_destroy(jpx);
+			fz_throw(ctx, FZ_ERROR_LIMIT, "JPX image is too large");
+		}
+
 		if (!opj_decode(codec, stream, jpx))
 		{
 			opj_stream_destroy(stream);
@@ -615,6 +741,9 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 		return NULL;
 	}
 
+	w = (w + (1 << *halvings) - 1) >> *halvings;
+	h = (h + (1 << *halvings) - 1) >> *halvings;
+
 	fz_try(ctx)
 	{
 		a = !!a; /* ignore any superfluous alpha channels */
@@ -641,8 +770,8 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 	return img;
 }
 
-fz_pixmap *
-fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *defcs)
+static fz_pixmap *
+load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *defcs, int *halvings)
 {
 	fz_jpxd state = { 0 };
 	fz_pixmap *pix = NULL;
@@ -650,7 +779,7 @@ fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspa
 	fz_try(ctx)
 	{
 		fz_opj_lock(ctx);
-		pix = jpx_read_image(ctx, &state, data, size, defcs, 0);
+		pix = jpx_read_image(ctx, &state, data, size, defcs, 0, halvings);
 	}
 	fz_always(ctx)
 		fz_opj_unlock(ctx);
@@ -660,15 +789,41 @@ fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspa
 	return pix;
 }
 
+fz_pixmap *
+fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *defcs, int *l2factor)
+{
+	int halvings = l2factor ? *l2factor : 0;
+	fz_pixmap *pix = NULL;
+
+	fz_try(ctx)
+		pix = load_jpx(ctx, data, size, defcs, &halvings);
+	fz_catch(ctx)
+	{
+		/* A part of the picture may have fewer sizes than its header says. */
+		if (halvings == 0 || fz_caught(ctx) == FZ_ERROR_SYSTEM)
+			fz_rethrow(ctx);
+		fz_ignore_error(ctx);
+	}
+	if (!pix)
+	{
+		halvings = 0;
+		pix = load_jpx(ctx, data, size, defcs, &halvings);
+	}
+	if (l2factor)
+		*l2factor -= halvings;
+	return pix;
+}
+
 void
 fz_load_jpx_info(fz_context *ctx, const unsigned char *data, size_t size, int *wp, int *hp, int *xresp, int *yresp, fz_colorspace **cspacep, fz_colorspace *defcs)
 {
 	fz_jpxd state = { 0 };
+	int halvings = 0;
 
 	fz_try(ctx)
 	{
 		fz_opj_lock(ctx);
-		jpx_read_image(ctx, &state, data, size, defcs, 1);
+		jpx_read_image(ctx, &state, data, size, defcs, 1, &halvings);
 	}
 	fz_always(ctx)
 		fz_opj_unlock(ctx);
@@ -685,7 +840,7 @@ fz_load_jpx_info(fz_context *ctx, const unsigned char *data, size_t size, int *w
 #else /* FZ_ENABLE_JPX */
 
 fz_pixmap *
-fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *defcs)
+fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, fz_colorspace *defcs, int *l2factor)
 {
 	fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "JPX support disabled");
 }

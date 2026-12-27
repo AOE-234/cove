@@ -28,17 +28,18 @@ settings-appearance = 外觀
 settings-colors = 顏色
 settings-windows = 視窗
 settings-default-app = 預設 App
-settings-default-app-label = 使用 Cove 開啟檔案
+settings-default-app-label = 使用 prev 開啟檔案
 settings-default-app-note-macos = macOS 會要求逐一確認每種類型：PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP 和 AVIF。
-settings-default-app-status = { $total } 種檔案類型中有 { $set } 種使用 Cove 開啟。
+settings-default-app-status = { $total } 種檔案類型中有 { $set } 種使用 prev 開啟。
 settings-default-app-button = 設為預設
-settings-default-app-no-bundle = 請從 Cove.app 開啟 Cove，才能將其設為預設。
-settings-default-app-failed = 無法將 Cove 設為預設：{ $error }
+settings-default-app-no-bundle = 請從 prev.app 開啟 prev，才能將其設為預設。
+settings-default-app-failed = 無法將 prev 設為預設：{ $error }
 settings-storage = 儲存位置
-settings-version = Cove { $version }（{ $build }）
+settings-version = prev { $version }（{ $build }）
 
 ## Markup toolbar
 
+markup-tool-select = 選取
 markup-tool-area = 矩形選取
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = 標示重點
@@ -54,6 +55,7 @@ markup-fill-color = 填滿顏色
 markup-text-style = 文字樣式
 markup-text-bold = 粗體
 markup-text-italic = 斜體
+markup-text-box-color = 文字方塊顏色
 markup-delete = 刪除
 markup-undo = 還原
 markup-redo = 重做
@@ -147,14 +149,14 @@ signature-no-data-folder = 沒有資料夾可存放資料：未設定 HOME
 signature-removing-stopped = 移除已中斷
 signature-saving-stopped = 儲存已中斷
 signature-reading-stopped = 讀取已中斷
-signature-not-an-image = 該檔案不是 Cove 可讀取的影像
+signature-not-an-image = 該檔案不是 prev 可讀取的影像
 signature-no-frames = 該影像沒有影格
 signature-not-found = 影像中找不到簽名
 
 ## Dragging
 
 drag-pages-need-document = 頁面可以拖放到文件上。
-drag-image-unsupported = Cove 無法開啟此影像。
+drag-image-unsupported = prev 無法開啟此影像。
 # $error is a lowercase reason or a technical message.
 drag-area-failed = 無法拖移該區域：{ $error }
 drag-pages-failed = 無法拖移頁面：{ $error }
@@ -174,7 +176,7 @@ drag-file-image = 影像
 ## PDF window
 
 pdf-opening = 正在開啟…
-pdf-open-failed = Cove 無法開啟此文件
+pdf-open-failed = prev 無法開啟此文件
 pdf-no-pages = 此文件沒有頁面。
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = 文件已關閉
@@ -280,7 +282,7 @@ pages-no-redactions = 沒有可套用的塗黑。
 pages-redactions-applied = 已套用 { $count } 處塗黑。
 pages-forget-versions-failed = 無法刪除先前的版本：{ $error }
 pages-redact-title = 要套用塗黑嗎？
-pages-redact-body = { $count } 處標記下的文字、影像和繪圖將從文件中永久移除，標記會變成黑色方塊。此動作無法還原，而且 Cove 保留的此檔案先前版本也會被刪除。
+pages-redact-body = { $count } 處標記下的文字、影像和繪圖將從文件中永久移除，標記會變成黑色方塊。此動作無法還原，而且 prev 保留的此檔案先前版本也會被刪除。
 # Button that applies redactions.
 pages-redact-apply = 套用
 
@@ -329,8 +331,8 @@ pages-export-stopped = 輸出已中斷
 app-start-open = 開啟…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }：此檢視器尚未完成。
-app-cannot-open = Cove 無法開啟此類檔案。
-app-cannot-read = Cove 無法讀取此檔案：{ $error }
+app-cannot-open = prev 無法開啟此類檔案。
+app-cannot-read = prev 無法讀取此檔案：{ $error }
 app-kind-pdf = PDF 文件
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format } 影像
@@ -385,6 +387,7 @@ dialog-filter-svg = SVG 繪圖
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = 選擇簽名資料夾
 dialog-choose-versions = 選擇版本記錄資料夾
+dialog-choose-bookmarks = 選擇書籤檔案
 
 ## Command line
 
@@ -419,6 +422,7 @@ settings-appearance-system = 系統
 settings-appearance-light = 淺色
 settings-appearance-dark = 深色
 settings-system-accent-note = 顏色是根據系統的強調色產生。
+settings-system-accent-none = 系統沒有強調色，因此 prev 會使用下方選擇的顏色。
 settings-accent-chosen-note = 顏色是根據下方選擇的顏色產生。
 settings-animations = 動畫
 settings-animations-note = 滑動的列、面板和頁面，以及柔和淡入淡出的選單和對話框。
@@ -432,14 +436,14 @@ settings-storage-bookmarks = 書籤檔案
 settings-storage-apply = 套用
 settings-storage-choose = 選擇…
 # $file is where the settings file is.
-settings-storage-note = 已存放在舊位置的檔案會留在原處；若要繼續使用，請將它們搬移過去。Cove 的 App 設定儲存在 { $file }。
+settings-storage-note = 已存放在舊位置的檔案會留在原處；若要繼續使用，請將它們搬移過去。prev 的 App 設定儲存在 { $file }。
 settings-save-failed = 無法儲存設定：{ $error }
 settings-no-location = 沒有存放設定的位置：未設定 HOME
-settings-full-path = 請使用完整路徑，例如 ~/Documents/Cove。
+settings-full-path = 請使用完整路徑，例如 ~/Documents/prev。
 settings-path-is-folder = { $path } 是資料夾，不是檔案。
 settings-folder-missing = 資料夾 { $path } 不存在。請先建立它，或選擇一個資料夾。
 settings-path-is-file = { $path } 是檔案，不是資料夾。
-settings-cannot-write = Cove 無法寫入 { $path }：{ $error }。
+settings-cannot-write = prev 無法寫入 { $path }：{ $error }。
 
 ## Export dialog
 
@@ -451,6 +455,8 @@ export-quality = 品質
 export-size = 大小
 # Button that goes on to choose where to save the export.
 export-choose = 輸出…
+export-menu-export = 輸出…
+export-menu-print = 列印…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP（無損）
 # Stands in for a format name in a sentence when the format is unknown.
@@ -476,6 +482,9 @@ export-stopped = 輸出已中斷
 
 ## Image window
 
+# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
+image-marked-no-edit = 含有標示的影像無法編輯。請輸出以保留標示，或刪除標示並關閉標示列。
+
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = 載入已中斷
 image-reverting-stopped = 回復已中斷
@@ -489,6 +498,7 @@ image-keep-original-failed = 無法保留原始版本：{ $error }
 image-save-failed = 無法儲存 { $path }：{ $error }
 image-markup-start-failed = 無法開始標示：{ $error }
 image-cannot-edit = 動畫和 SVG 繪圖無法編輯。
+image-cannot-mark-up = 動畫和 SVG 繪圖無法加上標示。
 image-mark-up-wait = 請等編輯完成後再加上標示。
 image-crop-needs-selection = 請先拖出一個選取範圍（選取工具），再進行裁切。
 image-size-needed = 請輸入以像素為單位的寬度和高度。
@@ -499,7 +509,7 @@ image-cannot-export-animation = 目前尚無法輸出動畫。
 image-drop-pages = 頁面可以拖放到文件上。
 image-drag-failed = 無法開始拖移。
 image-picture-save-failed = 無法將影像儲存到「下載」資料夾。
-image-open-failed = Cove 無法開啟此影像
+image-open-failed = prev 無法開啟此影像
 image-opening = 正在開啟…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = 名稱與格式不符
@@ -575,7 +585,7 @@ image-close-anyway = 仍要關閉
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = 讀取已中斷
-markdown-read-failed = Cove 無法讀取此檔案
+markdown-read-failed = prev 無法讀取此檔案
 markdown-draw-failed = 無法繪製文件
 # Under the export's size choices.
 markdown-export-size = 整份文件，{ $width } × { $height } 像素
@@ -676,7 +686,7 @@ error-exif-malformed = EXIF 資料格式錯誤
 error-settings-read = 無法讀取設定：{ $detail }
 error-settings-invalid = 設定無效：{ $detail }
 error-remove-location = 無法移除位置：{ $error }
-error-location-unsupported = 只能從 JPEG、PNG、HEIC、WebP 和 TIFF 檔案移除位置資訊
+error-location-unsupported = 只能從 JPEG、PNG、WebP 和 TIFF 檔案移除位置資訊
 error-xmp-unsupported = 關鍵字和描述只能儲存在 JPEG、PNG 和 WebP 檔案中
 
 ## Formats
@@ -685,13 +695,13 @@ error-xmp-unsupported = 關鍵字和描述只能儲存在 JPEG、PNG 和 WebP �
 format-camera-raw = 相機 RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = 關於 Cove
+menu-about = 關於 prev
 menu-settings = 設定…
 menu-services = 服務
-menu-hide = 隱藏 Cove
+menu-hide = 隱藏 prev
 menu-hide-others = 隱藏其他
 menu-show-all = 顯示全部
-menu-quit = 結束 Cove
+menu-quit = 結束 prev
 menu-file = 檔案
 menu-open = 打開…
 menu-clear-recent = 清除選單
@@ -711,6 +721,8 @@ menu-find-next = 尋找下一個
 menu-find-previous = 尋找上一個
 menu-view = 顯示方式
 menu-hide-sidebar = 隱藏側邊欄
+menu-thumbnails = 縮覽圖
+menu-contents = 目錄
 menu-notes = 重點標示與附註
 menu-bookmarks = 書籤
 menu-zoom-in = 放大
@@ -743,13 +755,13 @@ menu-bring-all-to-front = 將此程式所有視窗移至最前
 settings-tab-general = 一般
 settings-tab-agents = 代理程式
 settings-allow-outside-control = 允許外部控制
-settings-allow-outside-control-note = AI 代理程式可以透過 prev --mcp 讀取和變更你在 Cove 中的檔案。每個新的代理程式接入前，Cove 都會先詢問。
+settings-allow-outside-control-note = AI 代理程式可以透過 prev --mcp 讀取和變更你在 prev 中的檔案。每個新的代理程式接入前，prev 都會先詢問。
 # $agents is a list of agent names.
 settings-allowed-agents = 已允許：{ $agents }
 settings-forget-agents = 忘記
 # $agent is the agent's name.
-agent-prompt-title = 要允許 { $agent } 控制 Cove 嗎？
-agent-prompt-body = { $agent } 要求使用 Cove 的外部控制，以讀取和變更你開啟的檔案。你可以在「設定」中關閉外部控制。
+agent-prompt-title = 要允許 { $agent } 控制 prev 嗎？
+agent-prompt-body = { $agent } 要求使用 prev 的外部控制，以讀取和變更你開啟的檔案。你可以在「設定」中關閉外部控制。
 agent-prompt-allow = 允許
 agent-prompt-deny = 不允許
 settings-ask-before-note = 代理程式執行以下操作前先詢問：
@@ -761,7 +773,7 @@ agent-ask-read = 要允許 { $agent } 讀取這個檔案嗎？
 agent-ask-view = 要允許 { $agent } 變更顯示方式嗎？
 agent-ask-markup = 要允許 { $agent } 為這個檔案加上標示嗎？
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } 要求使用「{ $tool }」。你可以在「設定」中選擇 Cove 要詢問哪些操作。
+agent-ask-body = { $agent } 要求使用「{ $tool }」。你可以在「設定」中選擇 prev 要詢問哪些操作。
 
 ## The assistant
 settings-tab-assistant = 助理
@@ -792,7 +804,7 @@ settings-assistant-change-key = 更改金鑰
 settings-assistant-key-refused = { $provider } 拒絕了這個金鑰。請檢查是否從正確的帳號完整複製了金鑰。
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } 正在 { $address } 執行。
-settings-assistant-no-server = Cove 在這部電腦上找不到正在執行的 { $provider }。請啟動它，或在下方輸入它的位址。
+settings-assistant-no-server = prev 在這部電腦上找不到正在執行的 { $provider }。請啟動它，或在下方輸入它的位址。
 settings-assistant-get-server = 取得 { $provider }
 settings-assistant-look-again = 重新尋找
 # Shows the address field, to use a server on another computer.
@@ -848,7 +860,7 @@ assistant-problem-rate-said = { $provider } 要求降低請求頻率：{ $messag
 assistant-problem-credit = { $provider } 表示帳號沒有餘額。新帳號需要先在 { $provider } 的網站上購買額度，金鑰才能使用；購買後請再試一次。
 assistant-problem-model = { $provider } 沒有名為 { $model } 的模型。請在「設定」中檢查名稱。
 assistant-problem-unavailable = { $provider } 忙碌中或發生問題。請稍後再試。
-assistant-problem-unreachable = Cove 無法連線到 { $provider }。請檢查網路連線，或確認伺服器正在執行。
+assistant-problem-unreachable = prev 無法連線到 { $provider }。請檢查網路連線，或確認伺服器正在執行。
 assistant-problem-refused = { $model } 拒絕回答。
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } 未回答：{ $message }

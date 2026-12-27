@@ -46,7 +46,9 @@ typedef struct {
     int SBSTRIPS;
     /* int SBNUMSYMS; */
     /* SBSYMCODES */
-    /* SBSYMCODELEN */
+    /* With SBHUFF, when not 0: every symbol ID is this many bits, and no
+       table of symbol ID codes comes first. For symbols built from others. */
+    int SBSYMCODELEN;
     /* SBSYMS */
     Jbig2HuffmanTable *SBHUFFFS;
     Jbig2HuffmanTable *SBHUFFDS;
@@ -74,7 +76,7 @@ int
 jbig2_decode_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
                          const Jbig2TextRegionParams *params,
                          const Jbig2SymbolDict *const *dicts, const uint32_t n_dicts,
-                         Jbig2Image *image, const byte *data, const size_t size, Jbig2ArithCx *GR_stats, Jbig2ArithState *as, Jbig2WordStream *ws);
+                         Jbig2Image *image, const byte *data, const size_t size, Jbig2ArithCx *GR_stats, Jbig2ArithState *as, Jbig2HuffmanState *hs);
 
 int jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const uint8_t *segment_data);
 

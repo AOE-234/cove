@@ -60,7 +60,7 @@ int
 jbig2_decode_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
                          const Jbig2TextRegionParams *params,
                          const Jbig2SymbolDict *const *dicts, const uint32_t n_dicts,
-                         Jbig2Image *image, const byte *data, const size_t size, Jbig2ArithCx *GR_stats, Jbig2ArithState *as, Jbig2WordStream *ws)
+                         Jbig2Image *image, const byte *data, const size_t size, Jbig2ArithCx *GR_stats, Jbig2ArithState *as, Jbig2HuffmanState *hs)
 {
     /* relevant bits of 6.4.4 */
     uint32_t NINSTANCES;
@@ -79,7 +79,6 @@ jbig2_decode_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
     Jbig2Image *IB = NULL;
     Jbig2Image *IBO = NULL;
     Jbig2Image *refimage = NULL;
-    Jbig2HuffmanState *hs = NULL;
     Jbig2HuffmanTable *SBSYMCODES = NULL;
     int code = 0;
     int RI;
@@ -90,7 +89,7 @@ jbig2_decode_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
     }
     jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, segment->number, "symbol list contains %d glyphs in %d dictionaries", SBNUMSYMS, n_dicts);
 
-    if (params->SBHUFF) {
+    if (params->SBHUFF && params->SBSYMCODELEN == 0) {
         Jbig2HuffmanTable *runcodes = NULL;
         Jbig2HuffmanParams runcodeparams;
         Jbig2HuffmanLine runcodelengths[35];
@@ -99,9 +98,6 @@ jbig2_decode_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
         int err, len, range, r;
 
         jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, segment->number, "huffman coded text region");
-        hs = jbig2_huffman_new(ctx, ws);
-        if (hs == NULL)
-            return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate text region");
 
         /* 7.4.3.1.7 - decode symbol ID Huffman table */
         /* this is actually part of the segment header, but it is more
@@ -220,10 +216,8 @@ cleanup1:
         jbig2_free(ctx->allocator, symcodelengths);
         jbig2_release_huffman_table(ctx, runcodes);
 
-        if (SBSYMCODES == NULL) {
-            jbig2_huffman_free(ctx, hs);
+        if (SBSYMCODES == NULL)
             return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to construct symbol ID huffman table");
-        }
     }
 
     /* 6.4.5 (1) */
@@ -331,7 +325,9 @@ cleanup1:
             T = STRIPT + CURT;
 
             /* (3b.iv) / 6.4.10 - decode the symbol ID */
-            if (params->SBHUFF) {
+            if (params->SBHUFF && params->SBSYMCODELEN) {
+                ID = jbig2_huffman_get_bits(hs, params->SBSYMCODELEN, &code);
+            } else if (params->SBHUFF) {
                 ID = jbig2_huffman_get(hs, SBSYMCODES, &code);
             } else {
                 code = jbig2_arith_iaid_decode(ctx, params->IAID, as, (int *)&ID);
@@ -434,7 +430,10 @@ cleanup1:
                     rparams.GRREFERENCEDY = (RDH >> 1) + RDY;
                     rparams.TPGRON = 0;
                     memcpy(rparams.grat, params->sbrat, 4);
-                    code = jbig2_decode_refinement_region(ctx, segment, &rparams, as, refimage, GR_stats);
+                    if (params->SBHUFF)
+                        code = jbig2_decode_refinement_region_huffman(ctx, segment, &rparams, hs, data, size, BMSIZE, refimage, GR_stats);
+                    else
+                        code = jbig2_decode_refinement_region(ctx, segment, &rparams, as, refimage, GR_stats);
                     if (code < 0) {
                         jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode refinement region");
                         goto cleanup2;
@@ -444,10 +443,8 @@ cleanup1:
                     IBO = NULL;
                     IB = refimage;
                     refimage = NULL;
-                }
-
-                /* 6.4.11 (7) */
-                if (params->SBHUFF) {
+                } else if (params->SBHUFF) {
+                    /* 6.4.11 (7) */
                     code = jbig2_huffman_advance(hs, BMSIZE);
                     if (code < 0) {
                         jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to advance after huffman decoding refinement region");
@@ -563,10 +560,7 @@ cleanup2:
     jbig2_image_release(ctx, refimage);
     jbig2_image_release(ctx, IBO);
     jbig2_image_release(ctx, IB);
-    if (params->SBHUFF) {
-        jbig2_release_huffman_table(ctx, SBSYMCODES);
-    }
-    jbig2_huffman_free(ctx, hs);
+    jbig2_release_huffman_table(ctx, SBSYMCODES);
 
     return code;
 }
@@ -589,6 +583,7 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
     int code = 0;
     Jbig2WordStream *ws = NULL;
     Jbig2ArithState *as = NULL;
+    Jbig2HuffmanState *hs = NULL;
     uint32_t table_index = 0;
     const Jbig2HuffmanParams *huffman_params = NULL;
 
@@ -645,20 +640,16 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
 
         if (huffman_flags & 0x8000)
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "reserved bit 15 of text region huffman flags is not zero");
-    } else {                    /* arithmetic coding */
+    }
 
-        /* 7.4.3.1.3 */
+    /* 7.4.3.1.3 */
+    if (params.SBREFINE && !params.SBRTEMPLATE) {
         if (segment->data_length - offset < 4) {
             code = jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "segment too short");
             goto cleanup2;
         }
-        if ((params.SBREFINE) && !(params.SBRTEMPLATE)) {
-            params.sbrat[0] = segment_data[offset];
-            params.sbrat[1] = segment_data[offset + 1];
-            params.sbrat[2] = segment_data[offset + 2];
-            params.sbrat[3] = segment_data[offset + 3];
-            offset += 4;
-        }
+        memcpy(params.sbrat, segment_data + offset, 4);
+        offset += 4;
     }
 
     /* 7.4.3.1.4 */
@@ -941,16 +932,22 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
         goto cleanup2;
     }
 
-    as = jbig2_arith_new(ctx, ws);
-    if (as == NULL) {
-        code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate arithmetic coding context when handling text region image");
-        goto cleanup3;
-    }
-
-    if (!params.SBHUFF) {
+    if (params.SBHUFF) {
+        hs = jbig2_huffman_new(ctx, ws);
+        if (hs == NULL) {
+            code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate huffman coding context when handling text region image");
+            goto cleanup3;
+        }
+    } else {
         uint8_t SBSYMCODELEN;
         uint32_t index;
         uint32_t SBNUMSYMS = 0;
+
+        as = jbig2_arith_new(ctx, ws);
+        if (as == NULL) {
+            code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate arithmetic coding context when handling text region image");
+            goto cleanup3;
+        }
 
         for (index = 0; index < n_dicts; index++) {
             SBNUMSYMS += dicts[index]->n_symbols;
@@ -983,7 +980,7 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
 
     code = jbig2_decode_text_region(ctx, segment, &params,
                                     (const Jbig2SymbolDict * const *)dicts, n_dicts, image,
-                                    segment_data + offset, segment->data_length - offset, GR_stats, as, ws);
+                                    segment_data + offset, segment->data_length - offset, GR_stats, as, hs);
     if (code < 0) {
         jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode text region image data");
         goto cleanup5;
@@ -1020,6 +1017,7 @@ cleanup4:
     }
 
 cleanup3:
+    jbig2_huffman_free(ctx, hs);
     jbig2_free(ctx->allocator, as);
     jbig2_word_stream_buf_free(ctx, ws);
 

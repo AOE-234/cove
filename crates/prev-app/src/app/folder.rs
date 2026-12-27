@@ -32,6 +32,7 @@ pub(super) fn files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
             continue;
         };
         if !(filetype::EXTENSIONS.contains(&ext.as_str())
+            || filetype::MARKDOWN_EXTENSIONS.contains(&ext.as_str())
             || image_window::image_source_by_extension(&path).is_some())
             || entry.file_name().as_encoded_bytes().starts_with(b".")
         {
@@ -129,7 +130,7 @@ impl Prev {
         saved.map_err(|error| self.folder_failed(error)).is_ok()
     }
 
-    pub(super) fn change_preferences(&mut self, doc: DocId, edit: impl FnOnce(&mut Preferences)) {
+    fn change_preferences(&mut self, doc: DocId, edit: impl FnOnce(&mut Preferences)) {
         self.folder_owner = Some(doc);
         let Some((prefs, path)) = self.grading.as_ref().zip(folder_choices_file()) else {
             return self.folder_failed(std::io::Error::other("folder settings unavailable"));

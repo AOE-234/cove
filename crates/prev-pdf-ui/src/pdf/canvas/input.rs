@@ -184,13 +184,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         let to_document = |point: iced::Point| (point.x - bounds.x, point.y - bounds.y);
         // The viewer's copy is a message behind: a press and its release
         // that come together would otherwise leave a pan going.
-        let left = matches!(event, Event::Mouse(mouse::Event::CursorLeft))
-            && !winit::platform::scroll_touch::button_down();
-        if ((left || matches!(event, Event::Window(window::Event::Unfocused)))
-            && state.input.panning)
+        if (matches!(
+            event,
+            Event::Window(window::Event::Unfocused) | Event::Mouse(mouse::Event::CursorLeft)
+        ) && state.input.panning)
             || self.viewer.hand_drag.get() == HandDrag::Interrupted
             || (self.viewer.hand_drag.get() == HandDrag::Held
-                && (!self.viewer.hand_active() || left))
+                && (!self.viewer.hand_active()
+                    || matches!(event, Event::Mouse(mouse::Event::CursorLeft))))
         {
             self.viewer.hand_drag.set(HandDrag::Idle);
             state.input.panning = false;
@@ -318,7 +319,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             && let Some(at) = cursor.position_over(*viewport)
         {
             let (x, y) = to_document(at);
-            shell.publish(open(x, y));
+            if self.viewer.layout.hit(x, y).is_some() {
+                shell.publish(open(x, y));
+            }
             shell.capture_event();
             return;
         }
@@ -519,12 +522,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             // A drag out of the window took the pointer, and with it the
             // release; the press is over. Finish any active erase cleanly so
             // the eraser can never remain stuck after leaving the window.
-            // A mark being made, moved or reshaped goes on, as does selecting
-            // text: the pointer and its release still come here from outside.
+            // A mark being made, moved or reshaped goes on: its pointer and
+            // its release still come here from outside the window.
             Event::Mouse(mouse::Event::CursorLeft)
                 if (state.pressed || self.viewer.eraser_active())
-                    && !self.viewer.shaping_mark()
-                    && !self.viewer.is_dragging_selection() =>
+                    && !self.viewer.shaping_mark() =>
             {
                 let was_eraser =
                     self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();

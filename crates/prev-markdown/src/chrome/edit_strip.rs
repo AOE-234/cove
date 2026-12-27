@@ -10,10 +10,6 @@ const TOOL: f32 = 28.;
 const INSET: f32 = 6.;
 const BESIDE: f32 = 400.;
 const TITLED: f32 = 456.;
-/// The heights of its rows: the second holds the tools a narrow window has
-/// no room for beside the pane switcher.
-const FIRST_ROW: f32 = 36.;
-const SECOND_ROW: f32 = 34.;
 const MENU: f32 = 184.;
 
 fn symbol<'a>(format: Format, tint: bar::SymbolTint) -> Element<'a, Message> {
@@ -46,7 +42,9 @@ impl MarkdownWindow {
 
     fn format_tools(&self) -> Element<'_, Message> {
         let ready = self.formatting();
-        let on = |format| ready && self.edit.has_format(format);
+        let source = self.edit.text();
+        let selection = self.edit.selected();
+        let on = |format| ready && crate::format::active(source, &selection, format);
         let tint = |lit| match (ready, lit) {
             (false, _) => bar::SymbolTint::Disabled,
             (true, true) => bar::SymbolTint::Active,
@@ -125,40 +123,6 @@ impl MarkdownWindow {
             .into()
     }
 
-    /// The pane that shows, and whether the window has room for Split.
-    fn edit_pane(&self, width: f32) -> (crate::edit::EditPane, bool) {
-        use crate::edit::EditPane;
-        let allow_split = width >= 900.0
-            || self.split_orientation == prev_store::settings::SplitOrientation::Horizontal;
-        if !allow_split && self.edit.pane == EditPane::Split {
-            (EditPane::Source, allow_split)
-        } else {
-            (self.edit.pane, allow_split)
-        }
-    }
-
-    /// The room beside the pane switcher.
-    fn edit_strip_room(&self, width: f32) -> f32 {
-        let (pane, allow_split) = self.edit_pane(width);
-        let segments = if allow_split { 200. } else { 134. };
-        let flip = if pane == crate::edit::EditPane::Split {
-            32.
-        } else {
-            0.
-        };
-        width - segments - flip
-    }
-
-    /// One or two rows of tools and the line under them.
-    pub(super) fn edit_strip_height(&self, width: f32) -> f32 {
-        let second = if self.edit_strip_room(width) >= BESIDE {
-            0.
-        } else {
-            SECOND_ROW
-        };
-        FIRST_ROW + second + 1.
-    }
-
     pub(crate) fn edit_strip(&self, width: f32) -> Element<'_, Message> {
         use crate::edit::EditPane;
         let dirty = self.edit.is_dirty();
@@ -182,7 +146,13 @@ impl MarkdownWindow {
                 color: Some(bar::ink(t)),
             });
 
-        let (effective_pane, allow_split) = self.edit_pane(width);
+        let allow_split = width >= 900.0
+            || self.split_orientation == prev_store::settings::SplitOrientation::Horizontal;
+        let effective_pane = if !allow_split && self.edit.pane == EditPane::Split {
+            EditPane::Source
+        } else {
+            self.edit.pane
+        };
         let mut segs = row![].spacing(2).align_y(Center);
         let seg = |label: String, pane: EditPane| {
             let active = effective_pane == pane;
@@ -198,6 +168,7 @@ impl MarkdownWindow {
             segs = segs.push(seg(crate::fl!("markdown-split"), EditPane::Split));
         }
         segs = segs.push(seg(crate::fl!("markdown-preview"), EditPane::Preview));
+        let segments = if allow_split { 200. } else { 134. };
         let panes: &[EditPane] = if allow_split {
             &[EditPane::Source, EditPane::Split, EditPane::Preview]
         } else {
@@ -267,13 +238,7 @@ impl MarkdownWindow {
             .style(move |t, status| {
                 let s = ui::Scheme::of(t);
                 let (bg, fg) = if !can_save {
-                    // Dark's faint ink all but vanishes on this fill.
-                    let ink = if s.dark {
-                        s.on_surface.scale_alpha(0.5)
-                    } else {
-                        s.disabled
-                    };
-                    (s.tool_sel, ink)
+                    (s.tool_sel, s.disabled)
                 } else {
                     match status {
                         button::Status::Hovered => (s.filled_hover, s.on_filled),
@@ -296,7 +261,12 @@ impl MarkdownWindow {
         );
 
         let right = row![done_btn, save_btn].spacing(6).align_y(Center);
-        let room = self.edit_strip_room(width);
+        let flip = if effective_pane == EditPane::Split {
+            32.
+        } else {
+            0.
+        };
+        let room = width - segments - flip;
         let one_row = room >= BESIDE;
         let tools = row![self.format_tools()].padding(padding::left(-INSET));
         let mut first = row![].spacing(8).align_y(Center);
@@ -304,7 +274,7 @@ impl MarkdownWindow {
         if one_row {
             first = first.push(tools).push(space().width(2));
         } else {
-            second = Some(container(tools).height(SECOND_ROW).padding([0, 14]));
+            second = Some(container(tools).height(34).padding([0, 14]));
         }
         if !one_row || room >= TITLED {
             first = first.push(title);
@@ -315,10 +285,7 @@ impl MarkdownWindow {
             .push(switcher)
             .push(space().width(Fill))
             .push(right);
-        let first = container(first)
-            .height(FIRST_ROW)
-            .padding([0, 14])
-            .align_y(Center);
+        let first = container(first).height(36).padding([0, 14]).align_y(Center);
         let strip = container(column![first].push(second))
             .width(Fill)
             .style(|t| {

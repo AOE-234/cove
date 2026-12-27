@@ -126,10 +126,6 @@ impl PdfWindow {
                 | Action::RotateRight
                 | Action::Crop
         );
-        let naming = self.page_input.is_some() || self.editing_note_folder.is_some();
-        if naming && (edit || matches!(action, Action::ToggleBookmark | Action::Sharpen)) {
-            return Some(Task::none());
-        }
         if self.sheet_open() && action != Action::Escape && (edit || self.name_popover.is_none()) {
             return (!is_window_action(action)).then(Task::none);
         }

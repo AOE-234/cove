@@ -479,7 +479,7 @@ jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
     }
 
     /* 6.6.5 point 1. Fill bitmap with HDEFPIXEL */
-    memset(image->data, params->HDEFPIXEL, image->stride * image->height);
+    jbig2_image_clear(ctx, image, params->HDEFPIXEL);
 
     /* 6.6.5 point 2. compute HSKIP according to 6.6.5.1 */
     if (params->HENABLESKIP == 1) {
@@ -644,6 +644,12 @@ jbig2_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_
     /* todo: retain GB_stats? */
     if (!params.HMMR) {
         jbig2_free(ctx->allocator, GB_stats);
+    }
+
+    if ((segment->flags & 63) == 20) {
+        /* intermediate region: a later segment refers to it */
+        segment->result = image;
+        return 0;
     }
 
     code = jbig2_page_add_result(ctx, &ctx->pages[ctx->current_page], image, region_info.x, region_info.y, region_info.op);

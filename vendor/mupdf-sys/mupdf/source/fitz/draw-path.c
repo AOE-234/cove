@@ -349,12 +349,14 @@ typedef struct sctx
 	int not_just_moves;
 	int from_bezier;
 	fz_point cur;
+	float top, bottom; /* Cove: see beside */
 
 	fz_rect rect;
 	const float *dash_list;
 	float dash_phase;
 	int dash_len;
-	float dash_total;
+	int dash_turn; /* after this many lengths the pattern repeats */
+	double dash_period; /* and these are as long as this */
 	int toggle, cap;
 	int offset;
 	float phase;
@@ -446,7 +448,9 @@ fz_add_arc(fz_context *ctx, sctx *s,
 	int n, i;
 
 	r = fabsf(s->linewidth);
-	theta = 2 * FZ_SQRT2 * sqrtf(s->flatness / r);
+	/* Cove: below this ratio the arc is flatter than a float of size r can
+	 * hold, and more segments would only repeat points. */
+	theta = 2 * FZ_SQRT2 * sqrtf(fz_max(s->flatness / r, FLT_EPSILON));
 	th0 = atan2f(y0, x0);
 	th1 = atan2f(y1, x1);
 
@@ -687,7 +691,6 @@ do_linecap(fz_context *ctx, sctx *s, float bx, float by, fz_linecap linecap, int
 	case FZ_LINECAP_ROUND:
 	{
 		int i;
-		/* Cove: as in fz_add_arc, so a huge width takes thousands of steps, not billions. */
 		int n = ceilf(FZ_PI / (2.0f * FZ_SQRT2 * sqrtf(fz_max(flatness / linewidth, FLT_EPSILON))));
 		float ox = bx - dlx;
 		float oy = by - dly;
@@ -826,6 +829,18 @@ fz_stroke_moveto(fz_context *ctx, void *s_, float x, float y)
 	s->dirn_y = 0;
 }
 
+/* Cove: -1 for a point so far above what is being drawn that nothing around it
+ * reaches that, 1 for one as far below, and 0 for any other. In a page with
+ * many lines most of them are beside the strip or tile. */
+static int
+beside(const sctx *s, float x, float y)
+{
+	float bx = s->ctm.b * x, dy = s->ctm.d * y;
+	float ty = bx + dy + s->ctm.f;
+	float rounding = (fabsf(bx) + fabsf(dy) + fabsf(s->ctm.f)) * 1e-6f;
+	return ty + rounding < s->top ? -1 : ty - rounding > s->bottom;
+}
+
 static void
 fz_stroke_lineto_aux(fz_context *ctx, sctx *s, float x, float y, int from_bezier, float dirn_x, float dirn_y)
 {
@@ -834,6 +849,7 @@ fz_stroke_lineto_aux(fz_context *ctx, sctx *s, float x, float y, int from_bezier
 	float dx = x - ox;
 	float dy = y - oy;
 	float dlx, dly;
+	int side;
 
 	s->not_just_moves = 1;
 
@@ -848,11 +864,16 @@ fz_stroke_lineto_aux(fz_context *ctx, sctx *s, float x, float y, int from_bezier
 		return;
 	}
 
-	if (s->sn == 1)
+	side = beside(s, ox, oy);
+	if (s->sn == 1 && side == 0)
 		fz_add_line_join(ctx, s, s->seg[0].x, s->seg[0].y, ox, oy, x, y, s->from_bezier & from_bezier);
 
 #if 1
-	if (0 && dx == 0)
+	if (side != 0 && side == beside(s, x, y))
+	{
+		/* nothing to draw */
+	}
+	else if (0 && dx == 0)
 	{
 		fz_add_vert_rect(ctx, s, ox - dlx, oy, x + dlx, y);
 	}
@@ -907,7 +928,8 @@ fz_stroke_closepath(fz_context *ctx, sctx *s)
 		 * fz_stroke_lineto may exit without doing any processing. This leaves seg[0]->seg[1]
 		 * pointing at the penultimate line segment. Thus this draws a linejoin between that
 		 * penultimate segment and the end segment. This is what we want. */
-		fz_add_line_join(ctx, s, s->seg[0].x, s->seg[0].y, s->beg[0].x, s->beg[0].y, s->beg[1].x, s->beg[1].y, 0);
+		if (beside(s, s->beg[0].x, s->beg[0].y) == 0)
+			fz_add_line_join(ctx, s, s->seg[0].x, s->seg[0].y, s->beg[0].x, s->beg[0].y, s->beg[1].x, s->beg[1].y, 0);
 	}
 	else if (s->cap == FZ_LINECAP_ROUND)
 	{
@@ -1102,285 +1124,110 @@ fz_dash_moveto(fz_context *ctx, struct sctx *s, float x, float y)
 	}
 }
 
-/*
-	Performs: a += (b-a) * i/n
-	allowing for FP inaccuracies that can cause a to "overrun" b.
-*/
-static float advance(float a, float b, float i, float n)
+/* The part of a line that is on screen, from *in to *out as shares of its
+ * length. Of a hidden line that is only its end. */
+static void
+visible_part(fz_rect rect, float ax, float ay, float dx, float dy, double *in, double *out)
 {
-	float d = b - a;
-	float target = a + d * i/n;
+	double start[2] = { ax, ay }, d[2] = { dx, dy };
+	double low[2] = { rect.x0, rect.y0 }, high[2] = { rect.x1, rect.y1 };
+	int i;
 
-	if (d < 0 && target < b)
-		target = b;
-	else if (d > 0 && target > b)
-		target = b;
+	*in = 0;
+	*out = 1;
+	for (i = 0; i < 2; i++)
+	{
+		if (d[i] != 0)
+		{
+			double t0 = (low[i] - start[i]) / d[i];
+			double t1 = (high[i] - start[i]) / d[i];
+			*in = fmax(*in, fmin(t0, t1));
+			*out = fmin(*out, fmax(t0, t1));
+		}
+		else if (start[i] < low[i] || start[i] > high[i])
+			*out = -1;
+	}
+	if (*in > *out)
+		*in = *out = 1;
+}
 
-	return target;
+/* Cove: every dash is placed by its distance from the start of the line, not
+ * from the dash before it. Then those off screen can be left out, a whole
+ * pattern at a time, without moving the others. */
+/* Always moves on: beyond 2^53, adding one to a number leaves it as it is. */
+static double
+skip_patterns(double patterns, double count)
+{
+	return fmax(patterns + count, nextafter(patterns, INFINITY));
 }
 
 static void
 fz_dash_lineto(fz_context *ctx, struct sctx *s, float bx, float by, int from_bezier)
 {
-	float dx, dy, d;
-	float total, used, ratio, tail;
-	float ax, ay;
-	float mx, my;
-	float old_bx = 0, old_by = 0;
-	int n;
+	float ax = s->dash_cur.x;
+	float ay = s->dash_cur.y;
+	float dx = bx - ax;
+	float dy = by - ay;
+	double total = hypot(dx, dy);
+	double first = s->dash_list[s->offset] - s->phase;
+	double last = -s->phase;
+	double patterns = 0, part = 0;
+	double in, out;
+	int done = 0;
 	int dash_cap = s->stroke->dash_cap;
 
-	ax = s->dash_cur.x;
-	ay = s->dash_cur.y;
-	dx = bx - ax;
-	dy = by - ay;
-	used = 0;
-	tail = 0;
-	total = sqrtf(dx * dx + dy * dy);
+	visible_part(s->rect, ax, ay, dx, dy, &in, &out);
+	in *= total;
+	out *= total;
 
-	/* If a is off screen, bring it onto the screen. First
-	 * horizontally... */
-	if ((d = s->rect.x0 - ax) > 0)
+	while (1)
 	{
-		if (bx < s->rect.x0)
+		/* Where the dash or gap we are in ends. */
+		double next = first + patterns * s->dash_period + part;
+		if (!(total > next))
+			break;
+		if (!s->toggle)
 		{
-			/* Entirely off screen */
-			tail = total;
-			old_bx = bx;
-			old_by = by;
-			goto adjust_for_tail;
+			double target = next < in ? in : next > out ? total : next;
+			double skip = floor((target - next) / s->dash_period) - 1;
+			if (skip >= 1)
+			{
+				patterns = skip_patterns(patterns, skip);
+				continue;
+			}
 		}
-		ax = s->rect.x0;	/* d > 0, dx > 0 */
-		goto a_moved_horizontally;
-	}
-	else if (d < 0 && (d = (s->rect.x1 - ax)) < 0)
-	{
-		if (bx > s->rect.x1)
-		{
-			/* Entirely off screen */
-			tail = total;
-			old_bx = bx;
-			old_by = by;
-			goto adjust_for_tail;
-		}
-		ax = s->rect.x1;	/* d < 0, dx < 0 */
-a_moved_horizontally:	/* d and dx have the same sign */
-		assert((d > 0 && dx > 0) || (d < 0 && dx < 0));
-		assert(dx != 0);
-		ay = advance(ay, by, d, dx);
-		used = total * d/dx;
-		total -= used;
-		dx = bx - ax;
-		dy = by - ay;
-	}
-	/* Then vertically... */
-	if ((d = s->rect.y0 - ay) > 0)
-	{
-		if (by < s->rect.y0)
-		{
-			/* Entirely off screen */
-			tail = total;
-			old_bx = bx;
-			old_by = by;
-			goto adjust_for_tail;
-		}
-		ay = s->rect.y0;	/* d > 0, dy > 0 */
-		goto a_moved_vertically;
-	}
-	else if (d < 0 && (d = (s->rect.y1 - ay)) < 0)
-	{
-		if (by > s->rect.y1)
-		{
-			/* Entirely off screen */
-			tail = total;
-			old_bx = bx;
-			old_by = by;
-			goto adjust_for_tail;
-		}
-		ay = s->rect.y1;	/* d < 0, dy < 0 */
-a_moved_vertically:	/* d and dy have the same sign */
-		assert((d > 0 && dy > 0) || (d < 0 && dy < 0));
-		assert(dy != 0);
-		ax = advance(ax, bx, d, dy);
-		d = total * d/dy;
-		total -= d;
-		used += d;
-		dx = bx - ax;
-		dy = by - ay;
-	}
-	if (used != 0.0f)
-	{
-		/* Update the position in the dash array */
-		if (s->toggle)
-		{
-			fz_stroke_lineto(ctx, s, ax, ay, from_bezier);
-		}
-		else
-		{
-			fz_stroke_flush(ctx, s, s->cap, s->stroke->dash_cap);
-			s->cap = s->stroke->dash_cap;
-			fz_stroke_moveto(ctx, s, ax, ay);
-		}
-		used += s->phase;
-		n = used/s->dash_total;
-		used -= n*s->dash_total;
-		if (n & s->dash_len & 1)
-			s->toggle = !s->toggle;
-		while (used >= s->dash_list[s->offset])
-		{
-			used -= s->dash_list[s->offset];
-			s->offset++;
-			if (s->offset == s->dash_len)
-				s->offset = 0;
-			s->toggle = !s->toggle;
-		}
-		if (s->toggle)
-		{
-			fz_stroke_lineto(ctx, s, ax, ay, from_bezier);
-		}
-		else
-		{
-			fz_stroke_flush(ctx, s, s->cap, s->stroke->dash_cap);
-			s->cap = s->stroke->dash_cap;
-			fz_stroke_moveto(ctx, s, ax, ay);
-		}
-		s->phase = used;
-		used = 0;
-	}
-
-	/* Now if bx is off screen, bring it back */
-	if (dx == 0)
-	{
-		/* Earlier stages can have moved a to be b, while leaving it completely off screen. */
-	}
-	else if ((d = bx - s->rect.x0) < 0)
-	{
-		old_bx = bx;
-		old_by = by;
-		bx = s->rect.x0;	/* d < 0, dx < 0 */
-		goto b_moved_horizontally;
-	}
-	else if (d > 0 && (d = (bx - s->rect.x1)) > 0)
-	{
-		old_bx = bx;
-		old_by = by;
-		bx = s->rect.x1;	/* d > 0, dx > 0 */
-b_moved_horizontally:	/* d and dx have the same sign */
-		assert((d > 0 && dx > 0) || (d < 0 && dx < 0));
-		assert(dx != 0);
-		by = advance(by, ay, d, dx);
-		tail = total * d/dx;
-		total -= tail;
-		dx = bx - ax;
-		dy = by - ay;
-	}
-	/* Then vertically... */
-	if (dy == 0)
-	{
-		/* Earlier stages can have moved a to be b, while leaving it completely off screen. */
-	}
-	else if ((d = by - s->rect.y0) < 0)
-	{
-		old_bx = bx;
-		old_by = by;
-		by = s->rect.y0;	/* d < 0, dy < 0 */
-		goto b_moved_vertically;
-	}
-	else if (d > 0 && (d = (by - s->rect.y1)) > 0)
-	{
-		float t;
-		old_bx = bx;
-		old_by = by;
-		by = s->rect.y1;	/* d > 0, dy > 0 */
-b_moved_vertically:	/* d and dy have the same sign */
-		assert((d > 0 && dy > 0) || (d < 0 && dy < 0));
-		assert(dy != 0);
-		bx = advance(bx, ax, d, dy);
-		t = total * d/dy;
-		tail += t;
-		total -= t;
-		dx = bx - ax;
-		dy = by - ay;
-	}
-
-	while (total - used > s->dash_list[s->offset] - s->phase)
-	{
-		used += s->dash_list[s->offset] - s->phase;
-		ratio = used / total;
-		mx = ax + ratio * dx;
-		my = ay + ratio * dy;
 
 		if (s->toggle)
 		{
-			fz_stroke_lineto_aux(ctx, s, mx, my, from_bezier, dx, dy);
+			fz_stroke_lineto_aux(ctx, s, ax + next / total * dx, ay + next / total * dy, from_bezier, dx, dy);
 		}
 		else
 		{
 			fz_stroke_flush(ctx, s, s->cap, dash_cap);
 			s->cap = dash_cap;
-			fz_stroke_moveto(ctx, s, mx, my);
+			fz_stroke_moveto(ctx, s, ax + next / total * dx, ay + next / total * dy);
 		}
 
+		last = next;
 		s->toggle = !s->toggle;
-		s->phase = 0;
-		s->offset ++;
+		s->offset++;
 		if (s->offset == s->dash_len)
 			s->offset = 0;
-	}
-
-	s->phase += total - used;
-
-	if (tail == 0.0f)
-	{
-		s->dash_cur.x = bx;
-		s->dash_cur.y = by;
-
-		if (s->toggle)
+		part += s->dash_list[s->offset];
+		done++;
+		if (done == s->dash_turn)
 		{
-			fz_stroke_lineto_aux(ctx, s, bx, by, from_bezier, dx, dy);
+			done = 0;
+			part = 0;
+			patterns = skip_patterns(patterns, 1);
 		}
 	}
-	else
-	{
-adjust_for_tail:
-		s->dash_cur.x = old_bx;
-		s->dash_cur.y = old_by;
-		/* Update the position in the dash array */
-		if (s->toggle)
-		{
-			fz_stroke_lineto_aux(ctx, s, old_bx, old_by, from_bezier, dx, dy);
-		}
-		else
-		{
-			fz_stroke_flush(ctx, s, s->cap, dash_cap);
-			s->cap = dash_cap;
-			fz_stroke_moveto(ctx, s, old_bx, old_by);
-		}
-		tail += s->phase;
-		n = tail/s->dash_total;
-		tail -= n*s->dash_total;
-		if (n & s->dash_len & 1)
-			s->toggle = !s->toggle;
-		while (tail > s->dash_list[s->offset])
-		{
-			tail -= s->dash_list[s->offset];
-			s->offset++;
-			if (s->offset == s->dash_len)
-				s->offset = 0;
-			s->toggle = !s->toggle;
-		}
-		if (s->toggle)
-		{
-			fz_stroke_lineto_aux(ctx, s, old_bx, old_by, from_bezier, dx, dy);
-		}
-		else
-		{
-			fz_stroke_flush(ctx, s, s->cap, dash_cap);
-			s->cap = dash_cap;
-			fz_stroke_moveto(ctx, s, old_bx, old_by);
-		}
-		s->phase = tail;
-	}
+
+	s->phase = total - last;
+	s->dash_cur.x = bx;
+	s->dash_cur.y = by;
+	if (s->toggle)
+		fz_stroke_lineto_aux(ctx, s, bx, by, from_bezier, dx, dy);
 }
 
 static void
@@ -1535,11 +1382,128 @@ static const fz_path_walker dash_proc =
 	dash_quadto
 };
 
+/* Cove: dashes far smaller than a pixel show as a paler line. */
+#define FINE_DASHES 0.125f	/* a whole pattern below this many pixels is not drawn dash by dash */
+#define MANY_PATTERNS 1000000.0	/* unless a short line needs it, and up to this many */
+
+typedef struct
+{
+	fz_point start, cur;
+	int open;
+	double length, shortest, total;
+} path_lengths;
+
+static void
+measure_end(path_lengths *m)
+{
+	if (m->open)
+	{
+		m->shortest = m->length < m->shortest ? m->length : m->shortest;
+		m->total += m->length;
+	}
+	m->open = 0;
+	m->length = 0;
+}
+
+static void
+measure_moveto(fz_context *ctx, void *m_, float x, float y)
+{
+	path_lengths *m = m_;
+	measure_end(m);
+	m->start = m->cur = fz_make_point(x, y);
+}
+
+static void
+measure_lineto(fz_context *ctx, void *m_, float x, float y)
+{
+	path_lengths *m = m_;
+	m->length += hypot((double)x - m->cur.x, (double)y - m->cur.y);
+	m->cur = fz_make_point(x, y);
+	m->open = 1;
+}
+
+static void
+measure_curveto(fz_context *ctx, void *m, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+	measure_lineto(ctx, m, x1, y1);
+	measure_lineto(ctx, m, x2, y2);
+	measure_lineto(ctx, m, x3, y3);
+}
+
+static void
+measure_closepath(fz_context *ctx, void *m_)
+{
+	path_lengths *m = m_;
+	measure_lineto(ctx, m, m->start.x, m->start.y);
+	measure_end(m);
+}
+
+static const fz_path_walker measure_proc =
+{
+	measure_moveto,
+	measure_lineto,
+	measure_curveto,
+	measure_closepath
+};
+
+/* The part of a gap that the caps on both sides leave open, as an average over
+ * the width of the line. */
+static double
+open_gap(double gap, double width, fz_linecap cap)
+{
+	double r = width / 2, y;
+
+	if (cap == FZ_LINECAP_SQUARE)
+		return gap > width ? gap - width : 0;
+	if (cap != FZ_LINECAP_ROUND || r <= 0)
+		return gap;
+	if (gap >= width)
+		return gap - FZ_PI * r / 2;
+	/* The round ends meet in the middle; it stays open beyond y. */
+	y = sqrt(r * r - gap * gap / 4);
+	return (gap * (r - y) - (r * r * acos(y / r) - y * gap / 2)) / r;
+}
+
+float
+fz_fine_dash_coverage(fz_context *ctx, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm)
+{
+	path_lengths m = { { 0 } };
+	double period = 0, gaps = 0;
+	int i, len = stroke->dash_len;
+	/* Of an odd number, every one is a dash and a gap in turn. */
+	int turns = len & 1 ? 2 * len : len;
+
+	if (len <= 0)
+		return 1;
+	for (i = 0; i < turns; i++)
+	{
+		double d = stroke->dash_list[i % len];
+		if (!(d >= 0))
+			return 1;
+		period += d;
+		if (i & 1)
+			gaps += open_gap(d, stroke->linewidth, stroke->dash_cap);
+	}
+	if (!(period > 0) || period * fz_matrix_max_expansion(ctm) >= FINE_DASHES * (len & 1 ? 2 : 1))
+		return 1;
+
+	m.shortest = period * 10;
+	fz_walk_path(ctx, path, &measure_proc, &m);
+	measure_end(&m);
+	if (m.shortest < period * 10 && m.total < period * MANY_PATTERNS)
+		return 1;
+
+	return fz_clamp(1 - gaps / period, 0, 1);
+}
+
 static int
-do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth)
+do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth, int solid)
 {
 	struct sctx s;
 	const fz_path_walker *proc = &stroke_proc;
+	fz_rect drawn = fz_scissor_rasterizer(ctx, rast);
+	/* As far as a pointed corner goes, and a pixel. */
+	float reach = linewidth * 0.5f * (fz_max(stroke->miterlimit, 1) + 1) * (fabsf(ctm.b) + fabsf(ctm.d)) + 1;
 
 	s.stroke = stroke;
 	s.rast = rast;
@@ -1556,6 +1520,9 @@ do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, con
 	s.dirn_x = 0;
 	s.dirn_y = 0;
 
+	s.top = drawn.y0 - reach;
+	s.bottom = drawn.y1 + reach;
+
 	s.cap = stroke->start_cap;
 
 	s.dash_list = NULL;
@@ -1564,16 +1531,17 @@ do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, con
 	{
 		int i;
 		fz_matrix inv;
-		float max_expand;
 		const float *list = stroke->dash_list;
 
-		s.dash_total = 0;
-		for (i = 0; i < s.dash_len; i++)
-			s.dash_total += list[i];
-		if (s.dash_total == 0)
+		/* An odd number swaps dashes and gaps every time round. */
+		s.dash_turn = s.dash_len & 1 ? s.dash_len * 2 : s.dash_len;
+		s.dash_period = 0;
+		for (i = 0; i < s.dash_turn; i++)
+			s.dash_period += list[i % s.dash_len];
+		if (s.dash_period == 0)
 			return 1;
 
-		s.rect = fz_scissor_rasterizer(ctx, rast);
+		s.rect = drawn;
 		if (fz_try_invert_matrix(&inv, ctm))
 			return 1;
 		s.rect = fz_transform_rect(s.rect, inv);
@@ -1582,11 +1550,12 @@ do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, con
 		s.rect.y0 -= linewidth;
 		s.rect.y1 += linewidth;
 
-		max_expand = fz_matrix_max_expansion(ctm);
-		if (s.dash_total >= 0.01f && s.dash_total * max_expand >= 0.5f)
+		if (s.dash_period > 0 && !solid)
 		{
 			proc = &dash_proc;
-			s.dash_phase = fmodf(stroke->dash_phase, s.dash_total);
+			s.dash_phase = fmod(stroke->dash_phase, s.dash_period);
+			if (s.dash_phase < 0)
+				s.dash_phase += s.dash_period;
 			s.dash_list = list;
 		}
 	}
@@ -1599,22 +1568,23 @@ do_flatten_stroke(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, con
 }
 
 int
-fz_flatten_stroke_path(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth, fz_irect scissor, fz_irect *bbox)
+fz_flatten_stroke_path(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth, float coverage, fz_irect scissor, fz_irect *bbox)
 {
 	int empty;
+	int solid = coverage < 1;
 	fz_irect local_bbox;
 	if (!bbox)
 		bbox = &local_bbox;
 
 	if (fz_reset_rasterizer(ctx, rast, scissor))
 	{
-		empty = do_flatten_stroke(ctx, rast, path, stroke, ctm, flatness, linewidth);
+		empty = do_flatten_stroke(ctx, rast, path, stroke, ctm, flatness, linewidth, solid);
 		if (empty)
 			return *bbox = fz_empty_irect, 1;
 		fz_postindex_rasterizer(ctx, rast);
 	}
 
-	empty = do_flatten_stroke(ctx, rast, path, stroke, ctm, flatness, linewidth);
+	empty = do_flatten_stroke(ctx, rast, path, stroke, ctm, flatness, linewidth, solid);
 	if (empty)
 		return *bbox = fz_empty_irect, 1;
 

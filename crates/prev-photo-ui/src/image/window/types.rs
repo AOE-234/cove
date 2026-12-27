@@ -261,6 +261,7 @@ pub enum Message {
     RemoveLocation,
     MetadataSaved(u64, Result<(), String>),
     Revert(Version),
+    Reverted(Result<(), String>),
     VersionRestored(usize, u64, Result<(), String>),
     Export,
     /// Choices in prev's export dialog, before the save dialog.
@@ -285,8 +286,7 @@ pub enum Message {
     /// Undoes the latest image edit, or markup change while there is markup.
     Undo,
     Redo,
-    /// The markup's page, made for the image at this index as of this load.
-    MarkupMade(usize, u64, f32, Result<PendingMarkupFile, String>),
+    MarkupMade(usize, f32, Result<PendingMarkupFile, String>),
     /// [`markup::SLOW`] after Markup was turned on for the image at this
     /// index: if it is still being prepared, the bar says so.
     MarkupSlow(usize),

@@ -284,23 +284,9 @@ fn bmp_in_srgb(out: Vec<u8>, profile: Option<&[u8]>) -> Vec<u8> {
         .unwrap_or(out)
 }
 
-/// An iPhone photo's date and camera, less where it was taken.
-fn heif_exif(original: &[u8]) -> Option<Vec<u8>> {
-    if !crate::xmp::is_heif(original) {
-        return None;
-    }
-    let exif = exif::Reader::new()
-        .read_from_container(&mut Cursor::new(original))
-        .ok()?;
-    let mut block = exif.buf().to_vec();
-    crate::exif_edit::remove_gps(&mut block).ok()?;
-    Some(block)
-}
-
 /// Copies EXIF, the ICC color profile and XMP from `original` into
 /// `encoded`, less what described the picture before: how it was turned and
-/// its small preview. A HEIC or AVIF photo gives its date and camera but not
-/// where it was taken. BMP has no profile: its colours are converted to sRGB.
+/// its small preview. BMP has no profile: its colours are converted to sRGB.
 pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
     let tiff_out = crate::tiff_meta::is_tiff(&encoded);
     // img-parts handles JPEG, PNG and WebP. For other formats keep
@@ -340,10 +326,7 @@ pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
         Some(source) => crate::xmp::packet(source),
         None => crate::tiff_meta::xmp(original),
     };
-    let exif = match source {
-        Some(source) => source.exif(),
-        None => heif_exif(original).map(Bytes::from),
-    };
+    let exif = source.and_then(|source| source.exif());
     if profile.is_none() && xmp.is_none() && exif.is_none() {
         return encoded;
     }

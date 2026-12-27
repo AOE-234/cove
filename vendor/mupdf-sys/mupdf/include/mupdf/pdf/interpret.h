@@ -386,9 +386,6 @@ typedef struct
 	/* Cove: also visit the images inside soft mask groups. Called with 1
 	 * before the group's content and 0 after it. NULL leaves groups alone. */
 	void (*mask_group)(fz_context *ctx, void *opaque, int inside);
-	/* Cove: how many letters and pictures the filters above took out or
-	 * changed, in this content and in the forms it draws. */
-	int removed;
 }
 pdf_sanitize_filter_options;
 

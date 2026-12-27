@@ -197,10 +197,10 @@ struct ViewState {
 impl ViewState {
     fn of(viewer: &PdfViewer) -> Self {
         Self {
-            zoom_out: viewer.layout.zoom > MIN_ZOOM,
-            zoom_in: viewer.layout.zoom < MAX_ZOOM,
-            actual_size: viewer.fit != super::layout::Fit::Zoom(1.),
-            fit_page: viewer.fit != super::layout::Fit::Page,
+            zoom_out: !viewer.locks.zoom && viewer.layout.zoom > MIN_ZOOM,
+            zoom_in: !viewer.locks.zoom && viewer.layout.zoom < MAX_ZOOM,
+            actual_size: !viewer.locks.zoom && viewer.fit != super::layout::Fit::Zoom(1.),
+            fit_page: !viewer.locks.zoom && viewer.fit != super::layout::Fit::Page,
             back: viewer.can_go_back(),
             forward: viewer.can_go_forward(),
         }
@@ -417,34 +417,25 @@ impl ImageMenu {
             .collect()
     }
 
-    /// The menu over the second pane of a split, in the page menu's order:
-    /// the selected words' commands, the figure's and Ask act there.
-    pub(super) fn split_entries(
-        image: Option<Self>,
-        ask: Option<String>,
-        text: &str,
-    ) -> Vec<MenuEntry> {
-        let item = |command: Command| MenuEntry::item(MenuPick::Page(command), command.label(text));
-        let words = |command| (!text.trim().is_empty()).then(|| item(command));
-        let figure = image.map_or_else(Vec::new, Self::items);
-        context::grouped(
-            vec![
-                context::lookup_search_ask_group(
-                    words(Command::LookUp),
-                    None,
-                    words(Command::SearchWeb),
-                    ask.map(|label| MenuEntry::item(MenuPick::Page(Command::Ask), label)),
-                ),
-                (figure.into_iter())
-                    .filter_map(|entry| match entry {
-                        Entry::Item(command, _) => Some(item(command)),
-                        _ => None,
-                    })
-                    .collect(),
-                words(Command::Copy).into_iter().collect(),
-            ],
-            || MenuEntry::Divider,
-        )
+    /// The menu over the second pane of a split: the figure's commands and
+    /// Ask, which are all that act there.
+    pub(super) fn split_entries(image: Option<Self>, ask: Option<String>) -> Vec<MenuEntry> {
+        // Ask first, nearest the pointer, as in every right-click menu.
+        let mut entries = Vec::new();
+        if let Some(label) = ask {
+            entries.push(MenuEntry::item(MenuPick::Page(Command::Ask), label));
+        }
+        if let Some(image) = image {
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Divider);
+            }
+            for entry in image.items() {
+                if let Entry::Item(command, _) = entry {
+                    entries.push(MenuEntry::item(MenuPick::Page(command), command.label("")));
+                }
+            }
+        }
+        entries
     }
 }
 

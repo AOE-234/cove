@@ -1,17 +1,5 @@
 use super::{column, *};
 
-impl ExportDialog {
-    fn password_error(&self) -> Option<String> {
-        if self.format != Format::Pdf || !self.encrypt {
-            None
-        } else if self.password.is_empty() {
-            Some(crate::fl!("pages-export-no-password"))
-        } else {
-            (self.password != self.confirm).then(|| crate::fl!("pages-export-password-mismatch"))
-        }
-    }
-}
-
 impl PdfWindow {
     pub(in crate::pdf::window) fn export_update(
         &mut self,
@@ -47,10 +35,17 @@ impl PdfWindow {
             ExportMessage::Confirm(confirm) => export.confirm = confirm,
             ExportMessage::Cancel => self.export_dialog = None,
             ExportMessage::Choose => {
-                export.error = export.password_error();
-                if export.error.is_some() {
-                    return Task::none();
+                if export.format == Format::Pdf && export.encrypt {
+                    if export.password.is_empty() {
+                        export.error = Some(crate::fl!("pages-export-no-password"));
+                        return Task::none();
+                    }
+                    if export.password != export.confirm {
+                        export.error = Some(crate::fl!("pages-export-password-mismatch"));
+                        return Task::none();
+                    }
                 }
+                export.error = None;
                 let stem = self
                     .path
                     .file_stem()
@@ -74,19 +69,7 @@ impl PdfWindow {
                     |result| Message::Export(ExportMessage::Target(result)),
                 );
             }
-            ExportMessage::Target(Ok(Some(target))) => {
-                // The dialog and its choices stay up when the export cannot go ahead.
-                let same = crate::saving::same_file(&target, &self.path) || target == self.path;
-                // The password can be edited while the Save panel is open.
-                export.error = if same {
-                    Some(crate::fl!("pages-export-same-file"))
-                } else {
-                    export.password_error()
-                };
-                if export.error.is_none() {
-                    return self.run_export(target);
-                }
-            }
+            ExportMessage::Target(Ok(Some(target))) => return self.run_export(target),
             ExportMessage::Target(Ok(None)) => {}
             ExportMessage::Target(Err(error)) => {
                 export.error = Some(crate::fl!("pdf-file-dialog-failed", error = error));
@@ -100,6 +83,10 @@ impl PdfWindow {
         let Some(export) = self.export_dialog.take() else {
             return Task::none();
         };
+        if target == self.path {
+            self.notice = Some(crate::fl!("pages-export-same-file"));
+            return Task::none();
+        }
         let target = prev_store::atomic::ExportTarget::capture(target);
         if self.pending_note_colors > 0 {
             self.pending_exports_after_note_colors

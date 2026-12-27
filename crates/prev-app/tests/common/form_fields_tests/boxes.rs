@@ -1,3 +1,4 @@
+use super::keyboard::pictures;
 use iced::{keyboard::key::Named, mouse};
 use prev::pdf::viewer::{
     PdfMessage,
@@ -72,7 +73,7 @@ fn stretch_then_keep_typing() {
     let (_, wide) = app.viewer().shown_box().unwrap();
     assert!(wide.rect.width() > 250.);
     assert_eq!(wide.snug_text(), wide.rect);
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Stretched");
     assert!((mark.rect.width() - wide.rect.width()).abs() < 0.01);
 }
 
@@ -114,19 +115,21 @@ fn pointing_at_a_choice_shows_it_and_leaves_no_trace() {
     let away = iced::Point::new(700., 600.);
     let size = label_bounds(&mut app, "14").unwrap().center();
     let blue = size + iced::Vector::new(86., 43.);
-    for (button, choice) in [
+    for (button, choice, view) in [
         (
             label_bounds(&mut app, "Helvetica").unwrap().center(),
             Some("Times"),
+            "hover-font",
         ),
-        (size, Some("24")),
-        (size + iced::Vector::new(116., 0.), None),
+        (size, Some("24"), "hover-size"),
+        (size + iced::Vector::new(116., 0.), None, "hover-colour"),
     ] {
         toolbar_click(&mut app, button);
         move_pointer(&mut app, away);
         let before = render_app_rgba(&mut app, cove_theme(false));
         let option = choice.map_or(blue, |name| label_bounds(&mut app, name).unwrap().center());
         move_pointer(&mut app, option);
+        pictures(&mut app, view);
         assert!(!same(
             &render_app_rgba(&mut app, cove_theme(false)),
             &before
@@ -141,7 +144,7 @@ fn pointing_at_a_choice_shows_it_and_leaves_no_trace() {
     toolbar_click_label(&mut app, "14");
     let option = label_bounds(&mut app, "24").unwrap().center();
     move_pointer(&mut app, option);
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Pointed");
     assert_eq!(mark.style.font_size, 14.);
     assert_eq!(mark.style.font, kept.style.font);
     assert!((mark.rect.width() - kept.rect.width()).abs() < 0.01);
@@ -180,7 +183,9 @@ fn a_color_goes_to_new_text_a_word_or_everything() {
         type_text_in_app(&mut app, "Explain your reasoning.");
         app
     };
-    let (mark, _) = close_and_read(blue_box());
+    let mut app = blue_box();
+    pictures(&mut app, "color-first");
+    let (mark, _) = close_and_read(app, "Color first");
     assert_eq!(colors(&mark), [("Explain your reasoning.".into(), BLUE)]);
     assert!(mark.runs.iter().all(|run| run.bold) && !mark.runs.is_empty());
 
@@ -192,7 +197,8 @@ fn a_color_goes_to_new_text_a_word_or_everything() {
         app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     }
     pick_color(&mut app, 2);
-    let (mark, _) = close_and_read(app);
+    pictures(&mut app, "color-word");
+    let (mark, _) = close_and_read(app, "Color word");
     assert_eq!(
         colors(&mark),
         [("Explain".into(), GREEN), (" your reasoning.".into(), BLUE)]
@@ -203,7 +209,7 @@ fn a_color_goes_to_new_text_a_word_or_everything() {
         iced::widget::text_editor::Action::SelectAll,
     )));
     pick_color(&mut app, 2);
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Color all");
     assert_eq!(colors(&mark), [("Explain your reasoning.".into(), GREEN)]);
 }
 
@@ -225,6 +231,9 @@ fn every_button_says_its_name_on_hover() {
         hover_until_tip(&mut app, size + iced::Vector::new(offset, 0.));
         let tip = label_bounds(&mut app, name).unwrap_or_else(|| panic!("no {name:?}"));
         assert!(tip.y > size.y, "{name:?} covers the text");
+        if offset == 56. {
+            pictures(&mut app, "name");
+        }
     }
 }
 
@@ -233,13 +242,22 @@ fn bar_point(app: &mut AppHarness, offset: f32) -> iced::Point {
     iced::Point::new(label.center_x() + offset, label.center_y())
 }
 
-fn formatted_feedback() -> (AppHarness, f32) {
+fn formatted_feedback(capture: bool) -> (AppHarness, f32) {
     let mut app = feedback(900.);
     start(&mut app, Point::new(145., 165.));
     type_feedback(&mut app);
+    if capture {
+        pictures(&mut app, "bar");
+    }
     toolbar_click_label(&mut app, "Helvetica");
+    if capture {
+        pictures(&mut app, "font");
+    }
     toolbar_click_label(&mut app, "Times");
     toolbar_click_label(&mut app, "14");
+    if capture {
+        pictures(&mut app, "size");
+    }
     toolbar_click_label(&mut app, "18");
     let style = typing(&app).annotation.style;
     assert_eq!((style.font, style.font_size), (Font::Times, 18.));
@@ -271,6 +289,9 @@ fn formatted_feedback() -> (AppHarness, f32) {
     }
     let color = bar_point(&mut app, 116.);
     toolbar_click(&mut app, color);
+    if capture {
+        pictures(&mut app, "colour");
+    }
     toolbar_click(&mut app, color + iced::Vector::new(-30., 43.));
     assert!(typing(&app).runs.iter().any(|r| r.color.is_some()));
     toolbar_click(&mut app, color);
@@ -291,6 +312,9 @@ fn formatted_feedback() -> (AppHarness, f32) {
     let wrap = bar_point(&mut app, 157.);
     toolbar_click(&mut app, wrap);
     assert!(typing(&app).annotation.rect.width() > 300.);
+    if capture {
+        pictures(&mut app, "wrap-off");
+    }
     let wrap = bar_point(&mut app, 157.);
     toolbar_click(&mut app, wrap);
     assert_eq!(typing(&app).annotation.rect.width(), narrow.width());
@@ -300,8 +324,15 @@ fn formatted_feedback() -> (AppHarness, f32) {
 
 #[test]
 fn format_stretch_wrap_and_close_straight_away() {
-    let (app, width) = formatted_feedback();
-    let (mark, text) = close_and_read(app);
+    let (mut app, width) = formatted_feedback(true);
+    if let Some(folder) = std::env::var_os("COVE_FORM_SAMPLE") {
+        let (w, h, rgba) = render_app_rgba(&mut app, cove_theme(false));
+        image::RgbaImage::from_raw(w, h, rgba)
+            .unwrap()
+            .save(std::path::Path::new(&folder).join("editing.png"))
+            .unwrap();
+    }
+    let (mark, text) = close_and_read(app, "Feedback");
 
     assert_eq!(
         mark.contents,
@@ -348,6 +379,7 @@ fn custom_size_and_small_window() {
         assert_eq!(edit.annotation.style.font_size, size);
         assert_eq!(edit.content.text(), words, "after {typed:?}");
     }
+    pictures(&mut app, "narrow");
     let mut app = feedback(900.);
     let viewer = app.viewer();
     let scale = prev::pdf::layout::points_to_pixels(viewer.layout.zoom);
@@ -361,6 +393,7 @@ fn custom_size_and_small_window() {
         .unwrap();
     start(&mut app, pt);
     type_text_in_app(&mut app, "Check the units.");
+    pictures(&mut app, "above");
     let (_, note) = app.viewer().shown_box().unwrap();
     assert!(
         note.snug_text().width() < 120.,
@@ -379,16 +412,23 @@ fn close(app: AppHarness) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-fn close_and_read(app: AppHarness) -> (Annotation, String) {
+fn close_and_read(app: AppHarness, name: &str) -> (Annotation, String) {
     let path = app.pdf().path().to_owned();
     let mut driver = super::Driver::new();
     driver.prev = app.prev;
     driver.close_and_wait(app.id, super::LIMIT);
-    read_box(&path)
+    read_box(&path, name)
 }
 
-fn read_box(path: &std::path::Path) -> (Annotation, String) {
+fn read_box(path: &std::path::Path, name: &str) -> (Annotation, String) {
     use prev_pdf::{engine::Engine, mupdf_engine::MupdfEngine};
+    if let Some(folder) = std::env::var_os("COVE_FORM_SAMPLE") {
+        std::fs::copy(
+            path,
+            std::path::Path::new(&folder).join(format!("{name}.pdf")),
+        )
+        .unwrap();
+    }
     let mut marks = MupdfEngine.open(path).unwrap().annotations(0).unwrap();
     assert_eq!(marks.len(), 1);
     let output = std::process::Command::new("pdftotext")
@@ -399,7 +439,7 @@ fn read_box(path: &std::path::Path) -> (Annotation, String) {
         .unwrap();
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap().replace('ﬁ', "fi");
-    if marks[0].style.font == Font::Times {
+    if name == "Feedback" {
         let fonts = std::process::Command::new("pdffonts")
             .arg(path)
             .output()
@@ -423,7 +463,7 @@ fn wrap_off_at_the_edge_of_a_rotated_page() {
     let label = label_bounds(&mut app, "14").unwrap();
     toolbar_click(&mut app, label.center() + iced::Vector::new(157., 0.));
     type_text_in_app(&mut app, " End.");
-    let (mark, text) = close_and_read(app);
+    let (mark, text) = close_and_read(app, "Rotated");
     assert_eq!(mark.style.wrap_width, Some(200.));
     assert!(mark.rect.x1 <= 612. && mark.rect.y1 <= 360.);
     assert!(
@@ -460,6 +500,7 @@ fn a_short_grade_reaches_the_right_edge_of_the_page() {
     start(&mut app, Point::new(560., 165.));
     type_text_in_app(&mut app, "9/10");
     assert_eq!(shown(&app).rect.x0, 560.);
+    pictures(&mut app, "edge");
     toolbar_click(&mut app, AWAY);
     finish_sharp(&mut app);
     assert_eq!(shown(&app).rect.x0, 560.);
@@ -486,7 +527,7 @@ fn a_short_grade_reaches_the_right_edge_of_the_page() {
     }
     type_text_in_app(&mut app, " Show your work and check your units.");
     assert!((shown(&app).snug_text().x1 - 612.).abs() < 0.01);
-    let (mark, text) = close_and_read(app);
+    let (mark, text) = close_and_read(app, "Edge");
     assert!((mark.snug_text().x1 - 612.).abs() < 0.01);
     assert!(text.contains("Show"), "{text}");
 }
@@ -515,7 +556,7 @@ fn styled_lines_stay_in_place_when_clicking_away() {
         }
         lines
     }
-    let (mut app, _) = formatted_feedback();
+    let (mut app, _) = formatted_feedback(false);
     let editing = lines(&mut app);
     toolbar_click(&mut app, iced::Point::new(620., 410.));
     assert!(app.viewer().edit.text.is_none());
@@ -529,6 +570,7 @@ fn styled_lines_stay_in_place_when_clicking_away() {
             "{editing:?} vs {committed:?}"
         );
     }
+    pictures(&mut app, "committed");
 }
 
 /// A finished note on the page, its drawn frame in the window, and nothing
@@ -615,12 +657,15 @@ fn corners_when_pointed_at_join_when_clicked_and_go_when_finished() {
     assert_eq!(coral(&mut app, frame), (false, false), "only the words");
     let plain = render_app_rgba(&mut app, cove_theme(false));
     move_pointer(&mut app, middle);
+    pictures(&mut app, "outline-pointed");
     assert_eq!(coral(&mut app, frame), (true, false), "four corners");
     toolbar_click(&mut app, middle);
     assert!(app.viewer().edit.text.is_none());
+    pictures(&mut app, "outline-chosen");
     assert_eq!(coral(&mut app, frame), (true, true), "one outline");
     toolbar_click(&mut app, middle);
     assert!(app.viewer().edit.text.is_some(), "a second click types");
+    pictures(&mut app, "outline-typing");
     assert_eq!(coral(&mut app, frame), (true, true));
     toolbar_click(&mut app, AWAY);
     finish_sharp(&mut app);
@@ -635,7 +680,7 @@ fn a_second_click_puts_the_caret_there() {
     toolbar_click(&mut app, word);
     toolbar_click(&mut app, word);
     type_text_in_app(&mut app, "its ");
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Caret");
     assert_eq!(
         mark.contents,
         "Right idea! Check your units: its power is in watts."
@@ -664,6 +709,7 @@ fn the_page_shows_through_a_box_being_typed_in() {
     let before = dark(&mut app);
     assert!(before > 1000);
     start(&mut app, Point::new(130., 180.));
+    pictures(&mut app, "outline-over-words");
     assert!(dark(&mut app) >= before * 9 / 10);
 }
 
@@ -732,11 +778,15 @@ fn the_words_of_a_chosen_box_fill_it_as_it_follows_the_pointer() {
             let next = shown(app).style.font_size;
             assert!((next - size).abs() < 0.8, "{name}: from {size} to {next}");
             size = next;
+            if (gone.x - by.x / 2.).abs() < 1.3 {
+                pictures(app, &format!("fill-{name}"));
+            }
         });
         let left = shown(&app);
         assert_eq!(left.style.font_size, size);
         assert_ne!(size, 14.);
-        let (mark, text) = close_and_read(app);
+        pictures(&mut app, &format!("filled-{name}"));
+        let (mark, text) = close_and_read(app, name);
         assert_eq!(mark.style.font_size, size);
         assert!((mark.rect.height() - left.rect.height()).abs() < 0.01);
         let rows = left.placed_text().last().unwrap().row + 1;
@@ -878,6 +928,7 @@ fn a_box_being_typed_in_keeps_its_words_their_size_and_the_height_it_is_given() 
     }
     let now = outline(&mut app);
     assert!((now.x + now.width - corner.x - 30.).abs() < 0.5);
+    pictures(&mut app, "typing-tall");
     let file = close(app);
     // It opens as it was left, and typing in it leaves it so.
     let mut app = pdf_fixture_with(900., "Tall.pdf", |path| {
@@ -950,7 +1001,7 @@ fn bold_chosen_first_outlives_deleting_the_words() {
         app.settle(vec![named_key(Named::Backspace)]);
     }
     type_text_in_app(&mut app, "Yes.");
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Bold kept");
     assert_eq!(mark.contents, "Yes.");
     assert!(!mark.runs.is_empty() && mark.runs.iter().all(|run| run.bold));
 }
@@ -1017,7 +1068,7 @@ fn words_that_break_at_a_hyphen_stay_inside_the_corners_and_save_as_shown() {
         let (words, corners) = words_and_corners(&mut app);
         let end = |of: &[(usize, usize)]| of.iter().max().unwrap().0;
         assert!(end(&words) + 10 < end(&corners), "{name}");
-        let (mark, text) = close_and_read(app);
+        let (mark, text) = close_and_read(app, name);
         assert_eq!(mark.contents, typed);
         let saved: Vec<_> = text.lines().map(str::trim).take(2).collect();
         assert_eq!(saved, lines);
@@ -1045,7 +1096,7 @@ fn the_page_beside_a_short_note_is_free() {
     move_pointer(&mut app, beside + iced::Vector::new(40., 0.));
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     app.settle(vec![]);
-    let (mark, _) = close_and_read(app);
+    let (mark, _) = close_and_read(app, "Beside");
     assert_eq!(mark.contents, "Hi");
 }
 
@@ -1141,6 +1192,9 @@ fn resizing_a_reopened_note_shows_its_words_once() {
             now < opened + opened / 5,
             "{opened} dark pixels became {now} after {gone:?}"
         );
+        if gone.x == 60. {
+            pictures(app, "reopened");
+        }
     });
 }
 
@@ -1318,7 +1372,7 @@ fn drag_out_and_back(on: Sheet, words: &str, edge: (i8, i8), typed: bool, let_go
     assert!(app.viewer().dragged_handle().is_none(), "{case}: the end");
     let left = shown(&app);
     follows(&was, &left, held, to, "let go");
-    let (saved, text) = close_and_read(app);
+    let (saved, text) = close_and_read(app, "Pulled");
     assert_eq!(saved.contents, words, "{case}");
     assert!(text.contains(words.split(' ').next().unwrap()), "{case}");
     let (left, saved) = (left.snug_text(), saved.snug_text());
@@ -1399,7 +1453,7 @@ fn a_box_let_go_just_as_the_pointer_leaves_stays_where_it_was_dragged() {
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     finish_sharp(&mut app);
     assert!(app.viewer().dragged_handle().is_none());
-    let (saved, _) = close_and_read(app);
+    let (saved, _) = close_and_read(app, "Dropped");
     let is = saved.snug_text();
     let moved = (is.x0 - was.x0, is.y0 - was.y0);
     assert!(

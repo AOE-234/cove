@@ -19,7 +19,7 @@ impl ImageWindow {
             Tool::FitWidth => (
                 Glyph::Width,
                 shortcuts::hint(crate::fl!("menu-fit-width"), Action::FitWidth),
-                Some(Message::FitWidth),
+                (!target.locked).then_some(Message::FitWidth),
                 fit_width,
             ),
             Tool::Fit => {
@@ -146,7 +146,7 @@ impl ImageWindow {
                     next: next.clone(),
                     previous: previous.clone(),
                     dismiss: Message::DismissSearch,
-                    enabled: !self.modal_blocks_key(),
+                    enabled: !self.overflow && !self.export_dialog_open(),
                 },
             );
             ui::bound::Bound::new(id.clone(), input).into()
@@ -388,7 +388,6 @@ impl ImageWindow {
                     svg,
                     animated: frames > 1,
                     markup: self.markup_shown(),
-                    laser: self.laser.active,
                     fullscreen: self.fullscreen,
                 };
                 let tools = self.chrome.more_tools.for_bar(key, || hidden);
@@ -704,7 +703,7 @@ impl ImageWindow {
                     crate::fl!("reading-save")
                 },
                 &save_key,
-                self.can_save_current().then_some(Message::Save),
+                (self.edited() && self.can_edit_current()).then_some(Message::Save),
                 photo_save_help(exports_copy),
             ))
         };
@@ -735,13 +734,14 @@ impl ImageWindow {
                 let target = self.bar_zoom();
                 let zoom = |icon, name: String, action, message, help| {
                     let shortcut = shortcuts::label(action).unwrap_or_default();
+                    let press = (!target.locked).then_some(message);
                     controls::explain(
                         controls::choice_row(
                             icon,
                             name,
                             &shortcut,
                             target.selected == Some(action),
-                            Some(message),
+                            press,
                         ),
                         help,
                     )

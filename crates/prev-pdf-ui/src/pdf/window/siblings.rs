@@ -71,7 +71,6 @@ impl PdfWindow {
             .unrelocated_version_paths
             .clone_from(&self.unrelocated_version_paths);
         other.sidebar = self.sidebar;
-        other.note_folders.clone_from(&self.note_folders);
         let ready = other.ready_in_tab(owner.info.clone(), Some(owner));
         let place = other
             .viewer_mut()?
@@ -87,9 +86,7 @@ impl PdfWindow {
             return None;
         }
         let drafting = self.is_typing_pdf_edit()
-            || self
-                .viewer()
-                .is_some_and(|viewer| viewer.circle_edit_owed() || viewer.dragging_mark())
+            || self.viewer().is_some_and(PdfViewer::circle_edit_owed)
             || self.pending_note_colors > 0
             || self.active_insert.is_some()
             || !self.pending_inserts.is_empty();
@@ -149,7 +146,6 @@ impl PdfWindow {
                 let place = LiveReloadPlace {
                     at: viewer.live_place(),
                     reverted: false,
-                    file: None,
                 };
                 self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
                 let generation = self.live_reload_generation;

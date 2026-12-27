@@ -505,7 +505,7 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
         );
     }
     let before = ys(&app);
-    app.tell_pdf(PdfMessage::ScrollBy { dx: 0., dy: 41. });
+    app.tell_pdf(PdfMessage::Pan { dx: 0., dy: 41. });
     assert_eq!(ys(&app), before.map(|y| y + 41.));
     app.shortcut(Action::Reading(Vertical));
     assert!(!viewer(&app, a).locks.vertical && viewer(&app, b).locks.vertical);

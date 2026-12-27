@@ -65,16 +65,17 @@ struct pdf_obj
 {
 	short refs;
 	unsigned char kind;
-	unsigned char flags;
+	unsigned short flags; /* Cove: with room for a third memo. */
 };
 
 typedef struct
 {
 	pdf_obj super;
+	signed char off; /* Cove: how many floats MuPDF's one is after the nearest to `d`. */
 	union
 	{
 		int64_t i;
-		float f;
+		double d;
 	} u;
 } pdf_obj_num;
 
@@ -182,15 +183,40 @@ pdf_new_int(fz_context *ctx, int64_t i)
 	return &obj->super;
 }
 
+/* Neighbouring floats have neighbouring numbers. */
+static int64_t
+float_order(float f)
+{
+	int32_t bits;
+	memcpy(&bits, &f, sizeof bits);
+	return bits < 0 ? (int64_t)INT32_MIN - bits : bits;
+}
+
+static float
+num_to_float(const pdf_obj_num *num)
+{
+	float f = num->u.d;
+	return num->off ? nextafterf(f, num->off > 0 ? INFINITY : -INFINITY) : f;
+}
+
 pdf_obj *
 pdf_new_real(fz_context *ctx, float f)
 {
+	return pdf_new_exact_real(ctx, f, f);
+}
+
+pdf_obj *
+pdf_new_exact_real(fz_context *ctx, float f, double exact)
+{
 	pdf_obj_num *obj;
+	int64_t off;
 	obj = Memento_label(fz_malloc(ctx, sizeof(pdf_obj_num)), "pdf_obj(real)");
 	obj->super.refs = 1;
 	obj->super.kind = PDF_REAL;
 	obj->super.flags = 0;
-	obj->u.f = f;
+	off = float_order(f) - float_order(exact);
+	obj->off = off >= -1 && off <= 1 ? off : 0;
+	obj->u.d = off >= -1 && off <= 1 ? exact : f;
 	return &obj->super;
 }
 
@@ -366,7 +392,7 @@ int pdf_to_int(fz_context *ctx, pdf_obj *obj)
 	if (obj->kind == PDF_INT)
 		return (int)NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int)floorf(NUM(obj)->u.f + 0.5);
+		return (int)floorf(num_to_float(NUM(obj)) + 0.5);
 	return 0;
 }
 
@@ -378,7 +404,7 @@ int pdf_to_int_default(fz_context *ctx, pdf_obj *obj, int def)
 	if (obj->kind == PDF_INT)
 		return (int)NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int)floorf(NUM(obj)->u.f + 0.5);
+		return (int)floorf(num_to_float(NUM(obj)) + 0.5);
 	return def;
 }
 
@@ -390,7 +416,7 @@ int64_t pdf_to_int64(fz_context *ctx, pdf_obj *obj)
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int64_t)floorf(NUM(obj)->u.f + 0.5);
+		return (int64_t)floorf(num_to_float(NUM(obj)) + 0.5);
 	return 0;
 }
 
@@ -400,7 +426,19 @@ float pdf_to_real(fz_context *ctx, pdf_obj *obj)
 	if (obj < PDF_LIMIT)
 		return 0;
 	if (obj->kind == PDF_REAL)
-		return NUM(obj)->u.f;
+		return num_to_float(NUM(obj));
+	if (obj->kind == PDF_INT)
+		return NUM(obj)->u.i;
+	return 0;
+}
+
+double pdf_to_double(fz_context *ctx, pdf_obj *obj)
+{
+	RESOLVE(obj);
+	if (obj < PDF_LIMIT)
+		return 0;
+	if (obj->kind == PDF_REAL)
+		return NUM(obj)->u.d;
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	return 0;
@@ -412,7 +450,7 @@ float pdf_to_real_default(fz_context *ctx, pdf_obj *obj, float def)
 	if (obj < PDF_LIMIT)
 		return def;
 	if (obj->kind == PDF_REAL)
-		return NUM(obj)->u.f;
+		return num_to_float(NUM(obj));
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	return def;
@@ -584,9 +622,9 @@ do_objcmp(fz_context *ctx, pdf_obj *a, pdf_obj *b, int check_streams)
 		return NUM(a)->u.i - NUM(b)->u.i;
 
 	case PDF_REAL:
-		if (NUM(a)->u.f < NUM(b)->u.f)
+		if (num_to_float(NUM(a)) < num_to_float(NUM(b)))
 			return -1;
-		if (NUM(a)->u.f > NUM(b)->u.f)
+		if (num_to_float(NUM(a)) > num_to_float(NUM(b)))
 			return 1;
 		return 0;
 
@@ -2322,7 +2360,10 @@ pdf_dict_find(fz_context *ctx, pdf_obj *obj, pdf_obj *key)
 		int r = len - 1;
 		pdf_obj *k = DICT(obj)->items[r].k;
 
-		if ((k < PDF_LIMIT && k < key) || (k >= PDF_LIMIT && strcmp(NAME(k)->n, PDF_NAME_LIST[(intptr_t)key]) < 0))
+		/* Cove: the last key is found, not missing. */
+		if (k == key)
+			return r;
+		if (k >= PDF_LIMIT && strcmp(NAME(k)->n, PDF_NAME_LIST[(intptr_t)key]) < 0)
 		{
 			return -1 - (r+1);
 		}
@@ -2881,25 +2922,31 @@ pdf_unmark_obj(fz_context *ctx, pdf_obj *obj)
 	obj->flags &= ~PDF_FLAGS_MARKED;
 }
 
-/* Each level is a call of its own, and drawing threads have small stacks. */
-#define MAX_CYCLE_STACK_DEPTH 256
+/* Cove: as MuPDF 1.28. Every caller calls itself once per level, so a file
+ * that nests a million objects would run out of stack. Give up long before
+ * that, the same way as for a cycle. */
+#define MAX_CYCLE_DEPTH 256
 
 int
 pdf_cycle(fz_context *ctx, pdf_cycle_list *here, pdf_cycle_list *up, pdf_obj *obj)
 {
 	int num = pdf_to_num(ctx, obj);
-	int depth = 0;
-	pdf_cycle_list *x;
-
-	for (x = up; x; x = x->up)
+	int depth = up ? up->depth + 1 : 0;
+	if (depth >= MAX_CYCLE_DEPTH)
+		return -1;
+	if (num > 0)
 	{
-		if (num > 0 && x->num == num)
-			return 1;
-		if (++depth > MAX_CYCLE_STACK_DEPTH)
-			return -1;
+		pdf_cycle_list *x = up;
+		while (x)
+		{
+			if (x->num == num)
+				return 1;
+			x = x->up;
+		}
 	}
 	here->up = up;
 	here->num = num;
+	here->depth = depth;
 	return 0;
 }
 
@@ -3071,10 +3118,10 @@ pdf_drop_array(fz_context *ctx, pdf_obj *obj)
 {
 	int i;
 
-	for (i = 0; i < ARRAY(obj)->len; i++)
+	for (i = 0; i < DICT(obj)->len; i++)
 		pdf_drop_obj(ctx, ARRAY(obj)->items[i]);
 
-	fz_free(ctx, ARRAY(obj)->items);
+	fz_free(ctx, DICT(obj)->items);
 	fz_free(ctx, obj);
 }
 
@@ -3735,7 +3782,7 @@ int pdf_obj_refs(fz_context *ctx, pdf_obj *obj)
 {
 	if (obj < PDF_LIMIT)
 		return 0;
-	return fz_count_refs(&obj->refs);
+	return obj->refs;
 }
 
 /* Convenience functions */

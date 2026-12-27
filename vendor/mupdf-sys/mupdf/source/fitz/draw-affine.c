@@ -1067,7 +1067,7 @@ template_affine_solid_g2rgb_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_
 static fz_forceinline void
 template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1091,7 +1091,7 @@ template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1110,7 +1110,7 @@ template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 static fz_forceinline void
 template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp, const fz_overprint * FZ_RESTRICT eop)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1135,7 +1135,7 @@ template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1154,7 +1154,7 @@ template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 static fz_forceinline void
 template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1172,7 +1172,7 @@ template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1191,7 +1191,7 @@ template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 static fz_forceinline void
 template_affine_color_N_near_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp, const fz_overprint * FZ_RESTRICT eop)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1210,7 +1210,7 @@ template_affine_color_N_near_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -3911,7 +3911,8 @@ fz_paint_image_imp(fz_context *ctx,
 	const fz_overprint *eop)
 {
 	byte *dp, *sp, *hp, *gp;
-	affint u, v, fa, fb, fc, fd;
+	affint fa, fb;
+	double u, v;
 	int x, y, w, h;
 	affint sw, sh, sa, sn, hs, da, dn, gs;
 	ptrdiff_t ss;
@@ -3978,16 +3979,14 @@ fz_paint_image_imp(fz_context *ctx,
 
 	fa = (affint)(ctm.a *= ONE);
 	fb = (affint)(ctm.b *= ONE);
-	fc = (affint)(ctm.c *= ONE);
-	fd = (affint)(ctm.d *= ONE);
+	ctm.c *= ONE;
+	ctm.d *= ONE;
 	ctm.e *= ONE;
 	ctm.f *= ONE;
 
 	/* Calculate initial texture positions. Do a half step to start. */
-	/* Bug 693021: Keep calculation in float for as long as possible to
-	 * avoid overflow. */
-	u = (int)((ctm.a * x) + (ctm.c * y) + ctm.e + ((ctm.a + ctm.c) * .5f));
-	v = (int)((ctm.b * x) + (ctm.d * y) + ctm.f + ((ctm.b + ctm.d) * .5f));
+	u = ctm.e;
+	v = ctm.f;
 
 	dp = dst->samples + (y - dst->y) * (size_t)dst->stride + (x - dst->x) * (size_t)dst->n;
 	da = dst->alpha;
@@ -4099,14 +4098,29 @@ fz_paint_image_imp(fz_context *ctx,
 		sh = (sh<<PREC) + HALF;
 	}
 
-	while (h--)
+	/* Cove: worked out anew at the start of each row and at every column that
+	 * is a multiple of 256, so that no pixel depends on where the tile or
+	 * strip begins. */
+	for (; h > 0; h--, y++)
 	{
-		paintfn(dp, da, sp, sw, sh, ss, sa, u, v, fa, fb, w, dn, sn, alpha, color, hp, gp, eop);
+		byte *d = dp, *hd = hp, *gd = gp;
+		int col = x, left = w;
+		while (left > 0)
+		{
+			int base = col & ~255;
+			int n = fz_mini(left, base + 256 - col);
+			affint col_u = (affint)(u + ctm.a * (base + .5) + ctm.c * (y + .5)) + (col - base) * fa;
+			affint col_v = (affint)(v + ctm.b * (base + .5) + ctm.d * (y + .5)) + (col - base) * fb;
+			paintfn(d, da, sp, sw, sh, ss, sa, col_u, col_v, fa, fb, n, dn, sn, alpha, color, hd, gd, eop);
+			d += n * (size_t)dst->n;
+			hd = hd ? hd + n : NULL;
+			gd = gd ? gd + n : NULL;
+			col += n;
+			left -= n;
+		}
 		dp += dst->stride;
 		hp += hs;
 		gp += gs;
-		u += fc;
-		v += fd;
 	}
 }
 

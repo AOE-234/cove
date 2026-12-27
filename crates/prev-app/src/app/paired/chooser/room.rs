@@ -25,7 +25,10 @@ impl Message {
             }
             Self::Image(_, image_window::Message::Canvas(event)) => matches!(
                 event,
-                CanvasEvent::ViewChanged { .. } | CanvasEvent::Tick(_) | CanvasEvent::ZoomBy { .. }
+                CanvasEvent::ViewChanged { .. }
+                    | CanvasEvent::Tick(_)
+                    | CanvasEvent::ZoomBy { .. }
+                    | CanvasEvent::Pan { .. }
             ),
             _ => false,
         };

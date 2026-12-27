@@ -90,7 +90,6 @@ impl Chat {
                         _ if !turn.current() => continue,
                         Command::Say(text, images) => {
                             chat.answer_waiting();
-                            let question = chat.question(text, images);
                             let compact = chat
                                 .choice
                                 .context()
@@ -103,7 +102,7 @@ impl Chat {
                             } else {
                                 boundary
                             };
-                            chat.history.push(question);
+                            chat.history.push(Message::user(text, images));
                             if compact && keep > 0 {
                                 chat.compact(keep, &turn, &emit);
                             }
@@ -269,22 +268,6 @@ impl Conversation {
         }
     }
 
-    /// The next question, together with one still unanswered after a stop or
-    /// a failure: providers expect questions and answers to take turns.
-    /// The same question asked again goes once.
-    fn question(&mut self, text: String, images: Vec<Arc<[u8]>>) -> Message {
-        let mut next = Message::user(text, images);
-        if let Some(Message::User(earlier, pictures)) =
-            self.history.pop_if(|m| matches!(m, Message::User(..)))
-            && let Message::User(text, images) = &mut next
-            && earlier != *text
-        {
-            *text = format!("{earlier}\n\n{text}");
-            images.splice(0..0, pictures);
-        }
-        next
-    }
-
     fn answer_waiting(&mut self) {
         let stopped = self
             .waiting
@@ -432,17 +415,7 @@ impl Conversation {
         }
         let mut reply = match result {
             Ok(r) => r,
-            Err(e) => {
-                // What the model would not take must not go with every later
-                // question.
-                if matches!(
-                    e,
-                    Problem::ContextTooSmall | Problem::Refused | Problem::Other(_)
-                ) {
-                    self.history.pop_if(|m| matches!(m, Message::User(..)));
-                }
-                return emit(Event::Failed(e));
-            }
+            Err(e) => return emit(Event::Failed(e)),
         };
         if let Some(input) = reply.usage.input {
             self.last_input = input;

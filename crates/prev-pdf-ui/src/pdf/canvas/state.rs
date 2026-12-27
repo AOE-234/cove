@@ -154,7 +154,8 @@ impl NoteKeep {
     pub(super) fn new(
         note: &prev_pdf::annotation::Annotation,
         mapping: &Mapping,
-        preview: Option<Rectangle>,
+        size: Size,
+        preview: bool,
     ) -> Self {
         let frame = markup::frame(note);
         let corner = mapping.point(prev_pdf::geometry::Point::new(frame.x0, frame.y0));
@@ -165,6 +166,10 @@ impl NoteKeep {
                 frame.height() * mapping.scale + 2.0 * NOTE_KEEP,
             ),
         );
+        let preview = preview
+            .then(|| note_preview(note, mapping, size))
+            .flatten()
+            .map(|(_, rect)| rect);
         let column = preview.map_or(pin, |rect| {
             let top = pin.y.min(rect.y);
             let bottom = (pin.y + pin.height).max(rect.y + rect.height);

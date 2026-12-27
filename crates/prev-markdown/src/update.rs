@@ -308,18 +308,15 @@ impl MarkdownWindow {
                 self.edit.confirm_show_theirs = false;
                 let preview =
                     Task::batch([self.sync_preview_from_buffer(), self.saved_to_revert()]);
-                if self.edit.is_dirty() {
-                    if self.edit.finish_leave_after_save {
+                if self.edit.finish_leave_after_save {
+                    if self.edit.is_dirty() {
                         return Task::batch([preview, self.start_save()]);
                     }
-                    return preview;
-                }
-                self.edit.finish_leave_after_save = false;
-                // Everything is in the file, also when this save began before
-                // the question whether to save was asked.
-                if let Some(leave) = self.edit.pending_leave.take() {
-                    let next = self.perform_pending_leave(leave);
-                    return Task::batch([preview, next]);
+                    self.edit.finish_leave_after_save = false;
+                    if let Some(leave) = self.edit.pending_leave.take() {
+                        let next = self.perform_pending_leave(leave);
+                        return Task::batch([preview, next]);
+                    }
                 }
                 preview
             }
@@ -477,9 +474,6 @@ impl MarkdownWindow {
                 self.chrome.context = None;
                 self.set_font(step_size(self.font_size, false))
             }
-            Message::ToggleFullWidth if self.reading.locks.zoom => self.update(Message::Reading(
-                crate::ui::reading::controls::Control::ZoomBlocked,
-            )),
             Message::ToggleFullWidth => {
                 let anchor = self.geometry.anchor();
                 self.full_width = !self.full_width;

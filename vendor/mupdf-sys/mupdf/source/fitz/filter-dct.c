@@ -22,7 +22,11 @@
 
 #include "mupdf/fitz.h"
 
+#include <dispatch/dispatch.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <jpeglib.h>
 
 #ifndef SHARE_JPEG
@@ -43,6 +47,8 @@ typedef struct
 	int l2factor;
 	unsigned char *scanline;
 	unsigned char *rp, *wp;
+	int refilled;
+	unsigned char *whole; /* Cove: all of the picture, if it was decoded in parts */
 	struct jpeg_decompress_struct cinfo;
 	struct jpeg_source_mgr srcmgr;
 	struct jpeg_error_mgr errmgr;
@@ -141,6 +147,7 @@ static boolean fill_input_buffer_dct(j_decompress_ptr cinfo)
 	fz_context *ctx = state->ctx;
 	fz_stream *curr_stm = state->curr_stm;
 
+	state->refilled = 1;
 	curr_stm->rp = curr_stm->wp;
 	fz_try(ctx)
 	{
@@ -206,6 +213,255 @@ take_scanline(fz_dctd *state, unsigned char *p, unsigned char *ep)
 	return p + n;
 }
 
+#ifndef SHARE_JPEG
+/*
+ * Cove: a JPEG with a restart marker after each row of blocks, as InDesign and
+ * other programs write them, starts afresh at each. So every core can decode
+ * some of the rows, each part as a picture of its own with the same header.
+ * Anything unusual is left to the one decoder that has read the header.
+ */
+
+/* Rows of blocks between two places with the same marker number. */
+#define ROWS_PER_PART 8
+#define PARALLEL_FROM 32768 /* bytes, which take a third of a millisecond */
+#define LARGEST_WHOLE (256 << 20)
+
+typedef struct
+{
+	const unsigned char *head, *scan, *end;
+	size_t head_len, height_at; /* the height is written there in the head */
+	int height, color_transform, invert_cmyk, l2factor;
+	size_t stride;
+	unsigned char *samples;
+	const unsigned char **part; /* where the data of each starts */
+} dct_parts;
+
+typedef struct
+{
+	struct jpeg_error_mgr err;
+	jmp_buf jb;
+	struct jpeg_source_mgr src;
+	const unsigned char *next, *end;
+} dct_part;
+
+static void *part_alloc(j_common_ptr cinfo, size_t size)
+{
+	return malloc(size);
+}
+
+static void part_free(j_common_ptr cinfo, void *object, size_t size)
+{
+	free(object);
+}
+
+static void part_error(j_common_ptr cinfo)
+{
+	dct_part *part = (dct_part *)cinfo->err;
+	longjmp(part->jb, 1);
+}
+
+static boolean part_fill(j_decompress_ptr cinfo)
+{
+	static const unsigned char eoi[2] = { 0xFF, JPEG_EOI };
+	dct_part *part = (dct_part *)cinfo->err;
+
+	/* The head is followed by the rows. */
+	cinfo->src->next_input_byte = part->next ? part->next : eoi;
+	cinfo->src->bytes_in_buffer = part->next ? part->end - part->next : 2;
+	part->next = NULL;
+	return 1;
+}
+
+static void
+set_color_and_scale(j_decompress_ptr cinfo, int color_transform, int l2factor)
+{
+	/* default value is 1 if the image has components and 0 otherwise */
+	if (color_transform < 0)
+		color_transform = cinfo->num_components == 3;
+
+	/* Adobe APP marker overrides ColorTransform from PDF */
+	if (cinfo->saw_Adobe_marker)
+		color_transform = cinfo->Adobe_transform;
+
+	/* Disable JPEG color transformations if ColorTransform is 0.
+	 * This is usually handled by libjpeg, but since PDF can override
+	 * the default behavior if the Adobe APP marker is missing
+	 * we must do it here as well.
+	 */
+	if (color_transform == 0)
+	{
+		if (cinfo->num_components == 3)
+			cinfo->jpeg_color_space = JCS_RGB;
+		if (cinfo->num_components == 4)
+			cinfo->jpeg_color_space = JCS_CMYK;
+	}
+
+	cinfo->scale_num = 8/(1<<l2factor);
+	cinfo->scale_denom = 8;
+}
+
+static int
+decode_part(const dct_parts *all, int i)
+{
+	struct jpeg_decompress_struct cinfo = { 0 };
+	jpeg_cust_mem_data memory;
+	dct_part part = { 0 };
+	int top = i * ROWS_PER_PART * 8;
+	int height = fz_mini(all->height - top, ROWS_PER_PART * 8);
+	unsigned char *head = malloc(all->head_len);
+	unsigned char *row = all->samples + (size_t)(top >> all->l2factor) * all->stride;
+	volatile int done = 0;
+
+	if (!head)
+		return 0;
+	memcpy(head, all->head, all->head_len);
+	head[all->height_at] = height >> 8;
+	head[all->height_at + 1] = height;
+
+	jpeg_cust_mem_init(&memory, NULL, NULL, NULL, NULL, part_alloc, part_free, part_alloc, part_free, NULL);
+	cinfo.client_data = &memory;
+	cinfo.err = jpeg_std_error(&part.err);
+	part.err.error_exit = part_error;
+	part.err.output_message = output_message_dct;
+	if (!setjmp(part.jb))
+	{
+		jpeg_create_decompress(&cinfo);
+		part.next = all->part[i];
+		part.end = all->end;
+		part.src.next_input_byte = head;
+		part.src.bytes_in_buffer = all->head_len;
+		part.src.init_source = init_source_dct;
+		part.src.fill_input_buffer = part_fill;
+		part.src.skip_input_data = skip_input_data_dct;
+		part.src.resync_to_restart = jpeg_resync_to_restart;
+		part.src.term_source = term_source_dct;
+		cinfo.src = &part.src;
+
+		jpeg_read_header(&cinfo, 1);
+		set_color_and_scale(&cinfo, all->color_transform, all->l2factor);
+		jpeg_start_decompress(&cinfo);
+		if ((size_t)cinfo.output_width * cinfo.output_components == all->stride)
+		{
+			while (cinfo.output_scanline < cinfo.output_height)
+			{
+				jpeg_read_scanlines(&cinfo, &row, 1);
+				if (all->invert_cmyk && cinfo.num_components == 4)
+					invert_cmyk(row, (int)all->stride);
+				row += all->stride;
+			}
+			done = 1;
+		}
+	}
+	jpeg_destroy_decompress(&cinfo);
+	free(head);
+	return done;
+}
+
+/* After the header was read. `start` is where it began. Says whether the
+ * picture is in state->whole. */
+static int
+decode_in_parts(fz_context *ctx, fz_dctd *state, const unsigned char *start)
+{
+	j_decompress_ptr cinfo = &state->cinfo;
+	const unsigned char *scan = cinfo->src->next_input_byte;
+	const unsigned char *end = scan + cinfo->src->bytes_in_buffer;
+	dct_parts all = { start, scan, end, scan - start };
+	const dct_parts *parts = &all; /* a block can not take an array */
+	const unsigned char *p = start + 2;
+	int k, widest = 1, rows, per_row, step, markers, seen = 0;
+	__block atomic_int failed = 0;
+
+	if (state->jpegtables || state->refilled || end - scan < PARALLEL_FROM)
+		return 0;
+	if (cinfo->progressive_mode || cinfo->arith_code || cinfo->data_precision != 8 ||
+		cinfo->comps_in_scan != cinfo->num_components || cinfo->restart_interval == 0)
+		return 0;
+	for (k = 0; k < cinfo->num_components; k++)
+	{
+		/* Colors of half the height are smoothed over the edge of a row. */
+		if (cinfo->comp_info[k].v_samp_factor != 1)
+			return 0;
+		widest = fz_maxi(widest, cinfo->comp_info[k].h_samp_factor);
+	}
+	if (cinfo->num_components == 1)
+		widest = 1;
+
+	/* Find the height in the header. */
+	for (; p + 9 < scan && p[0] == 0xFF; p += 2 + (p[2] << 8 | p[3]))
+	{
+		if (p[1] == 0xC0 || p[1] == 0xC1)
+			all.height_at = p + 5 - start;
+		else if (p[1] >= 0xC0 && p[1] <= 0xCF && p[1] != 0xC4 && p[1] != 0xCC)
+			return 0;
+	}
+	if (all.height_at == 0 || (start[all.height_at] << 8 | start[all.height_at + 1]) != (int)cinfo->image_height)
+		return 0;
+
+	/* A row has a whole number of intervals, or an interval is one row. */
+	per_row = (cinfo->image_width + 8 * widest - 1) / (8 * widest);
+	rows = (cinfo->image_height + 7) / 8;
+	if (per_row % cinfo->restart_interval != 0 || rows < 2 * ROWS_PER_PART)
+		return 0;
+	step = per_row / cinfo->restart_interval;
+	markers = rows * step - 1;
+
+	all.height = cinfo->image_height;
+	all.color_transform = state->color_transform;
+	all.invert_cmyk = state->invert_cmyk;
+	all.l2factor = state->l2factor;
+	all.stride = (size_t)((cinfo->image_width + (1 << state->l2factor) - 1) >> state->l2factor) * cinfo->num_components;
+	rows = (cinfo->image_height + (1 << state->l2factor) - 1) >> state->l2factor;
+	if (all.stride * rows > LARGEST_WHOLE)
+		return 0;
+
+	fz_var(seen);
+	fz_try(ctx)
+	{
+		int parts_len = (cinfo->image_height + 8 * ROWS_PER_PART - 1) / (8 * ROWS_PER_PART);
+		all.part = fz_malloc_array(ctx, parts_len, const unsigned char *);
+		all.part[0] = scan;
+
+		/* Every marker has to be there, in its order. */
+		for (p = scan; (p = memchr(p, 0xFF, end - p)) != NULL && p + 1 < end; p += 2)
+		{
+			if (p[1] == 0)
+				continue;
+			if (seen == markers || p[1] != 0xD0 + (seen & 7))
+				break;
+			if (++seen % (step * ROWS_PER_PART) == 0)
+				all.part[seen / (step * ROWS_PER_PART)] = p + 2;
+		}
+		if (seen == markers && p && p + 1 < end && p[1] == JPEG_EOI)
+		{
+			state->whole = fz_malloc(ctx, all.stride * rows);
+			all.samples = state->whole;
+			dispatch_apply(parts_len, DISPATCH_APPLY_AUTO, ^(size_t i) {
+				if (!failed && !decode_part(parts, (int)i))
+					failed = 1;
+			});
+			if (failed)
+			{
+				fz_free(ctx, state->whole);
+				state->whole = NULL;
+			}
+		}
+	}
+	fz_always(ctx)
+		fz_free(ctx, all.part);
+	fz_catch(ctx)
+	{
+		/* Not enough memory for all of it at once. */
+		fz_rethrow_unless(ctx, FZ_ERROR_SYSTEM);
+		fz_ignore_error(ctx);
+	}
+	if (!state->whole)
+		return 0;
+	state->rp = state->whole;
+	state->wp = state->whole + all.stride * rows;
+	return 1;
+}
+#endif
+
 static int
 next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 {
@@ -215,6 +471,9 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 	unsigned char *ep;
 	int c;
 
+	if (state->whole)
+		return EOF;
+
 	if (max > sizeof(state->buffer))
 		max = sizeof(state->buffer);
 	ep = state->buffer + max;
@@ -223,6 +482,8 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 	{
 		if (!state->init)
 		{
+			const unsigned char *start;
+
 			state->init = 1;
 
 			/* Skip over any stray whitespace at the start of the stream */
@@ -249,40 +510,21 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 				state->curr_stm = state->chain;
 			}
 
-			cinfo->src->next_input_byte = state->curr_stm->rp;
+			start = state->curr_stm->rp;
+			cinfo->src->next_input_byte = start;
 			cinfo->src->bytes_in_buffer = state->curr_stm->wp - state->curr_stm->rp;
 
 			jpeg_read_header(cinfo, 1);
 
-			/* default value is 1 if the image has components and 0 otherwise */
-			if (state->color_transform < 0)
+			if (decode_in_parts(ctx, state, start))
 			{
-				if (cinfo->num_components == 3)
-					state->color_transform = 1;
-				else
-					state->color_transform = 0;
+				stm->rp = state->whole;
+				stm->wp = state->wp;
+				stm->pos += stm->wp - stm->rp;
+				break;
 			}
 
-			/* Adobe APP marker overrides ColorTransform from PDF */
-			if (cinfo->saw_Adobe_marker)
-				state->color_transform = cinfo->Adobe_transform;
-
-			/* Disable JPEG color transformations if ColorTransform is 0.
-			 * This is usually handled by libjpeg, but since PDF can override
-			 * the default behavior if the Adobe APP marker is missing
-			 * we must do it here as well.
-			 */
-			if (state->color_transform == 0)
-			{
-				if (cinfo->num_components == 3)
-					cinfo->jpeg_color_space = JCS_RGB;
-				if (cinfo->num_components == 4)
-					cinfo->jpeg_color_space = JCS_CMYK;
-			}
-
-			cinfo->scale_num = 8/(1<<state->l2factor);
-			cinfo->scale_denom = 8;
-
+			set_color_and_scale(cinfo, state->color_transform, state->l2factor);
 			jpeg_start_decompress(cinfo);
 
 			state->stride = cinfo->output_width * cinfo->output_components;
@@ -327,7 +569,7 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 		fz_rethrow(ctx);
 	}
 
-	if (p == stm->rp)
+	if (stm->rp == stm->wp)
 		return EOF;
 
 	return *stm->rp++;
@@ -361,6 +603,7 @@ close_dctd(fz_context *ctx, void *state_)
 		state->curr_stm->rp = state->curr_stm->wp - state->cinfo.src->bytes_in_buffer;
 
 	fz_free(ctx, state->scanline);
+	fz_free(ctx, state->whole);
 	fz_drop_stream(ctx, state->chain);
 	fz_drop_stream(ctx, state->jpegtables);
 	fz_free(ctx, state);

@@ -87,12 +87,8 @@ pub fn sheet<'a, M: Clone + 'a>(
         let list = reading_scroll::scroll(list, Kind::Sidebar)
             .direction(Direction::Vertical(Kind::Sidebar.native().spacing(0)));
         // The title and Cancel stay in view in Cove's smallest window.
-        let list = container(reading_scroll::on_dialog(
-            list.height(Shrink),
-            Kind::Sidebar,
-            true,
-        ))
-        .max_height((room.height - 236.0).clamp(72.0, 280.0));
+        let list = container(reading_scroll::decorate(list.height(Shrink), Kind::Sidebar))
+            .max_height((room.height - 236.0).clamp(72.0, 280.0));
         let cancel = (*sheet != Sheet::Reverting).then(|| cancel.clone());
         component::dialog_with(
             frame::full_layer(),

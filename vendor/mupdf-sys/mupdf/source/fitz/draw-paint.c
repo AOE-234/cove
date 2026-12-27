@@ -256,7 +256,7 @@ template_solid_color_4_da(byte * FZ_RESTRICT dp, int n, int w, const byte * FZ_R
 			dp[1] = FZ_BLEND(color[1], dp[1], sa);
 			dp[2] = FZ_BLEND(color[2], dp[2], sa);
 			dp[3] = FZ_BLEND(color[3], dp[3], sa);
-			dp[4] = FZ_BLEND(255, dp[5], sa);
+			dp[4] = FZ_BLEND(255, dp[4], sa);
 			dp += 5;
 		}
 		while (--w);
@@ -510,7 +510,7 @@ static void paint_solid_color_1_da(byte * FZ_RESTRICT dp, int n, int w, const by
 static void paint_solid_color_0_da(byte * FZ_RESTRICT dp, int n, int w, const byte * FZ_RESTRICT color, int da, const fz_overprint * FZ_RESTRICT eop)
 {
 	TRACK_FN();
-	template_solid_color_0_da(dp, w, 256);
+	template_solid_color_0_da(dp, w, FZ_EXPAND(color[0]));
 }
 
 #if FZ_PLOTTERS_RGB
@@ -2418,7 +2418,7 @@ paint_span_alpha_not_solid(byte * FZ_RESTRICT dp, const byte * FZ_RESTRICT sp, i
 	{
 		int masa = FZ_COMBINE(sp[0], alpha);
 		sp += n;
-		*dp = FZ_BLEND(*sp, *dp, masa);
+		*dp = masa + FZ_COMBINE(*dp, FZ_EXPAND(255 - masa));
 		dp++;
 	}
 	while (--w);

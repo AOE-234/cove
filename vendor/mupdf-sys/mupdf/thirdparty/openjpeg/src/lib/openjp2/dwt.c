@@ -55,6 +55,9 @@
 #if (defined(__AVX2__) || defined(__AVX512F__))
 #include <immintrin.h>
 #endif
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #if defined(__GNUC__)
 #pragma GCC poison malloc calloc realloc free
@@ -699,7 +702,7 @@ static void opj_idwt53_h(const opj_dwt_t *dwt,
 #endif
 }
 
-#if (defined(__SSE2__) || defined(__AVX2__) || defined(__AVX512F__)) && !defined(STANDARD_SLOW_VERSION)
+#if (defined(__SSE2__) || defined(__AVX2__) || defined(__AVX512F__) || defined(__ARM_NEON)) && !defined(STANDARD_SLOW_VERSION)
 
 /* Conveniency macros to improve the readability of the formulas */
 #if defined(__AVX512F__)
@@ -722,6 +725,16 @@ static void opj_idwt53_h(const opj_dwt_t *dwt,
 #define ADD(x,y)    _mm256_add_epi32((x),(y))
 #define SUB(x,y)    _mm256_sub_epi32((x),(y))
 #define SAR(x,y)    _mm256_srai_epi32((x),(y))
+#elif defined(__ARM_NEON)
+#define VREG        int32x4_t
+#define LOAD_CST(x) vdupq_n_s32(x)
+#define LOAD(x)     vld1q_s32(x)
+#define LOADU(x)    vld1q_s32(x)
+#define STORE(x,y)  vst1q_s32((x),(y))
+#define STOREU(x,y) vst1q_s32((x),(y))
+#define ADD(x,y)    vaddq_s32((x),(y))
+#define SUB(x,y)    vsubq_s32((x),(y))
+#define SAR(x,y)    vshrq_n_s32((x),(y))
 #else
 #define VREG        __m128i
 #define LOAD_CST(x) _mm_set1_epi32(x)
@@ -1104,7 +1117,7 @@ static void opj_idwt53_v(const opj_dwt_t *dwt,
     if (dwt->cas == 0) {
         /* If len == 1, unmodified value */
 
-#if (defined(__SSE2__) || defined(__AVX2__))
+#if (defined(__SSE2__) || defined(__AVX2__) || defined(__ARM_NEON))
         if (len > 1 && nb_cols == PARALLEL_COLS_53) {
             /* Same as below general case, except that thanks to SSE2/AVX2 */
             /* we can efficiently process 8/16 columns in parallel */
@@ -1147,7 +1160,7 @@ static void opj_idwt53_v(const opj_dwt_t *dwt,
             return;
         }
 
-#if (defined(__SSE2__) || defined(__AVX2__))
+#if (defined(__SSE2__) || defined(__AVX2__) || defined(__ARM_NEON))
         if (len > 2 && nb_cols == PARALLEL_COLS_53) {
             /* Same as below general case, except that thanks to SSE2/AVX2 */
             /* we can efficiently process 8/16 columns in parallel */
@@ -3074,6 +3087,37 @@ static OPJ_BOOL opj_dwt_decode_partial_tile(
     return OPJ_TRUE;
 }
 
+#ifdef __ARM_NEON
+static INLINE void opj_transpose_4x4(const OPJ_FLOAT32* a, OPJ_SIZE_T a_step,
+                                     OPJ_FLOAT32* b, OPJ_SIZE_T b_step)
+{
+    float32x4x2_t t0 = vtrnq_f32(vld1q_f32(a), vld1q_f32(a + a_step));
+    float32x4x2_t t1 = vtrnq_f32(vld1q_f32(a + 2 * a_step), vld1q_f32(a + 3 * a_step));
+    vst1q_f32(b, vcombine_f32(vget_low_f32(t0.val[0]), vget_low_f32(t1.val[0])));
+    vst1q_f32(b + b_step, vcombine_f32(vget_low_f32(t0.val[1]), vget_low_f32(t1.val[1])));
+    vst1q_f32(b + 2 * b_step, vcombine_f32(vget_high_f32(t0.val[0]), vget_high_f32(t1.val[0])));
+    vst1q_f32(b + 3 * b_step, vcombine_f32(vget_high_f32(t0.val[1]), vget_high_f32(t1.val[1])));
+}
+#endif
+
+/** Writes eight finished rows of n values, which are w apart */
+static void opj_v8dwt_store_rows(const opj_v8_t* OPJ_RESTRICT wavelet,
+                                 OPJ_UINT32 n, OPJ_FLOAT32* OPJ_RESTRICT a, OPJ_SIZE_T w)
+{
+    OPJ_UINT32 k = 0, i;
+#ifdef __ARM_NEON
+    for (; k + 4 <= n; k += 4) {
+        opj_transpose_4x4(wavelet[k].f, NB_ELTS_V8, a + k, w);
+        opj_transpose_4x4(wavelet[k].f + 4, NB_ELTS_V8, a + k + 4 * w, w);
+    }
+#endif
+    for (; k < n; k++) {
+        for (i = 0; i < NB_ELTS_V8; i++) {
+            a[k + i * w] = wavelet[k].f[i];
+        }
+    }
+}
+
 static void opj_v8dwt_interleave_h(opj_v8dwt_t* OPJ_RESTRICT dwt,
                                    OPJ_FLOAT32* OPJ_RESTRICT a,
                                    OPJ_UINT32 width,
@@ -3088,7 +3132,15 @@ static void opj_v8dwt_interleave_h(opj_v8dwt_t* OPJ_RESTRICT dwt,
         if (remaining_height >= NB_ELTS_V8 && ((OPJ_SIZE_T) a & 0x0f) == 0 &&
                 ((OPJ_SIZE_T) bi & 0x0f) == 0) {
             /* Fast code path */
-            for (i = x0; i < x1; ++i) {
+            i = x0;
+#ifdef __ARM_NEON
+            for (; i + 4 <= x1; i += 4) {
+                opj_transpose_4x4(a + i, width, bi + (OPJ_SIZE_T)i * 2 * NB_ELTS_V8, 2 * NB_ELTS_V8);
+                opj_transpose_4x4(a + i + 4 * (OPJ_SIZE_T)width, width,
+                                  bi + (OPJ_SIZE_T)i * 2 * NB_ELTS_V8 + 4, 2 * NB_ELTS_V8);
+            }
+#endif
+            for (; i < x1; ++i) {
                 OPJ_UINT32 j = i;
                 OPJ_FLOAT32* OPJ_RESTRICT dst = bi + i * 2 * NB_ELTS_V8;
                 dst[0] = a[j];
@@ -3291,6 +3343,15 @@ static void opj_v8dwt_decode_step1(opj_v8_t* w,
 {
     OPJ_FLOAT32* OPJ_RESTRICT fw = (OPJ_FLOAT32*) w;
     OPJ_UINT32 i;
+#ifdef __ARM_NEON
+    for (i = start; i < end; ++i) {
+        float32x4x2_t v = vld1q_f32_x2(&fw[i * 2 * 8]);
+        v.val[0] = vmulq_n_f32(v.val[0], c);
+        v.val[1] = vmulq_n_f32(v.val[1], c);
+        vst1q_f32_x2(&fw[i * 2 * 8], v);
+    }
+    return;
+#endif
     /* To be adapted if NB_ELTS_V8 changes */
     for (i = start; i < end; ++i) {
         fw[i * 2 * 8    ] = fw[i * 2 * 8    ] * c;
@@ -3318,6 +3379,21 @@ static void opj_v8dwt_decode_step2(opj_v8_t* l, opj_v8_t* w,
         fw += 2 * NB_ELTS_V8 * start;
         fl = fw - 2 * NB_ELTS_V8;
     }
+#ifdef __ARM_NEON
+    /* As below, where the compiler also multiplies and adds in one step. */
+    if (start < imax) {
+        float32x4x2_t l8 = vld1q_f32_x2(fl);
+        for (i = start; i < imax; ++i) {
+            float32x4x2_t w8 = vld1q_f32_x2(fw), d8 = vld1q_f32_x2(fw - 8);
+            d8.val[0] = vfmaq_n_f32(d8.val[0], vaddq_f32(l8.val[0], w8.val[0]), c);
+            d8.val[1] = vfmaq_n_f32(d8.val[1], vaddq_f32(l8.val[1], w8.val[1]), c);
+            vst1q_f32_x2(fw - 8, d8);
+            l8 = w8;
+            fl = fw;
+            fw += 2 * NB_ELTS_V8;
+        }
+    }
+#else
     /* To be adapted if NB_ELTS_V8 changes */
     for (i = start; i < imax; ++i) {
         fw[-8] = fw[-8] + ((fl[0] + fw[0]) * c);
@@ -3331,6 +3407,7 @@ static void opj_v8dwt_decode_step2(opj_v8_t* l, opj_v8_t* w,
         fl = fw;
         fw += 2 * NB_ELTS_V8;
     }
+#endif
     if (m < end) {
         assert(m + 1 == end);
         c += c;
@@ -3442,24 +3519,10 @@ static void opj_dwt97_decode_h_func(void* user_data, opj_tls_t* tls)
 
     aj = job->aj;
     for (j = 0; j + NB_ELTS_V8 <= job->nb_rows; j += NB_ELTS_V8) {
-        OPJ_UINT32 k;
         opj_v8dwt_interleave_h(&job->h, aj, job->w, NB_ELTS_V8);
         opj_v8dwt_decode(&job->h);
 
-        /* To be adapted if NB_ELTS_V8 changes */
-        for (k = 0; k < job->rw; k++) {
-            aj[k      ] = job->h.wavelet[k].f[0];
-            aj[k + (OPJ_SIZE_T)w  ] = job->h.wavelet[k].f[1];
-            aj[k + (OPJ_SIZE_T)w * 2] = job->h.wavelet[k].f[2];
-            aj[k + (OPJ_SIZE_T)w * 3] = job->h.wavelet[k].f[3];
-        }
-        for (k = 0; k < job->rw; k++) {
-            aj[k + (OPJ_SIZE_T)w * 4] = job->h.wavelet[k].f[4];
-            aj[k + (OPJ_SIZE_T)w * 5] = job->h.wavelet[k].f[5];
-            aj[k + (OPJ_SIZE_T)w * 6] = job->h.wavelet[k].f[6];
-            aj[k + (OPJ_SIZE_T)w * 7] = job->h.wavelet[k].f[7];
-        }
-
+        opj_v8dwt_store_rows(job->h.wavelet, job->rw, aj, w);
         aj += w * NB_ELTS_V8;
     }
 
@@ -3572,24 +3635,10 @@ OPJ_BOOL opj_dwt_decode_tile_97(opj_thread_pool_t* tp,
 
         if (num_threads <= 1 || rh < 2 * NB_ELTS_V8) {
             for (j = 0; j + (NB_ELTS_V8 - 1) < rh; j += NB_ELTS_V8) {
-                OPJ_UINT32 k;
                 opj_v8dwt_interleave_h(&h, aj, w, NB_ELTS_V8);
                 opj_v8dwt_decode(&h);
 
-                /* To be adapted if NB_ELTS_V8 changes */
-                for (k = 0; k < rw; k++) {
-                    aj[k      ] = h.wavelet[k].f[0];
-                    aj[k + (OPJ_SIZE_T)w  ] = h.wavelet[k].f[1];
-                    aj[k + (OPJ_SIZE_T)w * 2] = h.wavelet[k].f[2];
-                    aj[k + (OPJ_SIZE_T)w * 3] = h.wavelet[k].f[3];
-                }
-                for (k = 0; k < rw; k++) {
-                    aj[k + (OPJ_SIZE_T)w * 4] = h.wavelet[k].f[4];
-                    aj[k + (OPJ_SIZE_T)w * 5] = h.wavelet[k].f[5];
-                    aj[k + (OPJ_SIZE_T)w * 6] = h.wavelet[k].f[6];
-                    aj[k + (OPJ_SIZE_T)w * 7] = h.wavelet[k].f[7];
-                }
-
+                opj_v8dwt_store_rows(h.wavelet, rw, aj, w);
                 aj += w * NB_ELTS_V8;
             }
         } else {

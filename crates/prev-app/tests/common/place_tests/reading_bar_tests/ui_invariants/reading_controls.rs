@@ -263,7 +263,7 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
         }
         let state = app.prev.menu_state();
         assert!(state.reading.locks.zoom && state.reading.locks.vertical);
-        assert!(state.enabled_for("fit-width"));
+        assert!(!state.enabled_for("fit-width"));
         if index >= 2 {
             let locked = app.prev.images_mut(app.doc()).unwrap().zoom();
             app.shortcut(Action::FitWidth);
@@ -311,10 +311,8 @@ fn ui_invariant_settings_reading_defaults_edge_bounce_and_tips() {
     app.prev.settings_path = Some(path.clone());
     app.shortcut(Action::LaserPointer);
     app.send_pdf(P::Laser(Laser::Button));
-    // Its switch ends where the choices above it do.
-    let bounce = label_bounds(&mut app, "Edge Bounce").unwrap().center_y();
-    let switch = label_bounds(&mut app, "Long").unwrap().center_x() + 16.;
-    toolbar_click(&mut app, iced::Point::new(switch, bounce));
+    assert!(label_bounds(&mut app, "Edge Bounce").is_some());
+    toolbar_click_label(&mut app, "Off");
     finish(&mut app);
     app.prev.drain_preferences();
     assert!(!app.prev.settings.laser_gravity && !Settings::load_from(&path).unwrap().laser_gravity);

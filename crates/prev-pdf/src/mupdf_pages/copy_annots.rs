@@ -150,8 +150,15 @@ pub(super) fn copy_annotations(
         .and_then(|catalog| catalog.get_dict("AcroForm"))?;
     let mut form = match catalog.get_dict("AcroForm")? {
         Some(mut form) => {
-            if let Some(source_form) = source_form {
-                join_forms(document, map, &source_form, &mut form, &mut fields)?;
+            // Values the source had not drawn are blank in other readers
+            // until this asks for them.
+            if let Some(asks) = source_form
+                .map(|form| form.get_dict("NeedAppearances"))
+                .transpose()?
+                .flatten()
+                && asks.as_bool().unwrap_or(false)
+            {
+                form.dict_put("NeedAppearances", document.new_bool(true))?;
             }
             form
         }
@@ -179,68 +186,6 @@ pub(super) fn copy_annotations(
             field.dict_put("T", document.new_string(new)?)?;
         }
         list.array_push(field)?;
-    }
-    Ok(())
-}
-
-/// Gives `form` what the copied `fields` relied on in their own form: the
-/// fonts their text names, and the style of those that name none.
-fn join_forms(
-    document: &PdfDocument,
-    map: &mut PdfGraftMap,
-    source: &PdfObject,
-    form: &mut PdfObject,
-    fields: &mut [PdfObject],
-) -> Result<()> {
-    // Values the source had not drawn are blank in other readers until this
-    // asks for them.
-    if let Some(asks) = source.get_dict("NeedAppearances")?
-        && asks.as_bool().unwrap_or(false)
-    {
-        form.dict_put("NeedAppearances", document.new_bool(true))?;
-    }
-    if let Some(resources) = source.get_dict("DR")? {
-        match form.get_dict("DR")? {
-            None => form.dict_put("DR", map.graft_object(&resources)?)?,
-            Some(mut own) => add_missing(map, &resources, &mut own, 1)?,
-        }
-    }
-    let Some(style) = source.get_dict("DA")? else {
-        return Ok(());
-    };
-    match form.get_dict("DA")? {
-        None => form.dict_put("DA", map.graft_object(&style)?)?,
-        Some(own) if own.as_string()? == style.as_string()? => {}
-        Some(_) => {
-            for field in fields {
-                if field.get_dict("DA")?.is_none() {
-                    field.dict_put("DA", map.graft_object(&style)?)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Copies what `source` has and `target` lacks, looking `depth` dictionaries
-/// further in.
-fn add_missing(
-    map: &mut PdfGraftMap,
-    source: &PdfObject,
-    target: &mut PdfObject,
-    depth: usize,
-) -> Result<()> {
-    for (key, value) in dict_entries(source)? {
-        let Some(value) = value else {
-            continue;
-        };
-        match target.get_dict(&*key)? {
-            None => target.dict_put(key, map.graft_object(&value)?)?,
-            Some(mut own) if depth > 0 && own.is_dict()? && value.is_dict()? => {
-                add_missing(map, &value, &mut own, depth - 1)?;
-            }
-            Some(_) => {}
-        }
     }
     Ok(())
 }

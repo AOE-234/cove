@@ -581,39 +581,6 @@ fn markdown_replaced_before_trash_prompt_stays_open_and_untouched() {
 }
 
 #[test]
-fn a_photo_replaced_by_another_app_is_never_trashed_and_one_cove_saved_still_is() {
-    use prev::image::window::Message as I;
-    for replaced in [true, false] {
-        let (_dir, path) = crate::app::save_tests::png_in_folder(30, 20);
-        let (mut d, id) = Driver::new().with_file(&path);
-        let doc = d.prev.doc(id);
-        let before = std::fs::read(&path).unwrap();
-        d.send_image(doc, I::Edit(prev::image::window::Edit::RotateRight));
-        assert!(d.run_until(LIMIT, |d| {
-            d.prev.save_state(doc) == SaveState::Saved && std::fs::read(&path).unwrap() != before
-        }));
-        if replaced {
-            let other = path.with_file_name("replacement");
-            std::fs::write(&other, b"Replacement").unwrap();
-            std::fs::rename(other, &path).unwrap();
-        }
-        let (key, mods) = cmd_backspace();
-        d.send(Message::Key(id, key, mods));
-        if replaced {
-            assert!(d.run_until(LIMIT, |d| !d.prev.trash_notes.is_empty()));
-            assert!(d.prev.trash_asked.is_empty());
-            assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
-            assert_eq!(d.prev.tab_showing(&path), Some(doc));
-            assert_eq!(std::fs::read(&path).unwrap(), b"Replacement");
-        } else {
-            assert!(d.run_until(LIMIT, |d| !d.prev.trash_asked.is_empty()));
-            assert!(d.prev.trash_notes.is_empty());
-            answer(&mut d.prev, false, false);
-        }
-    }
-}
-
-#[test]
 fn a_replaced_file_does_not_hide_its_sibling_from_confirmation() {
     let dir = crate::app::test_folder();
     let old = dir.path().join("old.md");

@@ -225,7 +225,7 @@ fn on_second_page() -> (App, iced::Point) {
 
 fn review_in_the_lower_half() -> (App, iced::Point) {
     let (mut app, _) = on_second_page();
-    app.tell_pdf(PdfMessage::ScrollBy { dx: 0., dy: -440. });
+    app.tell_pdf(PdfMessage::Pan { dx: 0., dy: -440. });
     finish(&mut app);
     app.settle(vec![]);
     let review = page_point(&mut app, 1, 100., 66.);
@@ -373,15 +373,7 @@ fn ui_invariant_pdf_right_click_selection_word_page_dismiss_target_lock_and_boun
             "escape" => dispatch_real_escape(&mut app),
             "outside" => {
                 let p = reading_point(&mut app, 120., 300.);
-                move_pointer(&mut app, p);
-                let left = mouse::Button::Left;
-                let sent = app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(left))]);
-                assert!(
-                    !format!("{sent:?}").contains("Press {"),
-                    "the page took the click too: {sent:?}"
-                );
-                app.deliver(sent);
-                app.mouse(mouse::Event::ButtonReleased(left));
+                toolbar_click(&mut app, p);
             }
             _ => {
                 let msgs = app.pass(&[Event::Window(window::Event::Unfocused)]);

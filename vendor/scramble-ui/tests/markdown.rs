@@ -214,3 +214,42 @@ fn math_nested_past_any_real_formula_is_shown_as_written() {
         assert_eq!(text.contains(&source), !converted, "{depth}: {text}");
     }
 }
+
+/// Each level takes a share of the window thread's stack, and a file can
+/// hold a line of a thousand `>`.
+#[test]
+fn quotes_and_lists_without_end_stay_shallow_and_keep_their_words() {
+    fn depth(items: &[Item]) -> usize {
+        let inside = |item: &Item| match item {
+            Item::Quote(items) => 1 + depth(items),
+            Item::List { bullets, .. } => {
+                let bullets = bullets.iter().map(|bullet| {
+                    let (Bullet::Point { items } | Bullet::Task { items, .. }) = bullet;
+                    depth(items)
+                });
+                1 + bullets.max().unwrap_or(0)
+            }
+            _ => 0,
+        };
+        items.iter().map(inside).max().unwrap_or(0)
+    }
+
+    let quotes = ">".repeat(200);
+    let table = format!("{quotes} | a | b |\n{quotes} |---|---|\n{quotes} | c | d |");
+    let page = format!("{quotes} deep\n{quotes}\n{table}\n{quotes}\n{quotes} below\n\nafter");
+    let items: Vec<_> = parse(&page).collect();
+    assert!(depth(&items) <= 24, "{} deep", depth(&items));
+    let [Item::Quote(_), Item::Paragraph(after)] = &items[..] else {
+        panic!("the quote and what follows it: {}", items.len())
+    };
+    assert_eq!(after.plain_text(), "after");
+    let words = shown(&items[..1]);
+    for word in ["deep", "a", "d", "below"] {
+        assert!(words.contains(word), "{word} in {words}");
+    }
+
+    let list: String = (0..100).map(|i| "  ".repeat(i) + "- row\n").collect();
+    let items: Vec<_> = parse(&list).collect();
+    assert!(depth(&items) <= 24, "{} deep", depth(&items));
+    assert_eq!(shown(&items).matches("row").count(), 100);
+}

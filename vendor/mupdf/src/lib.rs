@@ -51,6 +51,27 @@ pub use text_page::TextPage;
 
 use core::ptr::NonNull;
 
+/// The cores of this Mac for heavy work, without its efficiency cores.
+pub fn fast_cores() -> usize {
+    unsafe { mupdf_sys::mupdf_fast_cores() }.max(1) as usize
+}
+
+/// Readies the graphics processor for the kernels in `mupdf/fitz/cove.h`, which
+/// do without if it cannot be used.
+pub fn prepare_gpu() {
+    unsafe { mupdf_sys::mupdf_prepare_gpu() };
+}
+
+/// Asks macOS for a font. Its first answer takes some milliseconds.
+pub fn prepare_fonts() {
+    let _ = font_kit::source::SystemSource::new().select_by_postscript_name("Symbol");
+}
+
+/// Gives this thread its context now, not when it first draws.
+pub fn prepare_thread() {
+    context();
+}
+
 /// Converts both ways between a struct here and MuPDF's, field by field.
 macro_rules! same_fields {
     ($ours:ident, $theirs:ident, $($field:ident),+) => {

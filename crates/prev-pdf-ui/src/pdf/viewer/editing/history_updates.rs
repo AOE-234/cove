@@ -290,15 +290,6 @@ impl PdfViewer {
                     self.edit.history.discard(entry);
                 }
                 if let Some(entry) = sent.entry {
-                    // A drag's handles went ahead to the new place. Bring
-                    // them back to the mark, unless a later drag moved it.
-                    if sent.replay.is_none()
-                        && let Some((page, before, after)) = self.edit.history.updated(entry)
-                        && let Some(markup) = self.markup.get_mut(&page)
-                        && let Some(shown) = markup.annotations.iter_mut().find(|a| **a == after)
-                    {
-                        *shown = before;
-                    }
                     self.edit.history.failed(entry, sent.replay);
                 }
                 self.requests.push(Request::Notice(crate::fl!(

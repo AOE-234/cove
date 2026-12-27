@@ -866,37 +866,6 @@ fn quit_waits_for_combine_and_photo_exports() {
     }
 }
 
-/// Leaving would hide that there is no combined file.
-#[test]
-fn a_combine_that_fails_during_quit_keeps_cove_open_to_say_so() {
-    use super::combine_ui::{CombineDialog, CombineMessage};
-    let (_dir, path) = png_in_folder(100, 100);
-    for system in [false, true] {
-        let (mut d, id) = Driver::new().with_file(&path);
-        d.prev.combine_dialog = Some(CombineDialog {
-            saving: true,
-            ..Default::default()
-        });
-        if system {
-            d.send(Message::External(External::SystemQuitRequested));
-        } else {
-            d.quit(id);
-        }
-        assert!(d.prev.quit_in_progress());
-        let full = Err("The disk is full.".to_owned());
-        d.send(Message::Combine(CombineMessage::Saved(
-            0,
-            "x.pdf".into(),
-            full,
-        )));
-        assert!(!d.run_until(Duration::from_millis(300), |d| d.exited));
-        assert!(!d.prev.quit_in_progress());
-        assert!(!system || d.prev.system_quit_replies == [false]);
-        let dialog = d.prev.combine_dialog.as_ref().unwrap();
-        assert_eq!(dialog.error.as_deref(), Some("The disk is full."));
-    }
-}
-
 #[test]
 fn quit_discard_and_cancel_cover_all_marked_photos() {
     use image_window::{CloseChoice, Message as I};
@@ -1029,56 +998,5 @@ fn print_and_link_replies_preserve_a_real_save_failure() {
     ] {
         d.send_pdf(doc, reply);
         assert_eq!(d.pdf(w).unwrap().notice(), Some(notice.as_str()));
-    }
-}
-
-/// Another app's file under the same name is never shared, whatever it holds.
-#[test]
-fn a_photo_or_note_replaced_by_another_app_is_not_shared() {
-    for markdown in [false, true] {
-        for replaced in [false, true] {
-            let (dir, mut path) = png_in_folder(40, 20);
-            let mut d = Driver::new();
-            let id = if markdown {
-                path = dir.path().join("essay.md");
-                std::fs::write(&path, "# Essay").unwrap();
-                d.open_markdown(&path, LIMIT).0
-            } else {
-                d.open(&path)
-            };
-            d.send(Message::WindowFocused(id));
-            let _ = prev::share_macos::take_settled();
-            if replaced {
-                replace_on_disk(&path, b"another student's work");
-            }
-            d.send(Message::External(External::SaveForShare));
-            assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
-            assert_eq!(prev::share_macos::take_settled(), Some(!replaced));
-        }
-    }
-}
-
-#[test]
-fn combine_begins_with_the_photo_or_drawing_that_is_open() {
-    for name in ["scan.png", "graph.svg"] {
-        let dir = crate::app::test_folder();
-        let path = std::fs::canonicalize(dir.path()).unwrap().join(name);
-        if name.ends_with("png") {
-            ::image::RgbaImage::new(40, 20).save(&path).unwrap();
-        } else {
-            let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#;
-            std::fs::write(&path, svg).unwrap();
-        }
-        let (mut d, id) = Driver::new().with_file(&path);
-        let open = d.prev.open_combine_dialog(id);
-        d.add(open);
-        assert!(
-            d.run_until(LIMIT, |d| {
-                d.prev.combine_dialog.as_ref().unwrap().valid_count() == 1
-            }),
-            "{name}"
-        );
-        let dialog = d.prev.combine_dialog.as_ref().unwrap();
-        assert_eq!(dialog.entries[0].path, path);
     }
 }

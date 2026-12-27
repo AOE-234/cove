@@ -28,17 +28,18 @@ settings-appearance = Tampilan
 settings-colors = Warna
 settings-windows = Jendela
 settings-default-app = Aplikasi bawaan
-settings-default-app-label = Buka berkas dengan Cove
+settings-default-app-label = Buka berkas dengan prev
 settings-default-app-note-macos = macOS meminta Anda mengonfirmasi setiap jenis: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP, dan AVIF.
-settings-default-app-status = { $set } dari { $total } jenis berkas dibuka dengan Cove.
+settings-default-app-status = { $set } dari { $total } jenis berkas dibuka dengan prev.
 settings-default-app-button = Jadikan Bawaan
-settings-default-app-no-bundle = Buka Cove dari Cove.app untuk menjadikannya aplikasi bawaan.
-settings-default-app-failed = Tidak dapat menjadikan Cove sebagai aplikasi bawaan: { $error }
+settings-default-app-no-bundle = Buka prev dari prev.app untuk menjadikannya aplikasi bawaan.
+settings-default-app-failed = Tidak dapat menjadikan prev sebagai aplikasi bawaan: { $error }
 settings-storage = Penyimpanan
-settings-version = Cove { $version } ({ $build })
+settings-version = prev { $version } ({ $build })
 
 ## Markup toolbar
 
+markup-tool-select = Pilih
 markup-tool-area = Seleksi persegi panjang
 markup-tool-highlight = Sorot
 markup-tool-note = Catatan
@@ -51,6 +52,7 @@ markup-fill-color = Warna isian
 markup-text-style = Gaya teks
 markup-text-bold = Tebal
 markup-text-italic = Miring
+markup-text-box-color = Warna kotak
 markup-delete = Hapus
 markup-undo = Urungkan
 markup-redo = Ulangi
@@ -123,14 +125,14 @@ signature-no-data-folder = tidak ada folder data: HOME tidak diatur
 signature-removing-stopped = penghapusan terhenti
 signature-saving-stopped = penyimpanan terhenti
 signature-reading-stopped = pembacaan terhenti
-signature-not-an-image = berkas tersebut bukan gambar yang dapat dibaca Cove
+signature-not-an-image = berkas tersebut bukan gambar yang dapat dibaca prev
 signature-no-frames = gambar tidak memiliki bingkai
 signature-not-found = tidak ada tanda tangan yang ditemukan di gambar
 
 ## Dragging
 
 drag-pages-need-document = Halaman hanya dapat diletakkan di dokumen.
-drag-image-unsupported = Cove tidak dapat membuka gambar ini.
+drag-image-unsupported = prev tidak dapat membuka gambar ini.
 drag-area-failed = Tidak dapat menyeret area: { $error }
 drag-pages-failed = Tidak dapat menyeret halaman: { $error }
 drag-start-failed = Tidak dapat mulai menyeret.
@@ -142,7 +144,7 @@ drag-file-image = Gambar
 ## PDF window
 
 pdf-opening = Membuka…
-pdf-open-failed = Cove tidak dapat membuka dokumen ini
+pdf-open-failed = prev tidak dapat membuka dokumen ini
 pdf-no-pages = Dokumen tidak memiliki halaman.
 pdf-document-closed = dokumen ditutup
 pdf-keep-original-failed = tidak dapat menyimpan versi asli: { $error }
@@ -242,7 +244,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Tidak dapat menghapus versi sebelumnya: { $error }
 pages-redact-title = Terapkan sensor?
 pages-redact-body = { $count ->
-   *[other] Teks, gambar, dan coretan di bawah { $count } tanda sensor akan dihapus dari dokumen secara permanen, dan tanda tersebut menjadi kotak hitam. Tindakan ini tidak dapat diurungkan, dan versi sebelumnya dari berkas ini yang disimpan Cove akan dihapus.
+   *[other] Teks, gambar, dan coretan di bawah { $count } tanda sensor akan dihapus dari dokumen secara permanen, dan tanda tersebut menjadi kotak hitam. Tindakan ini tidak dapat diurungkan, dan versi sebelumnya dari berkas ini yang disimpan prev akan dihapus.
 }
 pages-redact-apply = Terapkan
 
@@ -284,8 +286,8 @@ pages-export-stopped = ekspor terhenti
 
 app-start-open = Buka…
 app-viewer-missing = { $kind }: penampil ini belum dibuat.
-app-cannot-open = Cove tidak dapat membuka jenis berkas ini.
-app-cannot-read = Cove tidak dapat membaca berkas ini: { $error }
+app-cannot-open = prev tidak dapat membuka jenis berkas ini.
+app-cannot-read = prev tidak dapat membaca berkas ini: { $error }
 app-kind-pdf = Dokumen PDF
 app-kind-image = Gambar { $format }
 app-kind-svg = Grafik SVG
@@ -335,6 +337,7 @@ dialog-filter-svg = Grafik SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Pilih folder tanda tangan
 dialog-choose-versions = Pilih folder riwayat versi
+dialog-choose-bookmarks = Pilih berkas penanda
 
 ## Command line
 
@@ -363,6 +366,7 @@ settings-appearance-system = Sistem
 settings-appearance-light = Terang
 settings-appearance-dark = Gelap
 settings-system-accent-note = Warna dibuat dari warna aksen sistem.
+settings-system-accent-none = Sistem tidak memiliki warna aksen, sehingga prev memakai warna yang dipilih di bawah.
 settings-accent-chosen-note = Warna dibuat dari warna yang dipilih di bawah.
 settings-animations = Animasi
 settings-animations-note = Bilah, panel, dan halaman yang bergeser, serta menu dan dialog yang memudar dengan lembut.
@@ -375,14 +379,14 @@ settings-storage-versions = Folder riwayat versi
 settings-storage-bookmarks = Berkas penanda
 settings-storage-apply = Terapkan
 settings-storage-choose = Pilih…
-settings-storage-note = Berkas yang sudah disimpan di tempat lama tetap berada di sana; pindahkan agar tetap dapat digunakan. Pengaturan aplikasi Cove disimpan di { $file }.
+settings-storage-note = Berkas yang sudah disimpan di tempat lama tetap berada di sana; pindahkan agar tetap dapat digunakan. Pengaturan aplikasi prev disimpan di { $file }.
 settings-save-failed = Tidak dapat menyimpan pengaturan: { $error }
 settings-no-location = Tidak ada lokasi pengaturan: HOME tidak diatur
-settings-full-path = Gunakan jalur lengkap, misalnya ~/Documents/Cove.
+settings-full-path = Gunakan jalur lengkap, misalnya ~/Documents/prev.
 settings-path-is-folder = { $path } adalah folder, bukan berkas.
 settings-folder-missing = Folder { $path } tidak ada. Buat terlebih dahulu, atau pilih folder lain.
 settings-path-is-file = { $path } adalah berkas, bukan folder.
-settings-cannot-write = Cove tidak dapat menulis di { $path }: { $error }.
+settings-cannot-write = prev tidak dapat menulis di { $path }: { $error }.
 
 ## Export dialog
 
@@ -391,6 +395,8 @@ export-format = Format berkas
 export-quality = Kualitas
 export-size = Ukuran
 export-choose = Ekspor…
+export-menu-export = Ekspor…
+export-menu-print = Cetak…
 export-format-webp = WebP (tanpa penurunan kualitas)
 export-format-unknown = gambar
 export-quality-low = Rendah
@@ -407,6 +413,8 @@ export-stopped = ekspor terhenti
 
 ## Image window
 
+image-marked-no-edit = Gambar dengan markah tidak dapat diedit. Ekspor untuk mempertahankan markah, atau hapus markah lalu tutup bilah markah.
+
 image-loading-stopped = pemuatan terhenti
 image-reverting-stopped = pengembalian terhenti
 image-rendering-stopped = perenderan terhenti
@@ -419,6 +427,7 @@ image-keep-original-failed = Tidak dapat menyimpan versi asli: { $error }
 image-save-failed = Tidak dapat menyimpan { $path }: { $error }
 image-markup-start-failed = Tidak dapat memulai markah: { $error }
 image-cannot-edit = Animasi dan grafik SVG tidak dapat diedit.
+image-cannot-mark-up = Animasi dan grafik SVG tidak dapat diberi markah.
 image-mark-up-wait = Tunggu hingga pengeditan selesai, lalu beri markah.
 image-crop-needs-selection = Seret seleksi terlebih dahulu (alat Pilih), lalu pangkas.
 image-size-needed = Masukkan lebar dan tinggi dalam piksel.
@@ -428,7 +437,7 @@ image-cannot-export-animation = Animasi belum dapat diekspor.
 image-drop-pages = Halaman hanya dapat diletakkan di dokumen.
 image-drag-failed = Tidak dapat mulai menyeret.
 image-picture-save-failed = Tidak dapat menyimpan gambar di folder Unduhan Anda.
-image-open-failed = Cove tidak dapat membuka gambar ini
+image-open-failed = prev tidak dapat membuka gambar ini
 image-opening = Membuka…
 image-name-mismatch-title = Nama tidak sesuai dengan format
 image-name-mismatch = “{ $name }” akan disimpan sebagai berkas { $format }, tetapi namanya berakhiran .{ $extension }. Aplikasi lain mungkin tidak dapat membukanya.
@@ -488,7 +497,7 @@ image-close-anyway = Tetap Tutup
 ## Markdown
 
 markdown-reading-stopped = pembacaan terhenti
-markdown-read-failed = Cove tidak dapat membaca berkas ini
+markdown-read-failed = prev tidak dapat membaca berkas ini
 markdown-draw-failed = Tidak dapat menggambar dokumen
 markdown-export-size = Seluruh dokumen, { $width } × { $height } piksel
 markdown-match = { $current } dari { $total }
@@ -570,7 +579,7 @@ error-exif-malformed = data EXIF rusak
 error-settings-read = tidak dapat membaca pengaturan: { $detail }
 error-settings-invalid = pengaturan tidak valid: { $detail }
 error-remove-location = tidak dapat menghapus lokasi: { $error }
-error-location-unsupported = info lokasi dapat dihapus dari berkas JPEG, PNG, HEIC, WebP, dan TIFF
+error-location-unsupported = info lokasi dapat dihapus dari berkas JPEG, PNG, WebP, dan TIFF
 error-xmp-unsupported = kata kunci dan deskripsi hanya dapat disimpan di berkas JPEG, PNG, dan WebP
 
 ## Formats
@@ -578,13 +587,13 @@ error-xmp-unsupported = kata kunci dan deskripsi hanya dapat disimpan di berkas 
 format-camera-raw = RAW Kamera
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Tentang Cove
+menu-about = Tentang prev
 menu-settings = Pengaturan…
 menu-services = Layanan
-menu-hide = Sembunyikan Cove
+menu-hide = Sembunyikan prev
 menu-hide-others = Sembunyikan Lainnya
 menu-show-all = Tampilkan Semua
-menu-quit = Keluar dari Cove
+menu-quit = Keluar dari prev
 menu-file = Berkas
 menu-open = Buka…
 menu-clear-recent = Bersihkan Menu
@@ -604,6 +613,8 @@ menu-find-next = Cari Berikutnya
 menu-find-previous = Cari Sebelumnya
 menu-view = Tampilan
 menu-hide-sidebar = Sembunyikan Bilah Samping
+menu-thumbnails = Gambar Mini
+menu-contents = Daftar Isi
 menu-notes = Sorotan dan Catatan
 menu-bookmarks = Penanda
 menu-zoom-in = Perbesar
@@ -636,13 +647,13 @@ menu-bring-all-to-front = Bawa Semua ke Depan
 settings-tab-general = Umum
 settings-tab-agents = Agen
 settings-allow-outside-control = Izinkan kendali luar
-settings-allow-outside-control-note = Agen AI dapat membaca dan mengubah berkas Anda di Cove melalui prev --mcp. Cove akan bertanya sebelum setiap agen baru.
+settings-allow-outside-control-note = Agen AI dapat membaca dan mengubah berkas Anda di prev melalui prev --mcp. prev akan bertanya sebelum setiap agen baru.
 # $agents is a list of agent names.
 settings-allowed-agents = Diizinkan: { $agents }
 settings-forget-agents = Lupakan
 # $agent is the agent's name.
-agent-prompt-title = Izinkan { $agent } mengendalikan Cove?
-agent-prompt-body = { $agent } meminta untuk memakai kendali luar Cove, untuk membaca dan mengubah berkas Anda yang terbuka. Anda dapat menonaktifkan kendali luar di Pengaturan.
+agent-prompt-title = Izinkan { $agent } mengendalikan prev?
+agent-prompt-body = { $agent } meminta untuk memakai kendali luar prev, untuk membaca dan mengubah berkas Anda yang terbuka. Anda dapat menonaktifkan kendali luar di Pengaturan.
 agent-prompt-allow = Izinkan
 agent-prompt-deny = Jangan izinkan
 settings-ask-before-note = Tanya dulu sebelum agen:
@@ -654,7 +665,7 @@ agent-ask-read = Izinkan { $agent } membaca berkas ini?
 agent-ask-view = Izinkan { $agent } mengubah tampilan?
 agent-ask-markup = Izinkan { $agent } memberi markah pada berkas ini?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } meminta untuk memakai “{ $tool }”. Pengaturan menentukan apa saja yang ditanyakan Cove.
+agent-ask-body = { $agent } meminta untuk memakai “{ $tool }”. Pengaturan menentukan apa saja yang ditanyakan prev.
 
 ## The assistant
 settings-tab-assistant = Asisten
@@ -685,7 +696,7 @@ settings-assistant-change-key = Ganti kunci
 settings-assistant-key-refused = { $provider } menolak kunci ini. Pastikan kunci disalin utuh, dari akun yang benar.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } berjalan di { $address }.
-settings-assistant-no-server = Cove tidak menemukan { $provider } yang berjalan di komputer ini. Jalankan, atau masukkan alamatnya di bawah.
+settings-assistant-no-server = prev tidak menemukan { $provider } yang berjalan di komputer ini. Jalankan, atau masukkan alamatnya di bawah.
 settings-assistant-get-server = Dapatkan { $provider }
 settings-assistant-look-again = Cari lagi
 # Shows the address field, to use a server on another computer.
@@ -741,7 +752,7 @@ assistant-problem-rate-said = { $provider } meminta Anda memperlambat: { $messag
 assistant-problem-credit = { $provider } menyatakan akun ini tidak memiliki kredit. Akun baru perlu membeli kredit di situs { $provider } sebelum kuncinya dapat dipakai; setelah itu coba lagi.
 assistant-problem-model = { $provider } tidak memiliki model bernama { $model }. Periksa namanya di Pengaturan.
 assistant-problem-unavailable = { $provider } sedang sibuk atau mengalami masalah. Coba lagi sebentar lagi.
-assistant-problem-unreachable = Cove tidak dapat menghubungi { $provider }. Periksa koneksi Anda, atau pastikan server sedang berjalan.
+assistant-problem-unreachable = prev tidak dapat menghubungi { $provider }. Periksa koneksi Anda, atau pastikan server sedang berjalan.
 assistant-problem-refused = { $model } menolak menjawab.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } tidak menjawab: { $message }

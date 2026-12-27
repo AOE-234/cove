@@ -28,6 +28,9 @@
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 /* PDF 1.4 blend modes. These are slow. */
 
@@ -607,7 +610,7 @@ fz_blend_nonseparable(byte * FZ_RESTRICT bp, int bal, const byte * FZ_RESTRICT s
 }
 
 static inline void
-fz_blend_separable_nonisolated(byte * FZ_RESTRICT bp, int bal, const byte * FZ_RESTRICT sp, int sal, int n1, int w, int blendmode, int complement, const byte * FZ_RESTRICT hp, int alpha, int first_spot)
+blend_separable_nonisolated(byte * FZ_RESTRICT bp, int bal, const byte * FZ_RESTRICT sp, int sal, int n1, int w, int blendmode, int complement, const byte * FZ_RESTRICT hp, int alpha, int first_spot)
 {
 	int k;
 
@@ -798,6 +801,67 @@ fz_blend_separable_nonisolated(byte * FZ_RESTRICT bp, int bal, const byte * FZ_R
 		bp += n1 + bal;
 	}
 	while (--w);
+}
+
+#ifdef __ARM_NEON
+/* fz_mul255 */
+static inline uint8x16_t
+mul255_u8(uint8x16_t a, uint8x16_t b)
+{
+	uint16x8_t lo = vaddq_u16(vmull_u8(vget_low_u8(a), vget_low_u8(b)), vdupq_n_u16(128));
+	uint16x8_t hi = vaddq_u16(vmull_high_u8(a, b), vdupq_n_u16(128));
+	return vcombine_u8(vshrn_n_u16(vsraq_n_u16(lo, lo, 8), 8), vshrn_n_u16(vsraq_n_u16(hi, hi, 8), 8));
+}
+
+/* Cove: sixteen pixels that nothing was drawn on, or, with `colors` bytes each,
+ * that are opaque everywhere. The same as above does. Says if it was either. */
+static inline int
+blend_sixteen(byte * FZ_RESTRICT bp, const byte * FZ_RESTRICT sp, int colors, int has_alpha, int blendmode, int complement, const byte * FZ_RESTRICT hp, int alpha)
+{
+	const uint8x16_t shape = vld1q_u8(hp), flip = vdupq_n_u8(complement ? 255 : 0);
+	int i;
+
+	if (vmaxvq_u8(shape) == 0)
+		return 1;
+	if (colors == 0 || vminvq_u8(shape) != 255 || (blendmode != FZ_BLEND_NORMAL && blendmode != FZ_BLEND_MULTIPLY))
+		return 0;
+	for (i = 1; has_alpha && i <= 16; i++)
+		if ((sp[i * colors - 1] & bp[i * colors - 1]) != 255)
+			return 0;
+	if (blendmode == FZ_BLEND_NORMAL && alpha == 255)
+	{
+		memcpy(bp, sp, 16 * colors);
+		return 1;
+	}
+	for (i = 0; i < 16 * colors; i += 16)
+	{
+		uint8x16_t s = veorq_u8(vld1q_u8(sp + i), flip), b = veorq_u8(vld1q_u8(bp + i), flip), r = s;
+		if (blendmode == FZ_BLEND_MULTIPLY)
+			r = mul255_u8(b, s);
+		if (alpha != 255)
+			r = vaddq_u8(mul255_u8(vdupq_n_u8(alpha), r), mul255_u8(vdupq_n_u8(255 - alpha), b));
+		vst1q_u8(bp + i, veorq_u8(r, flip));
+	}
+	return 1;
+}
+#endif
+
+static inline void
+fz_blend_separable_nonisolated(byte * FZ_RESTRICT bp, int bal, const byte * FZ_RESTRICT sp, int sal, int n1, int w, int blendmode, int complement, const byte * FZ_RESTRICT hp, int alpha, int first_spot)
+{
+#ifdef __ARM_NEON
+	for (; w >= 16; w -= 16)
+	{
+		if (!blend_sixteen(bp, sp, bal == sal && first_spot == n1 ? n1 + sal : 0, sal, blendmode, complement, hp, alpha))
+			blend_separable_nonisolated(bp, bal, sp, sal, n1, 16, blendmode, complement, hp, alpha, first_spot);
+		bp += 16 * (n1 + bal);
+		sp += 16 * (n1 + sal);
+		hp += 16;
+	}
+	if (w == 0)
+		return;
+#endif
+	blend_separable_nonisolated(bp, bal, sp, sal, n1, w, blendmode, complement, hp, alpha, first_spot);
 }
 
 static inline void

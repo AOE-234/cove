@@ -76,7 +76,7 @@ fn image_file(uris: &str) -> Option<Bitmap> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.starts_with('#'))
-        .find_map(|line| crate::dialog::file_uri_to_path(&crate::dnd_macos::file_uri(line)))?;
+        .find_map(crate::dialog::file_uri_to_path)?;
     let Ok(Some(crate::filetype::FileKind::Image(format))) = crate::filetype::detect_path(&path)
     else {
         return None;
@@ -324,9 +324,9 @@ mod mac {
         board().types().is_some_and(|types| {
             types.iter().any(|kind| {
                 let kind = kind.to_string();
-                TYPES
-                    .iter()
-                    .any(|(known, name)| *known == kind && *name != PAGES_TYPE)
+                TYPES.iter().any(|(known, name)| {
+                    *known == kind && (*name == TEXT_TYPE || name.starts_with("image/"))
+                })
             })
         })
     }
@@ -557,22 +557,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copied.png");
         std::fs::write(&path, png()).unwrap();
-        let named = String::from_utf8(crate::drag::uri_list(&path)).unwrap();
-        // Finder names the file by its id instead.
-        let url = objc2_foundation::NSString::from_str(&path.display().to_string());
-        let by_id = objc2_foundation::NSURL::fileURLWithPath(&url)
-            .fileReferenceURL()
-            .and_then(|url| url.absoluteString())
-            .unwrap()
-            .to_string();
-        assert!(by_id.contains("/.file/id="), "{by_id}");
-        for uris in [named, by_id] {
-            let clip = choose(&["text/uri-list", TEXT_TYPE], |kind| match kind {
-                "text/uri-list" => uris.clone().into_bytes(),
-                _ => path.display().to_string().into_bytes(),
-            });
-            assert!(matches!(clip, Clip::Image(_)), "{uris}");
-        }
+        let uris = String::from_utf8(crate::drag::uri_list(&path)).unwrap();
+        let clip = choose(&["text/uri-list", TEXT_TYPE], |kind| match kind {
+            "text/uri-list" => uris.clone().into_bytes(),
+            _ => path.display().to_string().into_bytes(),
+        });
+        assert!(matches!(clip, Clip::Image(_)));
     }
 
     #[test]

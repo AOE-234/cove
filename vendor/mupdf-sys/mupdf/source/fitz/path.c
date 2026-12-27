@@ -130,25 +130,16 @@ fz_path *
 fz_keep_path(fz_context *ctx, const fz_path *pathc)
 {
 	fz_path *path = (fz_path *)pathc; /* Explicit cast away of const */
-	int trimmable = 0;
 
 	if (path == NULL)
 		return NULL;
-	fz_lock(ctx, FZ_LOCK_ALLOC);
-	/* Technically, we should only access ->refs with the lock held,
-	 * so do that here. We can't actually do the trimming here, because
-	 * to do so would do memory accesses with the ALLOC lock held. */
-	if (fz_count_refs(&path->refs) == 1 && path->packed == FZ_PATH_UNPACKED)
-		trimmable = 1;
-	fz_keep_imp8(ctx, path, &path->refs);
-	fz_unlock(ctx, FZ_LOCK_ALLOC);
 
 	/* This is thread safe, because we know that the only person
-	 * holding a reference to this thread is us. */
-	if (trimmable)
+	 * holding a reference to this path is us. */
+	if (path->packed == FZ_PATH_UNPACKED && fz_count_refs(&path->refs) == 1)
 		fz_trim_path(ctx, path);
 
-	return path;
+	return fz_keep_imp8(ctx, path, &path->refs);
 }
 
 void
@@ -166,6 +157,11 @@ fz_drop_path(fz_context *ctx, const fz_path *pathc)
 		if (path->packed == FZ_PATH_UNPACKED)
 			fz_free(ctx, path);
 	}
+}
+
+int fz_cove_path_steps(const fz_path *path)
+{
+	return path->packed == FZ_PATH_UNPACKED ? path->cmd_len : 0;
 }
 
 int fz_packed_path_size(const fz_path *path)
@@ -510,11 +506,13 @@ fz_curvetov(fz_context *ctx, fz_path *path, float x2, float y2, float x3, float 
 			return;
 		/* Otherwise a line will suffice */
 		fz_lineto(ctx, path, x3, y3);
+		return;
 	}
 	else if (x0 == x2 && y0 == y2)
 	{
 		/* A line will suffice */
 		fz_lineto(ctx, path, x3, y3);
+		return;
 	}
 
 	push_cmd(ctx, path, FZ_CURVETOV);
@@ -547,6 +545,7 @@ fz_curvetoy(fz_context *ctx, fz_path *path, float x1, float y1, float x3, float 
 			return;
 		/* Otherwise a line will suffice */
 		fz_lineto(ctx, path, x3, y3);
+		return;
 	}
 
 	push_cmd(ctx, path, FZ_CURVETOY);
@@ -639,7 +638,8 @@ fz_rectto(fz_context *ctx, fz_path *path, float x1, float y1, float x2, float y2
 	push_coord(ctx, path, x1, y1);
 	push_coord(ctx, path, x2, y2);
 
-	path->current = path->begin;
+	path->begin.x = path->current.x = x1;
+	path->begin.y = path->current.y = y1;
 }
 
 static inline void bound_expand(fz_rect *r, fz_point p)
@@ -1006,6 +1006,31 @@ bound_curveto(fz_context *ctx, void *arg_, float x1, float y1, float x2, float y
 	arg->prev = p;
 }
 
+/* Cove: a subpath closed right after its move has no line, but its stroke
+ * is a dot when the caps are round. Any other gets a line to its start, whose
+ * corners can be sharp. */
+static void
+bound_stroked_closepath(fz_context *ctx, void *arg_)
+{
+	bound_path_arg *arg = (bound_path_arg *)arg_;
+	if (!arg->trailing_move)
+	{
+		if (!eq0(arg->prev.x - arg->move.x) && !eq0(arg->prev.y - arg->move.y))
+			arg->only_right_angles = 0;
+		arg->prev = arg->move;
+		return;
+	}
+	if (arg->first)
+	{
+		arg->rect.x0 = arg->rect.x1 = arg->move.x;
+		arg->rect.y0 = arg->rect.y1 = arg->move.y;
+		arg->first = 0;
+	}
+	else
+		bound_expand(&arg->rect, arg->move);
+	arg->trailing_move = 0;
+}
+
 static const fz_path_walker bound_path_walker =
 {
 	bound_moveto,
@@ -1014,17 +1039,27 @@ static const fz_path_walker bound_path_walker =
 	NULL
 };
 
+static const fz_path_walker bound_stroked_path_walker =
+{
+	bound_moveto,
+	bound_lineto,
+	bound_curveto,
+	bound_stroked_closepath
+};
+
 static fz_rect
 adjust_rect_for_stroke(fz_context *ctx, fz_rect r, const fz_stroke_state *stroke, fz_matrix ctm, int no_mitre)
 {
 	float expand;
+	float scale = fz_max(fabsf(ctm.a) + fabsf(ctm.c), fabsf(ctm.b) + fabsf(ctm.d));
 
 	if (!stroke)
 		return r;
 
+	/* Cove: a line without a width is a pixel wide at any scale. */
 	expand = stroke->linewidth/2;
 	if (expand == 0)
-		expand = 0.5f;
+		expand = scale > 0 && scale < 1 ? 0.5f / scale : 0.5f;
 	if (r.x1 == r.x0 || r.y1 == r.y0)
 	{
 		/* Mitring can't apply in this case. */
@@ -1040,7 +1075,11 @@ adjust_rect_for_stroke(fz_context *ctx, fz_rect r, const fz_stroke_state *stroke
 		expand *= stroke->miterlimit;
 	}
 
-	expand *= fz_matrix_max_expansion(ctm);
+	/* Cove: a slanted line's square ends reach further than its sides, and a
+	 * turned or slanted matrix takes any line further than its largest entry. */
+	if (stroke->start_cap == FZ_LINECAP_SQUARE || stroke->dash_cap == FZ_LINECAP_SQUARE || stroke->end_cap == FZ_LINECAP_SQUARE)
+		expand *= (float)M_SQRT2;
+	expand *= scale;
 
 	r.x0 -= expand;
 	r.y0 -= expand;
@@ -1060,7 +1099,7 @@ fz_bound_path(fz_context *ctx, const fz_path *path, const fz_stroke_state *strok
 	arg.first = 1;
 	arg.only_right_angles = 1;
 
-	fz_walk_path(ctx, path, &bound_path_walker, &arg);
+	fz_walk_path(ctx, path, stroke ? &bound_stroked_path_walker : &bound_path_walker, &arg);
 
 	if (!arg.first && stroke)
 	{

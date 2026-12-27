@@ -500,6 +500,11 @@ enum Scope {
     },
 }
 
+/// How deep quotes and lists go into one another before the rest stays at
+/// that depth. Each level takes a share of the window thread's stack, and a
+/// file can hold a line of a thousand `>`.
+const DEEPEST: usize = 24;
+
 /// Gives each finished item with the place where its outermost block starts.
 struct Reader<'a> {
     markdown: &'a str,
@@ -508,6 +513,8 @@ struct Reader<'a> {
     /// The start of the outermost block being read, and how deep in it.
     block: (usize, usize),
     stack: Vec<Scope>,
+    /// Quotes and lists begun beyond [`DEEPEST`].
+    deeper: usize,
     spans: Vec<Span>,
     heading: Option<HeadingLevel>,
     strong: usize,
@@ -538,6 +545,7 @@ impl<'a> Reader<'a> {
             ready: VecDeque::new(),
             block: (0, 0),
             stack: Vec::new(),
+            deeper: 0,
             spans: Vec::new(),
             heading: None,
             strong: 0,
@@ -658,7 +666,7 @@ impl<'a> Reader<'a> {
             } => {
                 self.image = Some((dest_url.into_string(), title.into_string()));
             }
-            Tag::List(start) => self.stack.push(Scope::List {
+            Tag::List(start) => self.enter(Scope::List {
                 start,
                 bullets: Vec::new(),
             }),
@@ -667,7 +675,7 @@ impl<'a> Reader<'a> {
                     bullets.push(Bullet::Point { items: Vec::new() });
                 }
             }
-            Tag::BlockQuote(_) => self.stack.push(Scope::Quote(Vec::new())),
+            Tag::BlockQuote(_) => self.enter(Scope::Quote(Vec::new())),
             Tag::CodeBlock(kind) => {
                 let language = match kind {
                     CodeBlockKind::Fenced(language) => {
@@ -729,6 +737,9 @@ impl<'a> Reader<'a> {
                 self.finish_text();
             }
             TagEnd::MetadataBlock(_) => self.metadata = false,
+            TagEnd::List(_) | TagEnd::BlockQuote(_) if self.deeper > 0 => {
+                self.deeper -= 1;
+            }
             TagEnd::List(_) | TagEnd::BlockQuote(_) | TagEnd::Table => {
                 match self.stack.pop() {
                     Some(Scope::List { start, bullets }) => {
@@ -762,6 +773,14 @@ impl<'a> Reader<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn enter(&mut self, scope: Scope) {
+        if self.stack.len() < DEEPEST {
+            self.stack.push(scope);
+        } else {
+            self.deeper += 1;
         }
     }
 

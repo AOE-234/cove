@@ -32,6 +32,7 @@ typedef struct
 	fz_shade_process_fn *process;
 	void *process_arg;
 	int ncomp;
+	fz_rect clip; /* Cove: nothing is painted outside this. */
 } fz_mesh_processor;
 
 #define SWAP(a,b) {fz_vertex *t = (a); (a) = (b); (b) = t;}
@@ -187,7 +188,9 @@ fz_process_shade_type2(fz_context *ctx, fz_shade *shade, fz_matrix ctm, fz_mesh_
 			y = p0.y - scissor.y1;
 		if (y < scissor.y1 - p1.y)
 			y = scissor.y1 - p1.y;
-		r = x+y;
+		/* Cove: the same for every tile and strip of a page, as long as it
+		 * reaches the edges. It moved the corners, and so the rounding. */
+		r = x+y <= HUGENUM ? HUGENUM : x+y;
 	}
 	v0.p = fz_point_on_circle(p0, r, theta);
 	v1.p = fz_point_on_circle(p1, r, theta);
@@ -591,10 +594,32 @@ split_stripe(tensor_patch *p, tensor_patch *s0, tensor_patch *s1, int n)
 	memcpy(s1->color[3], p->color[3], n * sizeof(s1->color[3][0]));
 }
 
+/* The surface stays inside the box around its control points. */
+static int
+patch_is_outside(const fz_mesh_processor *painter, const tensor_patch *p)
+{
+	const fz_point *pole = p->pole[0];
+	fz_rect box = { pole[0].x, pole[0].y, pole[0].x, pole[0].y };
+	int i;
+
+	for (i = 1; i < 16; i++)
+	{
+		box.x0 = fz_min(box.x0, pole[i].x);
+		box.y0 = fz_min(box.y0, pole[i].y);
+		box.x1 = fz_max(box.x1, pole[i].x);
+		box.y1 = fz_max(box.y1, pole[i].y);
+	}
+	return box.x1 < painter->clip.x0 || box.x0 > painter->clip.x1 ||
+		box.y1 < painter->clip.y0 || box.y0 > painter->clip.y1;
+}
+
 static void
 draw_stripe(fz_context *ctx, fz_mesh_processor *painter, tensor_patch *p, int depth)
 {
 	tensor_patch s0, s1;
+
+	if (patch_is_outside(painter, p))
+		return;
 
 	/* split patch into two half-height patches */
 	split_stripe(p, &s0, &s1, painter->ncomp);
@@ -642,6 +667,9 @@ static void
 draw_patch(fz_context *ctx, fz_mesh_processor *painter, tensor_patch *p, int depth, int origdepth)
 {
 	tensor_patch s0, s1;
+
+	if (patch_is_outside(painter, p))
+		return;
 
 	/* split patch into two half-width patches */
 	split_patch(p, &s0, &s1, painter->ncomp);
@@ -990,6 +1018,8 @@ fz_process_shade(fz_context *ctx, fz_shade *shade, fz_matrix ctm, fz_rect scisso
 	painter.process = process;
 	painter.process_arg = process_arg;
 	painter.ncomp = (shade->function_stride > 0 ? 1 : fz_colorspace_n(ctx, shade->colorspace));
+	/* Without a painter the caller wants to see every color. */
+	painter.clip = process ? fz_expand_rect(scissor, 1) : fz_infinite_rect;
 
 	if (shade->type == FZ_FUNCTION_BASED)
 		fz_process_shade_type1(ctx, shade, ctm, &painter);
@@ -1111,6 +1141,8 @@ fz_drop_shade_imp(fz_context *ctx, fz_storable *shade_)
 	fz_drop_colorspace(ctx, shade->colorspace);
 	if (shade->type == FZ_FUNCTION_BASED)
 		fz_free(ctx, shade->u.f.fn_vals);
+	if (shade->program)
+		shade->drop_program(ctx, shade->program);
 	fz_drop_compressed_buffer(ctx, shade->buffer);
 	fz_free(ctx, shade->function);
 	fz_free(ctx, shade);

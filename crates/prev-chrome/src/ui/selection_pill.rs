@@ -39,9 +39,6 @@ pub struct PlacementInput {
     pub column_right: f32,
     /// Outer margin limit (e.g. page right edge or viewport right edge) in viewport-local coords.
     pub margin_edge: f32,
-    /// How far from the selection the margin may be. Across a second column
-    /// of text it would be stranded.
-    pub reach: f32,
     pub button_count: usize,
     pub pointer: Option<Point>,
 }
@@ -66,10 +63,11 @@ pub fn place(input: PlacementInput) -> Placement {
     let l_right = input.last_line.x + input.last_line.width;
     let margin_width = v_right.min(input.margin_edge) - input.column_right;
 
-    // Rule 1: vertical margin rail when >= 40 pt empty margin exists within
-    // reach of the selection.
+    // Rule 1: vertical margin rail when >= 40 pt empty margin exists and the
+    // selection is within 160 pt of the column's right edge (avoids stranding
+    // the rail far away from the left column of a two-column page).
     let (mode, mut bounds) =
-        if margin_width >= 40.0 && (input.column_right - f_right.max(l_right)) <= input.reach {
+        if margin_width >= 40.0 && (input.column_right - f_right.max(l_right)) <= 160.0 {
             let w = PILL_THICKNESS;
             let h = span;
             let x = (input.column_right + 8.0)
@@ -177,8 +175,18 @@ pub fn overlay<'a, Message: Clone + 'a>(
         .height(placement.bounds.height)
         .style(move |theme| {
             let dark = Scheme::of(theme).dark;
-            let bg = bar::menu_fill(theme).scale_alpha(alpha);
-            let border = bar::hairline(theme).scale_alpha(alpha);
+            let bg = if dark {
+                Color::from_rgb8(0x2B, 0x2D, 0x31)
+            } else {
+                Color::WHITE
+            }
+            .scale_alpha(alpha);
+            let border = if dark {
+                Color::from_rgb8(0x36, 0x38, 0x3F)
+            } else {
+                Color::from_rgb8(0xDF, 0xE1, 0xE5)
+            }
+            .scale_alpha(alpha);
             let shadow_alpha = if dark { 0.32 } else { 0.10 } * alpha;
             container::Style {
                 background: Some(bg.into()),
@@ -199,16 +207,12 @@ pub fn overlay<'a, Message: Clone + 'a>(
         pill.into()
     };
 
-    Element::new(PositionedPill {
+    let pill = Element::new(PositionedPill {
         bounds: placement.bounds,
         pass_through: shift_faded,
         child: pill,
-    })
-}
-
-/// The pill's place over the page. Always there, so the pill can fade out.
-pub fn place_for<'a, Message: 'a>(pill: Option<Element<'a, Message>>) -> Element<'a, Message> {
-    super::fade::slot(pill, super::fade::Look::DIALOG).into()
+    });
+    super::fade::slot(Some(pill), super::fade::Look::DIALOG).into()
 }
 
 fn sf_name(icon: Icon) -> Option<&'static str> {
@@ -299,7 +303,13 @@ pub fn pill_button_style(
     shift_faded: bool,
     alpha: f32,
 ) -> button::Style {
-    let ink = bar::title(theme).scale_alpha(alpha);
+    let dark = Scheme::of(theme).dark;
+    let ink = if dark {
+        Color::from_rgb8(0xEC, 0xEE, 0xF2)
+    } else {
+        Color::from_rgb8(0x1A, 0x1B, 0x1E)
+    }
+    .scale_alpha(alpha);
     let bg = match status {
         button::Status::Hovered if !shift_faded => Some(bar::hover_fill(theme).into()),
         button::Status::Pressed if !shift_faded => Some(bar::pressed_fill(theme).into()),
@@ -471,7 +481,6 @@ mod tests {
             viewport: Rectangle::new(Point::ORIGIN, Size::new(900.0, 700.0)),
             column_right: 560.0,
             margin_edge: 720.0,
-            reach: 160.0,
             button_count: 4,
             pointer: None,
         });
@@ -491,7 +500,6 @@ mod tests {
             viewport: Rectangle::new(Point::ORIGIN, Size::new(900.0, 700.0)),
             column_right: 600.0, // > 160 pt away from F.right (260)
             margin_edge: 740.0,
-            reach: 160.0,
             button_count: 4,
             pointer: None,
         });
@@ -509,7 +517,6 @@ mod tests {
             viewport: Rectangle::new(Point::ORIGIN, Size::new(500.0, 700.0)),
             column_right: 480.0, // narrow margin (< 40)
             margin_edge: 500.0,
-            reach: 160.0,
             button_count: 2,
             pointer: None,
         });
@@ -526,7 +533,6 @@ mod tests {
             viewport: Rectangle::new(Point::ORIGIN, Size::new(900.0, 700.0)),
             column_right: 560.0,
             margin_edge: 720.0,
-            reach: 160.0,
             button_count: 4,
             pointer: Some(Point::new(575.0, 210.0)),
         });

@@ -147,27 +147,20 @@ impl List {
         top_at: impl Fn(usize) -> f32,
         entry: impl Fn(usize) -> Entry<'a, M, K>,
     ) -> Element<'a, M> {
-        let [top, right, bottom, _] = bar::PANEL_HEADER;
         let close = bar::hover(
-            button(container(ui::icon(Icon::Close, 16)).center(bar::PANEL_BUTTON))
+            button(container(ui::icon(Icon::Close, 16)).center(24))
                 .padding(0)
                 .style(|t, status| bar::menu_row_style(t, status, false))
                 .on_press(spec.close),
             "Close Results".to_owned(),
         );
         let title = row![
-            bar::panel_title("Search Results"),
+            text("Search Results").font(bar::name_font()).size(14),
             space().width(Fill),
             close
         ]
         .align_y(Center)
-        .padding(iced::Padding {
-            top,
-            right,
-            bottom,
-            // Where the words of the rows below start.
-            left: 15.,
-        });
+        .padding([8, 12]);
         let rule = bar::rule();
         let mut panel = iced::widget::column![title, rule].width(Fill).height(Fill);
         if spec.count == 0 {

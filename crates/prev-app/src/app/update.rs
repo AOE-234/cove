@@ -71,19 +71,6 @@ impl Prev {
             ) => self
                 .markdown_mut(*doc)
                 .map(|md| (md.path().to_owned(), identity.clone())),
-            Message::Image(doc, image_window::Message::Saved(index, _, Ok(()))) => self
-                .images_mut(*doc)
-                .and_then(|images| images.item_path(*index).map(Path::to_owned))
-                .and_then(|path| {
-                    let identity = self.images_mut(*doc)?.file_identity(&path)?;
-                    Some((path, identity))
-                }),
-            Message::Image(doc, image_window::Message::MetadataSaved(_, Ok(()))) => {
-                self.images_mut(*doc).and_then(|images| {
-                    let path = images.current_path().to_owned();
-                    Some((path.clone(), images.file_identity(&path)?))
-                })
-            }
             _ => None,
         };
         if let Some((path, identity)) = written {
@@ -245,7 +232,7 @@ impl Prev {
                 }
                 let edited = matches!(
                     &window.active_tab().content,
-                    Content::Document(document) if document.has_unsaved_edits()
+                    Content::Document(Document { markdown: Some(md), .. }) if md.has_unsaved_edits()
                 );
                 if window.last_edited != Some((surface, edited)) {
                     prev::menu_macos::set_document_edited(surface, edited);

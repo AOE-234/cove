@@ -22,7 +22,7 @@ mod inventory;
 // callback is not a boundary: Form XObjects also install and restore defaults.
 // Mark the actual transition when recording. This layer exists ONLY in the
 // in-memory display list, and is never written to the original or an export.
-pub(crate) const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
+const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
 
 pub(crate) fn page_list(page: &mupdf::Page, bounds: Rect) -> Result<DisplayList> {
     let device = Device::recording(bounds)?;

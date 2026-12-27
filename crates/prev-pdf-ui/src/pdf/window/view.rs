@@ -195,8 +195,12 @@ impl PdfWindow {
                     ];
                     let (top, floating): (Element<'_, Message>, Element<'_, Message>) =
                         if floating_top {
-                            let top = self.bars_shown().then(|| top.into());
-                            (space().into(), ui::reading::frame::top_strip(top))
+                            let floating = if self.bars_shown() {
+                                ui::enter::enter(top, ui::enter::From::Offset(0.0, -1.0)).into()
+                            } else {
+                                space().into()
+                            };
+                            (space().into(), floating)
                         } else {
                             (top.into(), space().into())
                         };
@@ -382,6 +386,7 @@ impl PdfWindow {
             .height(Fill);
         let (scroll, input) = track_pdf_scroll(scroll, Message::SplitViewer);
         let scroll = observe_scroll_input(scroll.into(), input);
+        let scroll = laser::note_bars(scroll, laser::READING, &self.split_bars);
         ui::probe::probe(scroll, &self.split_canvas_bounds)
     }
 
@@ -516,8 +521,10 @@ impl PdfWindow {
         if let Some(overlay) = self.drop_overlay() {
             return iced::widget::stack![scroll, editors, overlay].into();
         }
-        let pill = pill.map(|geom| self.selection_pill_overlay(geom));
-        iced::widget::stack![scroll, editors, ui::selection_pill::place_for(pill)].into()
+        if let Some(pill) = pill.map(|geom| self.selection_pill_overlay(geom)) {
+            return iced::widget::stack![scroll, editors, pill].into();
+        }
+        iced::widget::stack![scroll, editors].into()
     }
 }
 

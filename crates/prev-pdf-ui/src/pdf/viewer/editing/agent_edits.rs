@@ -41,20 +41,16 @@ impl PdfViewer {
     }
 
     pub(in crate::pdf::viewer) fn editing(&mut self, message: EditMessage) -> Task<PdfMessage> {
-        let names_a_page = matches!(
+        let new_mark = matches!(
             message,
             EditMessage::Agent(_)
-                | EditMessage::Delete
-                | EditMessage::StepChoice(_)
-                | EditMessage::ToggleField
-                | EditMessage::Choose(_)
                 | EditMessage::PlaceStamp { .. }
                 | EditMessage::PasteImage(..)
                 | EditMessage::PasteText(..)
                 | EditMessage::PasteOnPage { .. }
                 | EditMessage::LoupeRendered(_)
         );
-        if names_a_page && self.marks_wait() {
+        if new_mark && self.marks_wait() {
             return Task::none();
         }
         match message {
@@ -239,7 +235,17 @@ impl PdfViewer {
                     .as_mut()
                     .filter(|edit| edit.annotation.kind == Kind::Note)
                 {
-                    self.edit.open.choose_note_color(edit, color);
+                    self.edit.open.colors_open = false;
+                    let current = edit.annotation.style.color;
+                    if current.unwrap_or(Rgb::CREAM_CORAL) != color {
+                        let original = *self.edit.open.color_before.get_or_insert(current);
+                        edit.annotation.style.color =
+                            if original.unwrap_or(Rgb::CREAM_CORAL) == color {
+                                original
+                            } else {
+                                Some(color)
+                            };
+                    }
                 }
                 Task::none()
             }
@@ -257,7 +263,7 @@ impl PdfViewer {
                     .as_mut()
                     .filter(|edit| edit.annotation.kind == Kind::Note)
                 {
-                    use iced::widget::text_editor::{Action, Edit};
+                    use iced::widget::text_editor::{Action, Edit, Motion};
                     match action {
                         Action::Edit(Edit::Enter)
                         | Action::Edit(Edit::Insert('\r' | '\n' | '\t')) => {}
@@ -273,7 +279,18 @@ impl PdfViewer {
                                 }
                                 other => other,
                             };
-                            self.edit.open.perform_title(edit, change);
+                            self.edit.open.title.perform(Action::Edit(change));
+                            let raw = self.edit.open.title.text();
+                            let body = raw.trim_end_matches('\n');
+                            let clamped = clean_note_title(body);
+                            if clamped != body {
+                                self.edit.open.title = text_editor::Content::with_text(&clamped);
+                                self.edit
+                                    .open
+                                    .title
+                                    .perform(Action::Move(Motion::DocumentEnd));
+                            }
+                            edit.title = clamped;
                         }
                         other => {
                             self.edit.open.title.perform(other);

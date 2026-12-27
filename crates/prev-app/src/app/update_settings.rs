@@ -48,7 +48,11 @@ impl Prev {
         };
         // A release may belong to a different window or be captured above the canvas.
         for window in self.windows.values() {
-            window.interrupt_hand_drags();
+            if let Content::Document(doc) = &window.active_tab().content
+                && let Some(viewer) = doc.pdf.as_ref().and_then(|pdf| pdf.viewer())
+            {
+                viewer.interrupt_hand_drag();
+            }
         }
         let mut tasks = Vec::new();
         if self

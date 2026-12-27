@@ -265,8 +265,15 @@ fn ui_invariant_photo_and_svg_laser_drags_leave_the_canvas_alone() {
         let doc = app.doc();
         let start = WindowPoint::new(300., 350.);
         let end = WindowPoint::new(380., 365.);
-        let page_action =
-            |m: &Message| matches!(m, Message::Image(_, I::Canvas(CanvasEvent::Selection(_))));
+        let page_action = |m: &Message| {
+            matches!(
+                m,
+                Message::Image(
+                    _,
+                    I::Canvas(CanvasEvent::Pan { .. } | CanvasEvent::Selection(_))
+                )
+            )
+        };
         app.shortcut(Action::Pointer(true));
         for _ in 0..4 {
             app.shortcut(Action::ZoomIn);

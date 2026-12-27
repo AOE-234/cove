@@ -415,6 +415,7 @@ pdf_repair_xref_base(fz_context *ctx, pdf_document *doc)
 	pdf_root_list *roots = NULL;
 
 	struct entry *list = NULL;
+	int *last = NULL;
 	int listlen;
 	int listcap;
 	int maxnum = 0;
@@ -434,6 +435,7 @@ pdf_repair_xref_base(fz_context *ctx, pdf_document *doc)
 	fz_var(id);
 	fz_var(info);
 	fz_var(list);
+	fz_var(last);
 	fz_var(obj);
 	fz_var(roots);
 
@@ -685,8 +687,16 @@ pdf_repair_xref_base(fz_context *ctx, pdf_document *doc)
 			entry->stm_ofs = 0;
 		}
 
+		/* Cove: of an object that was saved more than once, only the newest
+		 * counts. Reading an older one here would keep it. */
+		last = fz_malloc_array(ctx, maxnum + 1, int);
+		for (i = 0; i < listlen; i++)
+			last[list[i].num] = i;
+
 		for (i = 0; i < listlen; i++)
 		{
+			if (last[list[i].num] != i)
+				continue;
 			entry = pdf_get_populating_xref_entry(ctx, doc, list[i].num);
 			entry->type = 'n';
 			entry->ofs = list[i].ofs;
@@ -784,6 +794,7 @@ pdf_repair_xref_base(fz_context *ctx, pdf_document *doc)
 	}
 	fz_always(ctx)
 	{
+		fz_free(ctx, last);
 		fz_free(ctx, list);
 		doc->repair_in_progress = 0;
 	}

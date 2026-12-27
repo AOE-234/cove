@@ -67,7 +67,6 @@ impl MarkdownWindow {
             copied: interactive && self.chrome.copied_code,
             code_index: std::rc::Rc::new(Cell::new(0)),
             text_index: std::rc::Rc::new(Cell::new(0)),
-            text_hashes: &self.text_hashes,
             selected: interactive
                 .then_some(self.chrome.selection.as_ref())
                 .flatten(),
@@ -98,44 +97,6 @@ impl MarkdownWindow {
     }
 }
 
-/// The hash of each text block's formatted words. The document hands out the
-/// same words until it is read or styled again, so a book is not hashed anew
-/// for every frame.
-#[derive(Default)]
-pub(super) struct TextHashes(RefCell<HashMap<usize, (Spans, u64)>>);
-
-type Spans = Arc<[text::Span<'static, markdown::Uri>]>;
-
-impl TextHashes {
-    fn of(&self, block: usize, spans: &Spans) -> u64 {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut known = self.0.borrow_mut();
-        if let Some((held, hash)) = known.get(&block)
-            && Arc::ptr_eq(held, spans)
-        {
-            return *hash;
-        }
-        // Includes the destination of a link whose label stayed the same.
-        // Edits elsewhere don't invalidate it.
-        let mut hash = DefaultHasher::new();
-        for span in spans.iter() {
-            (
-                &span.text,
-                &span.link,
-                span.font,
-                span.size.map(|n| n.0.to_bits()),
-                span.color.map(|c| c.into_rgba8()),
-                span.strikethrough,
-                span.highlight.is_some(),
-            )
-                .hash(&mut hash);
-        }
-        let hash = hash.finish();
-        known.insert(block, (Arc::clone(spans), hash));
-        hash
-    }
-}
-
 #[derive(Clone)]
 struct Viewer<'a> {
     images: &'a HashMap<String, Picture>,
@@ -154,7 +115,6 @@ struct Viewer<'a> {
     table_header: bool,
     code_index: std::rc::Rc<Cell<usize>>,
     text_index: std::rc::Rc<Cell<usize>>,
-    text_hashes: &'a TextHashes,
     selected: Option<&'a chrome::Selection>,
     hovered_link: Option<&'a (usize, String)>,
     selection_fill: iced::Color,
@@ -594,9 +554,22 @@ impl<'a> Viewer<'a> {
                 .finder
                 .track(first, self.draw_text(block, &spans, size, weight, marks));
         }
+        // Hash the formatted words, including the destination of a link
+        // whose label stayed the same. Edits elsewhere don't invalidate it.
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
-        self.text_hashes.of(block, &spans).hash(&mut hash);
+        for span in spans.iter() {
+            (
+                &span.text,
+                &span.link,
+                span.font,
+                span.size.map(|n| n.0.to_bits()),
+                span.color.map(|c| c.into_rgba8()),
+                span.strikethrough,
+                span.highlight.is_some(),
+            )
+                .hash(&mut hash);
+        }
         for (range, mark) in &marks {
             range.hash(&mut hash);
             mark.border.color.into_rgba8().hash(&mut hash);

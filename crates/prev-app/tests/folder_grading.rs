@@ -1541,6 +1541,17 @@ fn folder_count_fits_its_digits_and_stays_centered() {
         prefs.checkmarks = false;
         let count = reading::label_bounds(&mut app, &format!("{n} of {total}")).unwrap();
         positions.push(count);
+        if let Some(out) = std::env::var_os("COVE_FOLDER_RENDERS") {
+            let (w, h, rgba) = reading::render_app_rgba(&mut app, reading::cove_theme(false));
+            image::save_buffer(
+                Path::new(&out).join(format!("{n}-of-{total}.png")),
+                &rgba,
+                w,
+                h,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
     }
     assert!(
         positions[0].width + 4. < positions[1].width,
@@ -1581,7 +1592,12 @@ fn folder_bar_names_the_file_above_its_coral_line_and_fits_every_pane() {
             (prefs.checkmarks, prefs.skip, prefs.sidebar) = (ticks, false, false);
             let case = format!("{edge:?}, {n} of {total} at {width}");
             let dark = edge == Edge::Top;
-            let (w, _, rgba) = reading::render_app_rgba(&mut app, reading::cove_theme(dark));
+            let (w, h, rgba) = reading::render_app_rgba(&mut app, reading::cove_theme(dark));
+            if let Some(out) = std::env::var_os("COVE_FOLDER_RENDERS") {
+                let name = format!("{edge:?}-{n}-of-{total}-at-{width}.png");
+                let kind = image::ColorType::Rgba8;
+                image::save_buffer(Path::new(&out).join(name), &rgba, w, h, kind).unwrap();
+            }
             let file = reading::label_bounds(&mut app, "File");
             if edge.side() {
                 assert!(file.is_none(), "{case}");
@@ -1794,53 +1810,5 @@ fn folder_disclosure_does_not_sync_before_a_checkmark() {
     );
     choose(&mut d, w, Action::Tick(path));
     choose(&mut d, w, Action::Checkmarks);
-    d.prev.drain_preferences();
-}
-
-#[test]
-fn a_checkmark_stays_with_its_file_when_cove_renames_it() {
-    let _guard = options();
-    let (dir, pdf) = form_in_folder();
-    let essay = dir.path().join("essay.md");
-    fs::write(&essay, "# Essay").unwrap();
-    let (mut d, w) = Driver::new().with_file(&pdf);
-    wait_at(&mut d, w, &pdf);
-    if !folder(&d, w).prefs.checkmarks {
-        choose(&mut d, w, Action::Checkmarks);
-    }
-    choose(&mut d, w, Action::Tick(pdf.clone()));
-    choose(&mut d, w, Action::Tick(essay.clone()));
-
-    let renamed = pdf.with_file_name("Graded.pdf");
-    submit_rename(&mut d, w, "Graded");
-    assert!(d.run_until(LIMIT, |d| {
-        let listed = &folder(d, w).files;
-        d.pdf(w).unwrap().path() == renamed && listed.contains(&renamed) && listed.contains(&essay)
-    }));
-    choose(&mut d, w, Action::Go(essay.clone()));
-    wait_at(&mut d, w, &essay);
-    let doc = d.prev.doc(w);
-    assert!(d.run_until(LIMIT, |d| {
-        let Content::Document(file) = &d.prev.windows[&w].active_tab().content else {
-            return false;
-        };
-        file.markdown.as_ref().is_some_and(|m| m.has_content())
-    }));
-    let reviewed = essay.with_file_name("reviewed.md");
-    for message in [
-        Md::Name(true),
-        Md::RenameInput("reviewed.md".into()),
-        Md::Rename,
-    ] {
-        d.send_markdown(doc, message);
-    }
-    assert!(d.run_until(LIMIT, |d| d.prev.tab_showing(&reviewed) == Some(doc)));
-
-    let file = prev_store::paths::folder_choices_file().unwrap();
-    let disk: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-    let mut checked: Vec<_> =
-        serde_json::from_value::<Vec<std::path::PathBuf>>(disk["checked"].clone()).unwrap();
-    checked.sort();
-    assert_eq!(checked, [renamed, reviewed]);
     d.prev.drain_preferences();
 }

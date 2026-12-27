@@ -268,8 +268,10 @@ fn image_export_refuses_an_alias_of_the_open_pdf() {
         assert!(d.run_until(LIMIT, |d| d.prev.save_state(d.prev.doc(window))
             == SaveState::Saved));
         assert!(std::fs::read(&alias).unwrap() == before, "{format:?}");
-        // The dialog stays up and says why, so nothing claims an export.
-        assert_eq!(d.pdf(window).unwrap().shown_notice(), None);
+        assert_eq!(
+            d.pdf(window).unwrap().shown_notice(),
+            Some(prev::fl!("pages-export-same-file").as_str())
+        );
         assert_eq!(field_on_disk(&path, "name").value, "");
     }
 }

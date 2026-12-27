@@ -759,7 +759,6 @@ pub struct PdfWindow {
     outline_loaded: bool,
     outline_revision: u64,
     collapsed_outline: std::collections::HashSet<Vec<usize>>,
-    contents_fits: contents::Fits,
     effects: Vec<Effect>,
     save_generation: u64,
     saved_generation: u64,
@@ -933,9 +932,6 @@ pub struct PdfWindow {
     live_reload_generation: u64,
     /// Pending background reload handle and saved reading position.
     live_reload_pending: Option<(u64, DocumentHandle, LiveReloadPlace)>,
-    /// A changed file that could not be shown. It is not opened again until
-    /// it changes once more.
-    live_reload_refused: Option<FileStamp>,
     /// Another tab is editing, saving, reloading, or waiting on an operation
     /// that must still refer to this version of the file.
     peer_blocks_reload: bool,
@@ -955,8 +951,6 @@ struct LiveReloadPlace {
     at: LivePlace,
     /// Cove itself put the new file there, for Revert To.
     reverted: bool,
-    /// The file as it was when its opening began.
-    file: Option<FileStamp>,
 }
 
 fn file_stamp_on_disk(path: &Path) -> Option<FileStamp> {
