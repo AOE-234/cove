@@ -23,8 +23,74 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  practice-tests:
+    name: Practice tests (${{ matrix.part }})
+    if: ${{ !github.event.deleted && startsWith(github.ref, 'refs/heads/release-candidate/') }}
+    runs-on: macos-26
+    strategy:
+      # Each part tells everything it found.
+      fail-fast: false
+      matrix:
+        # The one program that draws whole windows takes half of the time.
+        part: [windows, rest]
+    permissions:
+      contents: read
+    # No environment, so no signing keys: that is why this test-only job may use a cache.
+    env:
+      LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      # The same step as in ci.yml, and no RUST or CARGO setting for the whole job:
+      # the cache's name holds them all, so one that differs finds nothing.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Install build tools and test utilities
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          brew install cmake ninja qpdf poppler libheif pdftk-java
+
+      - name: Cache Cargo artifacts (test-only job)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mac
+
+      - name: Test the program that draws whole windows
+        if: ${{ matrix.part == 'windows' }}
+        env:
+          RUST_TEST_THREADS: '4'
+        run: |
+          mkdir -p /private/tmp/cove-ci-tmp
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast --test ui_invariants
+
+      # Leaves out only the tests the other part runs, by their full path,
+      # so a new test or test program is run here without being named.
+      - name: Test everything else in the locked workspace
+        if: ${{ matrix.part == 'rest' }}
+        env:
+          RUST_TEST_THREADS: '4'
+        run: |
+          mkdir -p /private/tmp/cove-ci-tmp
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast -- \
+            --skip app::place_tests::reading_bar_tests::ui_invariants::
+          both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
+          cargo test "${both[@]}" --test save_safety update_311
+          cargo test "${both[@]}" --test menu_macos
+          ruby crates/prev-app/updater/tests/run.rb
+          ruby tools/tests/release.rb
+
   release:
-    if: ${{ !github.event.deleted }}
+    # A practice push whose tests failed does not go on to build. For a tag the
+    # practice tests are skipped, and a skipped job would skip this one too
+    # unless the condition says otherwise.
+    needs: practice-tests
+    if: ${{ !cancelled() && !github.event.deleted && (needs.practice-tests.result == 'success' || needs.practice-tests.result == 'skipped') }}
     runs-on: macos-26
     environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
@@ -69,7 +135,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           rustup toolchain install stable --profile minimal
-          brew install cmake ninja qpdf poppler libheif pdftk-java
+          brew install cmake ninja
 
       # Signing problems show up here, in minutes, not after the long build.
       - name: Check the release signing
@@ -94,14 +160,16 @@ jobs:
           echo "Passing practice run: ${practice:-none found, so the tests run here}"
 
       - name: Test the locked workspace
-        if: ${{ env.PRACTICE == '' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.PRACTICE == '' }}
         env:
           RUST_TEST_THREADS: '4'
         run: |
+          brew install qpdf poppler libheif pdftk-java
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
-          cargo test --locked -p prev-app --features public-updates --test save_safety update_311
-          cargo test --locked -p prev --features public-updates --test menu_macos
+          both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
+          cargo test "${both[@]}" --test save_safety update_311
+          cargo test "${both[@]}" --test menu_macos
           ruby crates/prev-app/updater/tests/run.rb
           ruby tools/tests/release.rb
           cargo clean --profile dev

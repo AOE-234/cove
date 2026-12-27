@@ -1,9 +1,12 @@
 require "tmpdir"
 require "yaml"
 Dir.chdir(File.expand_path("../..", __dir__)) do
-  steps = YAML.load_file(".github/workflows/release.yml").fetch("jobs").fetch("release").fetch("steps")
+  jobs = YAML.load_file(".github/workflows/release.yml").fetch("jobs")
+  jobs.each_value do |job|
+    job.fetch("steps").map { |step| step["run"] }.compact.each { |s| abort unless system("/bin/bash","-n","-c",s) }
+  end
+  steps = jobs.fetch("release").fetch("steps")
   scripts = steps.map { |step| step["run"] }.compact
-  scripts.each { |s| abort unless system("/bin/bash","-n","-c",s) }
   package = scripts.find { |s| s.include?("jq -n --arg version") }
   manifest = package[/^jq -n --arg version.*? > cove-update.json$/m] or abort
   Dir.mktmpdir("manifest") do |dir|
