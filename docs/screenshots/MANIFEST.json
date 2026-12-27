@@ -1,7 +1,7 @@
 {
   "source_commit": "3fef78c3b768afd1cc7885b0f8483479c473a044",
   "ui_commit": "03cb1ec4143e91e25a6c55aa2d3fbb8f4aed7c78",
-  "generated_at": "2026-12-27T02:05:53.466522+00:00",
+  "generated_at": "2026-12-27T02:18:49.014000+00:00",
   "screenshots": {
     "cove-icon-dark.png": {
       "sha256": "49dbfd7654c4254a3c4bc53b5ee9d149a67d91cb060a33866e6ca733e300343b",
@@ -70,13 +70,13 @@
       "windowed": true
     },
     "sharpen-after-dark.webp": {
-      "sha256": "d2c44ccd983962d589702cd2023a876930ace9dbb9fe097bb1e60d7437dafc3c",
+      "sha256": "3f9fbd79bde77e672a7689f9a8b83012cf521f9988b384b6cc760da57b5e3b9d",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-after-light.webp": {
-      "sha256": "94c38c33a8cb4c6c5065f4a9f9c2a38befa682c1648daad239eae315cd985cc0",
+      "sha256": "b2eca4614f8d734106a5730d9721be5b973642d724d993d71bb73339d8817d5f",
       "width": 2200,
       "height": 1360,
       "windowed": true
