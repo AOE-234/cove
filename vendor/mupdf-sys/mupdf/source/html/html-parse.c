@@ -643,6 +643,7 @@ static fz_image *load_html_image(fz_context *ctx, fz_archive *zip, const char *b
 	char path[2048];
 	fz_image *img = NULL;
 	fz_buffer *buf = NULL;
+	int type;
 
 	fz_var(img);
 	fz_var(buf);
@@ -664,7 +665,12 @@ static fz_image *load_html_image(fz_context *ctx, fz_archive *zip, const char *b
 			fz_cleanname(path);
 			buf = fz_read_archive_entry(ctx, zip, path);
 		}
-			img = fz_new_image_from_buffer(ctx, buf);
+		/* Cove: the bytes, not the label, choose the reader. A note in a PDF
+		 * gets here as its page opens, so only everyday kinds are read. */
+		type = buf->len >= 8 ? fz_recognize_image_format(ctx, buf->data) : FZ_IMAGE_UNKNOWN;
+		if (type != FZ_IMAGE_JPEG && type != FZ_IMAGE_PNG && type != FZ_IMAGE_GIF)
+			fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "unsupported image in html");
+		img = fz_new_image_from_buffer(ctx, buf);
 	}
 	fz_always(ctx)
 		fz_drop_buffer(ctx, buf);

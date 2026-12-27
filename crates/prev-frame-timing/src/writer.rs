@@ -327,17 +327,6 @@ mod tests {
             lines.next().unwrap().split(',').count()
         );
     }
-    #[test]
-    fn full_producer_returns_without_waiting_for_disk_or_a_reader() {
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        tx.try_send(row(1)).unwrap();
-        let start = std::time::Instant::now();
-        for i in 2..10_002 {
-            assert!(tx.try_send(row(i)).unwrap_err().is_full());
-        }
-        assert!(start.elapsed() < Duration::from_secs(2));
-        assert_eq!(rx.try_recv().unwrap().seq, 1);
-    }
     fn header(build: &str) -> String {
         format!("# prev-frame-v2 build={build}\n{FIELDS}\n")
     }

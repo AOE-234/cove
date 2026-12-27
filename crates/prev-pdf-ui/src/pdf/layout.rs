@@ -551,6 +551,23 @@ impl Layout {
         }
     }
 
+    /// The row under `y`: its pages, its top, and how far it is from there
+    /// to the next row.
+    pub(super) fn row_at(&self, y: f32) -> Option<(std::ops::Range<usize>, f32, f32)> {
+        self.row(self.rows.partition_point(|row| row.top <= y).max(1) - 1)
+    }
+
+    /// The row with page `index`, as [`Self::row_at`] gives it.
+    pub(super) fn row_of(&self, index: usize) -> Option<(std::ops::Range<usize>, f32, f32)> {
+        self.row(self.rows.partition_point(|row| row.pages.end <= index))
+    }
+
+    fn row(&self, at: usize) -> Option<(std::ops::Range<usize>, f32, f32)> {
+        let row = self.rows.get(at)?;
+        let end = self.rows.get(at + 1).map_or(row.bottom, |next| next.top);
+        (end > row.top).then(|| (row.pages.clone(), row.top, end - row.top))
+    }
+
     pub fn page_area(&self, index: usize) -> Option<Area> {
         self.pages.get(index).copied().flatten()
     }

@@ -90,7 +90,18 @@ impl ImageWindow {
 
     /// Whether a drop at `x` lands on the sidebar.
     pub fn drops_on_sidebar(&self, x: f32) -> bool {
-        self.sidebar && self.order.len() > 1 && x <= super::SIDEBAR_WIDTH
+        self.filmstrip_shown() && x <= super::SIDEBAR_WIDTH
+    }
+
+    /// Whether the photo sidebar shows: beside the photo, or over it in a
+    /// narrow window.
+    pub(super) fn filmstrip_shown(&self) -> bool {
+        let open = if self.chrome.narrow.get() {
+            self.chrome.filmstrip_overlay
+        } else {
+            self.sidebar
+        };
+        open && self.order.len() > 1
     }
 
     pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
@@ -113,7 +124,7 @@ impl ImageWindow {
     pub fn add_images(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let first = self.items.len();
         for path in paths {
-            if self.items.iter().any(|item| item.path == path) {
+            if self.order.iter().any(|&at| self.items[at].path == path) {
                 continue;
             }
             let Some(source) = image_source(&path) else {
@@ -167,11 +178,36 @@ impl ImageWindow {
         }
         let index = press.index;
         self.sidebar_press = None;
-        let Some(item) = self.items.get(index).filter(|item| !item.awaiting_restore) else {
+        if self
+            .items
+            .get(index)
+            .is_none_or(|item| item.awaiting_restore || !item.path.exists())
+        {
             return;
-        };
+        }
+        match self.item_gap(index) {
+            None => self.start_file_drag(index, true),
+            Some(gap) => self.notice = Some(gap.text()),
+        }
+    }
+
+    /// Whether anything is being done to the photo at `index`, or failed, that
+    /// its file may not hold.
+    pub(super) fn item_changing(&self, index: usize) -> bool {
+        self.saves_running.iter().any(|&(i, ..)| i == index)
+            || self.pending_edits.iter().any(|(i, _, _)| *i == index)
+            || self.restoring.is_some_and(|(i, _)| i == index)
+            || self.chrome.rename_target.is_some_and(|(i, _)| i == index)
+            || self.items.get(index).is_some_and(|item| item.save_failed)
+            || index == self.current && (self.has_unsaved_metadata() || self.metadata_running > 0)
+    }
+
+    /// Drags the file of the photo at `index`: anywhere when it is `whole`,
+    /// else only within Cove, which takes the open photo itself.
+    pub(super) fn start_file_drag(&mut self, index: usize, whole: bool) {
+        let item = &self.items[index];
         let icon = item.thumbnail.as_ref().and_then(drag::icon_from_handle);
-        if drag::start(drag::file_data(&item.path), icon, false) {
+        if drag::start_file(&item.path, icon, whole) {
             self.drag_started = true;
         } else {
             self.notice = Some(crate::fl!("image-drag-failed"));
@@ -222,6 +258,19 @@ impl Item {
         Self::with_visited(path, source, false)
     }
 
+    /// The file holds another version now. What was made from the old picture
+    /// and is still on its way carries the old load number.
+    pub(super) fn reload_after_revert(&mut self) {
+        self.state = ItemState::Waiting;
+        self.load = super::next_load();
+        self.reloading_after_revert = true;
+        self.early = None;
+        self.fitted = None;
+        self.fitted_failed = None;
+        self.markup_starting = false;
+        self.on_open = None;
+    }
+
     fn with_visited(path: PathBuf, source: Source, visited: bool) -> Self {
         Item {
             path,
@@ -248,3 +297,6 @@ impl Item {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

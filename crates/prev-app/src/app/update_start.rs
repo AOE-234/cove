@@ -293,6 +293,9 @@ impl Prev {
         if let Some(viewer) = self.pdf_mut(doc).and_then(|pdf| pdf.viewer()) {
             viewer.release_hand();
         }
+        if let Some(images) = self.images_mut(doc) {
+            images.release_hand();
+        }
         if !self.windows[&id].settings_open
             && let Some(document) = self.markdown_mut(doc)
         {

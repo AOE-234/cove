@@ -60,7 +60,7 @@ fn below(driver: &Driver, id: window::Id) -> iced::Point {
 }
 
 fn wait_saved_grade(driver: &mut Driver, doc: DocId, path: &Path, expected: &str) {
-    assert!(driver.run_until(LIMIT, |d| {
+    assert!(driver.run_until_saved(LIMIT, |d| {
         d.prev.save_state(doc) == SaveState::Saved && field_on_disk(path, "name").value == expected
     }));
 }
@@ -466,6 +466,10 @@ fn moved_pdf_and_markdown_keep_their_place_across_windows() {
     assert!(driver.run_until(LIMIT, |d| d.prev.open_batches.is_empty()
         && d.prev.tab_showing(&more).is_some()));
     let doc = driver.prev.tab_showing(&notes).unwrap();
+    assert!(
+        driver.run_until(LIMIT, |d| matches!(&d.prev.tab(doc).unwrap().content,
+        Content::Document(shown) if shown.markdown.as_ref().is_some_and(|md| md.has_content())))
+    );
     let (window, _) = driver.prev.locate(doc).unwrap();
     assert_eq!(driver.tabs(window).len(), 2);
     place(&mut driver, window, CORNER);
@@ -483,11 +487,12 @@ fn moved_pdf_and_markdown_keep_their_place_across_windows() {
     driver.prev.windows.get_mut(&moved).unwrap().title_bar = 0.0;
     driver.send(Message::WindowOpened(moved));
     assert_eq!(driver.prev.carried.get(&doc), Some(&Carry::Markdown(640.0)));
-    {
-        driver.send(Message::TitleBarMeasured(moved, 28.0));
-        assert!(driver.prev.carried.is_empty());
-    }
-    assert!(driver.prev.markdown_mut(doc).is_some());
+    let size = driver.prev.windows[&moved].size;
+    let mut app = prev_test_kit::place::App::from_window(dir, driver.prev, moved, size);
+    app.send(Message::TitleBarMeasured(moved, 28.0));
+    app.settle(vec![]);
+    assert!(app.prev.carried.is_empty());
+    assert!((app.offset().y - 640.).abs() < 0.1, "{:?}", app.offset());
 }
 
 #[test]
@@ -983,4 +988,34 @@ fn blank_split_export_share_page_and_quit_use_only_the_filled_document() {
         let page = MupdfEngine.open(&second).unwrap().page_size(0).unwrap();
         assert_eq!((page.width, page.height), (792., 612.), "{action}");
     }
+}
+
+#[test]
+fn both_pages_of_a_comparison_hear_the_command_key_and_losing_the_window() {
+    let (dir, first) = prev_test_kit::save::form_in_folder();
+    let note = dir.path().join("Rubric.md");
+    std::fs::write(&note, "# Rubric\n").unwrap();
+    let (mut d, window) = Driver::new().with_file(&first);
+    d.send(Message::WindowFocused(window));
+    let pdf = d.prev.doc(window);
+    d.send(Message::External(External::OpenPaths(vec![note.clone()])));
+    assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()));
+    let text = d.prev.doc(window);
+    d.send(Message::Strip(window, StripMessage::Select(pdf)));
+    assert!(d.run_until(LIMIT, |d| d.pdf(window).unwrap().viewer().is_some()));
+    d.send(Message::External(External::Menu(Action::ToggleSplitView)));
+    let ticket = d.prev.windows[&window].choosing().unwrap().ticket;
+    d.send(Message::Choose(ticket, paired::Choice::Tab(text)));
+    assert!(d.prev.windows[&window].pair().is_some());
+    let panning = |d: &mut Driver| {
+        let Content::Document(document) = &d.prev.tab(text).unwrap().content else {
+            unreachable!()
+        };
+        document.markdown.as_ref().unwrap().is_command_panning()
+    };
+    d.send(Message::Modifiers(window, Modifiers::COMMAND));
+    assert_eq!(d.prev.doc(window), pdf);
+    assert!(panning(&mut d));
+    d.send(Message::WindowUnfocused(window));
+    assert!(!panning(&mut d));
 }

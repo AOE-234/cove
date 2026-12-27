@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use prev_pdf::annotation::{Annotation, Kind, new_id};
-use prev_pdf::engine::{Engine, ExportOptions};
+use prev_pdf::engine::{Engine, ExportOptions, Marks};
 use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, Edit, PageEdit};
@@ -204,7 +204,7 @@ fn a_flattened_locked_export_leaves_the_original_editable() {
     let copy = dir.path().join("locked.pdf");
     let options = ExportOptions {
         password: Some("pw".into()),
-        flatten: true,
+        marks: Marks::Flatten,
         ..Default::default()
     };
     export_handle(&handle, options, &copy);

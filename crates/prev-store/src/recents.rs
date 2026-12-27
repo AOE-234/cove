@@ -51,24 +51,12 @@ impl Recents {
 
     fn read_disk(path: &Path) -> io::Result<Catalog> {
         let mut catalog: Catalog = crate::read_toml(path)?;
-        let mut deduped = Vec::with_capacity(catalog.paths.len().min(LIMIT));
-        for entry in catalog.paths.drain(..) {
-            if deduped.len() >= LIMIT {
-                break;
-            }
-            if !entry.as_os_str().is_empty() && !deduped.contains(&entry) {
-                deduped.push(entry);
-            }
-        }
-        catalog.paths = deduped;
+        let entries = catalog
+            .paths
+            .into_iter()
+            .filter(|p| !p.as_os_str().is_empty());
+        catalog.paths = Self::merge_with_live(entries, []).0;
         Ok(catalog)
-    }
-
-    fn write(&self, catalog: &Catalog) -> io::Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        crate::write_toml(path, catalog)
     }
 
     /// Reads the stored recent paths, newest first.
@@ -95,7 +83,7 @@ impl Recents {
         };
         let _lock = self.lock(path)?;
         let paths = Self::noted(Self::read_disk(path)?.paths, paths, previous);
-        self.write(&Catalog { paths })
+        crate::write_toml(path, &Catalog { paths })
     }
 
     fn noted(old: Vec<PathBuf>, paths: Vec<PathBuf>, previous: Option<&Path>) -> Vec<PathBuf> {
@@ -111,7 +99,7 @@ impl Recents {
         let _lock = self.lock(path)?;
         let mut catalog = Self::read_disk(path)?;
         catalog.paths.retain(|entry| entry != file);
-        self.write(&catalog)
+        crate::write_toml(path, &catalog)
     }
 
     /// Empties the stored recent list (called when the user confirms Clear Recents).
@@ -120,7 +108,7 @@ impl Recents {
             return Ok(());
         };
         let _lock = self.lock(path)?;
-        self.write(&Catalog::default())
+        crate::write_toml(path, &Catalog::default())
     }
 
     /// Merges live platform recents (newest first) with persisted disk recents,
@@ -292,6 +280,7 @@ mod tests {
 fn one_write_per_open_batch() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("recents.toml");
+    crate::count_writes(&path);
     let store = Recents::new(Some(path.clone()));
     let mut mirror = Mirror::new(Recents::new(Some(path.clone())));
     mirror.note(["a", "b", "a", "c"].map(PathBuf::from).into(), None);

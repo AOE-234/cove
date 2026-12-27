@@ -345,7 +345,7 @@ fn page_caches_stand_ins_pinch_rest_and_memory_budget() {
     assert_eq!(v.tiles.len(), 6);
     let _ = v.update(PdfMessage::ZoomStill);
     assert!(!v.tiles_in_flight.is_empty());
-    std::thread::sleep(ZOOM_STILL);
+    v.zooming.as_mut().unwrap().0 = Instant::now() - ZOOM_STILL;
     let _ = v.update(PdfMessage::ZoomStill);
     let cur_scale = scale_key(v.render_scale());
     assert!(
@@ -855,6 +855,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
 
     // 2. Waiting copy captures selection snapshot, finishes after offscreen edit, and reports unreadable/unopenable pages.
     let (_d3, mut v) = navigation_pdf();
+    v.live_text_enabled = false;
     for (p, grade) in [(0, "PAGE ONE"), (1, "PAGE TWO")] {
         let mut note = grade_box(100.);
         note.contents = grade.into();
@@ -998,6 +999,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
     );
 
     let (_d10, mut v) = navigation_pdf();
+    v.live_text_enabled = false;
     let mut note = grade_box(120.);
     note.contents = "FIRST GRADE".into();
     let e1 = flatten(block_on(v.handle.edit(0, Edit::Add(note.clone(), None)))).unwrap();
@@ -1019,6 +1021,7 @@ fn text_tickets_async_copy_and_edit_reply_ordering() {
     );
 
     let (_d11, mut v) = navigation_pdf();
+    v.live_text_enabled = false;
     let old = v.ensure_display(2);
     let mut note = grade_box(100.);
     note.contents = "FINAL GRADE".into();
@@ -1335,4 +1338,30 @@ fn rotation_keeps_the_same_point_in_the_middle_of_the_page_view() {
         .unwrap();
     assert_eq!(page, 0);
     assert!((p.x - 480.).abs() < 1. && (p.y - 240.).abs() < 1., "{p:?}");
+}
+
+#[test]
+fn manual_ocr_waits_for_a_slot_and_a_replaced_display_can_be_read_again() {
+    let (_dir, mut v) = parsed_pdf();
+    let display = v.displays[&0].clone();
+    v.ocr_in_flight.extend([1, 2]);
+    let _ = v.request_ocr(0, &display, true);
+    assert!(v.ocr_manual_waiting.contains(&0));
+    assert_eq!(v.ocr_in_flight.len(), 2);
+    v.ocr_manual_waiting.clear();
+    v.ocr_attempted.insert(0);
+    v.displays.remove(&0);
+    let _ = v.ocr_ready(0, &SharedDisplay(display), Err("superseded".into()), false);
+    assert!(!v.ocr_attempted.contains(&0));
+}
+
+#[test]
+fn an_empty_document_has_no_field_to_tab_to() {
+    let (_dir, mut v) = navigation_pdf();
+    v.info.page_sizes.clear();
+    for back in [true, false] {
+        let task = v.update(PdfMessage::Editing(editing::EditMessage::TabField(back)));
+        assert_eq!(task.units(), 0);
+        assert!(v.edit.field.is_none());
+    }
 }

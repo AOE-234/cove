@@ -69,14 +69,18 @@ pub fn server_page(provider: Provider) -> Option<&'static str> {
     }
 }
 
+/// The address someone typed, or none while the box is empty.
+pub(crate) fn typed(address: Option<&str>) -> Option<&str> {
+    address
+        .map(|address| address.trim().trim_end_matches('/'))
+        .filter(|address| !address.is_empty())
+}
+
 /// The address of the server for `provider` that answers: `given` alone,
 /// when the user gave one, else Ollama's usual one, or those of
 /// OpenAI-compatible servers. Blocks: call it off the interface thread.
 pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
-    let given = given
-        .map(|address| address.trim().trim_end_matches('/'))
-        .filter(|address| !address.is_empty());
-    let addresses: Vec<String> = match (given, provider) {
+    let addresses: Vec<String> = match (typed(given), provider) {
         (Some(address), _) => vec![address.to_owned()],
         (None, Provider::Ollama) => provider
             .default_address()
@@ -132,9 +136,11 @@ pub fn list(
     address: Option<&str>,
 ) -> Result<Vec<ModelInfo>, Problem> {
     let mut models = match provider {
-        Provider::Ollama => {
-            ollama_models(address.or(provider.default_address()).unwrap_or_default())?
-        }
+        Provider::Ollama => ollama_models(
+            typed(address)
+                .or(provider.default_address())
+                .unwrap_or_default(),
+        )?,
         _ => listed_models(provider, key, address)?,
     };
     let suggested = example_model(provider);
@@ -159,7 +165,7 @@ pub fn list(
 /// that draws, speaks, listens, embeds, or works a live session, a robot
 /// or a computer.
 pub(crate) fn chats(provider: Provider, id: &str) -> bool {
-    const NOT_CHAT: [&str; 15] = [
+    const NOT_CHAT: [&str; 14] = [
         "embed",
         "tts",
         "transcribe",
@@ -171,13 +177,16 @@ pub(crate) fn chats(provider: Provider, id: &str) -> bool {
         "moderation",
         "veo",
         "aqa",
-        "live",
         "robotics",
         "computer-use",
         "translate",
     ];
     let id = id.to_lowercase();
-    if NOT_CHAT.iter().any(|word| id.contains(word)) {
+    if NOT_CHAT.iter().any(|word| id.contains(word))
+        || id
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "live")
+    {
         return false;
     }
     match provider {
@@ -275,6 +284,18 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_address_box_means_the_usual_server() {
+        for (box_text, address) in [
+            (None, None),
+            (Some(""), None),
+            (Some("  "), None),
+            (Some(" http://mac:1/ "), Some("http://mac:1")),
+        ] {
+            assert_eq!(typed(box_text), address);
+        }
+    }
+
+    #[test]
     fn ollama_names_read_plainly() {
         let name = |id| friendly_name(Provider::Ollama, id);
         assert_eq!(name("qwen3.8:latest"), "qwen3.8");
@@ -288,6 +309,7 @@ mod tests {
 
     #[test]
     fn only_chat_models_are_offered() {
+        assert!(chats(Provider::Gemini, "gemini-olive"));
         assert!(chats(Provider::OpenAi, "gpt-5.6"));
         assert!(chats(Provider::OpenAi, "o4-mini"));
         assert!(!chats(Provider::OpenAi, "omni-moderation-latest"));

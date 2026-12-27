@@ -64,6 +64,74 @@ impl Image {
             .map(|inner| unsafe { Self::from_raw(inner) })
     }
 
+    /// Rows of `n` components, each row led by its PNG filter, compressed.
+    pub fn deflate(rows: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut len = 0;
+        let data = unsafe {
+            ffi_try!(mupdf_deflate(
+                context(),
+                rows.as_ptr(),
+                rows.len(),
+                &raw mut len
+            ))
+        }?;
+        let copy = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        unsafe { fz_free(context(), data.cast()) };
+        Ok(copy)
+    }
+
+    /// The picture whose rows [`Image::deflate`] packed. A saved PDF keeps
+    /// the same stream.
+    pub fn packed(
+        width: u32,
+        height: u32,
+        n: u8,
+        data: &[u8],
+        mask: Option<&Self>,
+    ) -> Result<Self, Error> {
+        unsafe {
+            ffi_try!(mupdf_new_packed_image(
+                context(),
+                width as i32,
+                height as i32,
+                i32::from(n),
+                data.as_ptr(),
+                data.len(),
+                mask.map_or(std::ptr::null_mut(), |m| m.inner)
+            ))
+        }
+        .map(|inner| unsafe { Self::from_raw(inner) })
+    }
+
+    /// The same pixels in a smaller stream, for a file. Takes too long for
+    /// the screen. Only pictures from [`Image::packed`] change.
+    pub fn repacked(&self) -> Result<Self, Error> {
+        unsafe { ffi_try!(mupdf_repack_image(context(), self.inner)) }
+            .map(|inner| unsafe { Self::from_raw(inner) })
+    }
+
+    /// How many bytes its stream takes, without the mask.
+    pub fn packed_len(&self) -> usize {
+        unsafe {
+            let packed = fz_compressed_image_buffer(context(), self.inner);
+            packed.as_ref().map_or(0, |b| (*b.buffer).len)
+        }
+    }
+
+    /// One bit per sample, each row filling whole bytes. 0 paints.
+    pub fn stencil(width: u32, height: u32, bits: &[u8]) -> Result<Self, Error> {
+        unsafe {
+            ffi_try!(mupdf_new_stencil(
+                context(),
+                width as i32,
+                height as i32,
+                bits.as_ptr(),
+                bits.len()
+            ))
+        }
+        .map(|inner| unsafe { Self::from_raw(inner) })
+    }
+
     pub fn from_pixmap(pixmap: &Pixmap) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_new_image_from_pixmap(context(), pixmap.inner)) }
             .map(|inner| unsafe { Self::from_raw(inner) })

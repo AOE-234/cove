@@ -140,3 +140,47 @@ fn metal_keeps_ink_at_the_pointer_through_clip_and_resize() {
         }
     }
 }
+
+/// A shape out of sight is skipped. The one after it must still be drawn from
+/// its own corners, not from the skipped shape's.
+#[test]
+fn metal_draws_the_shape_after_one_that_is_out_of_sight() {
+    use iced::advanced::graphics::{
+        color,
+        mesh::{Indexed, Mesh, Renderer as _, SolidVertex2D},
+    };
+    let mut renderer =
+        iced::futures::executor::block_on(Renderer::new(Font::DEFAULT, Pixels(16.), Some("wgpu")))
+            .unwrap();
+    let size = Size::new(300., 200.);
+    let shape = |corners: [[f32; 2]; 4], indices: &[u32], clip_bounds| Mesh::Solid {
+        buffers: Indexed {
+            vertices: corners
+                .map(|position| SolidVertex2D {
+                    position,
+                    color: color::pack(Color::BLACK),
+                })
+                .to_vec(),
+            indices: indices.to_vec(),
+        },
+        transformation: iced::Transformation::IDENTITY,
+        clip_bounds,
+    };
+    let view = Rectangle::new(Point::ORIGIN, Size::new(300., 100.));
+    let below = Rectangle::new(Point::new(0., 120.), Size::new(300., 60.));
+    let square = |top: f32| [[20., top], [80., top], [80., top + 60.], [20., top + 60.]];
+    let [alone, after] = [false, true].map(|hidden| {
+        renderer.reset(Rectangle::with_size(size));
+        renderer.with_layer(view, |renderer| {
+            if hidden {
+                renderer.draw_mesh(shape(square(120.), &[0, 1, 2], below));
+            }
+            renderer.draw_mesh(shape(square(20.), &[0, 1, 2, 0, 2, 3], view));
+        });
+        renderer.screenshot(Size::new(300, 200), 1., Color::WHITE)
+    });
+    // The corner only the square's second half reaches.
+    let at = 4 * (70 * 300 + 30);
+    assert_eq!((alone[at], after[at]), (0, 0));
+    assert!(alone == after);
+}

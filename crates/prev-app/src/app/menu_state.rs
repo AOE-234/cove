@@ -44,6 +44,16 @@ impl Prev {
                 ..Default::default()
             },
             Content::Document(document) => {
+                let peer = window
+                    .zoom_peer(window.active_tab().id)
+                    .map(Tab::zoom_state);
+                let peer_zoom = peer.map(|zoom| zoom.is_some());
+                let reading = |mut own: ui::reading::controls::Reading| {
+                    if let Some(peer) = peer {
+                        own.locks.zoom = peer.is_some_and(|zoom| zoom.locked);
+                    }
+                    own
+                };
                 let folder_bar = document.folder().map(|f| f.prefs.mode);
                 let folder_edge = document.folder().map(|f| f.prefs.edge);
                 let folder_switches = document.folder().map(|f| FolderSwitches {
@@ -85,7 +95,8 @@ impl Prev {
                         notes: ready,
                         bookmarks: ready,
                         zoom: ready,
-                        reading: pdf.reading,
+                        peer_zoom,
+                        reading: reading(pdf.reading),
                         horizontal: true,
                         inspector: ready,
                         slideshow: ready,
@@ -103,6 +114,7 @@ impl Prev {
                             .then_some(self.settings.width_margins),
                         backdrop: None,
                         markdown_width: None,
+                        formatting: false,
                         hand: pdf.viewer().is_some_and(|v| v.hand_active()),
                         active_tool: pdf.viewer().and_then(|v| v.active_markup_tool()),
                         markdown_linkable: false,
@@ -154,8 +166,11 @@ impl Prev {
                         hide_sidebar: has_headings || md.results_open(),
                         contents: has_headings,
                         zoom: true,
-                        reading: md.reading,
+                        peer_zoom,
+                        reading: reading(md.reading),
                         markdown_width: Some(md.reading_preferences().1),
+                        formatting: md.formatting(),
+                        revert_to: md.can_revert(),
                         hand: md.pan_mode(),
                         history: has_content,
                         split_view: true,
@@ -194,7 +209,8 @@ impl Prev {
                         hide_sidebar: multi,
                         thumbnails: multi,
                         zoom: ready,
-                        reading: images.reading,
+                        peer_zoom,
+                        reading: reading(images.reading),
                         horizontal: true,
                         inspector: images.current_file_available(),
                         pages: multi,

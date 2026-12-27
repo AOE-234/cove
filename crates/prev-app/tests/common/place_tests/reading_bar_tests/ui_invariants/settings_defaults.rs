@@ -70,6 +70,12 @@ fn whats_new_opens_beside_updates_and_goes_back() {
             assert!(shown.iter().any(|(t, _)| t == part), "missing: {part}");
         }
     }
+    for heading in words.lines().filter_map(|l| l.strip_prefix("### ")) {
+        assert!(
+            shown.iter().any(|(t, _)| t == heading),
+            "missing: {heading}"
+        );
+    }
     assert!(
         !shown
             .iter()

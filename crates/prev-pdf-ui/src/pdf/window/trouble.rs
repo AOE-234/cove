@@ -42,10 +42,10 @@ impl PdfWindow {
         .spacing(16)
         .align_x(Center);
         if wrong {
-            content = content.push(ui::aligned(
+            content = content.push(
                 ui::styled(crate::fl!("pdf-password-wrong"), Type::BodyMedium)
                     .style(style::error_text),
-            ));
+            );
         }
         content = content.push(
             ui::button(Kind::Filled, crate::fl!("pdf-unlock")).on_press(Message::SubmitPassword),

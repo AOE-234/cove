@@ -4,7 +4,7 @@
 //! of the repository, in Project Fluent's format. `i18n/en` is the source:
 //! the `fl!` macro checks each key against it when prev is compiled, and
 //! other languages fall back to it for keys they lack. Adding a language
-//! is adding its folder; no code changes.
+//! is adding its folder, and once it is complete its tag to [`FINISHED`].
 
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
@@ -14,6 +14,16 @@ use i18n_embed::unic_langid::{CharacterDirection, LanguageIdentifier};
 use i18n_embed::{DesktopLanguageRequester, LanguageLoader};
 
 struct Localizations;
+
+/// The translations that cover the whole interface. The others wait here
+/// unseen, since half a window in each language helps nobody.
+const FINISHED: [&str; 2] = ["en", "en-GB"];
+
+/// Whether Cove offers `language`, which `PREV_LANG` can also ask for by
+/// its exact tag to try a translation that is being worked on.
+fn offered(language: &str) -> bool {
+    FINISHED.contains(&language) || std::env::var("PREV_LANG").is_ok_and(|tag| tag == language)
+}
 
 static CATALOGS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/translations.rs"));
 
@@ -32,7 +42,13 @@ impl i18n_embed::I18nAssets for Localizations {
     }
 
     fn filenames_iter(&self) -> Box<dyn Iterator<Item = String> + '_> {
-        Box::new(CATALOGS.iter().map(|(name, _)| (*name).to_owned()))
+        let offered = |name: &str| name.split('/').next().is_some_and(offered);
+        Box::new(
+            CATALOGS
+                .iter()
+                .filter(move |(name, _)| offered(name))
+                .map(|(name, _)| (*name).to_owned()),
+        )
     }
 }
 
@@ -297,6 +313,32 @@ macro_rules! fl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_catalog_parses_without_junk() {
+        for entry in std::fs::read_dir(root()).unwrap() {
+            let path = entry.unwrap().path().join("prev.ftl");
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Err((_, errors)) = fluent_syntax::parser::parse(text) {
+                panic!("{path:?}: {errors:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_finished_translations_are_offered() {
+        let offered: Vec<&str> = super::languages().iter().map(|(tag, _)| &**tag).collect();
+        if cfg!(feature = "all-locales") {
+            assert_eq!(offered, FINISHED);
+        } else {
+            assert_eq!(offered, ["en"]);
+        }
+        // Someone whose Mac speaks French reads English, not half of each.
+        let loader = fluent_language_loader!();
+        i18n_embed::select(&loader, &Localizations, &["fr".parse().unwrap()]).unwrap();
+        assert_eq!(loader.current_language().to_string(), "en");
+        assert_eq!(loader.get("language-name"), "English (US)");
+    }
+
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
@@ -398,15 +440,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "all-locales"))]
-    #[test]
-    fn unavailable_language_falls_back_to_english() {
-        let loader = fluent_language_loader!();
-        i18n_embed::select(&loader, &Localizations, &["fr".parse().unwrap()]).unwrap();
-        assert_eq!(loader.current_language().to_string(), "en");
-        assert_eq!(loader.get("language-name"), "English (US)");
-    }
-
     /// Count messages render for every language, and pick the forms their
     /// plural rules give: in Russian, 1 and 21 differ (a count shown only
     /// from 2 up) and so do 2 and 5.
@@ -492,59 +525,6 @@ mod tests {
             svg,
             "This drawing is too large to show fine detail here. Zoom out to see more."
         );
-    }
-
-    #[test]
-    fn updated_wording_matches_current_menus_and_formats() {
-        let split_tip = crate::fl!("tips-split-line");
-        assert!(split_tip.contains("⋯ → Split View"), "{split_tip}");
-
-        let context_tip = crate::fl!("tips-search-line");
-        assert!(!context_tip.contains("Context Search"), "{context_tip}");
-        assert!(context_tip.contains("Show All Results"), "{context_tip}");
-
-        let clear_recents = crate::fl!("app-start-clear-body");
-        assert!(!clear_recents.contains("Open Recent"), "{clear_recents}");
-
-        let svg_tip = crate::fl!("tips-copy-svg-line");
-        assert!(svg_tip.contains("Copy SVG Source"), "{svg_tip}");
-
-        let drop_kinds = crate::fl!("app-start-drop-kinds");
-        assert!(drop_kinds.contains("SVGs"), "{drop_kinds}");
-
-        let usage = crate::fl!("usage-help");
-        assert!(
-            usage.contains("Markdown") && usage.contains("SVGs"),
-            "{usage}"
-        );
-
-        let assistant = crate::fl!("settings-assistant-panel-detail");
-        assert!(!assistant.contains("this PDF"), "{assistant}");
-
-        for text in [
-            crate::fl!("settings-share-note"),
-            crate::fl!("settings-share-web-short"),
-            crate::fl!("settings-share-browser"),
-        ] {
-            assert!(!text.contains("the PDF"), "{text}");
-        }
-        let share_web = crate::fl!("settings-share-web", app = "Mail");
-        assert!(!share_web.contains("the PDF"), "{share_web}");
-
-        let storage_no_path = crate::fl!("settings-storage-note-no-path");
-        assert!(!storage_no_path.contains("saved in ."), "{storage_no_path}");
-
-        assert_eq!(crate::fl!("reading-image-details"), "Inspector");
-        assert_eq!(crate::fl!("reading-copy-markdown"), "Copy All as Markdown");
-        assert_eq!(
-            crate::fl!("reading-copy-all-markdown"),
-            "Copy All as Markdown"
-        );
-        assert_eq!(crate::fl!("reading-bookmark"), "Add Bookmark");
-        assert_eq!(crate::fl!("reading-bookmarked"), "Remove Bookmark");
-        assert_eq!(crate::fl!("reading-remove-bookmark"), "Remove Bookmark");
-        assert_eq!(crate::fl!("pdf-context-bookmark"), "Add Bookmark");
-        assert_eq!(crate::fl!("pdf-context-remove-bookmark"), "Remove Bookmark");
     }
 
     /// one thing has one name

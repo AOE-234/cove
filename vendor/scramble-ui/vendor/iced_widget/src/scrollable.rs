@@ -43,7 +43,7 @@ pub use stretch::{
     Touch, set_button_source, set_stretch_allowed, set_touch_source,
 };
 
-mod stretch;
+pub(crate) mod stretch;
 mod hand;
 
 /// Transfer only the document position into a newly laid out scroller.
@@ -94,6 +94,7 @@ pub struct Scrollable<
     height: Length,
     direction: Direction,
     grab_pan: bool,
+    viewport_hand: Option<bool>,
     content: Element<'a, Message, Theme, Renderer>,
     lock_horizontal: bool,
     lock_vertical: bool,
@@ -131,6 +132,7 @@ where
             height: Length::Shrink,
             direction: direction.into(),
             grab_pan: false,
+            viewport_hand: None,
             content: content.into(),
             on_scroll: None,
             lock_horizontal: false,
@@ -159,11 +161,6 @@ where
         }
 
         self
-    }
-
-    /// Makes the [`Scrollable`] scroll horizontally, with default [`Scrollbar`] settings.
-    pub fn horizontal(self) -> Self {
-        self.direction(Direction::Horizontal(Scrollbar::default()))
     }
 
     /// Sets the [`Direction`] of the [`Scrollable`].
@@ -219,6 +216,13 @@ where
         self
     }
 
+    /// On a passive page the enclosing activation guard admits only pan
+    /// presses. Keep those in the viewport, away from armed canvas tools.
+    pub fn viewport_hand(mut self, hand: Option<bool>) -> Self {
+        self.viewport_hand = hand;
+        self
+    }
+
     /// Restrict direct input, leaving explicit scroll operations available.
     pub fn lock_horizontal(mut self, locked: bool) -> Self {
         self.lock_horizontal = locked;
@@ -251,7 +255,7 @@ where
         self
     }
 
-    /// Notify the owner when direct input hits a lock.
+    /// Notify the owner when its lock stops a zoom.
     pub fn on_blocked(mut self, f: impl Fn() -> Message + 'a) -> Self {
         self.on_blocked = Some(Box::new(f));
         self
@@ -299,14 +303,6 @@ where
         Theme::Class<'a>: From<StyleFn<'a, Theme>>,
     {
         self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
-        self
-    }
-
-    /// Sets the style class of the [`Scrollable`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
         self
     }
 }
@@ -436,12 +432,6 @@ impl Scrollbar {
     /// Sets the scroller width of the [`Scrollbar`] .
     pub fn scroller_width(mut self, scroller_width: impl Into<Pixels>) -> Self {
         self.scroller_width = scroller_width.into().0.max(0.0);
-        self
-    }
-
-    /// Sets the [`Anchor`] of the [`Scrollbar`] .
-    pub fn anchor(mut self, alignment: Anchor) -> Self {
-        self.alignment = alignment;
         self
     }
 
@@ -672,6 +662,15 @@ where
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.keyboard_modifiers = *modifiers;
+            }
+            Event::Window(window::Event::Unfocused) => {
+                state.keyboard_modifiers = keyboard::Modifiers::default();
+            }
+            _ => {}
+        }
         let bounds = layout.bounds();
         let cursor_over_scrollable = cursor.position_over(bounds);
 
@@ -761,12 +760,6 @@ where
             }
         }
 
-        let blocked = |shell: &mut Shell<'_, Message>| {
-            if let Some(f) = &self.on_blocked {
-                shell.publish(f());
-            }
-            shell.capture_event();
-        };
         let allowed = |delta: Vector| {
             Vector::new(
                 if self.lock_horizontal { 0.0 } else { delta.x },
@@ -786,6 +779,14 @@ where
                         }
                     }
                 }
+                // A held hand goes on past the window's edge, unless its
+                // release was lost there.
+                Event::Mouse(mouse::Event::CursorLeft) if stretch::button_down() == Some(true) => {}
+                Event::Mouse(mouse::Event::CursorMoved { .. })
+                    if state.hand.dragging() && stretch::button_down() == Some(false) =>
+                {
+                    state.hand = hand::Hand::default();
+                }
                 Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::CursorLeft)
                 | Event::Window(window::Event::Unfocused | window::Event::Resized(_) | window::Event::Rescaled(_)) => state.hand = hand::Hand::default(),
                 Event::Mouse(mouse::Event::WheelScrolled { .. })
@@ -803,7 +804,10 @@ where
             && cursor_over_scrollable.is_some()
             && matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }))
         {
-            blocked(shell);
+            if let Some(f) = &self.on_blocked {
+                shell.publish(f());
+            }
+            shell.capture_event();
             return;
         }
 
@@ -819,7 +823,7 @@ where
                             };
 
                             if self.lock_vertical {
-                                blocked(shell);
+                                shell.capture_event();
                                 return;
                             }
                             state.scroll_y_to(
@@ -858,7 +862,7 @@ where
                             scrollbars.y,
                         ) {
                             if self.lock_vertical {
-                                blocked(shell);
+                                shell.capture_event();
                                 return;
                             }
                             state.scroll_y_to(
@@ -899,7 +903,7 @@ where
 
                         if let Some(scrollbar) = scrollbars.x {
                             if self.lock_horizontal {
-                                blocked(shell);
+                                shell.capture_event();
                                 return;
                             }
                             state.scroll_x_to(
@@ -938,7 +942,7 @@ where
                             scrollbars.x,
                         ) {
                             if self.lock_horizontal {
-                                blocked(shell);
+                                shell.capture_event();
                                 return;
                             }
                             state.scroll_x_to(
@@ -970,6 +974,7 @@ where
             }
 
             if state.last_scrolled.is_none()
+                || (self.grab_pan && state.keyboard_modifiers.command())
                 || !matches!(
                     event,
                     Event::Mouse(mouse::Event::WheelScrolled { .. })
@@ -991,20 +996,33 @@ where
 
                 let had_input_method = shell.input_method().is_enabled();
 
-                self.content.as_widget_mut().update(
-                    &mut tree.children[0],
-                    event,
-                    content,
-                    cursor,
-                    renderer,
-                    clipboard,
-                    shell,
-                    &Rectangle {
-                        y: bounds.y + translation.y,
-                        x: bounds.x + translation.x,
-                        ..bounds
-                    },
-                );
+                let passive_drag = self.viewport_hand.is_some() && match event {
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                        cursor_over_scrollable.is_some() && !state.keyboard_modifiers.control()
+                    }
+                    Event::Mouse(mouse::Event::ButtonReleased(_) | mouse::Event::CursorMoved { .. }) => {
+                        state.hand.dragging()
+                    }
+                    _ => false,
+                };
+                if passive_drag {
+                    shell.capture_event();
+                } else {
+                    self.content.as_widget_mut().update(
+                        &mut tree.children[0],
+                        event,
+                        content,
+                        cursor,
+                        renderer,
+                        clipboard,
+                        shell,
+                        &Rectangle {
+                            y: bounds.y + translation.y,
+                            x: bounds.x + translation.x,
+                            ..bounds
+                        },
+                    );
+                }
 
                 if self.grab_pan {
                     match event {
@@ -1014,7 +1032,7 @@ where
                         {
                             // The canvas decides who owns the press (selection, laser,
                             // crop handles, links, etc.) and can interrupt a held hand.
-                            let grabbing = self.content.as_widget().mouse_interaction(
+                            let grabbing = passive_drag || self.content.as_widget().mouse_interaction(
                                 &tree.children[0], content, cursor,
                                 &Rectangle { x: bounds.x + translation.x, y: bounds.y + translation.y, ..bounds },
                                 renderer,
@@ -1024,7 +1042,6 @@ where
                             } else if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
                                 let delta = state.hand.drag(*position, Instant::now());
                                 let movement = allowed(delta);
-                                if movement != delta { blocked(shell); }
                                 state.scroll(self.direction.align(movement), bounds, content_bounds);
                                 let _ = notify_viewport(state, &self.on_scroll, bounds, content_bounds, shell);
                                 shell.capture_event();
@@ -1076,7 +1093,7 @@ where
                     );
                     let movement = allowed(delta);
                     if movement != delta {
-                        blocked(shell);
+                        shell.capture_event();
                         if movement == Vector::ZERO {
                             return;
                         }
@@ -1137,11 +1154,6 @@ where
                     if has_scrolled || in_transaction || stretched {
                         shell.capture_event();
                     }
-                }
-                Event::Keyboard(keyboard::Event::ModifiersChanged(
-                    modifiers,
-                )) => {
-                    state.keyboard_modifiers = *modifiers;
                 }
                 Event::Window(window::Event::RedrawRequested(_)) => {
                     let _ = notify_viewport(
@@ -1424,6 +1436,15 @@ where
 
         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
             scrollbars.is_mouse_over(cursor);
+
+        if let Some(hand) = self.viewport_hand {
+            if state.hand.dragging() {
+                return mouse::Interaction::Grabbing;
+            }
+            if cursor_over_scrollable.is_some() && (hand || state.keyboard_modifiers.command()) {
+                return mouse::Interaction::Grab;
+            }
+        }
 
         if state.scrollers_grabbed() {
             return mouse::Interaction::None;
@@ -2155,10 +2176,14 @@ pub(super) mod internals {
             cursor_position: Point,
         ) -> f32 {
             if let Some(scroller) = self.scroller {
+                let track = self.bounds.height - scroller.bounds.height;
+                if track <= 0.0 {
+                    return 0.0;
+                }
                 let percentage = (cursor_position.y
                     - self.bounds.y
                     - scroller.bounds.height * grabbed_at)
-                    / (self.bounds.height - scroller.bounds.height);
+                    / track;
 
                 match self.alignment {
                     Anchor::Start => percentage,
@@ -2176,10 +2201,14 @@ pub(super) mod internals {
             cursor_position: Point,
         ) -> f32 {
             if let Some(scroller) = self.scroller {
+                let track = self.bounds.width - scroller.bounds.width;
+                if track <= 0.0 {
+                    return 0.0;
+                }
                 let percentage = (cursor_position.x
                     - self.bounds.x
                     - scroller.bounds.width * grabbed_at)
-                    / (self.bounds.width - scroller.bounds.width);
+                    / track;
 
                 match self.alignment {
                     Anchor::Start => percentage,
@@ -2188,6 +2217,25 @@ pub(super) mod internals {
             } else {
                 0.0
             }
+        }
+    }
+
+    #[test]
+    fn a_scrollbar_without_travel_stays_at_zero() {
+        let bounds = Rectangle::new(Point::ORIGIN, crate::core::Size::new(10., 10.));
+        for size in [10., 12.] {
+            let bar = Scrollbar {
+                bounds,
+                total_bounds: bounds,
+                scroller: Some(Scroller {
+                    bounds: Rectangle::new(Point::ORIGIN, crate::core::Size::new(size, size)),
+                }),
+                alignment: Anchor::Start,
+                disabled: false,
+            };
+            let cursor = Point::new(5., 5.);
+            assert_eq!(bar.scroll_percentage_x(0.5, cursor), 0.);
+            assert_eq!(bar.scroll_percentage_y(0.5, cursor), 0.);
         }
     }
 

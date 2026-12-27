@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{column, container, mouse_area, opaque, row, scrollable, space, text};
+use iced::widget::{column, container, mouse_area, opaque, row, space, text};
 use iced::{Center, Element, Fill, Length, Task, window};
 use prev::dialog;
 use prev::pdf::combine::{self, CombineEntry, CombinedPdf};
@@ -84,11 +84,10 @@ impl Prev {
         }
         let mut initial_paths = Vec::new();
         if let Some(win) = self.windows.get(&window_id)
-            && let Content::Document(Document {
-                path, pdf: Some(_), ..
-            }) = &win.active_tab().content
+            && let Content::Document(document) = &win.active_tab().content
+            && (document.pdf.is_some() || document.images.is_some())
         {
-            initial_paths.push(path.clone());
+            initial_paths.push(document.shown_path().to_owned());
         }
         self.next_combine_id = self.next_combine_id.wrapping_add(1).max(1);
         let id = self.next_combine_id;
@@ -135,8 +134,11 @@ impl Prev {
     }
 
     fn begin_combine_save(&mut self, id: u64, mut target: PathBuf) -> Task<Message> {
-        if target.extension().is_none() {
-            target.set_extension("pdf");
+        if !target
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            target.add_extension("pdf");
         }
         let (all_listed, combinable) = {
             let dialog = self.combine_dialog.as_mut();
@@ -451,6 +453,10 @@ impl Prev {
                     dialog.saving = false;
                     dialog.pending_save = None;
                     dialog.error = Some(error);
+                    // Leaving now would hide that there is no combined file.
+                    if self.quit_in_progress() {
+                        self.cancel_quit();
+                    }
                 }
             }
         }
@@ -588,7 +594,10 @@ impl Prev {
                 .into()
             }))
             .spacing(6);
-            scrollable(rows).height(Fill).width(Fill).into()
+            component::scroll_beside(rows)
+                .height(Fill)
+                .width(Fill)
+                .into()
         };
 
         let summary = if valid_files == 0 {
@@ -645,7 +654,7 @@ impl Prev {
             .height(Fill),
         )
         .padding(22)
-        .width(Length::Fixed(560.0))
+        .width(Length::Fixed(600.0))
         .height(Length::Fixed(440.0))
         .style(move |theme| {
             let mut s = style::dialog(theme);

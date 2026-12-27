@@ -82,11 +82,9 @@ pub fn finish(app: &mut App) {
                             v.search.query.is_empty()
                                 || (v.search.finished && v.search.ocr_scanning.is_none())
                         })
-                    }) || doc
-                        .images
-                        .as_ref()
-                        .is_some_and(|p| p.shown_image().is_some())
-                        || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
+                    }) || doc.images.as_ref().is_some_and(|p| {
+                        p.shown_image().is_some() && p.markup_shown() == p.markup_ready_shown()
+                    }) || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
                 }
                 _ => false,
             };
@@ -96,8 +94,19 @@ pub fn finish(app: &mut App) {
             Duration::from_millis(100)
         };
         // With the queue drained and no stream left to send another
-        // message, the ready window cannot change while we sleep.
-        let idle = std::rc::Rc::strong_count(&app.held.as_ref().unwrap().sender) == 1
+        // message, the ready window cannot change while we sleep. An open
+        // Markdown file keeps one stream, which watches for outside changes.
+        let watching = app
+            .prev
+            .windows
+            .values()
+            .flat_map(|window| &window.tabs)
+            .filter(|tab| match &tab.content {
+                Content::Document(doc) => doc.markdown.as_ref().is_some_and(|m| m.counts().0 > 0),
+                _ => false,
+            })
+            .count();
+        let idle = std::rc::Rc::strong_count(&app.held.as_ref().unwrap().sender) <= 1 + watching
             && app.ready.is_empty()
             && app.pending.is_empty();
         if ready && (idle || quiet.elapsed() > quiet_limit) {
@@ -114,9 +123,34 @@ pub fn finish(app: &mut App) {
     }
 }
 
+/// Runs a test that changes shared state again in its own process. True there,
+/// where it goes on; false in the first, where it has passed and is done.
+pub fn in_own_process(module: &str, test: &str) -> bool {
+    const ALONE: &str = "COVE_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let test = format!("{}::{test}", module.split_once("::").unwrap().1);
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test])
+        .env(ALONE, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    false
+}
+
+pub fn reading_theme(dark: bool) -> Theme {
+    ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true)
+}
+
 pub fn reading_image(app: &mut App, dark: bool) -> ::image::RgbaImage {
-    let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
-    let (width, height, rgba) = render_app_rgba(app, theme);
+    let (width, height, rgba) = render_app_rgba(app, reading_theme(dark));
     ::image::RgbaImage::from_raw(width, height, rgba).unwrap()
 }
 
@@ -616,6 +650,11 @@ pub fn hover_until_tip(app: &mut App, at: iced::Point) {
 
 pub fn render_app_rgba(app: &mut App, theme: Theme) -> (u32, u32, Vec<u8>) {
     render_top_rgba(app, theme, app.size.height)
+}
+
+/// Draws without painting pixels, for what drawing records, such as tab places.
+pub fn draw_only(app: &mut App, theme: &Theme) {
+    let _ = render_top_rgba(app, theme.clone(), 1.);
 }
 
 // Lay out the whole window, but rasterize only the rows under test.

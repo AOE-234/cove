@@ -63,6 +63,11 @@ fn sample_with_ink(extra: &str, content: &str, mask: bool, ink: bool) -> Vec<u8>
 }
 
 fn diagram() -> Vec<u8> {
+    let drawn = image::RgbImage::from_raw(440, 160, drawn()).unwrap();
+    image::imageops::blur(&drawn, 1.25).into_raw()
+}
+
+fn drawn() -> Vec<u8> {
     let vector = assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -83,14 +88,13 @@ fn diagram() -> Vec<u8> {
         ),
     ]);
     let doc = MupdfEngine.open_bytes(&vector).unwrap();
-    let rgb = render(&*doc.display(0).unwrap(), 0, 0, 440, 160)
+    render(&*doc.display(0).unwrap(), 0, 0, 440, 160)
         .pixels
         .as_chunks::<4>()
         .0
         .iter()
         .flat_map(|p| p[..3].iter().copied())
-        .collect();
-    image::imageops::blur(&image::RgbImage::from_raw(440, 160, rgb).unwrap(), 1.25).into_raw()
+        .collect()
 }
 
 fn render(page: &dyn PageDisplay, x: i32, y: i32, width: u32, height: u32) -> Bitmap {
@@ -120,10 +124,17 @@ fn energy(rgb: &[u8], channels: usize) -> u64 {
         .sum()
 }
 
+fn with(strength: Strength) -> Settings {
+    Settings {
+        strength,
+        ..Default::default()
+    }
+}
+
 fn normal(image: ImageId) -> Enhancement {
     Enhancement {
         image,
-        strength: Strength::Normal,
+        settings: Settings::default(),
     }
 }
 
@@ -146,7 +157,10 @@ fn enhancement_at(page: &dyn PageDisplay, x: f32, y: f32, strength: Strength) ->
     let image = page
         .image_at(Point::new(x, y))
         .unwrap_or_else(|| panic!("no image at ({x}, {y})"));
-    Enhancement { image, strength }
+    Enhancement {
+        image,
+        settings: with(strength),
+    }
 }
 
 fn hit(page: &dyn PageDisplay, x: f32, y: f32) -> Option<usize> {
@@ -217,47 +231,54 @@ fn type3_over_figure(glyph: &[u8], inherit: bool) -> Vec<u8> {
 }
 
 #[test]
-fn sharpen_chemistry_strokes_with_no_chroma_shift_noise_or_local_halos() {
-    let mut original = diagram();
-    for (i, p) in original
-        .as_chunks_mut::<3>()
-        .0
-        .iter_mut()
+fn sharpen_brings_a_blurred_formula_back_without_halos_or_noise() {
+    let truth = drawn();
+    let mut blurred = diagram();
+    // The last bit of a scan is never quite still.
+    for (i, p) in (blurred.as_chunks_mut::<3>().0.iter_mut())
         .take(440 * 10)
         .enumerate()
     {
         p.fill(246 + (i % 3) as u8);
     }
-    let mut previous = energy(&original, 3);
-    let lum =
-        |p: &[u8]| (i32::from(p[0]) * 77 + i32::from(p[1]) * 150 + i32::from(p[2]) * 29 + 128) >> 8;
-    for strength in [Strength::Normal, Strength::Strong] {
-        let mut result = original.clone();
-        detail::reconstruct::plane::<3>(&original, &mut result, 440, 1, strength);
-        let next = energy(&result, 3);
-        assert!(next > previous * 11 / 10);
-        previous = next;
-        assert_eq!(&original[..440 * 8 * 3], &result[..440 * 8 * 3]);
-        for (i, (p, q)) in original
-            .as_chunks::<3>()
-            .0
+    let below = 440 * 12 * 3;
+    // Colour counts too: a red OH that comes back dark is not restored.
+    let error = |rgb: &[u8]| -> u64 {
+        rgb[below..]
             .iter()
-            .zip(result.as_chunks::<3>().0.iter())
-            .enumerate()
-        {
-            let delta = |k: usize| i16::from(p[k]) - i16::from(q[k]);
-            assert_eq!(delta(0), delta(1));
-            assert_eq!(delta(1), delta(2));
-            let (x, y) = (i % 440, i / 440);
-            let (mut lo, mut hi) = (255, 0);
-            for r in y.saturating_sub(1)..=(y + 1).min(159) {
-                for col in x.saturating_sub(1)..=(x + 1).min(439) {
-                    let v = lum(&original[(r * 440 + col) * 3..]);
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
-            }
-            assert!((lo..=hi).contains(&lum(q)));
+            .zip(&truth[below..])
+            .map(|(a, b)| u64::from(a.abs_diff(*b)).pow(2))
+            .sum()
+    };
+    let mut previous = energy(&blurred, 3);
+    for strength in [Strength::Standard, Strength::Strong] {
+        let result = prev_sharpen::restore::<3>(
+            &blurred,
+            440,
+            1,
+            with(strength),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let next = energy(&result, 3);
+        assert!(next > previous, "{strength:?} is no crisper");
+        previous = next;
+        assert!(
+            error(&result) * 2 < error(&blurred),
+            "{strength:?}: {} of {}",
+            error(&result),
+            error(&blurred)
+        );
+        let still = 440 * 8 * 3;
+        assert!(energy(&result[..still], 3) <= energy(&blurred[..still], 3));
+        // No outline lighter than the paper or darker than the ink.
+        for (channel, paper) in [(0, 250_u16), (1, 247), (2, 240)] {
+            let lightest = result.iter().skip(below + channel).step_by(3).max();
+            let lightest = u16::from(*lightest.unwrap());
+            assert!(
+                strength == Strength::Strong || lightest <= paper + 8,
+                "{lightest}"
+            );
         }
     }
 }
@@ -294,7 +315,7 @@ fn sharpen_hit_testing_clips_transforms_and_transparent_gaps() {
         &[(180., 60., Some(0)), (90., 190., None), (-1., 10., None)],
     );
     let rotated = rot
-        .figure_pixels(rot.image_at(Point::new(180., 60.)).unwrap(), None)
+        .figure_pixels(rot.image_at(Point::new(180., 60.)).unwrap(), &[])
         .unwrap();
     assert_eq!((rotated.width, rotated.height), (160, 440));
 
@@ -344,7 +365,7 @@ fn sharpen_preserves_unrelated_streams_inline_images_and_idle_cache() {
         let program = content.replace("/Im", resource);
         let original = sample("", &program, false);
         let page = open_display(&original);
-        let edit = enhancement_at(&*page, 70., 290., Strength::Normal);
+        let edit = enhancement_at(&*page, 70., 290., Strength::Standard);
         assert_eq!(edit.image.ordinal, 1);
         let saved = apply_page0(&original, vec![edit]);
         let copy = mupdf::pdf::PdfDocument::from_bytes(&saved).unwrap();
@@ -385,7 +406,7 @@ fn sharpen_preserves_unrelated_streams_inline_images_and_idle_cache() {
         false,
     );
     let page = open_display(&inline_pdf);
-    let edit = enhancement_at(&*page, 70., 290., Strength::Normal);
+    let edit = enhancement_at(&*page, 70., 290., Strength::Standard);
     assert_eq!(edit.image.ordinal, 1);
     let saved = apply_page0(&inline_pdf, vec![edit]);
     validate(&saved, 2, None).unwrap();
@@ -410,7 +431,7 @@ fn sharpen_preserves_unrelated_streams_inline_images_and_idle_cache() {
     std::fs::write(&source, sample("", CONTENT, false)).unwrap();
     let doc = MupdfEngine.open(&source).unwrap();
     let page = doc.display(0).unwrap();
-    let edits = [enhancement_at(&*page, 100., 128., Strength::Normal)];
+    let edits = [enhancement_at(&*page, 100., 128., Strength::Standard)];
     let variant = page.sharpened(&edits).unwrap();
     let before = render(&*variant, 20, 48, 440, 160);
     let weak = Arc::downgrade(&variant);
@@ -478,6 +499,32 @@ fn sharpen_view_and_save_only_one_use_of_shared_image_and_shared_form() {
     }
 }
 
+/// The screen's stream is packed in a hurry. A file keeps the same pixels in
+/// clearly fewer bytes, those of the mask included.
+#[test]
+fn sharpen_saves_the_same_pixels_in_a_smaller_stream() {
+    let samples = image::RgbImage::from_raw(440, 160, diagram()).unwrap();
+    let mask = image::imageops::grayscale(&samples);
+    let rows = |bytes: &[u8], width: usize| -> Vec<u8> {
+        (bytes.chunks_exact(width))
+            .flat_map(|row| [&[0], row].concat())
+            .collect()
+    };
+    let quick = |bytes: &[u8], width| mupdf::Image::deflate(&rows(bytes, width)).unwrap();
+    let mask = mupdf::Image::packed(440, 160, 1, &quick(&mask, 440), None).unwrap();
+    let color = quick(&samples, 440 * 3);
+    let shown = mupdf::Image::packed(440, 160, 3, &color, Some(&mask)).unwrap();
+    let saved = shown.repacked().unwrap();
+    let pixels = |image: &mupdf::Image| image.to_pixmap().unwrap().samples().to_vec();
+    assert_eq!(pixels(&saved), pixels(&shown));
+    let (before, after) = (shown.mask().unwrap(), saved.mask().unwrap());
+    assert_eq!(pixels(&after), pixels(&before));
+    for (small, large) in [(&saved, &shown), (&after, &before)] {
+        let (small, large) = (small.packed_len(), large.packed_len());
+        assert!(small * 10 < large * 9, "{large} -> {small}");
+    }
+}
+
 #[test]
 fn sharpen_color_key_and_soft_mask_stay_transparent_in_view_and_encrypted_copy() {
     let keyed = assemble_pdf(&[
@@ -523,7 +570,7 @@ fn sharpen_sampling_rotation_stale_target_and_clipped_patterns() {
         stream("", b"q 160 0 0 40 0 0 cm /Im Do Q"),
     ]);
     let page = MupdfEngine.open_bytes(&interp).unwrap().display(0).unwrap();
-    let edits = vec![enhancement_at(&*page, 20., 10., Strength::Normal)];
+    let edits = vec![enhancement_at(&*page, 20., 10., Strength::Standard)];
     let screen = render(&*page.sharpened(&edits).unwrap(), 0, 0, 160, 40);
     let saved = validate(
         &apply(&interp, &Enhancements::from([(0, edits)]), None).unwrap(),
@@ -636,6 +683,7 @@ fn sharpen_render_selected_figures() {
         let page = doc.display(n).unwrap();
         for image in replay::images(&list)
             .unwrap()
+            .pictures
             .into_iter()
             .filter(|i| i.size.0 >= 100)
         {
@@ -651,11 +699,11 @@ fn sharpen_render_selected_figures() {
         }
     }
     assert!(!figures.is_empty());
-    for (level, name) in [(Strength::Normal, "crisp"), (Strength::Strong, "strong")] {
+    for (level, name) in [(Strength::Standard, "crisp"), (Strength::Strong, "strong")] {
         let mut live = BTreeMap::new();
         for (&n, edits) in &mut figures {
             for edit in edits.iter_mut() {
-                edit.strength = level;
+                edit.settings = with(level);
             }
             live.insert(n, doc.display(n).unwrap().sharpened(edits).unwrap());
         }
@@ -691,7 +739,7 @@ fn sharpen_type3_forms_soft_masks_and_figure_copy() {
     // 1. Type 3 vector font drops unused original picture data; image-referencing font keeps it.
     let outline_pdf = type3_over_figure(OUTLINE_H, true);
     let page = open_display(&outline_pdf);
-    let edit = enhancement_at(&*page, 21., 61., Strength::Normal);
+    let edit = enhancement_at(&*page, 21., 61., Strength::Standard);
     let saved = apply_page0(&outline_pdf, vec![edit]);
     let xobjs = mupdf::pdf::PdfDocument::from_bytes(&saved)
         .unwrap()
@@ -746,7 +794,7 @@ fn sharpen_type3_forms_soft_masks_and_figure_copy() {
     // 3. Detached copy keeps uncached Type 3 text above the figure.
     let detached_src = type3_over_figure(OUTLINE_H, false);
     let source = open_display(&detached_src);
-    let edits = vec![enhancement_at(&*source, 21., 61., Strength::Normal)];
+    let edits = vec![enhancement_at(&*source, 21., 61., Strength::Standard)];
     let shown = source.sharpened(&edits).unwrap();
     let detached = open_display(&apply_page0(&detached_src, edits));
     let area = PixelRect {
@@ -787,8 +835,11 @@ fn sharpen_type3_forms_soft_masks_and_figure_copy() {
     };
     let (original, other) = (frame(&*page, 16), frame(&*page, 240));
     let mut previous = original.clone();
-    for strength in [Strength::Normal, Strength::Strong] {
-        let edits = vec![Enhancement { image, strength }];
+    for strength in [Strength::Standard, Strength::Strong] {
+        let edits = vec![Enhancement {
+            image,
+            settings: with(strength),
+        }];
         let shown = frame(&*page.sharpened(&edits).unwrap(), 16);
         assert_ne!(shown, previous);
         let dark = |x: usize, y: usize| 255 - shown.pixels[(384 * y + x) * 4 + 2];
@@ -820,7 +871,7 @@ fn sharpen_type3_forms_soft_masks_and_figure_copy() {
             .unwrap()
             .to_display_list(false)
             .unwrap();
-        let ids = replay::images(&list).unwrap();
+        let ids = replay::images(&list).unwrap().pictures;
         assert!(ids[0].size.0 >= 384 && ids[0].size.1 >= 192 && ids[1].size == (128, 64));
         previous = shown;
     }
@@ -832,9 +883,9 @@ fn sharpen_type3_forms_soft_masks_and_figure_copy() {
         .display(0)
         .unwrap();
     let image = page.image_at(Point::new(350., 128.)).unwrap();
-    let plain = page.figure_pixels(image, None).unwrap();
+    let plain = page.figure_pixels(image, &[]).unwrap();
     assert_eq!((plain.width, plain.height), (440, 160));
-    let changed = page.figure_pixels(image, Some(Strength::Normal)).unwrap();
+    let changed = page.figure_pixels(image, &[normal(image)]).unwrap();
     for pixels in [plain, changed] {
         assert_eq!(pixels.pixels[3], 0);
         assert_eq!(pixels.pixels[pixels.pixels.len() - 1], 255);
@@ -927,10 +978,7 @@ fn figure_layer_survives_save_new_grade_export_print_and_inverse() {
     block_on(opened).unwrap().unwrap();
     let page = block_on(handle.display(0)).unwrap().unwrap();
     let image = page.image_at(Point::new(100., 128.)).unwrap();
-    let edits = vec![Enhancement {
-        image,
-        strength: Strength::Normal,
-    }];
+    let edits = vec![normal(image)];
     let after = page.sharpened(&edits).unwrap();
     let expected = render(&*after, 20, 48, 440, 160);
     let original = render(&*page, 20, 48, 440, 160);
@@ -1046,3 +1094,5 @@ fn figure_layer_survives_save_new_grade_export_print_and_inverse() {
 }
 
 mod copy;
+mod coverage;
+mod superseded;

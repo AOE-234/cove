@@ -92,36 +92,11 @@ impl<Handle> Image<Handle> {
         self
     }
 
-    /// Sets whether the [`Image`] should try to fill as much space
-    /// available as possible while keeping aspect ratio and without
-    /// allocating extra space in any axis with a [`Length::Shrink`]
-    /// sizing strategy.
-    ///
-    /// This is similar to using [`Length::Fill`] for both the
-    /// [`width`](Self::width) and the [`height`](Self::height),
-    /// but without the downside of blank space.
-    pub fn expand(mut self, expand: bool) -> Self {
-        self.expand = expand;
-        self
-    }
-
     /// Sets the [`ContentFit`] of the [`Image`].
     ///
     /// Defaults to [`ContentFit::Contain`]
     pub fn content_fit(mut self, content_fit: ContentFit) -> Self {
         self.content_fit = content_fit;
-        self
-    }
-
-    /// Sets the [`FilterMethod`] of the [`Image`].
-    pub fn filter_method(mut self, filter_method: FilterMethod) -> Self {
-        self.filter_method = filter_method;
-        self
-    }
-
-    /// Applies the given [`Rotation`] to the [`Image`].
-    pub fn rotation(mut self, rotation: impl Into<Rotation>) -> Self {
-        self.rotation = rotation.into();
         self
     }
 
@@ -131,33 +106,6 @@ impl<Handle> Image<Handle> {
     /// and `1.0` meaning completely opaque.
     pub fn opacity(mut self, opacity: impl Into<f32>) -> Self {
         self.opacity = opacity.into();
-        self
-    }
-
-    /// Sets the scale of the [`Image`].
-    ///
-    /// The region of the [`Image`] drawn will be scaled from the center by the given scale factor.
-    /// This can be useful to create certain effects and animations, like smooth zoom in / out.
-    pub fn scale(mut self, scale: impl Into<f32>) -> Self {
-        self.scale = scale.into();
-        self
-    }
-
-    /// Crops the [`Image`] to the given region described by the [`Rectangle`] in absolute
-    /// coordinates.
-    ///
-    /// Cropping is done before applying any transformation or [`ContentFit`]. In practice,
-    /// this means that cropping an [`Image`] with this method should produce the same result
-    /// as cropping it externally (e.g. with an image editor) and creating a new [`Handle`]
-    /// for the cropped version.
-    ///
-    /// However, this method is much more efficient; since it just leverages scissoring during
-    /// rendering and no image cropping actually takes place. Instead, it reuses the existing
-    /// image allocations and should be as efficient as not cropping at all!
-    ///
-    /// The `region` coordinates will be clamped to the image dimensions, if necessary.
-    pub fn crop(mut self, region: Rectangle<u32>) -> Self {
-        self.crop = Some(region);
         self
     }
 

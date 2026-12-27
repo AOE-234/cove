@@ -80,6 +80,20 @@ pub struct Setup {
     pub canvas: Rectangle,
 }
 
+impl Drop for Setup {
+    fn drop(&mut self) {
+        use prev_app::app::{
+            paired,
+            window_drop::{TEST_HIDDEN, TEST_TAB_BUTTON},
+        };
+        TEST_POINTER.set(None);
+        TEST_BUTTON.set(false);
+        TEST_HIDDEN.with(|hidden| hidden.borrow_mut().clear());
+        TEST_TAB_BUTTON.set(None);
+        paired::TEST_EDGE_TIME.set(None);
+    }
+}
+
 pub fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
     let (dir, form) = form_in_folder();
     let root = form.parent().unwrap().to_path_buf();

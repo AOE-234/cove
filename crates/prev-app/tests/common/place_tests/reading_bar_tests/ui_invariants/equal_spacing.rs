@@ -9,13 +9,15 @@ const GROUP_BREAK: u32 = 14;
 const BAR: f32 = 54.;
 const NAME_SIZE: f32 = 15.;
 const PLATE: (f32, f32) = (5., 4.);
+const PLATE_BELOW_BASELINE: f32 = 6.;
+const CHEVRON_SPACE: f32 = 16.;
 const WIDTHS: [f32; 7] = [420., 760., 1000., 1312., 1512., 1728., 1920.];
 const STEMS: [&str; 3] = [
     "Draft",
     "Field Trial",
     "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition",
 ];
-pub(super) const COASTAL_ATLAS: &str = "Coastal Atlas (North Atlantic, Eastern Pacific Shores)";
+pub(super) const TEXTBOOK: &str = "Architecture (Reginald H. Holloway, Edward M. Winslow)";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Format {
@@ -285,14 +287,14 @@ fn check_plate(
     );
     let (pl, pr, ptop, pbot) = (
         (left - plate_left) as f32 / 2.,
-        (plate_right - right) as f32 / 2. - 13.,
+        (plate_right - right) as f32 / 2. - CHEVRON_SPACE,
         (cap_top - pt) as f32 / 2.,
         (pb - baseline) as f32 / 2.,
     );
     if (pl - pr).abs() > PLATE_TOLERANCE
-        || (ptop - pbot).abs() > PLATE_TOLERANCE
         || (pl - PLATE.0).abs() > PLATE_TOLERANCE
         || (ptop - PLATE.1).abs() > PLATE_TOLERANCE
+        || (pbot - PLATE_BELOW_BASELINE).abs() > PLATE_TOLERANCE
     {
         failures.push(format!(
             "{at}: plate ({pl:.1},{pr:.1},{ptop:.1},{pbot:.1}) != {PLATE:?}"
@@ -317,11 +319,23 @@ fn ui_invariant_even_bar_spacing_svg() {
     check(Format::Svg);
 }
 
+fn check_even(found: &Spaces, at: &str, failures: &mut Vec<String>) {
+    let measured: Vec<f32> = found.spaces.iter().flatten().copied().collect();
+    let (low, high) = gap_range(&measured);
+    if measured.len() != 3 || high - low > SPACE_TOLERANCE {
+        failures.push(format!("{at}: {measured:?}"));
+    }
+}
+
+/// `check_zoom_pair` measures the plain bar at more widths than these.
 fn check(format: Format) {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
     for stem in STEMS {
+        if format != Format::Pdf && stem != STEMS[1] {
+            continue;
+        }
         for fullscreen in [false, true] {
             let mut app = open(format, stem);
             finish(&mut app);
@@ -334,6 +348,9 @@ fn check(format: Format) {
                     app.send_pdf(P::ToggleMarkupBar);
                 }
                 for width in WIDTHS {
+                    if !markup && !(width == 1000. && stem == STEMS[1]) {
+                        continue;
+                    }
                     size(&mut app, width, fullscreen);
                     let (h, shown) = heading(&mut app, stem, format.extension());
                     for &dark in if markup {
@@ -347,12 +364,8 @@ fn check(format: Format) {
                             "{format:?} fs={fullscreen} {width} dark={dark} markup={markup} {}",
                             &stem[..stem.len().min(11)]
                         );
-                        let measured: Vec<f32> = found.spaces.iter().flatten().copied().collect();
-                        let (low, high) = gap_range(&measured);
-                        if measured.len() != 3 || high - low > SPACE_TOLERANCE {
-                            failures.push(format!("{at}: {measured:?}"));
-                        }
-                        if width == 1000. && stem == STEMS[1] && !markup {
+                        check_even(&found, &at, &mut failures);
+                        if !markup {
                             move_pointer(&mut app, h.name.center());
                             let _ = Shot::take(&mut app, dark);
                             let hovered = Shot::take(&mut app, dark);
@@ -496,6 +509,7 @@ mod zoom_pair {
         check_zoom_pair(Format::Svg);
     }
 
+    /// Also holds the plain bar to even spacing, on the same pictures.
     fn check_zoom_pair(format: Format) {
         ui::motion::set_reduced(true);
         load_ui_fonts();
@@ -515,11 +529,19 @@ mod zoom_pair {
                         );
                         let shot = Shot::take(&mut app, dark);
                         let found = spaces(&shot, h, fullscreen);
+                        check_even(&found, &at, &mut failures);
                         let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
                         let zoom = zoom_before_name(&mut app, format, &before, &at, &mut failures);
                         if format == Format::Pdf && app.pdf().wide_full_screen_bar() {
-                            if before.len() < 7 || !zoom {
-                                failures.push(format!("{at}: missing wide tools"));
+                            if before.len() != 13 || !zoom {
+                                failures.push(format!("{at}: wide tools {before:?}"));
+                            }
+                            let more = groups(&shot, shot.w - 120, shot.w).pop().unwrap();
+                            let middle = |g| (rows(&shot, g).0 + rows(&shot, g).1) as f32 / 4.;
+                            for group in &before {
+                                if (middle(*group) - middle(more)).abs() > 1. {
+                                    failures.push(format!("{at}: {group:?} off the bar's middle"));
+                                }
                             }
                             shown_from.get_or_insert(width);
                             continue;
@@ -662,13 +684,13 @@ fn ui_invariant_wave_b_wide_names_tools_and_full_filename_hover() {
     ui::motion::set_reduced(true);
     let mut failures = vec![];
     for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {
-        let mut app = open(format, COASTAL_ATLAS);
+        let mut app = open(format, TEXTBOOK);
         finish(&mut app);
-        let title = format!("{COASTAL_ATLAS}{}", format.extension());
+        let title = format!("{TEXTBOOK}{}", format.extension());
         for fullscreen in [false, true] {
             for width in [1280., 1400., 1440., 1600., 1728.] {
                 size(&mut app, width, fullscreen);
-                let (h, shown) = heading(&mut app, COASTAL_ATLAS, format.extension());
+                let (h, shown) = heading(&mut app, TEXTBOOK, format.extension());
                 let at = format!("{format:?} {width} fs={fullscreen}");
                 if format == Format::Pdf && !app.pdf().wide_full_screen_bar() {
                     failures.push(format!("{at} missing expanded tools"));

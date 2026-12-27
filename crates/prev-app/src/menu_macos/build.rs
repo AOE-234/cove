@@ -1,4 +1,4 @@
-use super::item::{item, standard, stepper, tool_label};
+use super::item::*;
 use super::*;
 
 /// Builds the menu bar in the interface's language and puts it up.
@@ -95,6 +95,8 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         true,
         &[&item("new-tab", "Open from Finder…".to_owned(), &mut items)],
     )?;
+    // Also in Page Tools, as in the page's own menu.
+    let clean_copy = item("export-clean", fl!("menu-export-clean"), &mut items);
     let file = Submenu::with_items(
         fl!("menu-file"),
         true,
@@ -128,6 +130,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &separator(),
             &item("export", fl!("menu-export"), &mut items),
             &item("export-flattened", fl!("menu-export-flattened"), &mut items),
+            &clean_copy,
             &separator(),
             &item("print", fl!("menu-print"), &mut items),
         ],
@@ -243,7 +246,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let actual = item("actual-size", fl!("menu-actual-size"), &mut items);
     let fit = item("zoom-to-fit", fl!("reading-fit-page"), &mut items);
     let width = item("fit-width", fl!("menu-fit-width"), &mut items);
-    let inspector = item("inspector", fl!("menu-inspector"), &mut items);
+    let inspector = inspector(&mut items);
     let zoom_in = item("zoom-in", fl!("menu-zoom-in"), &mut items);
     let zoom_out = item("zoom-out", fl!("menu-zoom-out"), &mut items);
     let page_layout = Submenu::with_items(
@@ -382,7 +385,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &locks,
             &speed,
             &separator(),
-            &inspector,
+            &inspector[0],
             &item("slideshow", fl!("menu-slideshow"), &mut items),
             &item("laser-pointer", fl!("laser-pointer"), &mut items),
             &PredefinedMenuItem::fullscreen(Some(&fl!("menu-full-screen"))),
@@ -416,6 +419,11 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let left = item("rotate-left", fl!("menu-rotate-left"), &mut items);
     let right = item("rotate-right", fl!("menu-rotate-right"), &mut items);
     let crop = item("crop", fl!("menu-crop"), &mut items);
+    let sharpen = item(
+        "sharpen",
+        crate::ui::reading::sharpen::NAME.into(),
+        &mut items,
+    );
     let page_tools = Submenu::with_items(
         PAGE_TOOLS,
         true,
@@ -431,8 +439,10 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("delete-pages", "Delete Pages".into(), &mut items),
             &separator(),
             &crop,
+            &sharpen,
             &item("recognize-text", "Recognize Text".into(), &mut items),
             &item("redact", fl!("pages-apply-redactions"), &mut items),
+            &clean_copy,
         ],
     )?;
     let image_tools = Submenu::with_items(
@@ -440,6 +450,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         true,
         &[
             &crop,
+            &sharpen,
             &item("adjust-color", fl!("menu-adjust-color"), &mut items),
             &item("resize-image", fl!("reading-resize"), &mut items),
             &separator(),
@@ -453,6 +464,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("flip-vertical", fl!("reading-flip-vertical"), &mut items),
         ],
     )?;
+    let format = format_menu(&mut items)?;
     let markup = Submenu::new("Markup Tools", true);
     let mut entries: Vec<_> = crate::pdf::viewer::PdfViewer::markup_menu().collect();
     // Preserve native shortcuts assigned to individual shapes and other variants.
@@ -511,8 +523,9 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
                 modes,
                 rates,
             },
-            actions: [page_tools.clone(), page_tools, image_tools],
+            actions: [page_tools, format, image_tools],
             zoom: [zoom_in, zoom_out],
+            inspector,
             current: 0,
         })
     });

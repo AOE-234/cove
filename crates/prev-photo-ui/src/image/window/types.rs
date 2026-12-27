@@ -88,7 +88,8 @@ pub enum Panel {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Edit {
-    Sharpen,
+    /// Sharpen this way, or not at all.
+    Sharpen(Option<prev_image::edit::Sharpen>),
     RotateLeft,
     RotateRight,
     FlipHorizontal,
@@ -201,7 +202,13 @@ pub enum Message {
     FrameAllocated(usize, u64, usize, Option<Allocation>),
     AutosaveDue(usize, u64),
     Saved(usize, u64, Result<(), String>),
+    /// The full-size drawing of an edit that a newer one overtook.
+    FullStopped(usize, u64, u64),
     TogglePanel(Panel),
+    OpenSharpen,
+    Sharpen(crate::ui::reading::sharpen::Event),
+    /// Compare's picture: for which photo, load and edit.
+    OriginalDrawn((usize, u64, u64), u32, Option<Allocation>),
     /// Cursor (`false`) or Hand (`true`), from ⋯ ▸ Image Display.
     Pointer(bool),
     ToggleSelecting,
@@ -254,7 +261,6 @@ pub enum Message {
     RemoveLocation,
     MetadataSaved(u64, Result<(), String>),
     Revert(Version),
-    Reverted(Result<(), String>),
     VersionRestored(usize, u64, Result<(), String>),
     Export,
     /// Choices in prev's export dialog, before the save dialog.
@@ -279,7 +285,8 @@ pub enum Message {
     /// Undoes the latest image edit, or markup change while there is markup.
     Undo,
     Redo,
-    MarkupMade(usize, f32, Result<PendingMarkupFile, String>),
+    /// The markup's page, made for the image at this index as of this load.
+    MarkupMade(usize, u64, f32, Result<PendingMarkupFile, String>),
     /// [`markup::SLOW`] after Markup was turned on for the image at this
     /// index: if it is still being prepared, the bar says so.
     MarkupSlow(usize),

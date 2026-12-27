@@ -57,6 +57,16 @@ pub struct Device {
     list: Option<DisplayList>,
 }
 
+/// Where `color` starts, when it has the numbers MuPDF will read there.
+fn enough(color: &[f32], cs: &Colorspace) -> Result<*const f32, Error> {
+    if color.len() < cs.n() as usize {
+        return Err(Error::InvalidArgument(
+            "color too short for its color space".into(),
+        ));
+    }
+    Ok(color.as_ptr())
+}
+
 impl Device {
     pub fn from_pixmap(pixmap: &Pixmap) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_new_draw_device(context(), pixmap.inner)) }
@@ -97,6 +107,7 @@ impl Device {
         alpha: f32,
         cp: ColorParams,
     ) -> Result<(), Error> {
+        let color = enough(color, cs)?;
         unsafe {
             ffi_try!(mupdf_fill_path(
                 context(),
@@ -105,7 +116,7 @@ impl Device {
                 even_odd,
                 ctm.into(),
                 cs.inner,
-                color.as_ptr(),
+                color,
                 alpha,
                 cp.into()
             ))
@@ -125,6 +136,7 @@ impl Device {
         alpha: f32,
         cp: ColorParams,
     ) -> Result<(), Error> {
+        let color = enough(color, cs)?;
         unsafe {
             ffi_try!(mupdf_stroke_path(
                 context(),
@@ -133,7 +145,7 @@ impl Device {
                 stroke.inner,
                 ctm.into(),
                 cs.inner,
-                color.as_ptr(),
+                color,
                 alpha,
                 cp.into()
             ))
@@ -180,6 +192,7 @@ impl Device {
         alpha: f32,
         cp: ColorParams,
     ) -> Result<(), Error> {
+        let color = enough(color, cs)?;
         unsafe {
             ffi_try!(mupdf_fill_text(
                 context(),
@@ -187,7 +200,7 @@ impl Device {
                 text.inner,
                 ctm.into(),
                 cs.inner,
-                color.as_ptr(),
+                color,
                 alpha,
                 cp.into()
             ))
@@ -207,6 +220,7 @@ impl Device {
         alpha: f32,
         cp: ColorParams,
     ) -> Result<(), Error> {
+        let color = enough(color, cs)?;
         unsafe {
             ffi_try!(mupdf_stroke_text(
                 context(),
@@ -215,7 +229,7 @@ impl Device {
                 stroke.inner,
                 ctm.into(),
                 cs.inner,
-                color.as_ptr(),
+                color,
                 alpha,
                 cp.into()
             ))
@@ -303,6 +317,7 @@ impl Device {
         alpha: f32,
         cp: ColorParams,
     ) -> Result<(), Error> {
+        let color = enough(color, cs)?;
         unsafe {
             ffi_try!(mupdf_fill_image_mask(
                 context(),
@@ -310,7 +325,7 @@ impl Device {
                 image.inner,
                 ctm.into(),
                 cs.inner,
-                color.as_ptr(),
+                color,
                 alpha,
                 cp.into()
             ))
@@ -332,6 +347,7 @@ impl Device {
         unsafe { ffi_try!(mupdf_pop_clip(context(), self.dev)) }
     }
 
+    /// `bc` is the color behind the mask, or empty for the usual one.
     pub fn begin_mask(
         &self,
         area: Rect,
@@ -340,14 +356,22 @@ impl Device {
         bc: &[f32],
         cp: ColorParams,
     ) -> Result<(), Error> {
+        static BLACK: [f32; 1] = [0.0];
+        // MuPDF reads any address it is given, and an empty slice still has
+        // one. A mask of brightness starts black; one of coverage has no color.
+        let (cs, bc) = match (bc.is_empty(), luminosity) {
+            (false, _) => (cs.inner, enough(bc, cs)?),
+            (true, true) => (unsafe { fz_device_gray(context()) }, BLACK.as_ptr()),
+            (true, false) => (std::ptr::null_mut(), std::ptr::null()),
+        };
         unsafe {
             ffi_try!(mupdf_begin_mask(
                 context(),
                 self.dev,
                 area.into(),
                 luminosity,
-                cs.inner,
-                bc.as_ptr(),
+                cs,
+                bc,
                 cp.into()
             ))
         }

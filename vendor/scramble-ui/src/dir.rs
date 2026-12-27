@@ -86,7 +86,11 @@ pub fn input_rtl() -> bool {
 /// Where a text field's text sits: on the side its text starts on, or
 /// while it has none, the side the input language starts on.
 pub fn input_align(value: &str) -> iced::alignment::Horizontal {
-    if text_direction(value).unwrap_or_else(input_rtl) {
+    field_alignment(value, input_rtl())
+}
+
+fn field_alignment(value: &str, fallback: bool) -> iced::alignment::Horizontal {
+    if text_direction(value).unwrap_or(fallback) {
         iced::alignment::Horizontal::Right
     } else {
         iced::alignment::Horizontal::Left
@@ -253,11 +257,9 @@ mod tests {
     #[test]
     fn fields_follow_their_text_then_the_input_language() {
         use iced::alignment::Horizontal;
-        set_input_right_to_left(true);
-        assert_eq!(input_align(""), Horizontal::Right);
-        assert_eq!(input_align("abc"), Horizontal::Left);
-        set_input_right_to_left(false);
-        assert_eq!(input_align(""), Horizontal::Left);
-        assert_eq!(input_align("مرحبا"), Horizontal::Right);
+        assert_eq!(field_alignment("", true), Horizontal::Right);
+        assert_eq!(field_alignment("abc", true), Horizontal::Left);
+        assert_eq!(field_alignment("", false), Horizontal::Left);
+        assert_eq!(field_alignment("مرحبا", false), Horizontal::Right);
     }
 }

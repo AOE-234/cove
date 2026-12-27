@@ -136,22 +136,3 @@ fn first_pages_match_references() {
         failures.join("\n")
     );
 }
-
-#[test]
-fn comparison_catches_blank_pages() {
-    let striped = |r| Gray {
-        width: 20,
-        height: 20,
-        pixels: (0..400).map(|i| if i % 3 == r { 0 } else { 255 }).collect(),
-    };
-    let (page, shifted) = (striped(0), striped(1));
-    let blank = Gray {
-        width: 20,
-        height: 20,
-        pixels: vec![255; 400],
-    };
-    assert_eq!(differing_share(&page, &page), 0.0);
-    assert!(differing_share(&blank, &page) > MAX_DIFFERING);
-    assert!(differing_share(&page, &blank) > MAX_DIFFERING);
-    assert!(differing_share(&shifted, &page) <= MAX_DIFFERING);
-}

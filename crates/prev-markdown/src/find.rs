@@ -81,10 +81,11 @@ impl Results {
         query: &str,
         from_view: bool,
     ) -> Option<usize> {
+        let pattern = crate::ui::reading::search::Pattern::new(query)?;
         let lines = self.lines.get_mut();
         for n in 0..content.line_count() {
             if let Some(line) = content.line(n) {
-                record(lines, n, &line.text, &find_all(&line.text, query));
+                record(lines, n, &line.text, &pattern.ranges(&line.text));
             }
         }
         if lines.is_empty() {
@@ -298,13 +299,6 @@ impl<'a> Finder<'a> {
     }
 }
 
-/// Where `needle` occurs/// Where `needle` occurs in `haystack`, without overlaps, matched as Find
-/// matches everywhere in Cove: ignoring case and accents, with curly and
-/// straight quotes alike and any run of spaces matching a space.
-pub fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
-    crate::ui::reading::search::find_in(haystack, needle)
-}
-
 /// Report actual laid-out bounds, including individual list items and code lines.
 pub struct Current<'a, Message> {
     content: Element<'a, Message>,
@@ -445,25 +439,12 @@ impl Operation<Target> for Reveal {
 mod tests {
     use super::*;
 
-    #[test]
-    fn markdown_mark_dimensions() {
-        assert_eq!(MARK_RADIUS, 3.0);
-        assert_eq!(RING_WIDTH, 1.0);
-    }
-
     fn look() -> Look {
         Look {
             match_color: Color::BLACK,
             current_color: Color::WHITE,
             ring: Color::WHITE,
         }
-    }
-
-    #[test]
-    fn finds_every_match_ignoring_case() {
-        assert_eq!(find_all("Rust and rust", "RUST"), vec![0..4, 9..13]);
-        assert_eq!(find_all("aaaa", "aa"), vec![0..2, 2..4]);
-        assert!(find_all("text", "").is_empty());
     }
 
     #[test]
@@ -520,7 +501,7 @@ mod tests {
                 .iter()
                 .all(|(_, mark)| mark.border.width == 0.)
         );
-        assert_eq!(finder.mark(&two)[0].1.border.width, RING_WIDTH);
+        assert_eq!(finder.mark(&two)[0].1.border.width, 1.);
         assert_eq!(finder.count(), 3);
     }
 }

@@ -2,7 +2,7 @@
 
 use super::place::{App, TITLE_BAR};
 pub use super::reading::press_at;
-use super::reading::{finish, held, reading_image};
+use super::reading::{finish, held};
 use super::*;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::{Event, Size, mouse};
@@ -145,19 +145,6 @@ pub fn send_md(app: &mut App, message: M) {
 
 pub fn send_image(app: &mut App, message: I) {
     app.send_image(message);
-}
-
-pub fn companion_tab(app: &mut App) {
-    let path = app._dir.path().join("Unit 3 notes.md");
-    std::fs::write(&path, NARROW).unwrap();
-    let kind = filetype::detect_path(&path).map_err(|error| error.to_string());
-    let (_, opening) = app.prev.open_file_in(path, kind, Some(app.id));
-    app.absorb(opening);
-    finish(app);
-}
-
-pub fn retina(app: &mut App, dark: bool, folder: &Path, name: &str) {
-    reading_image(app, dark).save(folder.join(name)).unwrap();
 }
 
 pub fn drag(app: &mut App, from: iced::Point, to: iced::Point) {

@@ -4,7 +4,7 @@ pub mod preview;
 pub mod visuals;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
 use iced::widget::{operation, scrollable};
@@ -107,19 +107,19 @@ impl RecentFile {
 
     fn date(&self) -> String {
         use chrono::{DateTime, Datelike, Local};
-        let Some(date) = self.modified.map(DateTime::<Local>::from) else {
+        use prev::info;
+        let Some(at) = self.modified else {
             return String::new();
         };
+        let date = DateTime::<Local>::from(at);
         let today = Local::now().date_naive();
         let age = (today - date.date_naive()).num_days();
         match age {
-            0 => date.format("%-I:%M %p").to_string(),
+            0 => info::written(at, info::TIME),
             1 => prev::fl!("app-start-yesterday"),
-            2..=6 => date.format("%A").to_string(),
-            _ if date.date_naive().year_ce().1 == today.year_ce().1 => {
-                date.format("%-d %b").to_string()
-            }
-            _ => date.format("%-d %b %Y").to_string(),
+            2..=6 => info::written(at, info::WEEKDAY),
+            _ if date.year() == today.year() => info::written(at, info::DAY),
+            _ => info::written(at, info::DAY_AND_YEAR),
         }
     }
 }
@@ -677,7 +677,10 @@ impl Prev {
             self.pictures(),
             start,
             self.settings.start_view,
-            self.windows[&id].fullscreen,
+            visuals::Around {
+                fullscreen: self.windows[&id].fullscreen,
+                settings_open: self.windows[&id].settings_open,
+            },
             self.modifiers,
         )
     }
@@ -707,14 +710,6 @@ pub fn update_keys(recent: &mut [RecentFile], keys: Vec<(PathBuf, Option<preview
         }
     }
     changed
-}
-
-/// Whether a look at the files, `keys`, found the file of `key` still to
-/// be the one its preview was made from.
-#[cfg(headless)]
-pub fn still_the_same(key: &preview::Key, keys: &[(PathBuf, Option<preview::Key>)]) -> bool {
-    keys.iter()
-        .any(|(path, now)| *path == key.path && now.as_ref() == Some(key))
 }
 
 /// The previews the start window showing `rows` wants, in list order: of
@@ -779,16 +774,25 @@ pub const ELLIPSIS: &str = "…";
 /// rows at a few widths.
 const FITTED_KEPT: usize = 512;
 
+type FitKey = (String, u32, u8, Cut);
+
+#[derive(Default)]
+struct Labels {
+    text: HashMap<FitKey, String>,
+    order: VecDeque<FitKey>,
+}
+
 thread_local! {
     /// Text already shortened, by text, width and cut, so views made again
     /// do not measure it again.
-    static FITTED: RefCell<HashMap<(String, u32, u8, Cut), String>> = RefCell::new(HashMap::new());
+    static FITTED: RefCell<Labels> = RefCell::default();
 }
 
 /// Shorten once. Report whether the hover label has anything left to show.
 pub fn fitted(content: String, width: f32, style: Type, cut: Cut) -> (String, bool) {
+    let width = if width == 0.0 { 0.0 } else { width };
     let key = (content, width.to_bits(), style as u8, cut);
-    if let Some(done) = FITTED.with_borrow(|fitted| fitted.get(&key).cloned()) {
+    if let Some(done) = FITTED.with_borrow(|fitted| fitted.text.get(&key).cloned()) {
         let hidden = done != key.0;
         return (done, hidden);
     }
@@ -799,10 +803,13 @@ pub fn fitted(content: String, width: f32, style: Type, cut: Cut) -> (String, bo
     };
     let hidden = done != key.0;
     FITTED.with_borrow_mut(|fitted| {
-        if fitted.len() >= FITTED_KEPT {
-            fitted.clear();
+        if fitted.order.len() >= FITTED_KEPT
+            && let Some(oldest) = fitted.order.pop_front()
+        {
+            fitted.text.remove(&oldest);
         }
-        fitted.insert(key, done.clone());
+        fitted.order.push_back(key.clone());
+        fitted.text.insert(key, done.clone());
     });
     (done, hidden)
 }
@@ -910,4 +917,21 @@ pub fn leading_ellipsis(path: &str, width: f32, style: Type) -> String {
         )
     };
     kept(most_that_fit(graphemes.len(), |count| fits(&kept(count), width, style)).unwrap_or(0))
+}
+
+#[test]
+fn shortening_keeps_recent_labels_across_capacity_and_shares_zero_widths() {
+    let fit = |i: usize, width| fitted(i.to_string(), width, Type::BodySmall, Cut::Middle);
+    fit(0, -0.);
+    fit(0, 0.);
+    assert_eq!(FITTED.with_borrow(|cache| cache.text.len()), 1);
+    for i in 1..=FITTED_KEPT {
+        fit(i, 0.);
+    }
+    FITTED.with_borrow(|cache| {
+        let cache = &cache.text;
+        assert_eq!(cache.len(), FITTED_KEPT);
+        assert!(cache.contains_key(&("1".into(), 0, Type::BodySmall as u8, Cut::Middle)));
+        assert!(!cache.contains_key(&("0".into(), 0, Type::BodySmall as u8, Cut::Middle)));
+    });
 }

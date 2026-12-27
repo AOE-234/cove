@@ -1,12 +1,12 @@
 //! AppKit drag and drop, through the vendored winit's drag hook (`dnd_macos`).
 
 #[cfg(feature = "test-support")]
-pub use crate::dnd_macos::set_surface_drag;
+pub use crate::dnd_macos::{TEST_DRAGS, is_cove_only, set_surface_drag};
 pub use crate::dnd_macos::{
     clear_file_badge, clear_surface_drag, control_held, dragging_file_count, dragging_info_for,
-    is_surface_blocked, register, set_accepted_mimes, set_drag_handler, set_file_badge,
-    set_prefer_move, set_surface_blocked, set_surface_takes_drop, start_drag, surface_badge_at,
-    surface_takes_drop,
+    is_surface_blocked, register, set_accepted_mimes, set_cove_only, set_drag_handler,
+    set_file_badge, set_prefer_move, set_surface_blocked, set_surface_takes_drop, start_drag,
+    surface_badge_at, surface_takes_drop,
 };
 
 /// Control sends a drop to the sidebar. On Mac, Control with Command
@@ -93,6 +93,8 @@ pub struct Drag {
     pub data: Vec<(String, Vec<u8>)>,
     pub icon: Option<Icon>,
     pub allow_move: bool,
+    /// Only Cove's own windows may take it.
+    pub cove_only: bool,
 }
 
 /// Parses a `text/uri-list` body: one URI per line, `#` lines are

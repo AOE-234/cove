@@ -86,7 +86,6 @@ fn all_labels(menu: &[MenuEntry]) -> Vec<String> {
 fn context_menu_order_submenus_thumbnails_and_sharpen_matrix() {
     use ImageAction::*;
     use SelectedText::*;
-    use prev_pdf::sharpen::Strength;
 
     // 1. Each click target opens with what was clicked and tucks Page Tools + View at the foot.
     let base = actions();
@@ -311,7 +310,7 @@ fn context_menu_order_submenus_thumbnails_and_sharpen_matrix() {
     );
     let no_paste = thumbnail_entries(true, 3, false, None);
     assert!(
-        order(&no_paste)[..2] == [MenuPick::CopyPages, MenuPick::Page(Bookmark)]
+        order(&no_paste)[..2] == [MenuPick::CopyPages, MenuPick::Page(RemoveBookmark)]
             && !order(&no_paste).contains(&MenuPick::DeletePages)
     );
     assert!(
@@ -321,40 +320,47 @@ fn context_menu_order_submenus_thumbnails_and_sharpen_matrix() {
     );
 
     // 4. Sharpen image-menu combinations.
-    let img_items = |strength, multiple, copy_only| {
+    let img_items = |picture, sharpened, multiple| {
         ImageMenu {
-            strength,
+            picture,
+            sharpened,
             multiple,
-            copy_only,
         }
         .items()
     };
     let item = |a| Entry::Item(Command::Image(a), true);
-    assert_eq!(img_items(None, false, true), [item(CopyImage)]);
+    // A diagram drawn with lines has nothing to sharpen.
+    assert_eq!(img_items(false, false, true), [item(CopyImage)]);
     assert_eq!(
-        img_items(None, false, false),
+        img_items(true, false, true),
         [item(CopyImage), item(Sharpen)]
     );
+    // The row stays: it opens the panel with the choice that was made.
     assert_eq!(
-        img_items(Some(Strength::Normal), false, false),
-        [item(CopyImage), item(More), item(Restore), item(Save)]
+        img_items(true, true, false),
+        [item(CopyImage), item(Sharpen), item(Restore), item(Save)]
     );
     assert_eq!(
-        img_items(Some(Strength::Strong), true, false),
-        [item(CopyImage), item(Restore), item(Clear), item(Save)]
+        img_items(true, true, true),
+        [
+            item(CopyImage),
+            item(Sharpen),
+            item(Restore),
+            item(Clear),
+            item(Save)
+        ]
     );
 }
 
 #[test]
 fn ellipses_ask_labels_live_availability_shortcuts_and_width_limits() {
     use prev_pdf::annotation::Kind;
-    use prev_pdf::sharpen::Strength;
 
     // 1. No right-click row contains ellipsis; Look Up truncates cleanly; without_ellipsis strips dots.
     let figure = PageMenuActions {
         image: Some(ImageMenu {
-            copy_only: false,
-            strength: Some(Strength::Normal),
+            picture: true,
+            sharpened: true,
             multiple: true,
         }),
         ocr_active: true,
@@ -366,7 +372,11 @@ fn ellipses_ask_labels_live_availability_shortcuts_and_width_limits() {
         without_ellipses(annotation_entries(&Kind::FreeText)),
         without_ellipses(annotation_entries(&Kind::Redact)),
         without_ellipses(toolbar_entries().into()),
-        without_ellipses(ImageMenu::split_entries(figure.image, figure.ask.clone())),
+        without_ellipses(ImageMenu::split_entries(
+            figure.image,
+            figure.ask.clone(),
+            "kidneys",
+        )),
     ];
     for text in [
         SelectedText::Empty,
@@ -410,8 +420,8 @@ fn ellipses_ask_labels_live_availability_shortcuts_and_width_limits() {
     let buddy = PageMenuActions {
         ask: Some("Ask Study Buddy…".into()),
         image: Some(ImageMenu {
-            copy_only: false,
-            strength: Some(Strength::Normal),
+            picture: true,
+            sharpened: true,
             multiple: false,
         }),
         paste: false,
@@ -439,7 +449,7 @@ fn ellipses_ask_labels_live_availability_shortcuts_and_width_limits() {
             [
                 "Ask Study Buddy",
                 "Copy Image",
-                "Sharpen More",
+                "Sharpen Image",
                 "Restore Original Image",
                 "Save Enhanced Copy"
             ]

@@ -34,7 +34,9 @@ pub fn copy_only(bytes: &[u8], format: ImageFormat) -> Option<CopyOnly> {
                 return Some(CopyOnly::DeepColour);
             }
         }
-        ImageFormat::Png if bytes.get(24) == Some(&16) => return Some(CopyOnly::DeepColour),
+        ImageFormat::Png if bytes.get(12..16) == Some(b"IHDR") && bytes.get(24) == Some(&16) => {
+            return Some(CopyOnly::DeepColour);
+        }
         _ => {}
     }
     None
@@ -383,6 +385,18 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), format)
             .unwrap();
         bytes
+    }
+
+    #[test]
+    fn deep_colour_needs_a_png_header() {
+        let mut bytes = [0; 25];
+        bytes[24] = 16;
+        assert_eq!(copy_only(&bytes, ImageFormat::Png), None);
+        bytes[12..16].copy_from_slice(b"IHDR");
+        assert_eq!(
+            copy_only(&bytes, ImageFormat::Png),
+            Some(CopyOnly::DeepColour)
+        );
     }
 
     #[test]

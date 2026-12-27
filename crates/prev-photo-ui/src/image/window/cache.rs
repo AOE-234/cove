@@ -105,7 +105,7 @@ pub(super) fn load_for_display(
     match source {
         Source::Svg => {
             let (bytes, identity) = read_revision(path).map_err(|error| error.to_string())?;
-            let svg = Svg::parse_isolated(&bytes).map_err(|error| error.describe())?;
+            let svg = Svg::parse(&bytes).map_err(|error| error.describe())?;
             let svg_source = (bytes.len() <= 8 * 1024 * 1024)
                 .then(|| String::from_utf8(bytes).ok())
                 .flatten()
@@ -444,16 +444,9 @@ impl crate::memory_budget::Cache for ImageWindow {
             }
             if !shown.levels.is_empty() {
                 let primary = selected.then(|| self.display_handle()).flatten();
-                let secondary = self
-                    .split_pane
-                    .as_ref()
+                let secondary = (self.split_placement())
                     .filter(|_| selected)
-                    .and_then(|pane| {
-                        let (w, h) = item.size?;
-                        self.display_handle_at(Some(
-                            pane.placement((w as f32, h as f32), self.is_svg()),
-                        ))
-                    });
+                    .and_then(|placement| self.display_handle_at(Some(placement)));
                 for allocation in shown.levels.values() {
                     let handle = allocation.handle();
                     if [primary, secondary]

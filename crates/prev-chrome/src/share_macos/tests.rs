@@ -172,3 +172,90 @@ fn the_only_shared_item_is_the_local_file_url() {
     assert!(file.isFileURL());
     assert_eq!(file.path().unwrap().to_string(), path.to_string_lossy());
 }
+
+#[test]
+fn a_saved_file_goes_to_the_app_chosen_whatever_is_in_front_by_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graded.pdf");
+    std::fs::write(&path, "sample").unwrap();
+    let renamed = dir.path().join("graded 2.pdf");
+    let chosen = || Pending {
+        target: ShareTarget::App("/Applications/Gradebook.app".into()),
+        path: path.clone(),
+    };
+    let share = |pending, requested, answer| {
+        let mut handed = Vec::new();
+        let shared = settle(pending, requested, &renamed, |target, file, url| {
+            let ShareTarget::App(app) = target else {
+                panic!("the app chosen")
+            };
+            handed.push((
+                app.clone(),
+                file.to_owned(),
+                url.path().unwrap().to_string(),
+            ));
+            answer
+        });
+        (shared, handed)
+    };
+    let whole = (
+        PathBuf::from("/Applications/Gradebook.app"),
+        renamed.clone(),
+        renamed.to_string_lossy().into_owned(),
+    );
+    assert_eq!(
+        share(Some(chosen()), &path, true),
+        (true, vec![whole.clone()])
+    );
+    assert_eq!(share(Some(chosen()), &path, false), (false, vec![whole]));
+    assert_eq!(share(Some(chosen()), &renamed, true), (false, vec![]));
+    assert_eq!(share(None, &path, true), (false, vec![]));
+}
+
+#[test]
+fn a_service_that_declines_the_file_is_not_counted_as_shared() {
+    let missing = file_url(Path::new("/nowhere/graded.pdf")).unwrap();
+    for (id, service) in preferred_services() {
+        if !unsafe { service.canPerformWithItems(Some(&attachment(&missing))) } {
+            assert!(!hand_over_service(&service, &missing), "{id}");
+        }
+    }
+}
+
+#[test]
+fn a_photo_copy_stays_for_its_app_until_several_more_are_shared() {
+    let copy = || std::sync::Arc::new(tempfile::tempdir().unwrap());
+    let first = copy();
+    let path = first.path().join("graded.png");
+    std::fs::write(&path, "sample").unwrap();
+    keep_handed(first);
+    for _ in 1..HANDED_KEPT {
+        keep_handed(copy());
+        assert!(path.is_file());
+    }
+    keep_handed(copy());
+    assert!(!path.exists());
+}
+
+#[test]
+fn news_from_the_window_waits_behind_the_photo_being_shared() {
+    let status = ShareStatus::default();
+    let saved = ShareStatus {
+        edited: 1,
+        saved: 1,
+        ..status
+    };
+    let photo = Path::new("/photo.png");
+    let mut offered = Offered::default();
+    assert!(offered.report(Some((7, photo, status))));
+    assert!(!offered.report(Some((7, photo, status))));
+
+    let copy = (7, PathBuf::from("/copy/photo.png"), status);
+    let folder = std::sync::Arc::new(tempfile::tempdir().unwrap());
+    offered.photo = Some((copy.clone(), folder));
+    assert!(!offered.report(Some((7, photo, saved))));
+    assert_eq!(offered.front().unwrap().1, copy.1);
+
+    offered.photo = None;
+    assert!(offered.front() == Some(&(7, photo.to_owned(), saved)));
+}

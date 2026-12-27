@@ -42,16 +42,16 @@ fn with_second_try<T>(
 
 /// Apple's reader fails if several uses start together, so threads take
 /// turns, and so do test runs.
-fn my_turn() -> impl Sized {
+fn my_turn() -> std::io::Result<impl Sized> {
     static VISION: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let here = VISION.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(any(test, feature = "test-support"))]
     let here = {
-        let all = std::fs::File::open(std::env::temp_dir()).unwrap();
-        all.lock().unwrap();
+        let all = std::fs::File::open("/System/Library/Frameworks/Vision.framework")?;
+        all.lock()?;
         (here, all)
     };
-    here
+    Ok(here)
 }
 
 /// True when `layout` has too little embedded text to treat the page as
@@ -146,7 +146,7 @@ mod macos {
     use objc2::{Encoding, RefEncode, msg_send, sel};
     use objc2_foundation::{NSArray, NSDictionary, NSError, NSPoint, NSRange, NSString};
     use prev_pdf::engine::{PageDisplay, page_pixels};
-    use prev_pdf::geometry::{PixelRect, Point, Quad, Rect};
+    use prev_pdf::geometry::{PixelRect, Point, Quad};
     use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
     const TARGET_SCALE: f32 = 2.75; // ~198 DPI — crisp even for small footnotes
@@ -209,26 +209,14 @@ mod macos {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
     }
 
-    fn is_effectively_blank(rgba: &[u8]) -> bool {
-        if rgba.len() < 4 {
+    pub(super) fn is_effectively_blank(rgba: &[u8]) -> bool {
+        let (pixels, _) = rgba.as_chunks::<4>();
+        let Some(first) = pixels.first() else {
             return true;
-        }
-        let first = &rgba[0..4];
-        // Stride by 31 pixels to catch even thin lines quickly without full-frame scan.
-        let stride = 31 * 4;
-        let mut i = 0;
-        while i + 4 <= rgba.len() {
-            let p = &rgba[i..i + 4];
-            if p[0].abs_diff(first[0]) > 14
-                || p[1].abs_diff(first[1]) > 14
-                || p[2].abs_diff(first[2]) > 14
-                || p[3].abs_diff(first[3]) > 14
-            {
-                return false;
-            }
-            i += stride;
-        }
-        true
+        };
+        let inked = |pixel: &[u8; 4]| pixel.iter().zip(first).any(|(a, b)| a.abs_diff(*b) > 14);
+        // Every 31st pixel finds most ink at once, but misses a narrow column.
+        !pixels.iter().step_by(31).any(inked) && !pixels.iter().any(inked)
     }
 
     pub(super) fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
@@ -379,7 +367,7 @@ mod macos {
                 let req_ref: &AnyObject = &req;
                 let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
                 let mut err: *mut NSError = ptr::null_mut();
-                let turn = super::my_turn();
+                let turn = super::my_turn().map_err(|error| error.to_string())?;
                 let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
                 drop(turn);
                 if !ok.as_bool() {
@@ -453,6 +441,16 @@ mod macos {
         Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
     }
 
+    /// The part of a line from `t0` to `t1` along it, whichever way it runs.
+    pub(super) fn share_of(quad: Quad, t0: f32, t1: f32) -> Quad {
+        Quad {
+            ul: lerp(quad.ul, quad.ur, t0),
+            ur: lerp(quad.ul, quad.ur, t1),
+            ll: lerp(quad.ll, quad.lr, t0),
+            lr: lerp(quad.ll, quad.lr, t1),
+        }
+    }
+
     fn subdivide_quad(quad: Quad, text: &str, out: &mut Vec<TextChar>) {
         let count = text.chars().count();
         if count == 0 {
@@ -464,12 +462,7 @@ mod macos {
             let t1 = (i + 1) as f32 * inv;
             out.push(TextChar {
                 character: ch,
-                quad: Quad {
-                    ul: lerp(quad.ul, quad.ur, t0),
-                    ur: lerp(quad.ul, quad.ur, t1),
-                    ll: lerp(quad.ll, quad.lr, t0),
-                    lr: lerp(quad.ll, quad.lr, t1),
-                },
+                quad: share_of(quad, t0, t1),
             });
         }
     }
@@ -532,6 +525,10 @@ mod macos {
 
         for idx in 0..runs.len() {
             let run_chars = runs[idx].slice.chars().count();
+            let share = || {
+                let t = |chars| chars as f32 / total_chars as f32;
+                share_of(fallback_quad, t(seen_chars), t(seen_chars + run_chars))
+            };
             let quad = if let Some(quad) = runs[idx].quad {
                 quad
             } else if runs[idx].is_space {
@@ -545,27 +542,10 @@ mod macos {
                         ll: p.lr,
                         lr: n.ll,
                     },
-                    _ => {
-                        let t0 = seen_chars as f32 / total_chars as f32;
-                        let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
-                        Quad {
-                            ul: lerp(fallback_quad.ul, fallback_quad.ur, t0),
-                            ur: lerp(fallback_quad.ul, fallback_quad.ur, t1),
-                            ll: lerp(fallback_quad.ll, fallback_quad.lr, t0),
-                            lr: lerp(fallback_quad.ll, fallback_quad.lr, t1),
-                        }
-                    }
+                    _ => share(),
                 }
             } else {
-                let t0 = seen_chars as f32 / total_chars as f32;
-                let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
-                let bounds = Rect::new(
-                    lerp(fallback_quad.ul, fallback_quad.ur, t0).x,
-                    fallback_quad.bounds().y0,
-                    lerp(fallback_quad.ul, fallback_quad.ur, t1).x,
-                    fallback_quad.bounds().y1,
-                );
-                bounds.into()
+                share()
             };
             subdivide_quad(quad, runs[idx].slice, &mut chars);
             seen_chars += run_chars;
@@ -602,11 +582,9 @@ pub(super) mod tests {
             return pdf_bytes;
         }
         // Apply page rotation via MuPDF engine to test rotated scanned PDFs.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("scan.pdf");
-        std::fs::write(&path, &pdf_bytes).unwrap();
-        let engine = prev_pdf::mupdf_engine::MupdfEngine;
-        let mut doc = engine.open(&path).unwrap();
+        let mut doc = prev_pdf::mupdf_engine::MupdfEngine
+            .open_bytes(&pdf_bytes)
+            .unwrap();
         let steps = (rotate_deg.rem_euclid(360)) / 90;
         if steps > 0 {
             doc.rotate_page(0, steps).unwrap();
@@ -725,6 +703,9 @@ pub(super) mod tests {
 }
 
 #[cfg(test)]
+mod blank_tests;
+
+#[cfg(test)]
 mod unreadable_tests {
     //! Pages whose printed letters the file does not name.
     use super::*;
@@ -822,4 +803,21 @@ mod unreadable_tests {
         let recognised = native.clone();
         assert!(unreadable_patch(&native, &recognised).is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_word_keeps_its_width_on_a_line_that_runs_up_the_page() {
+    use prev_pdf::geometry::{Point, Quad};
+    let line = Quad {
+        ul: Point::new(100., 700.),
+        ur: Point::new(100., 500.),
+        ll: Point::new(112., 700.),
+        lr: Point::new(112., 500.),
+    };
+    let word = macos::share_of(line, 0.25, 0.5).bounds();
+    assert_eq!(
+        (word.x0, word.x1, word.y0, word.y1),
+        (100., 112., 600., 650.)
+    );
 }

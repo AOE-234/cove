@@ -21,36 +21,9 @@ impl<T> Cache<T> {
         }
     }
 
-    /// Creates a new empty [`Cache`] with the given [`Group`].
-    ///
-    /// Caches within the same group may reuse internal rendering storage.
-    ///
-    /// You should generally group caches that are likely to change
-    /// together.
-    pub fn with_group(group: Group) -> Self {
-        assert!(
-            !group.is_singleton(),
-            "The group {group:?} cannot be shared!"
-        );
-
-        Cache {
-            group,
-            state: RefCell::new(State::Empty { previous: None }),
-        }
-    }
-
     /// Returns the [`Group`] of the [`Cache`].
     pub fn group(&self) -> Group {
         self.group
-    }
-
-    /// Puts the given value in the [`Cache`].
-    ///
-    /// Notice that, given this is a cache, a mutable reference is not
-    /// necessary to call this method. You can safely update the cache in
-    /// rendering code.
-    pub fn put(&self, value: T) {
-        *self.state.borrow_mut() = State::Filled { current: value };
     }
 
     /// Returns a reference cell to the internal [`State`] of the [`Cache`].

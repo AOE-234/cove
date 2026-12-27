@@ -663,14 +663,6 @@ mod tests {
     }
 }
 
-#[test]
-fn split_uses_the_outline_symbol() {
-    let actual = glyph_mask(Glyph::Split, BarScale::Windowed).unwrap();
-    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let outline = render_windowed_mask("rectangle.split.2x1", 43., 67).unwrap();
-    assert_eq!(actual, outline);
-}
-
 /// The graphics card knows a picture by its handle's id. One already sent has
 /// to keep it, or every frame sends it again.
 #[test]

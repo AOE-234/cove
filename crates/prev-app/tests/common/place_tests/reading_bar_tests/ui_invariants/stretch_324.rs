@@ -233,7 +233,6 @@ const SLOW: [f32; 30] = [1.; 30];
 
 fn check_fingers_stretch_layout(layout: &Layout) {
     load_ui_fonts();
-    let out = std::env::var_os("PREV_STRETCH_PICTURES").map(std::path::PathBuf::from);
     let mut failures = Vec::new();
     let mut stage = Stage::new((layout.build)(), true);
     let (bounds, _, _) = content(&mut stage.app);
@@ -253,12 +252,6 @@ fn check_fingers_stretch_layout(layout: &Layout) {
             let moved = shift(&rest, &held, bounds);
             let pulled: f32 = steps.iter().sum::<f32>().abs();
             let name = format!("{} {end} {speed}", layout.name);
-            if let Some(out) = &out
-                && speed == "quick"
-            {
-                held.save(out.join(format!("{}-{end}-held.png", layout.name)))
-                    .unwrap();
-            }
             // Less than the fingers moved, but plainly visible; the
             // picture moves away from the end being pulled.
             if !(moved as f32 * sign >= pulled * 0.3 && moved as f32 * sign <= pulled * 0.6) {
@@ -281,12 +274,6 @@ fn check_fingers_stretch_layout(layout: &Layout) {
                     mid = Some(picture(&mut stage));
                 }
                 assert!(frames < 200, "{name}: never came to rest");
-            }
-            if let (Some(out), Some(mid)) = (&out, &mid)
-                && speed == "quick"
-            {
-                mid.save(out.join(format!("{}-{end}-springing.png", layout.name)))
-                    .unwrap();
             }
             if let Some(mid) = mid {
                 let back = shift(&rest, &mid, bounds);
@@ -338,14 +325,6 @@ fn ui_invariant_324_wheels_and_reduced_motion_stop_cleanly_at_the_ends() {
             let rest = picture(&mut stage);
             let wants = push(&mut stage, bounds.center(), touch, &QUICK);
             let name = format!("{} {touch:?} reduced={reduced}", layout.name);
-            if let Some(out) = std::env::var_os("PREV_STRETCH_DEBUG") {
-                let out = std::path::PathBuf::from(out);
-                rest.save(out.join(format!("{}-rest.png", layout.name)))
-                    .unwrap();
-                picture(&mut stage)
-                    .save(out.join(format!("{}-now.png", layout.name)))
-                    .unwrap();
-            }
             assert_eq!(shift(&rest, &picture(&mut stage), bounds), 0, "{name}");
             assert!(
                 !wants.iter().any(|w| *w),

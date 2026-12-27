@@ -41,7 +41,7 @@ fn textured() -> image::RgbaImage {
 fn sharpen() {
     let picture = textured();
     let mut stack = EditStack::default();
-    stack.sharpen();
+    stack.sharpen(Some(Default::default()));
     let mut times = Vec::new();
     for _ in 0..12 {
         let started = Instant::now();
@@ -66,7 +66,7 @@ fn drawing() {
         );
     }
     svg.push_str("</svg>");
-    let svg = prev_image::svg::Svg::parse(svg.as_bytes(), None).expect("drawing");
+    let svg = prev_image::svg::Svg::parse(svg.as_bytes()).expect("drawing");
     let (width, height) = (5184, 3351);
     let mut times = Vec::new();
     for _ in 0..8 {

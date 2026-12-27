@@ -135,7 +135,8 @@ impl ImageWindow {
         })
     }
 
-    /// How far the files are from holding every edit the window shows.
+    /// How far the files are from holding every edit the window shows. A
+    /// photo that could not be opened has lost the edits queued for it.
     pub fn save_state(&self) -> crate::saving::SaveState {
         use crate::saving::SaveState;
         if self.exports_running > 0
@@ -152,7 +153,12 @@ impl ImageWindow {
         if self.discarded {
             return SaveState::Saved;
         }
-        if self.unwritable_edits().is_some() {
+        if self.unwritable_edits().is_some()
+            || self
+                .items
+                .iter()
+                .any(|item| item.save_failed && matches!(item.state, ItemState::Failed(_)))
+        {
             return SaveState::Failed;
         }
         let mut state = if self.has_unsaved_metadata() {
@@ -171,13 +177,13 @@ impl ImageWindow {
             if self.items[index].save_failed {
                 return SaveState::Failed;
             }
-            state = if drawn || !rendering {
+            if drawn || !rendering {
                 // Written, or drawn full size then written, when flushed.
-                SaveState::Owed
-            } else {
+                state = SaveState::Owed;
+            } else if state == SaveState::Saved {
                 // Its full-size image is being drawn, then written at once.
-                SaveState::Saving
-            };
+                state = SaveState::Saving;
+            }
         }
         state
     }

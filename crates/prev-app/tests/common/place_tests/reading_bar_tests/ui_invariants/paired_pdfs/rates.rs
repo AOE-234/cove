@@ -237,7 +237,7 @@ fn ui_invariant_photo_link_and_repeated_document_divider_behavior() {
         let doc = app.doc();
         app.shortcut(Action::SplitOrientation(Vertical));
         let ticket = app.window().choosing().unwrap().ticket;
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         for action in [
             paired::Choice::Swap,
             paired::Choice::Resize(Drag::Started),
@@ -245,7 +245,7 @@ fn ui_invariant_photo_link_and_repeated_document_divider_behavior() {
             paired::Choice::Resize(Drag::Ended),
         ] {
             app.send(Message::Choose(ticket, action));
-            let _ = reading_image(&mut app, false);
+            draw_only(&mut app, &reading_theme(false));
         }
         let vacancy = app.window().companion_bounds.get();
         assert!(vacancy.x < 12. && vacancy.width < 500., "{i}: {vacancy:?}");

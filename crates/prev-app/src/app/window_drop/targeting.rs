@@ -181,7 +181,6 @@ impl Prev {
             Some(Spot::Edge(..)) => paired::edge_now(),
             _ => Instant::now(),
         };
-        window_motion::trace(format_args!("tick over {over:?} spot {spot:?}"));
         let drop = self.window_drop.as_mut().unwrap();
         drop.pointer = pointer;
         drop.over = over;
@@ -352,15 +351,7 @@ impl Prev {
             })) = self.tab(drop.doc).map(|t| &t.content)
             {
                 return WindowCards {
-                    blocked: Some(if images.share_status().stale {
-                        "File changed"
-                    } else if images.has_unexported_markup() {
-                        "Save a copy first"
-                    } else if images.is_marking_up() {
-                        "Use the saved copy"
-                    } else {
-                        "Save edits first"
-                    }),
+                    blocked: images.file_gap().map(image_window::Gap::card),
                     ..WindowCards::opens(1)
                 };
             }
@@ -453,14 +444,10 @@ impl Prev {
         }
         let images = document.images.as_ref()?;
         // Only a file that holds everything the window shows.
-        if images.save_state() != SaveState::Saved {
-            return None;
-        }
-        let status = images.share_status();
-        if status.edited != status.saved || status.draft || status.stale {
-            return None;
-        }
-        Some(Offer::File(images.current_path().to_path_buf()))
+        images
+            .file_gap()
+            .is_none()
+            .then(|| Offer::File(images.current_path().to_path_buf()))
     }
 
     /// The PDF window `id` shows, if it shows one.

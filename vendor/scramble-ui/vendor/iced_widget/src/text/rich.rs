@@ -12,6 +12,9 @@ use crate::core::{
     Rectangle, Shell, Size, Vector, Widget,
 };
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 type OnSelection<'a, Message> =
     Box<dyn Fn(std::ops::Range<usize>) -> Message + 'a>;
 
@@ -142,27 +145,6 @@ where
         self
     }
 
-    /// Centers the [`Rich`] text, both horizontally and vertically.
-    pub fn center(self) -> Self {
-        self.align_x(alignment::Horizontal::Center)
-            .align_y(alignment::Vertical::Center)
-    }
-
-    /// Sets the [`alignment::Horizontal`] of the [`Rich`] text.
-    pub fn align_x(mut self, alignment: impl Into<Alignment>) -> Self {
-        self.align_x = alignment.into();
-        self
-    }
-
-    /// Sets the [`alignment::Vertical`] of the [`Rich`] text.
-    pub fn align_y(
-        mut self,
-        alignment: impl Into<alignment::Vertical>,
-    ) -> Self {
-        self.align_y = alignment.into();
-        self
-    }
-
     /// Sets the [`Wrapping`] strategy of the [`Rich`] text.
     pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
         self.wrapping = wrapping;
@@ -260,14 +242,6 @@ where
 
         self.style(move |_theme| Style { color })
     }
-
-    /// Sets the default style class of the [`Rich`] text.
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
-        self
-    }
 }
 
 impl<'a, Link, Message, Theme, Renderer> Default
@@ -289,6 +263,9 @@ struct State<Link, P: Paragraph> {
     select_from: Option<usize>,
     last_hovered: Option<usize>,
     paragraph: P,
+    /// Where the pieces drawn with a background or a line stand, until the
+    /// text is laid out anew. Finding one walks the whole paragraph.
+    regions: RefCell<HashMap<usize, Vec<Rectangle>>>,
 }
 
 impl<Link, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -309,6 +286,7 @@ where
             select_from: None,
             last_hovered: None,
             paragraph: Renderer::Paragraph::default(),
+            regions: RefCell::default(),
         })
     }
 
@@ -372,10 +350,13 @@ where
                 || is_hovered_link
             {
                 let translation = layout.position() - Point::ORIGIN;
-                let regions = state.paragraph.span_bounds(index);
+                let mut known = state.regions.borrow_mut();
+                let regions = &*known
+                    .entry(index)
+                    .or_insert_with(|| state.paragraph.span_bounds(index));
 
                 if let Some(highlight) = span.highlight {
-                    for bounds in &regions {
+                    for bounds in regions {
                         let bounds = Rectangle::new(
                             bounds.position()
                                 - Vector::new(
@@ -420,7 +401,7 @@ where
                         );
 
                     if span.underline || is_hovered_link {
-                        for bounds in &regions {
+                        for bounds in regions {
                             renderer.fill_quad(
                                 renderer::Quad {
                                     bounds: Rectangle::new(
@@ -436,7 +417,7 @@ where
                     }
 
                     if span.strikethrough {
-                        for bounds in &regions {
+                        for bounds in regions {
                             renderer.fill_quad(
                                 renderer::Quad {
                                     bounds: Rectangle::new(
@@ -491,9 +472,21 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let Some(on_link_clicked) = &self.on_link_click else {
+        if matches!(event, Event::Window(core::window::Event::Unfocused)) {
+            let state = tree.state.downcast_mut::<State<Link, Renderer::Paragraph>>();
+            state.span_pressed = None;
+            state.select_from = None;
             return;
-        };
+        }
+        if self.on_link_click.is_none()
+            && self.on_link_context.is_none()
+            && self.on_link_hover.is_none()
+            && self.on_selection.is_none()
+            && self.on_text_hit.is_none()
+            && self.on_right_text_hit.is_none()
+        {
+            return;
+        }
 
         let was_hovered = self.hovered_link.is_some();
 
@@ -549,7 +542,8 @@ where
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 if let Some(handler) = &self.on_link_context
                     && let Some(span) = self.hovered_link
-                    && let Some(link) = &self.spans.as_ref().as_ref()[span].link
+                    && let Some(link) = self.spans.as_ref().as_ref().get(span)
+                        .and_then(|span| span.link.as_ref())
                 {
                     shell.publish(handler(link.clone()));
                     shell.capture_event();
@@ -571,7 +565,7 @@ where
                     .state
                     .downcast_mut::<State<Link, Renderer::Paragraph>>();
 
-                if self.hovered_link.is_some() {
+                if self.on_link_click.is_some() && self.hovered_link.is_some() {
                     state.span_pressed = self.hovered_link;
                     shell.capture_event();
                 } else if self.on_selection.is_some() {
@@ -585,11 +579,17 @@ where
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let state = tree.state.downcast_ref::<State<Link, Renderer::Paragraph>>();
-                if let (Some(from), Some(at), Some(on_selection)) = (
-                    state.select_from,
-                    cursor.position_in(layout.bounds()),
-                    &self.on_selection,
-                ) && let Some(core::text::Hit::CharOffset(to)) = state.paragraph.hit_test(at)
+                // Past an edge, the nearest letter is the one meant.
+                let bounds = layout.bounds();
+                let nearest = cursor.position().map(|at| {
+                    Point::new(
+                        (at.x - bounds.x).clamp(0., bounds.width),
+                        (at.y - bounds.y).clamp(0., (bounds.height - 1.).max(0.)),
+                    )
+                });
+                if let (Some(from), Some(at), Some(on_selection)) =
+                    (state.select_from, nearest, &self.on_selection)
+                    && let Some(core::text::Hit::CharOffset(to)) = state.paragraph.hit_test(at)
                 {
                     shell.publish(on_selection(from.min(to)..from.max(to)));
                     shell.capture_event();
@@ -602,12 +602,10 @@ where
 
                 match state.span_pressed {
                     Some(span) if Some(span) == self.hovered_link => {
-                        if let Some(link) = self
-                            .spans
-                            .as_ref()
-                            .as_ref()
-                            .get(span)
-                            .and_then(|span| span.link.clone())
+                        if let Some(on_link_clicked) = &self.on_link_click
+                            && let Some(link) = self.spans.as_ref().as_ref()
+                                .get(span)
+                                .and_then(|span| span.link.clone())
                         {
                             shell.publish(on_link_clicked(link));
                         }
@@ -694,7 +692,9 @@ where
                 shaping: Shaping::Advanced,
                 wrapping,
             }) {
-                core::text::Difference::None => {}
+                core::text::Difference::None => {
+                    return state.paragraph.min_bounds();
+                }
                 core::text::Difference::Bounds => {
                     state.paragraph.resize(bounds);
                 }
@@ -705,6 +705,7 @@ where
             }
         }
 
+        state.regions.get_mut().clear();
         state.paragraph.min_bounds()
     })
 }

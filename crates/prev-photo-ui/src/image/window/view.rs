@@ -11,7 +11,7 @@ struct PhotoPane<'a> {
     primary: bool,
     id: iced::widget::Id,
     offset: (f32, f32),
-    bars: &'a laser::NotedBars,
+    bars: Option<&'a laser::NotedBars>,
 }
 
 impl ImageWindow {
@@ -78,7 +78,10 @@ impl ImageWindow {
         } else {
             reading_scroll::decorate(scroll, Bar::Page)
         };
-        laser::note_bars(scroll, laser::READING, pane.bars)
+        match pane.bars {
+            Some(bars) => laser::note_bars(scroll, laser::READING, bars),
+            None => scroll,
+        }
     }
 
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
@@ -104,7 +107,7 @@ impl ImageWindow {
                     primary: true,
                     id: self.canvas_id.clone(),
                     offset: (self.view.0, self.view.1),
-                    bars: &self.main_bars,
+                    bars: Some(&self.main_bars),
                 }),
                 None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
             },
@@ -163,14 +166,8 @@ impl ImageWindow {
             )
         };
         let canvas: Element<'_, Message> = if let Some(pane) = self.split_pane.as_ref()
-            && let Some((w, h)) = self
-                .items
-                .get(self.current)
-                .and_then(|item| item.size)
-                .or_else(|| self.last_shown.as_ref().map(|(_, s)| *s))
+            && let Some(split_placement) = self.split_placement()
         {
-            let size = (w as f32, h as f32);
-            let split_placement = pane.placement(size, self.is_svg());
             let split_scroll = self.photo_scroll_pane(PhotoPane {
                 reading: self.reading.reference(),
                 handle: self.display_handle_at(Some(split_placement)),
@@ -180,7 +177,7 @@ impl ImageWindow {
                 primary: false,
                 id: pane.scroll_id.clone(),
                 offset: (pane.view.0, pane.view.1),
-                bars: &self.split_bars,
+                bars: None,
             });
             let split_layout = self.split_controls.view(
                 [primary_canvas, split_scroll],
@@ -225,7 +222,7 @@ impl ImageWindow {
         use ui::reading::frame;
         let bottom = markup_bar.is_some();
         let canvas = ui::probe::probe(self.with_canvas_chrome(canvas), &self.split_bounds);
-        let filmstrip = (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get())
+        let filmstrip = (self.filmstrip_shown() && !self.chrome.narrow.get())
             .then(|| frame::sidebar(self.sidebar_view(), SIDEBAR_WIDTH));
         // The photo moves over as these come and go.
         let panels = u8::from(filmstrip.is_some())
@@ -233,19 +230,18 @@ impl ImageWindow {
             | u8::from(side.is_some()) << 2
             | u8::from(bottom) << 3
             | u8::from(self.folder.sidebar_shown()) << 4;
-        let canvas =
-            if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.order.len() > 1 {
-                iced::widget::stack![
-                    mouse_area(canvas).on_press(Message::ToggleSidebar),
-                    container(self.sidebar_view())
-                        .width(132)
-                        .height(Fill)
-                        .style(ui::reading::menu_surface),
-                ]
-                .into()
-            } else {
-                canvas
-            };
+        let canvas = if self.filmstrip_shown() && filmstrip.is_none() {
+            iced::widget::stack![
+                mouse_area(canvas).on_press(Message::ToggleSidebar),
+                container(self.sidebar_view())
+                    .width(132)
+                    .height(Fill)
+                    .style(ui::reading::menu_surface),
+            ]
+            .into()
+        } else {
+            canvas
+        };
         let laser_paused = self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()
@@ -796,13 +792,12 @@ pub(super) fn meta_value(value: &metadata::Value) -> String {
     use metadata::{ColorSpace, FlashMode, Value};
     let yes = |on: bool| if on { "yes" } else { "no" };
     match value {
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => info::photo_date(text),
         Value::Seconds(value) => crate::fl!("image-meta-seconds", value = value.as_str()),
         Value::Millimeters(value) => crate::fl!("image-meta-millimeters", value = value.as_str()),
         Value::Ev(value) => crate::fl!("image-meta-ev", value = value.as_str()),
         Value::Orientation(value) => {
-            let value = *value;
-            crate::fl!("image-meta-orientation-value", value = value)
+            crate::fl!("image-meta-orientation-value", value = (*value))
         }
         Value::Flash {
             fired,

@@ -261,6 +261,8 @@ pub struct Pill {
     pub folder: Option<String>,
     pub closing: bool,
     pub badge: Badge,
+    /// Where its page is in Split View, when the tab's place cannot say.
+    pub page: Option<(SplitOrientation, Pane)>,
 }
 
 impl Pill {

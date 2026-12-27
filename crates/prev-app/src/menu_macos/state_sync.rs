@@ -46,6 +46,7 @@ pub struct MenuState {
     pub notes: bool,
     pub bookmarks: bool,
     pub zoom: bool,
+    pub peer_zoom: Option<bool>,
     pub reading: Reading,
     pub horizontal: bool,
     pub inspector: bool,
@@ -60,6 +61,7 @@ pub struct MenuState {
     /// A picture is in front, so Tools ▸ Page Tools reads Image Tools.
     pub backdrop: Option<CanvasBackdrop>,
     pub markdown_width: Option<bool>,
+    pub formatting: bool,
     pub hand: bool,
     pub active_tool: Option<shortcuts::ToolKey>,
     pub split_active: Option<SplitOrientation>,
@@ -178,7 +180,7 @@ impl MenuState {
             "revert-to" => self.revert_to,
             "move-to-trash" => self.trash,
             "export" => self.export,
-            "export-flattened" => self.export && self.two_pages.is_some(),
+            "export-flattened" | "export-clean" => self.export && self.two_pages.is_some(),
             "print" => self.print,
             "undo" => self.edits.undo.is_some(),
             "redo" => self.edits.redo.is_some(),
@@ -198,8 +200,8 @@ impl MenuState {
             "notes" => self.notes,
             "bookmarks" => self.bookmarks,
             "zoom-in" | "zoom-out" | "larger-text" | "smaller-text" | "actual-size"
-            | "image-fit" | "zoom-to-fit" | "fit-width" => self.zoom && !self.reading.locks.zoom,
-            "inspector" => self.inspector,
+            | "image-fit" | "zoom-to-fit" | "fit-width" => self.peer_zoom.unwrap_or(self.zoom),
+            "inspector" | "inspector:editing" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
             "split-view" => self.split_view,
@@ -239,7 +241,9 @@ impl MenuState {
             "insert-file" | "insert-blank-page" => self.insert_pages,
             "recognize-text" => self.recognize_text,
             "adjust-color" => self.adjust_color,
+            "sharpen" => self.recognize_text || self.adjust_color,
             "tips" => self.tips,
+            _ if id.starts_with("format-") => self.formatting,
             _ => self.has_window,
         }
     }
@@ -247,7 +251,6 @@ impl MenuState {
 
 pub(super) fn set_close_whole_window_visible(visible: bool) {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::NSEventModifierFlags;
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -255,16 +258,12 @@ pub(super) fn set_close_whole_window_visible(visible: bool) {
     let Some(file) = native::file_menu(mtm) else {
         return;
     };
+    // With one tab, Close has the same name and comes just before it.
     let title = crate::fl!("menu-close-whole-window");
-    for item in file.itemArray().iter() {
-        let same_title = item.title().to_string() == title;
-        let has_shift = item
-            .keyEquivalentModifierMask()
-            .contains(NSEventModifierFlags::Shift);
-        if same_title && has_shift {
-            item.setHidden(!visible);
-            break;
-        }
+    let items = file.itemArray();
+    let same_title = |item: &objc2_app_kit::NSMenuItem| item.title().to_string() == title;
+    if let Some(item) = items.iter().filter(|item| same_title(item)).last() {
+        item.setHidden(!visible);
     }
 }
 
@@ -325,6 +324,7 @@ pub fn sync_menu_state(state: MenuState) {
             && let Err(error) = groups
                 .select(state.format())
                 .and_then(|()| groups.split.refresh(state))
+                .and_then(|()| groups.give_italic_its_key(state.formatting))
         {
             eprintln!("Could not update the reading menus: {error}");
         }

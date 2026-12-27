@@ -38,13 +38,11 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded> {
                     )));
                 }
             };
-            pixels.extend_from_slice(&[
-                unpremultiply(red, opacity, alpha),
-                unpremultiply(green, opacity, alpha),
-                unpremultiply(blue, opacity, alpha),
-                opacity,
-            ]);
+            pixels.extend_from_slice(&[red, green, blue, opacity]);
         }
+    }
+    if alpha {
+        crate::unpremultiply(&mut pixels);
     }
     Ok(Decoded {
         display_profile: None,
@@ -57,45 +55,26 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded> {
     })
 }
 
-/// MuPDF pixmaps with alpha are premultiplied.
-fn unpremultiply(value: u8, opacity: u8, alpha: bool) -> u8 {
-    if !alpha || opacity == 255 {
-        value
-    } else if opacity == 0 {
-        0
-    } else {
-        (u16::from(value) * 255 / u16::from(opacity)).min(255) as u8
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn unpremultiplies() {
-        assert_eq!(unpremultiply(64, 128, true), 127);
-        assert_eq!(unpremultiply(64, 128, false), 64);
-        assert_eq!(unpremultiply(10, 0, true), 0);
-    }
-
-    #[test]
     fn decodes_through_mupdf() {
         // MuPDF decodes more than JPEG 2000; a PNG exercises the same path.
         let mut bytes = Vec::new();
-        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
-            3,
-            2,
-            image::Rgba([10, 200, 30, 255]),
-        ))
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .unwrap();
+        let mut rgba = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 200, 30, 255]));
+        rgba.put_pixel(1, 0, image::Rgba([128, 64, 0, 128]));
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
         let decoded = decode(&bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (3, 2));
         assert_eq!(&decoded.frames[0].pixels[..4], &[10, 200, 30, 255]);
+        assert_eq!(&decoded.frames[0].pixels[4..8], &[128, 64, 0, 128]);
         assert!(decode(b"junk").is_err());
     }
 }

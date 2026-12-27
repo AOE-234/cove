@@ -5,6 +5,7 @@ pub(super) mod hold;
 mod key;
 mod notice;
 use super::*;
+use prev_store::paths::folder_choices_file;
 use std::sync::Arc;
 use ui::reading::folder::{Action as Pick, Mode, Preferences};
 
@@ -31,7 +32,6 @@ pub(super) fn files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
             continue;
         };
         if !(filetype::EXTENSIONS.contains(&ext.as_str())
-            || filetype::MARKDOWN_EXTENSIONS.contains(&ext.as_str())
             || image_window::image_source_by_extension(&path).is_some())
             || entry.file_name().as_encoded_bytes().starts_with(b".")
         {
@@ -46,38 +46,32 @@ pub(super) fn files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     }
     paths.sort_by(|a, b| {
         image_window::compare_names(
-            &a.file_name().unwrap().to_string_lossy(),
-            &b.file_name().unwrap().to_string_lossy(),
+            &a.file_name().unwrap_or_default().to_string_lossy(),
+            &b.file_name().unwrap_or_default().to_string_lossy(),
         )
     });
     Ok(paths)
-}
-
-fn store() -> Option<PathBuf> {
-    Some(prev_store::paths::state_dir()?.join("folder-grading.json"))
 }
 
 fn decode(bytes: &[u8]) -> Option<Preferences> {
     #[derive(serde::Deserialize)]
     struct Saved {
         hide_bar: Option<bool>,
-        show_bottom_bar: Option<bool>,
         #[serde(flatten)]
         prefs: Preferences,
     }
     let Saved {
         hide_bar,
-        show_bottom_bar,
         mut prefs,
     } = serde_json::from_slice(bytes).ok()?;
-    if hide_bar == Some(true) || show_bottom_bar == Some(false) {
+    if hide_bar == Some(true) {
         prefs.mode = Mode::Off;
     }
     Some(prefs)
 }
 
 pub(super) fn preferences() -> Option<Arc<Preferences>> {
-    let path = store()?;
+    let path = folder_choices_file()?;
     match prev_store::paths::read_regular(&path, 16 * 1024 * 1024) {
         Ok(bytes) => decode(&bytes).map(Arc::new),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
@@ -135,9 +129,9 @@ impl Prev {
         saved.map_err(|error| self.folder_failed(error)).is_ok()
     }
 
-    fn change_preferences(&mut self, doc: DocId, edit: impl FnOnce(&mut Preferences)) {
+    pub(super) fn change_preferences(&mut self, doc: DocId, edit: impl FnOnce(&mut Preferences)) {
         self.folder_owner = Some(doc);
-        let Some((prefs, path)) = self.grading.as_ref().zip(store()) else {
+        let Some((prefs, path)) = self.grading.as_ref().zip(folder_choices_file()) else {
             return self.folder_failed(std::io::Error::other("folder settings unavailable"));
         };
         let mut next = (**prefs).clone();
@@ -550,8 +544,6 @@ fn folder_settings_keep_legacy_marks_and_respect_a_disabled_bar() {
     assert_eq!(old.mode, Mode::Off);
     assert!(old.checkmarks && old.skip && old.checked.contains(Path::new("/work/a.pdf")));
     for (json, expected) in [
-        (r#"{"show_bottom_bar":false}"#, Mode::Off),
-        (r#"{"show_bottom_bar":true}"#, Mode::AutoHide),
         (r#"{"hide_bar":false}"#, Mode::AutoHide),
         ("{}", Mode::AutoHide),
     ] {

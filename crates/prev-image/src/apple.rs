@@ -39,6 +39,7 @@ const CG_IMAGE_STATUS_COMPLETE: c_int = 0;
 const CG_IMAGE_ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 const CG_BLEND_MODE_COPY: c_int = 17;
 const CG_INTERPOLATION_NONE: c_int = 1;
+const CG_RENDERING_INTENT_DEFAULT: c_int = 0;
 
 /// Core Foundation's description of an allocator: here one that frees
 /// nothing itself and only keeps a photo's bytes alive while it lives.
@@ -118,6 +119,11 @@ unsafe extern "C" {
         source: CFTypeRef,
         index: usize,
         options: CFTypeRef,
+    ) -> CFTypeRef;
+    fn CGImageMetadataCopyTagWithPath(
+        metadata: CFTypeRef,
+        parent: CFTypeRef,
+        path: CFTypeRef,
     ) -> CFTypeRef;
     fn CGImageMetadataCreateMutableCopy(metadata: CFTypeRef) -> CFTypeRef;
     fn CGImageMetadataRemoveTagWithPath(
@@ -627,13 +633,38 @@ fn with_image<T>(
             provider.0,
             std::ptr::null(),
             false,
-            1,
+            CG_RENDERING_INTENT_DEFAULT,
         ))?;
         use_image(&image)
     }
 }
 
-/// Save upright pixels in their source RGB space. ImageIO writes the new
+/// Whether macOS finds a place in the notes of any of a photo's pictures.
+pub(crate) fn names_a_place(bytes: &Arc<Vec<u8>>) -> Option<bool> {
+    use std::ptr::null;
+    let source = open(bytes)?.source;
+    // SAFETY: the source, the notes and the path outlive every call, and
+    // each index is below the source's count.
+    unsafe {
+        for index in 0..CGImageSourceGetCount(source.0) {
+            let Some(notes) = Owned::new(CGImageSourceCopyMetadataAtIndex(source.0, index, null()))
+            else {
+                continue;
+            };
+            for path in [c"exif:GPSLatitude", c"exif:GPSLongitude"] {
+                let path = CFStringCreateWithCString(null(), path.as_ptr(), CF_STRING_UTF8);
+                let path = Owned::new(path)?;
+                if Owned::new(CGImageMetadataCopyTagWithPath(notes.0, null(), path.0)).is_some() {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
+}
+
+/// Save upright pixels in their source RGB space, or in sRGB for a gray or
+/// CMYK original, which was decoded to sRGB. ImageIO writes the new
 /// dimensions and orientation, while camera and XMP tags follow the photo.
 pub fn encode_heic(
     frame: &Frame,
@@ -658,7 +689,8 @@ fn heic_bytes(frame: &Frame, original: Option<Vec<u8>>) -> Option<Vec<u8>> {
         let source_image;
         let srgb;
         let mut tags = None;
-        let space = if let Some(bytes) = original {
+        let mut space = null();
+        if let Some(bytes) = original {
             let source = open(&Arc::new(bytes))?;
             // Never silently replace a collection with its first picture.
             if CGImageSourceGetCount(source.source.0) != 1 {
@@ -683,13 +715,11 @@ fn heic_bytes(frame: &Frame, original: Option<Vec<u8>>) -> Option<Vec<u8>> {
                 }
                 tags = Some(copy);
             }
-            CGImageGetColorSpace(source_image.0)
-        } else {
-            srgb = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
-            srgb.0
-        };
+            space = CGImageGetColorSpace(source_image.0);
+        }
         if space.is_null() || CGColorSpaceGetModel(space) != CG_COLOR_SPACE_MODEL_RGB {
-            return None;
+            srgb = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+            space = srgb.0;
         }
         let size = (frame.width as usize, frame.height as usize);
         with_image(&frame.pixels, size, space, |image| {
@@ -858,7 +888,7 @@ fn draw(image: &Owned, colours: Colours) -> Option<Frame> {
     })
 }
 
-/// Draws `image` at its own size over `pixels`, rows of straight RGBA.
+/// Draws `image` unscaled as rows of straight RGBA, in sRGB if gray or CMYK.
 fn draw_into(image: &Owned, colours: Colours, pixels: &mut [u8]) -> Option<()> {
     // SAFETY: `image` is a valid CGImage; the colour space is borrowed.
     let (width, height, space) = unsafe {
@@ -868,12 +898,7 @@ fn draw_into(image: &Owned, colours: Colours, pixels: &mut [u8]) -> Option<()> {
             CGImageGetColorSpace(image.0),
         )
     };
-    // SAFETY: `space` is the image's own, valid while `image` lives.
-    if width == 0
-        || height == 0
-        || space.is_null()
-        || unsafe { CGColorSpaceGetModel(space) } != CG_COLOR_SPACE_MODEL_RGB
-    {
+    if width == 0 || height == 0 || space.is_null() {
         return None;
     }
     let row = width.checked_mul(4)?;
@@ -883,12 +908,13 @@ fn draw_into(image: &Owned, colours: Colours, pixels: &mut [u8]) -> Option<()> {
     // SAFETY: the source space is live. Keep the destination space until
     // after the bitmap context is released.
     let destination = unsafe {
+        let rgb = CGColorSpaceGetModel(space) == CG_COLOR_SPACE_MODEL_RGB;
         match colours {
             Colours::Display if CGColorSpaceIsWideGamutRGB(space) => {
                 Owned::new(CGDisplayCopyColorSpace(CGMainDisplayID()))
             }
-            Colours::Srgb => Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
-            _ => None,
+            Colours::Own | Colours::Display if rgb => None,
+            _ => Some(Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?),
         }
     };
     let space = destination.as_ref().map_or(space, |d| d.0);
@@ -1253,39 +1279,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn unpremultiplies_with_rounding() {
-        let mut pixels = vec![64, 32, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0];
-        crate::unpremultiply(&mut pixels);
-        assert_eq!(pixels, vec![128, 64, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0]);
-    }
-
-    #[test]
-    fn grids_tell_a_turned_picture_from_an_upright_one() {
-        let frame = |turned: bool| {
-            let (width, height) = if turned { (30, 40) } else { (40, 30) };
-            let mut pixels = Vec::new();
-            for y in 0..height {
-                for x in 0..width {
-                    // Bright at the upright picture's left edge.
-                    let left = if turned { y } else { x };
-                    let value = if left < 10 { 250 } else { 20 };
-                    pixels.extend_from_slice(&[value, value, value, 255]);
-                }
-            }
-            Frame {
-                width,
-                height,
-                pixels,
-                delay: Duration::ZERO,
-            }
-        };
-        let of = |frame: Frame, step| grid(&frame.pixels, frame.width, frame.height, 4, step);
-        let upright = of(frame(false), 1);
-        assert!(grid_difference(&upright, &of(frame(false), 3)) < 1.0);
-        assert!(grid_difference(&upright, &of(frame(true), 1)) > 40.0);
-    }
-
     /// A test photo: smooth colour fields, saturated corners and edges,
     /// more detail on the left than the right, so a turn shows.
     fn photo(width: u32, height: u32, alpha: bool) -> image::RgbaImage {
@@ -1552,4 +1545,6 @@ mod tests {
             Err(DecodeError::Unsupported(ImageFormat::Raw))
         );
     }
+
+    mod colour;
 }

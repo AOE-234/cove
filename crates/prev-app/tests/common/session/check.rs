@@ -47,3 +47,27 @@ fn a_stalled_volume_does_not_hide_a_local_file_or_publish_late_results() {
     assert_eq!(&received[..WORKERS], &[None; WORKERS]);
     assert_eq!(received[WORKERS], Some(FileKind::Pdf));
 }
+
+#[cfg(test)]
+#[test]
+fn a_busy_event_loop_gets_the_files_found_in_time_and_no_others() {
+    use iced::futures::{FutureExt, executor::block_on};
+    fn one_late(file: &Reference) -> Option<FileKind> {
+        if file.path.ends_with("late.pdf") {
+            // waits: simulate a worker finishing after the 500 ms session-check deadline
+            std::thread::sleep(Duration::from_millis(900));
+        }
+        Some(FileKind::Pdf)
+    }
+    let dir = crate::app::test_folder();
+    let identity = FileIdentity::from_metadata(&dir.path().metadata().unwrap());
+    let files = ["late.pdf", "prompt.pdf"].map(|name| Reference {
+        path: dir.path().join(name),
+        identity: identity.clone(),
+    });
+    let mut found = Box::pin(collect(files.into(), one_late, Duration::from_millis(500)));
+    assert!(found.as_mut().now_or_never().is_none());
+    // waits: delay the second poll until both the late reply and deadline are ready
+    std::thread::sleep(Duration::from_millis(1300));
+    assert_eq!(block_on(found), [None, Some(FileKind::Pdf)]);
+}

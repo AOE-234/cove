@@ -4,6 +4,11 @@ use prev::pdf::viewer::{PdfMessage, PdfViewer};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
+fn settled(d: &mut Driver) -> Option<bool> {
+    assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    prev::share_macos::take_settled()
+}
+
 fn drag(driver: &mut Driver, window: window::Id, path: &Path, strip: bool) -> DocId {
     let before = driver.prev.windows[&window].tabs.len();
     let doc = driver.prev.doc(window);
@@ -196,7 +201,7 @@ fn switching_to_the_other_tab_then_sharing_or_exporting_keeps_the_typed_grade() 
         if share {
             d.send(Message::External(External::SaveForShare));
             assert!(d.prev.share_wait.is_some());
-            assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+            assert_eq!(settled(&mut d), Some(true));
             assert!(d.pdf(w).unwrap().share_status().permits(true));
             assert_eq!(field_on_disk(&path, "name").value, "Grade A");
             check_grade_with_qpdf(&path, Some("Grade A"));
@@ -225,11 +230,9 @@ fn sharing_or_combining_from_the_second_tab_keeps_the_grade_being_typed() {
         d.send_edit(b, EditMessage::FieldInput("Grade A".into()));
         assert!(d.pdf(w).unwrap().is_typing());
         let sent = if share {
-            let _ = prev::share_macos::take_settled();
             let sharing = d.prev.save_for_share(Some(path.clone()));
             d.add(sharing);
-            assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
-            assert_eq!(prev::share_macos::take_settled(), Some(true));
+            assert_eq!(settled(&mut d), Some(true));
             path.clone()
         } else {
             let combined = dir.path().join("Combined.pdf");
@@ -263,7 +266,7 @@ fn sharing_markdown_from_the_second_tab_keeps_the_words_just_typed() {
     d.send(insert(b, 'A'));
     let sharing = d.prev.save_for_share(Some(path.clone()));
     d.add(sharing);
-    assert!(d.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    assert_eq!(settled(&mut d), Some(true));
     assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "AGood work");
 }
 

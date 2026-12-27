@@ -111,17 +111,16 @@ fn assert_top_bar_drag_parity(label: &str, app: &mut App, width: f32) {
                 // Allow the 1 pt outward integer quantization seam at control edges;
                 // any point that is empty in iced both 2 pt left and 2 pt right MUST
                 // be natively draggable (catches oversized containers like width(room)).
-                let strictly_empty = bar_press_at(app, (xf - 2.0).max(86.0), y)
-                    && bar_press_at(app, (xf + 2.0).min(width - 8.0), y);
-                if strictly_empty {
+                if native_drags {
+                    draggable_hits_by_band[band_idx] += 1;
+                } else {
+                    let strictly_empty = bar_press_at(app, (xf - 2.0).max(86.0), y)
+                        && bar_press_at(app, (xf + 2.0).min(width - 8.0), y);
                     assert!(
-                        native_drags,
+                        !strictly_empty,
                         "{label}: empty bar point ({xf}, {y}) emitted iced bar-press but was blocked by native no_drag_rects! rects={:?}",
                         plan.no_drag_rects
                     );
-                }
-                if native_drags {
-                    draggable_hits_by_band[band_idx] += 1;
                 }
             }
             x += 8;

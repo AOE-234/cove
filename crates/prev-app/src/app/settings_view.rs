@@ -6,6 +6,7 @@ use iced::{Center, Element, Fill, Length};
 use prev::ui::button::Kind;
 use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
+use prev::ui::reading::reading_scroll;
 use prev::ui::reading::switch::{self, Choice, choice};
 use prev::ui::{self, Icon, Type, component, style};
 use prev::{column, row};
@@ -35,6 +36,8 @@ pub enum SettingsTab {
 
 /// How tall the dialog is at most, so it keeps one height across tabs.
 const DIALOG_HEIGHT: f32 = 720.0;
+/// The empty edge between the Close button's symbol and its side.
+const CLOSE_EDGE: f32 = 14.0;
 
 /// The choices of one setting, in the 40 points their row has always had.
 fn choice_row<'a>(choices: impl IntoIterator<Item = Choice<Message>>) -> Element<'a, Message> {
@@ -109,6 +112,7 @@ impl SettingsTab {
 mod appearance;
 mod assistant;
 mod general;
+mod share_drag;
 mod whats_new;
 
 // Keep the macOS Share implementation in this scope with the other dialog methods.
@@ -157,7 +161,9 @@ impl Prev {
         );
         // The title, close button and tabs stay put while the settings
         // scroll.
-        let mut header = column![
+        // The Close button's symbol, not the empty edge of the button around
+        // it, ends where the settings do.
+        let title = container(
             row![
                 ui::aligned(ui::styled(prev::fl!("settings-title"), Type::HeadlineSmall)),
                 component::tip(
@@ -166,16 +172,23 @@ impl Prev {
                 ),
             ]
             .align_y(Center),
-            tabs,
+        )
+        .padding(iced::Padding::ZERO.right((inset - CLOSE_EDGE).max(0.)));
+        let mut header = column![
+            title,
+            container(tabs).padding(iced::Padding::ZERO.right(inset))
         ]
         .spacing(12);
         if self.settings_tab == SettingsTab::Shortcuts {
-            header = header.push(self.shortcut_header(id));
+            header = header.push(
+                container(self.shortcut_header(id)).padding(iced::Padding::ZERO.right(inset)),
+            );
         }
         if self.settings_tab == SettingsTab::Shortcuts
             && let Some(error) = &self.settings_error
         {
-            header = header.push(ui::styled(error, Type::BodyMedium).style(style::error_text));
+            let error = ui::styled(error, Type::BodyMedium).style(style::error_text);
+            header = header.push(container(error).padding(iced::Padding::ZERO.right(inset)));
         }
         let mut content = match self.settings_tab {
             SettingsTab::General => self.general_settings(id),
@@ -247,19 +260,23 @@ impl Prev {
             .get(&id)
             .map_or(DIALOG_HEIGHT, |window| window.size.height);
         let height = (window_height - 48.0).clamp(240.0, DIALOG_HEIGHT);
-        let settings_scroll = component::scroll(container(content).padding(iced::Padding {
-            top: 16.,
-            right: inset,
-            bottom: 20.,
-            left: inset,
-        }))
-        .height(Fill)
-        .stretch(true)
-        .id(settings_scroll_id(id));
+        let settings_scroll = reading_scroll::on_dialog(
+            component::scroll(container(content).padding(iced::Padding {
+                top: 16.,
+                right: inset,
+                bottom: 20.,
+                left: inset,
+            }))
+            .height(Fill)
+            .stretch(true)
+            .id(settings_scroll_id(id)),
+            reading_scroll::Kind::Sidebar,
+            false,
+        );
         let card = container(column![
             container(header).padding(iced::Padding {
                 top: 24.0,
-                right: inset,
+                right: 0.0,
                 bottom: 0.0,
                 left: inset,
             }),
@@ -272,6 +289,7 @@ impl Prev {
                     .background(ui::Scheme::of(theme).outline_variant)),
             footer,
         ])
+        .id(settings_card_id(id))
         .width(Length::Fixed(520.0))
         .height(Length::Fixed(height))
         .style(style::dialog);
@@ -287,6 +305,10 @@ impl Prev {
         .on_press(Message::CloseSettings(id))
         .into()
     }
+}
+
+pub(super) fn settings_card_id(id: window::Id) -> iced::widget::Id {
+    iced::widget::Id::from(format!("settings-card-{id:?}"))
 }
 
 pub(super) fn settings_scroll_id(id: window::Id) -> iced::widget::Id {

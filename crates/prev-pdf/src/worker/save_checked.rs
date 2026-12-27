@@ -33,7 +33,7 @@ impl DocumentThread {
         if let Some(stop) = self.stopped {
             // With nothing since the file was read or last written, there
             // is nothing to lose; otherwise the edits are only here.
-            return match self.edited || changed || typing.is_some() {
+            return match self.edited || changed || typing.is_some() || self.typing_on_disk {
                 true => Err(Error::WritesStopped(stop)),
                 false => Ok(()),
             };
@@ -46,7 +46,6 @@ impl DocumentThread {
         let result = if let Some(typing) = typing {
             self.save_typing(write, images, *typing)
         } else {
-            self.typing_on_disk = false;
             self.save_checked(write, images, changed)
         };
         if explicit && matches!(result, Ok(true)) {
@@ -91,7 +90,9 @@ impl DocumentThread {
         let live = std::mem::replace(&mut self.document, copy);
         let result = self.save_checked(write, images, false);
         self.document = live;
-        self.typing_on_disk = result.is_ok();
+        if result.is_ok() {
+            self.typing_on_disk = true;
+        }
         result
     }
 
@@ -161,7 +162,8 @@ impl DocumentThread {
         // the superseded filter. Still honor a grade due in the same save.
         let superseded = changed && self.figures.superseded();
         if superseded {
-            if !markup {
+            if !markup && !self.typing_on_disk {
+                self.document = checked;
                 return Ok(false);
             }
             filtered = materialize(&self.figures.baseline)?;
@@ -176,6 +178,7 @@ impl DocumentThread {
             Error::Write(error)
         })?;
         self.set_expected_stamp(new_stamp);
+        self.typing_on_disk = false;
         self.edited = false;
         Ok(!superseded)
     }
@@ -287,7 +290,7 @@ impl DocumentThread {
 
 /// Each page's notes, as [`notes_of`] gives them, and every field's page,
 /// number and value.
-type Contents = (Vec<Option<Vec<String>>>, Vec<(usize, i32, String)>);
+type Contents = (Vec<Option<Vec<NoteMark>>>, Vec<(usize, i32, String)>);
 
 /// Whole saves preserve widget numbers. Compare the actual values, including
 /// empty fields, without depending on the order of widgets on a page.
@@ -307,38 +310,57 @@ fn contents_of(document: &dyn Document, pages: usize) -> Result<Contents> {
     Ok((notes, values))
 }
 
-/// Each page's notes, to tell whether a saved copy kept them: a note with
-/// a name by its name, others by their kind, as their object numbers can
-/// change when a whole file is rewritten. `None` for a page whose notes
-/// could not be read.
-fn notes_of(document: &dyn Document, pages: usize) -> Vec<Option<Vec<String>>> {
+/// How far a mark's edges may drift through a save's own rounding, in points.
+const MARK_DRIFT: f32 = 1.0;
+
+/// A note as a saved copy must still hold it. One without a name goes by its
+/// kind, as object numbers can change when a whole file is rewritten.
+struct NoteMark {
+    key: String,
+    contents: String,
+    rect: Rect,
+}
+
+impl NoteMark {
+    fn new(note: crate::annotation::Annotation) -> Self {
+        let key = if note.named {
+            format!("named {}", note.id)
+        } else {
+            let kind = format!("{:?}", note.kind);
+            let kind = kind.split(['(', '{', ' ']).next();
+            kind.unwrap_or_default().to_owned()
+        };
+        Self {
+            key,
+            contents: note.contents,
+            rect: note.rect,
+        }
+    }
+
+    fn kept_as(&self, saved: &Self) -> bool {
+        let sides = |rect: &Rect| [rect.x0, rect.y0, rect.x1, rect.y1];
+        let moved = std::iter::zip(sides(&self.rect), sides(&saved.rect))
+            .any(|(open, saved)| (open - saved).abs() > MARK_DRIFT);
+        self.key == saved.key && self.contents == saved.contents && !moved
+    }
+}
+
+/// Each page's notes, to tell whether a saved copy kept them. `None` for a
+/// page whose notes could not be read.
+fn notes_of(document: &dyn Document, pages: usize) -> Vec<Option<Vec<NoteMark>>> {
     (0..pages)
         .map(|page| document.annotations(page).ok().map(note_marks))
         .collect()
 }
 
-fn note_marks(notes: Vec<crate::annotation::Annotation>) -> Vec<String> {
-    let mut marks: Vec<String> = notes.iter().map(note_mark).collect();
-    marks.sort();
-    marks
+fn note_marks(notes: Vec<crate::annotation::Annotation>) -> Vec<NoteMark> {
+    notes.into_iter().map(NoteMark::new).collect()
 }
 
-fn note_mark(note: &crate::annotation::Annotation) -> String {
-    if note.named {
-        format!("named {}", note.id)
-    } else {
-        let kind = format!("{:?}", note.kind);
-        kind.split(['(', '{', ' '])
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    }
-}
-
-/// Whether every note of `open` is in `saved`, page by page. A page the
-/// open document could not read is not compared; notes the saved copy
-/// gained (a pop-up MuPDF adds) are not a loss.
-fn notes_kept(open: &[Option<Vec<String>>], saved: &[Option<Vec<String>>]) -> bool {
+/// Whether every note of `open` is in `saved`, page by page, with its words
+/// and in its place. A page the open document could not read is not compared;
+/// notes the saved copy gained (a pop-up MuPDF adds) are not a loss.
+fn notes_kept(open: &[Option<Vec<NoteMark>>], saved: &[Option<Vec<NoteMark>>]) -> bool {
     open.iter().zip(saved).all(|(open, saved)| {
         let Some(open) = open else {
             return true;
@@ -346,8 +368,54 @@ fn notes_kept(open: &[Option<Vec<String>>], saved: &[Option<Vec<String>>]) -> bo
         let Some(saved) = saved else {
             return open.is_empty();
         };
-        // Both are sorted: each of `open` must be matched in `saved`.
-        let mut rest = saved.iter();
-        open.iter().all(|mark| rest.any(|kept| kept == mark))
+        let mut rest: Vec<&NoteMark> = saved.iter().collect();
+        open.iter().all(|mark| {
+            let kept = rest.iter().position(|saved| mark.kept_as(saved));
+            kept.map(|at| rest.swap_remove(at)).is_some()
+        })
     })
+}
+
+#[test]
+fn undoing_a_filter_cannot_leave_a_discarded_draft_on_disk() {
+    use crate::annotation::{Annotation, Kind};
+    use crate::mupdf_engine::MupdfEngine;
+    let mut worker = DocumentThread::new(
+        MupdfEngine
+            .open_bytes(&super::identity_tests::sample_pdf())
+            .unwrap(),
+        Arc::new(MupdfEngine),
+        PathBuf::new(),
+        None,
+        Default::default(),
+    );
+    let disk = Arc::new(Mutex::new(Vec::new()));
+    let writer = || -> GuardedWriter {
+        let disk = Arc::clone(&disk);
+        Box::new(move |bytes, _| {
+            *disk.lock().unwrap() = bytes.to_vec();
+            Ok(None)
+        })
+    };
+    let mut note = Annotation::new("draft", Kind::Note, Rect::new(5., 5., 30., 30.));
+    note.contents = "discard me".into();
+    worker
+        .save(writer(), false, Some(Box::new((0, Edit::Add(note, None)))))
+        .unwrap();
+    let notes = || {
+        MupdfEngine
+            .open_bytes(&disk.lock().unwrap())
+            .unwrap()
+            .annotations(0)
+            .unwrap()
+    };
+    assert_eq!(notes().len(), 1);
+    // The filter revision changed after the worker started the explicit save.
+    worker.figures.revision += 1;
+    assert!(
+        !worker
+            .save_checked(writer(), Default::default(), true)
+            .unwrap()
+    );
+    assert!(notes().is_empty());
 }

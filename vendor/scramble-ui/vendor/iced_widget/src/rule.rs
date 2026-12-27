@@ -90,14 +90,6 @@ where
         self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
         self
     }
-
-    /// Sets the style class of the [`Rule`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
-        self
-    }
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -306,18 +298,6 @@ pub fn default(theme: &Theme) -> Style {
 
     Style {
         color: palette.background.strong.color,
-        radius: 0.0.into(),
-        fill_mode: FillMode::Full,
-        snap: true,
-    }
-}
-
-/// A [`Rule`] styling using the weak background color.
-pub fn weak(theme: &Theme) -> Style {
-    let palette = theme.extended_palette();
-
-    Style {
-        color: palette.background.weak.color,
         radius: 0.0.into(),
         fill_mode: FillMode::Full,
         snap: true,

@@ -47,12 +47,6 @@ fn undo_done_save_and_reopen_keep_exact_markdown() {
     round_trip(8);
 }
 
-#[test]
-#[ignore = "large note memory check"]
-fn large_note_round_trip() {
-    round_trip(65536);
-}
-
 fn round_trip(repeats: usize) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("study.md");
@@ -403,4 +397,120 @@ fn first_find_reuses_unchanged_paragraphs() {
     let changed = frame(&w);
     assert_eq!(w.match_count(), 1);
     assert_eq!(changed, 1);
+}
+
+#[test]
+fn linked_pictures_stay_in_the_document_tree_even_after_refresh() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("notes");
+    std::fs::create_dir_all(base.join("art")).unwrap();
+    let path = base.join("study.md");
+    std::fs::write(&path, "# Study").unwrap();
+    let mut window = loaded(&path);
+    let outside = dir.path().join("private.png");
+    let image = ::image::RgbImage::new(12, 12);
+    for file in [
+        base.join("a b.png"),
+        base.join("art/b.png"),
+        outside.clone(),
+    ] {
+        image.save(file).unwrap();
+    }
+    symlink(&outside, base.join("escape.png")).unwrap();
+    symlink(dir.path(), base.join("outside")).unwrap();
+    symlink("art", base.join("inside")).unwrap();
+    let alias = base.join("alias.png");
+    image.save(&alias).unwrap();
+    let allowed = ["a%20b.png", "art/b.png", "alias.png", "inside/b.png"];
+    let urls = allowed
+        .into_iter()
+        .chain([
+            "../private.png",
+            "%2e%2e/private.png",
+            "escape.png",
+            "outside/private.png",
+            outside.to_str().unwrap(),
+            &format!("file://{}", outside.display()),
+        ])
+        .map(String::from)
+        .collect();
+    let drain = |window: &mut MarkdownWindow, task| {
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(msg) = action {
+                let _ = window.update(msg);
+            }
+        }
+    };
+    let task = window.request_images(urls);
+    drain(&mut window, task);
+    assert!(allowed.iter().all(|url| window.images.contains_key(*url)));
+    assert_eq!(window.images.len(), allowed.len());
+    std::fs::remove_file(&alias).unwrap();
+    symlink(outside, alias).unwrap();
+    let task = window.refresh_linked_images();
+    drain(&mut window, task);
+    assert!(!window.images.contains_key("alias.png"));
+    assert_eq!(window.images.len(), allowed.len() - 1);
+}
+
+#[test]
+fn late_revert_results_keep_the_current_versions_sheet_open() {
+    use edit::SaveOutcome;
+    use revert::RevertMessage;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("now.md");
+    std::fs::write(&path, "Current").unwrap();
+    let mut window = loaded(&path);
+    let _ = window.revert_update(RevertMessage::Open);
+    let _ = window.revert_update(RevertMessage::Listed(vec![]));
+    assert!(window.versions_shown().is_some());
+    let earlier = window.edit.load.wrapping_sub(1);
+    for outcome in [
+        SaveOutcome::Saved {
+            saved_text: "Earlier".into(),
+            identity: window.edit.disk_identity.clone().unwrap(),
+            load: Some(earlier),
+        },
+        SaveOutcome::Failed("late".into()).begun_in(dir.path().join("old.md"), earlier),
+    ] {
+        let _ = window.update(Message::Revert(RevertMessage::Done(outcome)));
+        assert!(window.versions_shown().is_some());
+        assert_eq!(window.edit.text().as_str(), "Current");
+    }
+}
+
+#[test]
+fn selection_at_the_end_of_a_long_line_includes_both_line_endings() {
+    let mut edit = edit::EditState::default();
+    let prefix = "é".repeat(25_000);
+    for ending in ["\n", "\r\n"] {
+        let text = format!("{prefix}grade{ending}here");
+        let range = prefix.len()..text.len();
+        edit.rewrite(text, range.clone(), "select");
+        assert_eq!(edit.selected(), range);
+    }
+}
+
+#[test]
+fn the_formatting_bar_follows_the_caret_the_selection_and_the_words() {
+    use crate::shortcuts::Format;
+    use iced::widget::text_editor::Motion;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.md");
+    std::fs::write(&path, "**ab** cd").unwrap();
+    let mut w = loaded(&path);
+    let _ = w.update(Message::ToggleEdit);
+    let _ = w.update(Message::EditAction(Input::Move(Motion::DocumentStart)));
+    for _ in 0..3 {
+        let _ = w.update(Message::EditAction(Input::Move(Motion::Right)));
+    }
+    assert!(w.edit.has_format(Format::Bold) && !w.edit.has_format(Format::Heading));
+    let _ = w.update(Message::EditAction(Input::Move(Motion::DocumentEnd)));
+    assert!(!w.edit.has_format(Format::Bold));
+    let _ = w.update(Message::EditAction(Input::SelectAll));
+    assert!(!w.edit.has_format(Format::Bold));
+    let _ = w.update(Message::Format(Format::Heading));
+    assert!(w.edit.has_format(Format::Heading));
 }

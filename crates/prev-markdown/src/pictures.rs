@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(window.rich_requested.len(), 1);
         assert!(!window.rich_requested.contains(&old));
         let _ = window.update(Message::RichReady(
-            window.load_generation,
+            window.edit.load,
             old,
             RichOutput::Failed("late".into()),
         ));

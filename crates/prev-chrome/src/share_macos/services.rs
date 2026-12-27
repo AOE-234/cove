@@ -86,13 +86,15 @@ pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry>
     entries
 }
 
-pub(super) fn hand_over_service(service: &NSSharingService, url: &NSURL) {
+pub(super) fn hand_over_service(service: &NSSharingService, url: &NSURL) -> bool {
     let items = attachment(url);
     // SAFETY: both calls take the same single file URL.
     unsafe {
-        if service.canPerformWithItems(Some(&items)) {
+        let offered = service.canPerformWithItems(Some(&items));
+        if offered {
             service.performWithItems(&items);
         }
+        offered
     }
 }
 
@@ -238,12 +240,7 @@ fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::ima
 
 /// Opens `file` with `app`. A web app cannot open a file, so it opens on its
 /// own and Finder shows the file, to be dragged in.
-pub(super) fn hand_over_app(
-    app: &Path,
-    file: &Path,
-    url: &NSURL,
-    folder: Option<PhotoFolder>,
-) -> bool {
+pub(super) fn hand_over_app(app: &Path, file: &Path, url: &NSURL) -> bool {
     let kind = app_kind(app);
     if kind == AppKind::Missing {
         return false;
@@ -259,22 +256,6 @@ pub(super) fn hand_over_app(
     let name = app_name(app);
     let callback =
         block2::RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
-            // Capturing the folder holds a native attachment until Workspace
-            // finishes the open request, including its error path.
-            if web
-                && error.is_null()
-                && let Some(folder) = &folder
-            {
-                // Workspace can complete on a short-lived worker queue.
-                let folder = folder.clone();
-                let hold = block2::RcBlock::new(move || {
-                    REVEALED.with_borrow_mut(|folders| folders.push(folder.clone()));
-                });
-                // SAFETY: the queue copies the block, which owns its folder.
-                unsafe {
-                    objc2_foundation::NSOperationQueue::mainQueue().addOperationWithBlock(&hold)
-                };
-            }
             let leaf = file.file_name().unwrap_or_default().to_string_lossy();
             // SAFETY: Workspace supplies a live NSError for the duration of the block.
             let text = if let Some(error) = unsafe { error.as_ref() } {
@@ -316,4 +297,38 @@ pub(super) fn hand_over_app(
         );
     }
     true
+}
+
+pub(super) const HANDED_KEPT: usize = 8;
+
+/// Keeps a photo copy another app may still be reading, until several more
+/// have been handed over.
+pub(super) fn keep_handed(folder: PhotoFolder) {
+    HANDED.with_borrow_mut(|folders| {
+        folders.push_back(folder);
+        if folders.len() > HANDED_KEPT {
+            folders.pop_front();
+        }
+    });
+}
+
+/// The file on screen is not asked about: this runs before the app reports
+/// the save, and the reader may have gone to another tab since choosing.
+pub(super) fn settle(
+    pending: Option<Pending>,
+    requested: &Path,
+    saved: &Path,
+    hand_over: impl FnOnce(&ShareTarget, &Path, &NSURL) -> bool,
+) -> bool {
+    pending
+        .filter(|pending| pending.path == requested)
+        .zip(file_url(saved))
+        .is_some_and(|(pending, url)| hand_over(&pending.target, saved, &url))
+}
+
+pub(super) fn hand_over(target: &ShareTarget, path: &Path, url: &NSURL) -> bool {
+    match target {
+        ShareTarget::Service(service) => hand_over_service(service, url),
+        ShareTarget::App(app) => hand_over_app(app, path, url),
+    }
 }

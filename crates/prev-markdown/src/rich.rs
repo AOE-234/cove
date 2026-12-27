@@ -116,6 +116,14 @@ pub fn collect_keys(
                     collect_keys(items, dark, font_size, out);
                 }
             }
+            Item::Table { columns, rows } => {
+                for column in columns {
+                    collect_keys(&column.header, dark, font_size, out);
+                }
+                for cell in rows.iter().flat_map(|row| row.cells()) {
+                    collect_keys(cell, dark, font_size, out);
+                }
+            }
             _ => {}
         }
     }
@@ -218,7 +226,14 @@ fn rasterize_generated_svg(svg_text: &str, kind: RichKind) -> RichOutput {
     if area * f64::from(scale) * f64::from(scale) > MAX_RENDER_PIXELS {
         scale = ((MAX_RENDER_PIXELS / area).sqrt() as f32).min(scale);
     }
-    let scale = scale.max(0.25);
+    // Round up as the rasterizer does. Leave room for a fractional last pixel.
+    let pixels = |scale: f32| f64::from((w * scale).ceil()) * f64::from((h * scale).ceil());
+    if pixels(scale) > MAX_RENDER_PIXELS || (max_dim * scale).ceil() > MAX_RENDER_SIDE {
+        scale *= (MAX_RENDER_SIDE - 2.) / MAX_RENDER_SIDE;
+    }
+    if pixels(scale) > MAX_RENDER_PIXELS || (max_dim * scale).ceil() > MAX_RENDER_SIDE {
+        return RichOutput::Failed("This drawing is too large.".into());
+    }
     let frame = match svg.render(scale) {
         Ok(frame) => frame,
         Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
@@ -334,35 +349,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_mermaid_flowchart_and_sequence_in_light_and_dark() {
-        let flowchart = "flowchart LR\n  A[Open File] --> B{Mermaid?}\n  B -->|Yes| C[Render SVG]\n  B -->|No| D[Plain Code]";
-        for dark in [false, true] {
-            let out = render_rich(&RichKey::mermaid(flowchart, dark));
-            match out {
-                RichOutput::Ready {
-                    picture, height, ..
-                } => {
-                    assert!(picture.width > 50.0, "expected diagram width");
-                    assert!(height > 20.0, "expected diagram height");
-                }
-                RichOutput::Failed(err) => panic!("flowchart failed (dark={dark}): {err}"),
-            }
-        }
-
-        let seq =
-            "sequenceDiagram\n  Reader->>Cove: Open notes.md\n  Cove-->>Reader: Crisp diagram";
-        match render_rich(&RichKey::mermaid(seq, false)) {
-            RichOutput::Ready {
-                picture, height, ..
-            } => {
-                assert!(picture.width > 50.0);
-                assert!(height > 20.0);
-            }
-            RichOutput::Failed(err) => panic!("sequence diagram failed: {err}"),
-        }
-    }
-
-    #[test]
     fn broken_mermaid_returns_clean_error_instead_of_panicking() {
         let out = render_rich(&RichKey::mermaid("not_a_diagram ??? !!! {{{", false));
         assert!(matches!(out, RichOutput::Failed(_)), "{out:?}");
@@ -373,7 +359,7 @@ mod tests {
         for dark in [false, true] {
             for (source, expected) in [
                 (
-                    "flowchart LR\n A[Café intake] --> B[Filtered office]",
+                    "flowchart LR\n A[Café intake] --> B{Mermaid?}\n B -->|Yes| C[Filtered office]\n B -->|No| D[Plain Code]",
                     "Café intake",
                 ),
                 (
@@ -383,11 +369,14 @@ mod tests {
             ] {
                 let RichOutput::Ready {
                     labels: Some(labels),
+                    picture,
+                    height,
                     ..
                 } = render_rich(&RichKey::mermaid(source, dark))
                 else {
                     panic!("missing selectable diagram text for {source}");
                 };
+                assert!(picture.width > 50. && height > 20.);
                 assert!(labels.text.contains(expected), "{labels:?}");
                 for line in &labels.lines {
                     assert!(line.top >= 0. && line.bottom <= 1. && line.top < line.bottom);
@@ -438,4 +427,16 @@ mod tests {
         ));
         assert!(!is_math_fence(Some("rust"), "let x = 1;"));
     }
+}
+
+#[test]
+fn unusually_wide_equations_respect_the_render_limit() {
+    let output = rasterize_generated_svg(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="32000" height="40"/>"#,
+        RichKind::Math,
+    );
+    let RichOutput::Ready { picture, .. } = output else {
+        panic!("expected a bounded drawing")
+    };
+    assert!(picture.bytes() <= 4096 * 10 * 4);
 }

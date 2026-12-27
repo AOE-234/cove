@@ -71,16 +71,9 @@ impl PdfWindow {
             crate::fl!("pdf-inspector-page-count", count = count),
         )];
         if let Some(size) = viewer.info.page_sizes.get(viewer.current) {
-            let millimetres = |points: f32| points / 72.0 * 25.4;
             pages.push(fact(
                 crate::fl!("pdf-inspector-page-size"),
-                crate::fl!(
-                    "pdf-inspector-page-size-value",
-                    width_mm = format!("{:.0}", millimetres(size.width)),
-                    height_mm = format!("{:.0}", millimetres(size.height)),
-                    width_in = format!("{:.2}", size.width / 72.0),
-                    height_in = format!("{:.2}", size.height / 72.0)
-                ),
+                info::page_size(size.width, size.height),
             ));
         }
         let width = self.inspector_width.value;
@@ -257,9 +250,9 @@ impl PdfWindow {
                 // from the pointer so it never obscures the hovered gap.
                 let drop_cue: Element<'_, Message> = if let Some(drop_gap) = self.drop_hover {
                     let cue = if drop_gap == 0 {
-                        "Before page 1".to_owned()
+                        format!("Before page {}", viewer.page_label(0))
                     } else if drop_gap >= count {
-                        format!("After page {count}")
+                        format!("After page {}", viewer.page_label(count - 1))
                     } else {
                         format!(
                             "Between pages {} and {}",

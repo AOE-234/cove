@@ -5,7 +5,7 @@ use prev_test_kit::save;
 /// Tab names, left to right, and the folder position, against the files
 /// the window holds.
 fn names_agree(app: &mut App, step: &str) {
-    let _ = reading_image(app, false);
+    draw_only(app, &reading_theme(false));
     let labels = laid_out_labels(app);
     let files: Vec<_> = app
         .window()

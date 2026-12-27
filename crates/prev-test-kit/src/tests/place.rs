@@ -13,7 +13,9 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use prev::pdf::layout::ViewMode;
 use prev::pdf::viewer::PdfMessage;
 use prev::ui;
+use prev_pdf::engine::Engine;
 use prev_pdf::geometry::{Point, Rect, Size as PageSize};
+use prev_pdf::mupdf_engine::MupdfEngine;
 
 pub const TITLE_BAR: f32 = 28.0;
 pub const WINDOW: Size = Size::new(900.0, 700.0);
@@ -550,13 +552,17 @@ impl AppHarness {
             std::fs::write(to, bytes).map_err(|e| e.to_string())
         }));
         iced::futures::executor::block_on(save).unwrap().unwrap();
-        let src = if saved.exists() {
+        // Nothing left to write: the app's own save has it, so its file must.
+        let from = if saved.exists() {
             saved
         } else {
+            let bytes = std::fs::read(self.pdf().path()).unwrap();
+            let on_disk = MupdfEngine.open_bytes(&bytes).unwrap();
+            assert_eq!(on_disk.page_count().unwrap(), self.viewer().page_count());
             self.pdf().path().to_path_buf()
         };
         App::open_pdf("reopened.pdf", |path| {
-            std::fs::copy(&src, path).unwrap();
+            std::fs::copy(&from, path).unwrap();
         })
     }
 

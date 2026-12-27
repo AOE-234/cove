@@ -100,10 +100,15 @@ impl Prev {
                     window.clear_file_drag();
                 }
             }
+            let held_back = std::mem::take(&mut self.drag_gap);
             self.drag_whole = false;
             let Some(id) = self.drag_origin.take() else {
                 return Task::none();
             };
+            if held_back && action.is_none() && !self.pointer_on_cove() {
+                let why = self.file_gap(id);
+                self.say_on(id, why.unwrap_or_else(|| prev::fl!("drag-saved-now")));
+            }
             return self.with_pdf(id, |pdf| pdf.drag_ended(action));
         }
         let surface = match event {
@@ -114,6 +119,95 @@ impl Prev {
             DragEvent::SourceEnded { .. } => return Task::none(),
         };
         self.handle_surface_drag(event, surface, prev::dnd::dragging_info_for(surface))
+    }
+
+    /// Notes a drag document `id` has `started`. While its title is dragged,
+    /// other apps may take the file only when it holds all its window shows,
+    /// which a save finishing on the way can bring about.
+    pub(super) fn follow_drag(&mut self, id: DocId, started: bool) {
+        if started {
+            self.drag_origin = Some(id);
+            self.drag_whole = self.title_press.take() == Some(id);
+        }
+        if self.drag_whole && self.drag_origin == Some(id) {
+            let gap = self.file_gap(id).is_some();
+            self.drag_gap |= gap;
+            prev::dnd::set_cove_only(gap);
+        }
+    }
+
+    fn file_gap(&self, doc: DocId) -> Option<String> {
+        match &self.tab(doc)?.content {
+            Content::Document(document) => document.file_gap(),
+            Content::Start(_) => None,
+        }
+    }
+
+    fn say_on(&mut self, doc: DocId, text: String) {
+        if let Some(tab) = self.tab_mut(doc) {
+            tab.notice = Some(text);
+        }
+    }
+
+    /// Whether the pointer is over a Cove window that shows there.
+    fn pointer_on_cove(&self) -> bool {
+        window_drop::pointer_now().is_some_and(|at| {
+            self.windows.iter().any(|(&id, window)| {
+                let over = window
+                    .position
+                    .is_some_and(|corner| iced::Rectangle::new(corner, window.size).contains(at));
+                (over || window.fullscreen) && self.shown_at_pointer(id, id)
+            })
+        })
+    }
+
+    /// Says in a few words why the photo whose title is dragged cannot be
+    /// added to a PDF. A PDF's own pages can, with every edit.
+    fn title_refused(&self) -> Option<&'static str> {
+        let doc = self.drag_origin.filter(|_| self.drag_whole)?;
+        let Content::Document(document) = &self.tab(doc)?.content else {
+            return None;
+        };
+        Some(document.images.as_deref()?.file_gap()?.card())
+    }
+
+    /// A title let go where its file would be read, while that file lacks
+    /// something its window shows: a PDF's own pages go in with every edit,
+    /// and a photo stays out and says why. `None` when nothing would read
+    /// the file, as for Markdown, which only ever opens.
+    fn drop_partial_title(
+        &mut self,
+        onto: DocId,
+        target: pdf_window::DropTarget,
+        (x, y): (f32, f32),
+        to_panel: bool,
+    ) -> Option<Task<Message>> {
+        use pdf_window::DropTarget;
+        let from = self.drag_origin.filter(|_| self.drag_whole)?;
+        let why = self.file_gap(from)?;
+        let adds = matches!(target, DropTarget::AddToThisPdf | DropTarget::PagesGap(_));
+        let photo = self.images_mut(from).is_some();
+        if !photo && self.pdf_mut(from).is_none() {
+            return None;
+        }
+        let Content::Document(document) = &self.tab(onto)?.content else {
+            return None;
+        };
+        let stamps = photo
+            && target == DropTarget::Default
+            && (document.pdf.as_ref().is_some_and(|p| p.markup_bar_shown())
+                || document
+                    .images
+                    .as_ref()
+                    .is_some_and(|i| i.drop_on_markup(x, y, to_panel)));
+        if !adds && !stamps {
+            return None;
+        }
+        if adds && !photo && from != onto {
+            return Some(self.copy_pages_in(from, onto, target).0);
+        }
+        self.say_on(from, why);
+        Some(Task::none())
     }
 
     /// A title over its own window can show This Document Again, even in
@@ -167,6 +261,7 @@ impl Prev {
         // Both split spots and vacant panes let the chooser reuse the
         // original document, whether as another view or as a moved tab.
         let carried = self.carried_by_title(id, pages.is_some());
+        let refused = self.title_refused();
         let available = !self.window_busy(id) && !self.quit_in_progress();
         let may_split = available
             && self.settings.edge_split_delay.duration().is_some()
@@ -242,6 +337,14 @@ impl Prev {
                         return Task::none();
                     }
                     use combine_ui::CombineMessage;
+                    // Combine reads an open PDF with every edit, but a photo
+                    // from its file.
+                    if let Some(from) = self.drag_origin.filter(|_| self.drag_whole)
+                        && self.images_mut(from).is_some()
+                        && let Some(why) = self.file_gap(from)
+                    {
+                        return self.update_combine(CombineMessage::DropError(dialog_id, why));
+                    }
                     let files = if mime == prev::dnd::URI_LIST_MIME {
                         dropped_files(&data)
                     } else {
@@ -400,6 +503,7 @@ impl Prev {
                 window.drag_accepted = hover_at.is_some();
                 window.drag_hover = window.drag_accepted && !blocked;
                 let task = pdf.as_deref_mut().map(|pdf| {
+                    pdf.refuse_file(refused);
                     pdf.drag_over_file(
                         window.drag_hover.then_some(at),
                         drag_info,
@@ -510,6 +614,9 @@ impl Prev {
                 if drop_target == DropTarget::OpenInNewTab && mime == prev::dnd::URI_LIST_MIME {
                     return self.open_from(dropped_files(&data), OpenFrom::Strip(id));
                 }
+                if let Some(task) = self.drop_partial_title(doc, drop_target, (x, y), to_panel) {
+                    return task;
+                }
                 // Reserve the indicated gap while this page order still
                 // applies. File I/O remains on the insertion worker. A URL
                 // with no local path keeps the usual asynchronous decoder.
@@ -542,7 +649,7 @@ impl Prev {
                     );
                 }
                 // Pictures joining an image window's images need files.
-                let as_file = match &window.active_tab().content {
+                let as_file = match &self.windows[&id].active_tab().content {
                     Content::Document(Document {
                         images: Some(images),
                         ..

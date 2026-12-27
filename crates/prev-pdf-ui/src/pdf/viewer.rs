@@ -268,11 +268,6 @@ pub enum PdfMessage {
     SearchOcrFinished(u64),
     LinksReady(usize, Vec<Link>),
     Zoom(Zoom),
-    /// Scroll the view by this much, for a drag that pans.
-    Pan {
-        dx: f32,
-        dy: f32,
-    },
     SetMode(ViewMode),
     GoTo {
         page: usize,
@@ -604,6 +599,8 @@ pub struct PdfViewer {
     thumbnail_pages: HashSet<usize>,
     pub(super) enhancements: prev_pdf::sharpen::Enhancements,
     pub(super) sharpening: Option<super::history::Entry>,
+    /// Shows every picture as it was, to compare. Changes nothing else.
+    pub(super) comparing: bool,
     displays_requested: HashSet<usize>,
     paper_mode: PaperMode,
     /// Cancels peeks and guards picture replies independently of text and
@@ -803,9 +800,6 @@ mod zoom_tests;
 
 #[cfg(test)]
 mod mixed_widths_tests;
-
-#[cfg(test)]
-mod find_rotation_tests;
 
 #[cfg(test)]
 #[path = "paper/viewer_tests.rs"]

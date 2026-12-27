@@ -13,10 +13,16 @@ pub(super) fn batch(app: &mut App, last: iced::Point, events: Vec<mouse::Event>)
     app.settle(vec![]);
 }
 
+/// The dot at rest covers over 25 points. None may show on a scroll bar.
+const DOT: usize = 25;
+
 /// Laser red (#EA3323), not the coral Folder Bar handle (#EE6A4D).
 fn laser_red(app: &mut App) -> usize {
-    let (_, _, rgba) = render_app_rgba(app, cove_theme(false));
-    rgba.as_chunks::<4>()
+    draw_only(app, &cove_theme(false));
+    let size = Size::new(app.size.width as u32, app.size.height as u32);
+    app.renderer
+        .screenshot(size, 1., Color::WHITE)
+        .as_chunks::<4>()
         .0
         .iter()
         .filter(|p| p[0] > 220 && p[1] < 100 && p[2] < 100)
@@ -80,7 +86,7 @@ pub(super) fn drag_from_bar(
     app.shortcut(Action::LaserPointer);
     batch(app, page, vec![CursorMoved { position: page }]);
     assert!(
-        laser_red(app) > 100,
+        laser_red(app) > DOT,
         "{name}: Laser dot shows on page first"
     );
     let start = scroller_at(app, x).2;
@@ -135,13 +141,13 @@ pub(super) fn drag_from_bar(
         mouse::Interaction::Hidden,
         "{name}: Laser back on page"
     );
-    assert!(laser_red(app) > 100, "{name}: Laser dot back on page");
+    assert!(laser_red(app) > DOT, "{name}: Laser dot back on page");
     let before = scroller_at(app, x).2;
     let to = iced::Point::new(page.x + 60., page.y + 40.);
     batch(app, page, vec![ButtonPressed(mouse::Button::Left)]);
     batch(app, to, vec![CursorMoved { position: to }]);
     assert!(
-        laser_red(app) > 300,
+        laser_red(app) > 3 * DOT,
         "{name}: Laser stroke draws after drag"
     );
     batch(app, to, vec![ButtonReleased(mouse::Button::Left)]);
@@ -235,7 +241,7 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
     move_pointer(&mut pdf, on_bar);
     assert_ne!(reading_cursor(&mut pdf), mouse::Interaction::Hidden);
     let theme = cove_theme(false);
-    let _ = render_app_rgba(&mut pdf, theme.clone());
+    draw_only(&mut pdf, &theme);
     let (w, h, rgba) = render_app_rgba(&mut pdf, theme.clone());
     let wide = rgb(ui::blend(
         rail(&theme, Kind::Page, 1., false),
@@ -270,7 +276,7 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
     show_again(&mut split);
     finish(&mut split);
     split.shortcut(Action::LaserPointer);
-    let _ = reading_image(&mut split, false);
+    draw_only(&mut split, &reading_theme(false));
     let left = scroller_at(&mut split, 0.).0;
     let right_pane = scroller_at(&mut split, 560.).0;
     for (label, pane, edge) in [
@@ -343,7 +349,7 @@ fn ui_invariant_225_laser_follows_both_pdf_pages_and_leaves_split_controls_alone
         for pane in [left, right] {
             let page = pane.center();
             assert_eq!(point(&mut app, page), Hidden, "paired={paired} {pane:?}");
-            assert!(laser_red(&mut app) > 100);
+            assert!(laser_red(&mut app) > DOT);
             assert_eq!(point(&mut app, divider), ResizingHorizontally);
             assert_eq!(laser_red(&mut app), 0);
             let bar = Point::new(
@@ -427,7 +433,7 @@ fn ui_invariant_225_empty_split_has_no_laser() {
             reading_cursor(&mut app) == mouse::Interaction::Hidden,
             hidden
         );
-        assert_eq!(laser_red(&mut app) > 100, hidden);
+        assert_eq!(laser_red(&mut app) > DOT, hidden);
     }
 }
 
@@ -507,24 +513,11 @@ fn ui_invariant_a_laser_stroke_ends_even_if_the_release_goes_to_another_window()
 
 #[test]
 fn ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click() {
-    // Isolate reduced-motion mutations in a dedicated child process.
-    const CHILD: &str = "COVE_FLIGHT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let test = format!(
-            "{}::ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click",
-            module_path!().split_once("::").unwrap().1
-        );
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let out = String::from_utf8_lossy(&result.stdout);
-        assert!(
-            result.status.success() && out.contains("1 passed"),
-            "{out}\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+    // Reduced motion is shared by the whole process.
+    if !in_own_process(
+        module_path!(),
+        "ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click",
+    ) {
         return;
     }
     for (format, mut app) in [

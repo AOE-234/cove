@@ -308,17 +308,20 @@ pub fn text_field<'a, Message: Clone + 'a>(
         .align_x(super::dir::horizontal_start())
     };
     // Where the placeholder would be: the field's padding, below the room
-    // left for the raised label.
-    let resting =
-        container(font::styled(label.clone(), Type::BodyLarge).style(style::on_surface_variant))
-            .padding(super::dir::padding(
-                FIELD_LABEL_ROOM + 12.0,
-                16.0,
-                0.0,
-                16.0,
-            ))
-            .width(Fill)
-            .align_x(super::dir::horizontal_start());
+    // left for the raised label, on a line as tall as the input's own.
+    let resting = container(
+        font::styled(label.clone(), Type::BodyLarge)
+            .line_height(text::LineHeight::default())
+            .style(style::on_surface_variant),
+    )
+    .padding(super::dir::padding(
+        FIELD_LABEL_ROOM + 12.0,
+        16.0,
+        0.0,
+        16.0,
+    ))
+    .width(Fill)
+    .align_x(super::dir::horizontal_start());
     super::field::labelled(
         container(input).padding(Padding {
             top: FIELD_LABEL_ROOM,
@@ -476,7 +479,7 @@ pub fn outline_row<'a, Message: Clone + 'a>(
             button::custom(Kind::Text, icon::icon(icon, 16))
                 .unpadded()
                 .width(18)
-                .height(24.)
+                .height(line_height + 7.)
                 .on_press(toggle)
                 .into(),
         );
@@ -490,7 +493,7 @@ pub fn outline_row<'a, Message: Clone + 'a>(
         .shaping(text::Shaping::Advanced)
         .wrapping(text::Wrapping::None);
     let content = container(title)
-        .padding([0, 6])
+        .padding([0, 10])
         .width(Fill)
         .align_x(if rtl { iced::Right } else { iced::Left });
     parts.push(
@@ -517,6 +520,15 @@ pub fn scroll<'a, Message: 'a>(
             thin_scrollbar(),
         ))
         .style(style::scrollbar)
+}
+
+/// [`scroll`] for controls: the bar takes room beside them once they overflow.
+pub fn scroll_beside<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+) -> iced::widget::Scrollable<'a, Message> {
+    scroll(content).direction(iced::widget::scrollable::Direction::Vertical(
+        thin_scrollbar().spacing(6),
+    ))
 }
 
 pub fn thin_scrollbar() -> iced::widget::scrollable::Scrollbar {
@@ -560,99 +572,4 @@ pub fn empty_state_with<'a, Message: 'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Content that zooms with Command and the wheel, as a document view
-    /// does: it takes the wheel only with Command held, and leaves it to the
-    /// scrollable otherwise.
-    #[derive(Default)]
-    struct Zoomable {
-        command: std::cell::Cell<bool>,
-    }
-
-    impl iced::advanced::Widget<&'static str, Theme, iced::Renderer> for Zoomable {
-        fn size(&self) -> iced::Size<Length> {
-            iced::Size::new(Length::Fixed(300.0), Length::Fixed(3000.0))
-        }
-
-        fn layout(
-            &mut self,
-            _tree: &mut iced::advanced::widget::Tree,
-            _renderer: &iced::Renderer,
-            limits: &iced::advanced::layout::Limits,
-        ) -> iced::advanced::layout::Node {
-            iced::advanced::layout::Node::new(limits.resolve(
-                Length::Fixed(300.0),
-                Length::Fixed(3000.0),
-                iced::Size::new(300.0, 3000.0),
-            ))
-        }
-
-        fn draw(
-            &self,
-            _tree: &iced::advanced::widget::Tree,
-            _renderer: &mut iced::Renderer,
-            _theme: &Theme,
-            _style: &iced::advanced::renderer::Style,
-            _layout: iced::advanced::Layout<'_>,
-            _cursor: iced::mouse::Cursor,
-            _viewport: &iced::Rectangle,
-        ) {
-        }
-
-        fn update(
-            &mut self,
-            _tree: &mut iced::advanced::widget::Tree,
-            event: &iced::Event,
-            _layout: iced::advanced::Layout<'_>,
-            _cursor: iced::mouse::Cursor,
-            _renderer: &iced::Renderer,
-            _clipboard: &mut dyn iced::advanced::Clipboard,
-            shell: &mut iced::advanced::Shell<'_, &'static str>,
-            _viewport: &iced::Rectangle,
-        ) {
-            match event {
-                iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
-                    self.command.set(modifiers.command());
-                }
-                iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. })
-                    if self.command.get() =>
-                {
-                    shell.publish("zoom");
-                    shell.capture_event();
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// A scrollable just scrolled keeps the wheel from its content for a
-    /// moment; a modifier pressed in between hands it back, so Command and
-    /// the wheel reach a view that zooms with them.
-    #[test]
-    fn a_modifier_hands_the_wheel_back_to_the_content() {
-        use iced::mouse::{self, ScrollDelta};
-        use iced::{Event, Size, keyboard};
-        let scroll = iced::widget::scrollable(Element::new(Zoomable::default())).height(200);
-        let mut simulator = iced_test::Simulator::with_size(
-            iced::Settings::default(),
-            Size::new(300.0, 200.0),
-            scroll,
-        );
-        simulator.point_at(iced::Point::new(150.0, 100.0));
-        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
-            delta: ScrollDelta::Lines { x: 0.0, y: -1.0 },
-        });
-        // A plain notch scrolls, starting the scrollable's transaction.
-        let _ = simulator.simulate([wheel.clone()]);
-        // Command pressed, then the wheel: the content zooms.
-        let _ = simulator.simulate([
-            Event::Keyboard(keyboard::Event::ModifiersChanged(
-                keyboard::Modifiers::COMMAND,
-            )),
-            wheel,
-        ]);
-        assert_eq!(simulator.into_messages().collect::<Vec<_>>(), ["zoom"]);
-    }
-}
+mod tests;

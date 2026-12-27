@@ -152,6 +152,7 @@ impl DocumentThread {
                 other_pages = self.document.set_field(page, *id, value)?
             }
         }
+        self.edited = true;
         other_pages.retain(|&p| p != page);
         self.displays
             .retain(|p, _| *p != page && !other_pages.contains(p));
@@ -191,6 +192,7 @@ impl DocumentThread {
     }
 
     fn lose_page_order(&mut self) -> Error {
+        self.edited = true;
         self.page_order_lost = true;
         self.stopped = Some(WriteStop::Failed);
         Error::WritesStopped(WriteStop::Failed)
@@ -302,7 +304,9 @@ impl DocumentThread {
         };
         // The edit succeeded. If the window cannot learn the new order,
         // even a matching page count no longer makes a save safe.
-        self.figures.remap(mapping, &outcome);
+        self.edited = true;
+        self.figures
+            .remap(self.document.as_ref(), mapping, &outcome);
         let info = self.info().map_err(|_| self.lose_page_order())?;
         Ok(Restructured {
             figures: self.figures.active.clone(),
@@ -372,7 +376,6 @@ impl DocumentThread {
                 let _ = reply.send(result);
             }
             Request::Edit(page, edit, reply) => {
-                self.edited = true;
                 self.edit_burst(page, *edit, reply, queue);
             }
             Request::Figures(revision, map) => {
@@ -392,7 +395,6 @@ impl DocumentThread {
                 let _ = reply.send(FileStamp::of_path(&self.path).ok() == self.expected_stamp);
             }
             Request::Pages(edit, reply) => {
-                self.edited = true;
                 let _ = reply.send(self.page_edit(edit));
             }
             Request::Metadata(reply) => {
@@ -473,7 +475,7 @@ impl DocumentThread {
             let first = search.searched == 0 && search.ahead.is_empty();
             let (sender, found) = mpsc::channel();
             search.ahead.push_back(found);
-            let words = self.words.lock().unwrap();
+            let words = self.words.lock().unwrap_or_else(|e| e.into_inner());
             let read = words.get(&page).map(|words| {
                 let possible = words.letters.contains(&search.letters);
                 (possible, words.needs_reading)
@@ -515,13 +517,19 @@ impl DocumentThread {
                             letters: text.letters(),
                             needs_reading: text.needs_reading(false),
                         };
-                        words.lock().unwrap().insert(page, read);
+                        words
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(page, read);
                     }
                 }));
             }
         } else if let Some(next) = search.ahead.pop_front() {
-            if let Ok(found) = next.recv() {
-                search.report(found);
+            // An edit or a page to show goes ahead of a slow page.
+            match next.recv_timeout(SEARCH_WAIT) {
+                Ok(found) => search.report(found),
+                Err(mpsc::RecvTimeoutError::Timeout) => search.ahead.push_front(next),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
         } else {
             let _ = search.events.unbounded_send(SearchEvent::Finished);

@@ -12,6 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
+tempfile = "3"
 prev = { path = "../prev" }
 prev-store.workspace = true
 prev-image.workspace = true

@@ -57,15 +57,7 @@ impl Prev {
         panel.open = !panel.open;
         let (open, input) = (panel.open, panel.input_id.clone());
         if let super::super::super::Content::Document(doc) = &mut window.content {
-            if let Some(pdf) = doc.pdf.as_mut() {
-                pdf.set_assistant_shown(open);
-            }
-            if let Some(images) = doc.images.as_mut() {
-                images.set_assistant_shown(open);
-            }
-            if let Some(markdown) = doc.markdown.as_mut() {
-                markdown.set_assistant_shown(open);
-            }
+            doc.set_assistant_shown(open);
         }
         if open {
             operation::focus(input)

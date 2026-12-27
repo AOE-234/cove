@@ -188,8 +188,9 @@ impl Prev {
                     .or_else(|| {
                         window
                             .strip
-                            .drop_index(local, window.tabs.len(), window.active)
-                    });
+                            .drop_index(local, window.tabs.len(), window.row_active())
+                    })
+                    .map(|slot| window.row_place(slot));
                 self.move_tab(doc, Destination::Window(target, index))
             }
             // The user: "What about pulling a tab out on its own
@@ -731,6 +732,7 @@ impl Prev {
         if self.focused == Some(id) {
             self.focused = self.focus_order.last().copied();
         }
+        self.window_alphas.remove(&id);
         prev_frame_timing::remove(id);
         forget_paced_window(id);
         if let Some(surface) = window.surface {

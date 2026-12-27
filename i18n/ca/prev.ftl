@@ -27,28 +27,22 @@ settings-appearance = Aparença
 settings-colors = Colors
 settings-windows = Finestres
 settings-default-app = Aplicació per defecte
-settings-default-app-label = Obre els fitxers amb el prev
+settings-default-app-label = Obre els fitxers amb el Cove
 settings-default-app-note-macos = El macOS et demana que confirmis cada tipus: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP i AVIF.
-settings-default-app-status = { $set } de { $total } tipus de fitxer s'obren amb el prev.
+settings-default-app-status = { $set } de { $total } tipus de fitxer s'obren amb el Cove.
 settings-default-app-button = Estableix per defecte
-settings-default-app-no-bundle = Obre el prev des de prev.app per establir-lo per defecte.
-settings-default-app-failed = No s'ha pogut establir el prev per defecte: { $error }
+settings-default-app-no-bundle = Obre el Cove des de Cove.app per establir-lo per defecte.
+settings-default-app-failed = No s'ha pogut establir el Cove per defecte: { $error }
 settings-storage = Emmagatzematge
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Selecciona
 markup-tool-area = Selecció rectangular
-markup-tool-sketch = Esbós
-markup-tool-draw = Dibuixa
-markup-tool-shapes = Formes
-markup-tool-text-box = Quadre de text
 markup-tool-highlight = Ressalta
 markup-tool-note = Nota
 markup-tool-sign = Signa
 markup-tool-redact = Censura
-markup-apply = Aplica
 markup-apply-redactions = Aplica les censures
 markup-shape-style = Estil de la forma
 markup-border-color = Color de la vora
@@ -56,7 +50,6 @@ markup-fill-color = Color d'emplenament
 markup-text-style = Estil del text
 markup-text-bold = Negreta
 markup-text-italic = Cursiva
-markup-text-box-color = Color del quadre
 markup-delete = Suprimeix
 markup-undo = Desfés
 markup-redo = Refés
@@ -129,14 +122,14 @@ signature-no-data-folder = no hi ha carpeta de dades: HOME no està definit
 signature-removing-stopped = la supressió s'ha aturat
 signature-saving-stopped = el desament s'ha aturat
 signature-reading-stopped = la lectura s'ha aturat
-signature-not-an-image = aquest fitxer no és una imatge que el prev pugui llegir
+signature-not-an-image = aquest fitxer no és una imatge que el Cove pugui llegir
 signature-no-frames = la imatge no té fotogrames
 signature-not-found = no s'ha trobat cap signatura a la imatge
 
 ## Dragging
 
 drag-pages-need-document = Les pàgines es poden deixar anar sobre un document.
-drag-image-unsupported = El prev no pot obrir aquesta imatge.
+drag-image-unsupported = El Cove no pot obrir aquesta imatge.
 drag-area-failed = No s'ha pogut arrossegar l'àrea: { $error }
 drag-pages-failed = No s'han pogut arrossegar les pàgines: { $error }
 drag-start-failed = No s'ha pogut començar a arrossegar.
@@ -144,12 +137,11 @@ drag-file-pages = Pàgines
 drag-file-one-page = { $name } (pàgina { $page })
 drag-file-page-range = { $name } (pàgines { $first }–{ $last })
 drag-file-image = Imatge
-}
 
 ## PDF window
 
 pdf-opening = S'està obrint…
-pdf-open-failed = El prev no pot obrir aquest document
+pdf-open-failed = El Cove no pot obrir aquest document
 pdf-no-pages = El document no té pàgines.
 pdf-document-closed = el document s'ha tancat
 pdf-keep-original-failed = no s'ha pogut conservar la versió original: { $error }
@@ -255,8 +247,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = No s'han pogut suprimir les versions anteriors: { $error }
 pages-redact-title = Vols aplicar les censures?
 pages-redact-body = { $count ->
-    [one] El text, les imatges i els dibuixos de sota la marca s'eliminen del document per sempre, i la marca es converteix en un quadre negre. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el prev.
-   *[other] El text, les imatges i els dibuixos de sota les { $count } marques s'eliminen del document per sempre, i les marques es converteixen en quadres negres. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el prev.
+    [one] El text, les imatges i els dibuixos de sota la marca s'eliminen del document per sempre, i la marca es converteix en un quadre negre. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
+   *[other] El text, les imatges i els dibuixos de sota les { $count } marques s'eliminen del document per sempre, i les marques es converteixen en quadres negres. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
 }
 pages-redact-apply = Aplica
 
@@ -302,8 +294,8 @@ pages-export-stopped = l'exportació s'ha aturat
 
 app-start-open = Obre…
 app-viewer-missing = { $kind }: aquest visualitzador encara no està fet.
-app-cannot-open = El prev no pot obrir aquest tipus de fitxer.
-app-cannot-read = El prev no pot llegir aquest fitxer: { $error }
+app-cannot-open = El Cove no pot obrir aquest tipus de fitxer.
+app-cannot-read = El Cove no pot llegir aquest fitxer: { $error }
 app-kind-pdf = Document PDF
 app-kind-image = Imatge { $format }
 app-kind-svg = Dibuix SVG
@@ -356,7 +348,6 @@ dialog-filter-svg = Dibuixos SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Tria la carpeta de signatures
 dialog-choose-versions = Tria la carpeta de l'historial de versions
-dialog-choose-bookmarks = Tria el fitxer de marcadors
 
 ## Command line
 
@@ -385,7 +376,6 @@ settings-appearance-system = Sistema
 settings-appearance-light = Clar
 settings-appearance-dark = Fosc
 settings-system-accent-note = Els colors es creen a partir del color d'accent del sistema.
-settings-system-accent-none = El sistema no té cap color d'accent, de manera que el prev utilitza el que s'ha triat a continuació.
 settings-accent-chosen-note = Els colors es creen a partir del color triat a continuació.
 settings-animations = Animacions
 settings-animations-note = Barres i panells que llisquen, pàgines que es desplacen suaument i menús i diàlegs que apareixen amb un fos suau.
@@ -398,14 +388,14 @@ settings-storage-versions = Carpeta de l'historial de versions
 settings-storage-bookmarks = Fitxer de marcadors
 settings-storage-apply = Aplica
 settings-storage-choose = Tria…
-settings-storage-note = Els fitxers que ja es guarden en una ubicació antiga s'hi queden; mou-los si els vols continuar utilitzant. La configuració del prev es desa a { $file }.
+settings-storage-note = Els fitxers que ja es guarden en una ubicació antiga s'hi queden; mou-los si els vols continuar utilitzant. La configuració del Cove es desa a { $file }.
 settings-save-failed = No s'ha pogut desar la configuració: { $error }
 settings-no-location = No hi ha ubicació per a la configuració: HOME no està definit
-settings-full-path = Utilitza un camí complet, com ara ~/Documents/prev.
+settings-full-path = Utilitza un camí complet, com ara ~/Documents/Cove.
 settings-path-is-folder = { $path } és una carpeta, no un fitxer.
 settings-folder-missing = La carpeta { $path } no existeix. Crea-la primer o tria'n una altra.
 settings-path-is-file = { $path } és un fitxer, no una carpeta.
-settings-cannot-write = El prev no pot escriure a { $path }: { $error }.
+settings-cannot-write = El Cove no pot escriure a { $path }: { $error }.
 
 ## Export dialog
 
@@ -414,8 +404,6 @@ export-format = Format
 export-quality = Qualitat
 export-size = Mida
 export-choose = Exporta…
-export-menu-export = Exporta…
-export-menu-print = Imprimeix…
 export-format-webp = WebP (sense pèrdua)
 export-format-unknown = imatge
 export-quality-low = Baixa
@@ -432,8 +420,6 @@ export-stopped = l'exportació s'ha aturat
 
 ## Image window
 
-image-marked-no-edit = Les imatges amb marques no es poden editar. Exporta la imatge per conservar les marques, o suprimeix-les i tanca la barra de marques.
-
 image-loading-stopped = la càrrega s'ha aturat
 image-reverting-stopped = la reversió s'ha aturat
 image-rendering-stopped = la representació s'ha aturat
@@ -446,7 +432,6 @@ image-keep-original-failed = No s'ha pogut conservar la versió original: { $err
 image-save-failed = No s'ha pogut desar { $path }: { $error }
 image-markup-start-failed = No s'han pogut iniciar les marques: { $error }
 image-cannot-edit = Les animacions i els dibuixos SVG no es poden editar.
-image-cannot-mark-up = Les animacions i els dibuixos SVG no admeten marques.
 image-mark-up-wait = Espera que acabi l'edició i després afegeix-hi marques.
 image-crop-needs-selection = Primer arrossega una selecció (eina Selecciona) i després retalla.
 image-size-needed = Introdueix una amplada i una alçada en píxels.
@@ -456,7 +441,7 @@ image-cannot-export-animation = Encara no es poden exportar animacions.
 image-drop-pages = Les pàgines es poden deixar anar sobre un document.
 image-drag-failed = No s'ha pogut començar a arrossegar.
 image-picture-save-failed = No s'ha pogut desar la imatge a la carpeta Baixades.
-image-open-failed = El prev no pot obrir aquesta imatge
+image-open-failed = El Cove no pot obrir aquesta imatge
 image-opening = S'està obrint…
 image-name-mismatch-title = El nom no coincideix amb el format
 image-name-mismatch = «{ $name }» es desarà com a fitxer { $format }, però el nom acaba en .{ $extension }. És possible que altres aplicacions no l'obrin.
@@ -517,7 +502,7 @@ image-close-anyway = Tanca igualment
 ## Markdown
 
 markdown-reading-stopped = la lectura s'ha aturat
-markdown-read-failed = El prev no pot llegir aquest fitxer
+markdown-read-failed = El Cove no pot llegir aquest fitxer
 markdown-draw-failed = No s'ha pogut dibuixar el document
 markdown-export-size = Tot el document, { $width } × { $height } píxels
 markdown-match = { $current } de { $total }
@@ -599,7 +584,7 @@ error-exif-malformed = les dades EXIF estan mal formades
 error-settings-read = no es pot llegir la configuració: { $detail }
 error-settings-invalid = la configuració no és vàlida: { $detail }
 error-remove-location = no s'ha pogut eliminar la ubicació: { $error }
-error-location-unsupported = la informació d'ubicació es pot eliminar dels fitxers JPEG, PNG, WebP i TIFF
+error-location-unsupported = la informació d'ubicació es pot eliminar dels fitxers JPEG, PNG, HEIC, WebP i TIFF
 error-xmp-unsupported = les paraules clau i les descripcions només es poden desar en fitxers JPEG, PNG i WebP
 
 ## Formats
@@ -607,13 +592,13 @@ error-xmp-unsupported = les paraules clau i les descripcions només es poden des
 format-camera-raw = RAW de càmera
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Quant al prev
+menu-about = Quant al Cove
 menu-settings = Configuració…
 menu-services = Serveis
-menu-hide = Amaga el prev
+menu-hide = Amaga el Cove
 menu-hide-others = Amaga els altres
 menu-show-all = Mostra-ho tot
-menu-quit = Surt del prev
+menu-quit = Surt del Cove
 menu-file = Fitxer
 menu-open = Obre…
 menu-clear-recent = Buida el menú
@@ -633,8 +618,6 @@ menu-find-next = Cerca el següent
 menu-find-previous = Cerca l'anterior
 menu-view = Visualització
 menu-hide-sidebar = Amaga la barra lateral
-menu-thumbnails = Miniatures
-menu-contents = Índex
 menu-notes = Ressaltats i notes
 menu-bookmarks = Marcadors
 menu-zoom-in = Amplia
@@ -644,7 +627,6 @@ menu-zoom-to-fit = Ajusta a la finestra
 menu-inspector = Mostra l'inspector
 menu-slideshow = Presentació
 menu-full-screen = Entra a pantalla completa
-menu-exit-full-screen = Surt de la pantalla completa
 menu-go = Vés
 menu-next-page = Pàgina següent
 menu-previous-page = Pàgina anterior
@@ -668,41 +650,29 @@ menu-bring-all-to-front = Porta-ho tot al davant
 settings-tab-general = General
 settings-tab-agents = Agents
 settings-allow-outside-control = Permet el control extern
-settings-allow-outside-control-note = Els agents d'IA poden llegir i canviar els teus fitxers al prev mitjançant prev --mcp. El prev pregunta abans de cada agent nou.
+settings-allow-outside-control-note = Els agents d'IA poden llegir i canviar els teus fitxers al Cove mitjançant prev --mcp. El Cove pregunta abans de cada agent nou.
 # $agents is a list of agent names.
 settings-allowed-agents = Permesos: { $agents }
 settings-forget-agents = Oblida
 # $agent is the agent's name.
-agent-prompt-title = Vols permetre que { $agent } controli el prev?
-agent-prompt-body = { $agent } demana fer servir el control extern del prev per llegir els fitxers oberts i canviar-los. Pots desactivar el control extern a Configuració.
+agent-prompt-title = Vols permetre que { $agent } controli el Cove?
+agent-prompt-body = { $agent } demana fer servir el control extern del Cove per llegir els fitxers oberts i canviar-los. Pots desactivar el control extern a Configuració.
 agent-prompt-allow = Permet
 agent-prompt-deny = No permetis
 settings-ask-before-note = Pregunta abans que un agent:
 settings-ask-reading = Llegeixi un fitxer
 settings-ask-viewing = Canviï la visualització o una finestra
 settings-ask-marking-up = Afegeixi marques a un fitxer
-settings-ask-editing = Editi un fitxer
-settings-ask-signing = Signi un fitxer
-settings-ask-redacting = Apliqui censures
-settings-ask-exporting = Exporti un fitxer
-settings-ask-printing = Imprimeixi un fitxer
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Vols permetre que { $agent } llegeixi aquest fitxer?
 agent-ask-view = Vols permetre que { $agent } canviï la visualització?
 agent-ask-markup = Vols permetre que { $agent } afegeixi marques a aquest fitxer?
-agent-ask-edit = Vols permetre que { $agent } editi aquest fitxer?
-agent-ask-sign = Vols permetre que { $agent } signi aquest fitxer?
-agent-ask-redact = Vols permetre que { $agent } apliqui censures?
-agent-ask-export = Vols permetre que { $agent } exporti aquest fitxer?
-agent-ask-print = Vols permetre que { $agent } imprimeixi aquest fitxer?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } demana fer servir «{ $tool }». A Configuració pots triar què pregunta el prev.
-agent-ask-final = Aquesta acció no es pot desfer.
+agent-ask-body = { $agent } demana fer servir «{ $tool }». A Configuració pots triar què pregunta el Cove.
 
 ## The assistant
 
 settings-tab-assistant = Assistent
-settings-assistant-note = Els models amb què pot parlar el plafó de l'assistent. Les claus es desen al clauer del sistema.
 settings-assistant-none = Encara no hi ha cap model. Afegeix-ne un a sota: un model local, com els d'Ollama, es queda en aquest ordinador; un model al núvol necessita una clau d'API del seu proveïdor.
 settings-assistant-in-use = En ús
 settings-assistant-use = Fes servir
@@ -730,7 +700,7 @@ settings-assistant-change-key = Canvia la clau
 settings-assistant-key-refused = { $provider } ha rebutjat aquesta clau. Comprova que s'ha copiat sencera i del compte correcte.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } s'està executant a { $address }.
-settings-assistant-no-server = El prev no ha trobat { $provider } en execució en aquest ordinador. Inicia'l o indica'n l'adreça a sota.
+settings-assistant-no-server = El Cove no ha trobat { $provider } en execució en aquest ordinador. Inicia'l o indica'n l'adreça a sota.
 settings-assistant-get-server = Obtén { $provider }
 settings-assistant-look-again = Torna a cercar
 # Shows the address field, to use a server on another computer.
@@ -786,7 +756,7 @@ assistant-problem-rate-said = { $provider } demana anar més a poc a poc: { $mes
 assistant-problem-credit = { $provider } diu que el compte no té crèdit. Un compte nou n'ha de comprar a { $provider } perquè la clau funcioni; després torna-ho a provar.
 assistant-problem-model = { $provider } no té cap model anomenat { $model }. Comprova'n el nom a Configuració.
 assistant-problem-unavailable = { $provider } està ocupat o té problemes. Torna-ho a provar d'aquí a un moment.
-assistant-problem-unreachable = El prev no ha pogut connectar amb { $provider }. Comprova la connexió o que el servidor s'estigui executant.
+assistant-problem-unreachable = El Cove no ha pogut connectar amb { $provider }. Comprova la connexió o que el servidor s'estigui executant.
 assistant-problem-refused = { $model } ha declinat respondre.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } no ha respost: { $message }

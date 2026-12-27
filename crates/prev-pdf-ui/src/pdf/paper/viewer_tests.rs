@@ -402,7 +402,7 @@ fn signatures_moving_marks_eraser_and_drag_paper_switch() {
 
 #[test]
 fn sharpen_worker_tiles_restore_exactly_at_the_same_zoom() {
-    use prev_pdf::sharpen::{Enhancement, Enhancements, Strength};
+    use prev_pdf::sharpen::{Enhancement, Enhancements};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Diagram.pdf");
     let image = Bitmap {
@@ -450,7 +450,7 @@ fn sharpen_worker_tiles_restore_exactly_at_the_same_zoom() {
         0,
         vec![Enhancement {
             image: id,
-            strength: Strength::Normal,
+            settings: Default::default(),
         }],
     )])));
     apply(&mut v, sharpened);
@@ -506,10 +506,7 @@ mod review_321 {
         assert!(viewer.editing_drag(x, y));
         let release = viewer.editing_release(x, y).expect("release");
         apply(&mut viewer, outputs(release));
-        let out = std::env::var("REVIEW_OUT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| dir.path().to_path_buf());
-        let saved_path = out.join("magnifier-saved.pdf");
+        let saved_path = dir.path().join("magnifier-saved.pdf");
         let dest = saved_path.clone();
         flatten(block_on(viewer.handle.save(Box::new(move |bytes| {
             std::fs::write(dest, bytes).map_err(|err| err.to_string())
@@ -530,7 +527,6 @@ mod review_321 {
         let bitmap = saved.display(0).unwrap().render(1., area).unwrap();
         let at = |x: usize, y: usize| bitmap.pixels[(y * 300 + x) * 4..][..3].to_vec();
         let (page, magnified) = (at(20, 20), at(150, 150));
-        println!("REVIEW page colour {page:?}  magnifier colour {magnified:?}");
         assert!(
             page.iter()
                 .zip(&magnified)

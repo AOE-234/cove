@@ -113,14 +113,7 @@ impl Content {
         let (from, items) = self.settled;
         self.items.truncate(items);
 
-        // Leave out the first bar of a table row that is still being written.
         let unread = &self.source[from..];
-        let unread = if unread.trim_end().ends_with('|') {
-            unread.trim_end().trim_end_matches('|')
-        } else {
-            unread
-        };
-
         let asked = Rc::default();
         let reader = Reader::new(
             unread,
@@ -874,9 +867,9 @@ fn html_words(html: &str) -> String {
         let end = if rest.starts_with("<!--") {
             rest.find("-->").map_or(rest.len(), |at| at + 3)
         } else if opening && matches!(name.as_str(), "script" | "style") {
-            rest.to_ascii_lowercase()
-                .find(&format!("</{name}"))
-                .unwrap_or(rest.len())
+            rest.match_indices("</")
+                .find(|(i, _)| tag_name(&rest[*i..]).eq_ignore_ascii_case(&name))
+                .map_or(rest.len(), |(i, _)| i)
         } else if !name.is_empty() || rest.starts_with("<!") || rest.starts_with("<?") {
             match name.as_str() {
                 "br" | "p" | "div" | "li" | "tr" | "dt" | "dd" | "summary" | "h1" | "h2"
@@ -964,7 +957,7 @@ fn superscript_char(ch: char) -> Option<char> {
         '8' => '⁸',
         '9' => '⁹',
         '+' => '⁺',
-        '-' => '⁻',
+        '-' | '−' => '⁻',
         '=' => '⁼',
         '(' => '⁽',
         ')' => '⁾',
@@ -1010,7 +1003,7 @@ fn subscript_digit_char(ch: char) -> Option<char> {
         '8' => '₈',
         '9' => '₉',
         '+' => '₊',
-        '-' => '₋',
+        '-' | '−' => '₋',
         '=' => '₌',
         '(' => '₍',
         ')' => '₎',
@@ -1186,6 +1179,17 @@ fn subscript_serif_char(ch: char) -> Option<(char, MathStyle)> {
 /// returns `None` for complex environments/unknown commands so the caller
 /// shows an honest inline-code span instead.
 fn convert_inline_latex(src: &str) -> Option<Vec<(String, MathStyle)>> {
+    convert_nested_latex(src, 0)
+}
+
+/// Each level of braces is another call. No formula in a note comes near
+/// the limit, and one built to go deeper would use up the stack.
+const DEEPEST_MATH: usize = 16;
+
+fn convert_nested_latex(src: &str, depth: usize) -> Option<Vec<(String, MathStyle)>> {
+    if depth > DEEPEST_MATH {
+        return None;
+    }
     if src.contains("\\begin") || src.contains("\\overset") || src.contains("\\underset") {
         return None;
     }
@@ -1236,8 +1240,8 @@ fn convert_inline_latex(src: &str) -> Option<Vec<(String, MathStyle)>> {
                     if num.contains("\\frac") || den.contains("\\frac") {
                         return None;
                     }
-                    let num_segs = convert_inline_latex(&num)?;
-                    let den_segs = convert_inline_latex(&den)?;
+                    let num_segs = convert_nested_latex(&num, depth + 1)?;
+                    let den_segs = convert_nested_latex(&den, depth + 1)?;
                     let num_plain: String = num_segs.iter().map(|(s, _)| s.as_str()).collect();
                     let den_plain: String = den_segs.iter().map(|(s, _)| s.as_str()).collect();
                     let simple = num_plain.chars().count() <= 2 && den_plain.chars().count() <= 2;
@@ -1263,7 +1267,7 @@ fn convert_inline_latex(src: &str) -> Option<Vec<(String, MathStyle)>> {
                 }
                 "sqrt" => {
                     let inner = read_brace_group(&chars, &mut i)?;
-                    let segs = convert_inline_latex(&inner)?;
+                    let segs = convert_nested_latex(&inner, depth + 1)?;
                     let plain: String = segs.iter().map(|(s, _)| s.as_str()).collect();
                     push_style("√", MathStyle::Upright);
                     if plain.chars().count() <= 1 {
@@ -1315,7 +1319,7 @@ fn convert_inline_latex(src: &str) -> Option<Vec<(String, MathStyle)>> {
             i += 1;
             let group = read_brace_group(&chars, &mut i)?;
             let inner_segs = if group.contains('\\') {
-                convert_inline_latex(&group)?
+                convert_nested_latex(&group, depth + 1)?
             } else {
                 group
                     .chars()

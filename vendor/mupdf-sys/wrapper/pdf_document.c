@@ -1,4 +1,5 @@
 #include "internal.h"
+#include <limits.h>
 
 pdf_document *mupdf_pdf_create_document(fz_context *ctx, mupdf_error_t **errptr)
 {
@@ -68,9 +69,12 @@ char *mupdf_lookup_metadata(fz_context *ctx, fz_document *doc, const char *key, 
     fz_var(value);
     fz_try(ctx)
     {
-        int len = fz_lookup_metadata(ctx, doc, key, NULL, 0) + 1;
-        if (len > 1)
+        int len = fz_lookup_metadata(ctx, doc, key, NULL, 0);
+        if (len == INT_MAX)
+            fz_throw(ctx, FZ_ERROR_LIMIT, "metadata too long");
+        if (len > 0)
         {
+            ++len;
             value = fz_calloc(ctx, len, 1);
             fz_lookup_metadata(ctx, doc, key, value, len);
         }

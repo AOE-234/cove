@@ -398,14 +398,7 @@ declare_class!(
             // AppKit doesn't support CursorUpdate with ActiveAlways. Keep
             // background hover separate from key-window cursor ownership.
             let mtm = MainThreadMarker::from(self);
-            let areas = [
-                NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
-                    | NSTrackingAreaOptions::NSTrackingMouseMoved
-                    | NSTrackingAreaOptions::NSTrackingEnabledDuringMouseDrag
-                    | NSTrackingAreaOptions::NSTrackingActiveAlways,
-                NSTrackingAreaOptions::NSTrackingCursorUpdate
-                    | NSTrackingAreaOptions::NSTrackingActiveInKeyWindow,
-            ].map(|options| unsafe {
+            let areas = tracking_options().map(|options| unsafe {
                 let area = NSTrackingArea::initWithRect_options_owner_userInfo(
                     mtm.alloc(), self.bounds(), options | NSTrackingAreaOptions::NSTrackingInVisibleRect,
                     Some(self), None,
@@ -1236,6 +1229,23 @@ impl Drop for KeyDown<'_> {
     }
 }
 
+fn tracking_options() -> [NSTrackingAreaOptions; 2] {
+    [
+        NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
+            | NSTrackingAreaOptions::NSTrackingMouseMoved
+            | NSTrackingAreaOptions::NSTrackingEnabledDuringMouseDrag
+            | NSTrackingAreaOptions::NSTrackingActiveAlways,
+        NSTrackingAreaOptions::NSTrackingCursorUpdate
+            | NSTrackingAreaOptions::NSTrackingActiveInKeyWindow,
+    ]
+}
+
+fn hover_point(point: NSPoint, size: NSSize, on_top: impl FnOnce() -> bool) -> Option<NSPoint> {
+    ((0.0..size.width).contains(&point.x)
+        && (0.0..size.height).contains(&point.y)
+        && on_top()).then_some(point)
+}
+
 impl WinitView {
     /// Deletes the character before the cursor, as the Delete key does.
     fn queue_backspace(&self) {
@@ -1406,10 +1416,7 @@ impl WinitView {
         }
         let mouse = unsafe { window.mouseLocationOutsideOfEventStream() };
         let point = self.convertPoint_fromView(mouse, None);
-        let size = self.bounds().size;
-        ((0.0..size.width).contains(&point.x)
-            && (0.0..size.height).contains(&point.y)
-            && window_under_pointer(&window)).then_some(point)
+        hover_point(point, self.bounds().size, || window_under_pointer(&window))
     }
 
     pub(super) fn apply_cursor_now(&self) {
@@ -2020,6 +2027,32 @@ mod cursor_tests {
     use crate::platform_impl::WindowId;
     use crate::window::CursorIcon;
     use super::super::cursor::cursor_from_icon;
+
+    #[test]
+    fn background_movement_is_tracked_without_taking_the_key_windows_cursor() {
+        use NSTrackingAreaOptions as Flags;
+        assert!(tracking_options().iter().any(|options| {
+            options.contains(Flags::NSTrackingActiveAlways | Flags::NSTrackingMouseMoved)
+                && !options.contains(Flags::NSTrackingCursorUpdate)
+        }));
+    }
+
+    #[test]
+    fn background_views_accept_the_first_click_by_default() {
+        let attrs = super::super::window_delegate::PlatformSpecificWindowAttributes::default();
+        assert!(attrs.accepts_first_mouse);
+    }
+
+    #[test]
+    fn hover_only_watches_points_inside_the_frontmost_view_at_the_pointer() {
+        let size = NSSize::new(320.0, 200.0);
+        let inside = NSPoint::new(0.0, 199.5);
+        assert_eq!(hover_point(inside, size, || true), Some(inside));
+        assert!(hover_point(inside, size, || false).is_none());
+        for point in [NSPoint::new(-0.1, 1.0), NSPoint::new(320.0, 0.0), NSPoint::new(1.0, 200.0)] {
+            assert!(hover_point(point, size, || true).is_none());
+        }
+    }
 
     #[test]
     fn leaving_releases_only_the_hand_this_window_set() {

@@ -53,7 +53,7 @@ fn wait_pages(driver: &mut Driver, target: window::Id, expected: usize, msg: &st
 }
 
 fn wait_saved(driver: &mut Driver, doc: DocId) {
-    assert!(driver.run_until(LIMIT, |d| d.prev.save_state(doc) == SaveState::Saved));
+    assert!(driver.run_until_saved(LIMIT, |d| d.prev.save_state(doc) == SaveState::Saved));
 }
 
 fn wait_gone(driver: &mut Driver, win: window::Id, msg: &str) {
@@ -77,7 +77,7 @@ fn carry_tab(driver: &mut Driver, win: window::Id, doc: DocId, at: Option<Point>
     driver.send(Message::Strip(win, StripMessage::Carry { doc, at, grab }));
 }
 
-fn surface_drag(
+pub(super) fn surface_drag(
     driver: &mut Driver,
     surface: usize,
     event: prev::dnd::DragEvent,

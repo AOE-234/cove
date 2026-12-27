@@ -14,6 +14,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 futures-channel = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 mupdf = "0.8"
+prev-sharpen = { path = "../prev-sharpen" }
 roxmltree = "0.21"
 unicode-linebreak = "0.1"
 unicode-normalization = "0.1"

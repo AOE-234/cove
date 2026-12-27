@@ -2,21 +2,27 @@
 //! pixel twice, changing just that image from black to white. A clipped,
 //! masked or completely covered image can't affect the result. Replay in
 //! original order also lets us replace just one draw for the screen.
-use super::{Enhancement, ImageId, detail, mismatch};
+use super::{Enhancement, Follow, ImageId, mismatch, restored};
 use crate::engine::{Figure, Result};
 use crate::geometry::Point;
+pub(super) use inventory::images;
+use inventory::{Inventory, sources};
 use mupdf::{
     BlendMode, ColorParams, Colorspace, Device, DisplayList, Image, Matrix, NativeDevice, Path,
     Pixmap, Rect, Shade, StrokeState, Text,
     device::{DefaultColorspaces, DeviceFlags, Metatext, Structure},
+    pdf::ImageUse,
 };
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+
+mod inventory;
 
 // On-screen lists contain both page content and annotations. A color-space
 // callback is not a boundary: Form XObjects also install and restore defaults.
 // Mark the actual transition when recording. This layer exists ONLY in the
 // in-memory display list, and is never written to the original or an export.
-const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
+pub(crate) const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
 
 pub(crate) fn page_list(page: &mupdf::Page, bounds: Rect) -> Result<DisplayList> {
     let device = Device::recording(bounds)?;
@@ -28,205 +34,66 @@ pub(crate) fn page_list(page: &mupdf::Page, bounds: Rect) -> Result<DisplayList>
     Ok(device.finish_recording()?)
 }
 
-struct Source {
-    id: ImageId,
-    image: Image,
-    clip: Option<usize>,
-    unpainted_mask: bool,
-    bounds: Rect,
-    in_mask: bool,
-    stencil: bool,
-}
-
-#[derive(Default)]
-struct Inventory {
-    // Index the writer's ordinary draws separately from copy-only artwork.
-    images: Vec<ImageId>,
-    auxiliary: usize,
-    collect: bool,
-    sources: Vec<Source>,
-    drawing: Option<super::diagram::Drawing>,
-    clips: Vec<Rect>,
-    image_clips: Vec<(usize, Image)>,
-    clip_count: usize,
-    last_mask: Option<(Image, Matrix)>,
-    annotations: bool,
-    masks: usize,
-    tiles: usize,
-}
-
-impl Inventory {
-    fn draw(&mut self, image: &Image, m: &Matrix, stencil: bool) -> Option<ImageId> {
-        if self.annotations || self.tiles != 0 {
-            return None;
-        }
-        let copy_only = self.masks > 0 || stencil;
-        let mut id = ImageId::new(
-            if copy_only {
-                self.auxiliary
-            } else {
-                self.images.len()
-            },
-            image,
-            m,
-        );
-        id.copy_only = copy_only;
-        if copy_only {
-            self.auxiliary += 1;
-        } else {
-            self.images.push(id);
-        }
-        if self.collect {
-            // Only a known matching clip may be replaced by sharpening.
-            // Copying replays the real clip stack even for an unpaired mask.
-            let clip = self.last_mask.take().and_then(|(mask, transform)| {
-                (*m == transform && image.mask()?.same_resource(&mask)).then_some(self.clip_count)
-            });
-            let unpainted_mask = image
-                .mask()
-                .is_some_and(|mask| !self.image_clips.iter().any(|(_, i)| mask.same_resource(i)));
-            let bounds = Rect::new(0., 0., 1., 1.)
-                .transform(m)
-                .intersect(self.clips.last().unwrap_or(&Rect::INF));
-            self.sources.push(Source {
-                id,
-                image: image.clone(),
-                clip,
-                unpainted_mask,
-                bounds,
-                in_mask: self.masks > 0,
-                stencil,
-            });
-        }
-        Some(id)
-    }
-
-    fn clip(&mut self, bounds: Rect) {
-        let bounds = bounds.intersect(self.clips.last().unwrap_or(&Rect::INF));
-        self.clips.push(bounds);
-    }
-
-    fn path(&mut self, path: &Path, matrix: Matrix, alpha: f32, stroke: Option<f32>) {
-        if !self.annotations
-            && self.tiles == 0
-            && self.masks == 0
-            && alpha > 0.02
-            && let Some(drawing) = &mut self.drawing
-        {
-            drawing.path(
-                path,
-                matrix,
-                self.clips.last().copied().unwrap_or(Rect::INF),
-                stroke,
-            );
+pub(crate) fn follow(list: &DisplayList, id: ImageId, by: Follow) -> Option<ImageId> {
+    let images = images(list).ok()?;
+    let list = match id.kind {
+        ImageUse::Picture => images.pictures,
+        _ => images.others,
+    };
+    let place = |other: &ImageId| {
+        let mut other = *other;
+        other.ordinal = id.ordinal;
+        other.matches(id)
+    };
+    match by {
+        Follow::Order => list.get(id.ordinal).copied().filter(|other| {
+            let mut moved = *other;
+            moved.transform[4..].copy_from_slice(&id.transform[4..]);
+            moved.matches(id)
+        }),
+        Follow::Place => {
+            let mut found = list.into_iter().filter(place);
+            let first = found.next()?;
+            // Two pictures in one place cannot be told apart once one of
+            // them may be gone. A mask drawn twice is the same mask.
+            (id.kind != ImageUse::Picture || found.next().is_none()).then_some(first)
         }
     }
 }
 
-impl NativeDevice for Inventory {
-    fn fill_path(
-        &mut self,
-        path: &Path,
-        _: bool,
-        m: Matrix,
-        _: &Colorspace,
-        _: &[f32],
-        a: f32,
-        _: ColorParams,
-    ) {
-        self.path(path, m, a, None);
-    }
-    fn stroke_path(
-        &mut self,
-        path: &Path,
-        stroke: &StrokeState,
-        m: Matrix,
-        _: &Colorspace,
-        _: &[f32],
-        a: f32,
-        _: ColorParams,
-    ) {
-        self.path(path, m, a, Some(stroke.line_width()));
-    }
-    fn begin_layer(&mut self, name: &str) {
-        if name == ANNOTATIONS {
-            self.annotations = true;
+/// Everything that has to be sharpened along with one image, or every
+/// picture on the page: scanners cut a page into strips, and a soft mask
+/// draws the outline of the picture seen through it.
+pub(crate) fn whole_figure(list: &DisplayList, id: Option<ImageId>) -> Result<Vec<ImageId>> {
+    let sources = sources(list)?;
+    let mut chosen: Vec<ImageId> = Vec::new();
+    let mut add = |id: ImageId| {
+        if !chosen.iter().any(|c| c.matches(id)) {
+            chosen.push(id);
+        }
+    };
+    let plain: Vec<ImageId> = (sources.iter())
+        .filter(|s| s.id.kind == ImageUse::Picture && s.image.mask().is_none())
+        .map(|s| s.id)
+        .collect();
+    for source in &sources {
+        match id {
+            Some(id) if !source.id.same_draw(id) => continue,
+            None if source.id.kind == ImageUse::Mask
+                || source.id.size.0.min(source.id.size.1) < 16 =>
+            {
+                continue;
+            }
+            _ => {}
+        }
+        for part in restored::joined(&plain, source.id) {
+            add(part);
+        }
+        for &mask in &source.masks {
+            add(mask);
         }
     }
-    fn clip_path(&mut self, _: &Path, _: bool, _: Matrix, bounds: Rect) {
-        self.clip(bounds);
-    }
-    fn clip_stroke_path(&mut self, _: &Path, _: &StrokeState, _: Matrix, bounds: Rect) {
-        self.clip(bounds);
-    }
-    fn clip_text(&mut self, _: &Text, _: Matrix, bounds: Rect) {
-        self.clip(bounds);
-    }
-    fn clip_stroke_text(&mut self, _: &Text, _: &StrokeState, _: Matrix, bounds: Rect) {
-        self.clip(bounds);
-    }
-    fn clip_image_mask(&mut self, image: &Image, m: Matrix, bounds: Rect) {
-        self.clip(bounds);
-        if self.collect {
-            self.clip_count += 1;
-            self.last_mask = Some((image.clone(), m));
-            self.image_clips.push((self.clips.len(), image.clone()));
-        }
-    }
-    fn pop_clip(&mut self) {
-        if self
-            .image_clips
-            .last()
-            .is_some_and(|(depth, _)| *depth == self.clips.len())
-        {
-            self.image_clips.pop();
-        }
-        self.clips.pop();
-        self.last_mask = None;
-    }
-    fn begin_mask(&mut self, bounds: Rect, _: bool, _: &Colorspace, _: &[f32], _: ColorParams) {
-        self.masks += 1;
-        // End-mask leaves a clip, removed by the later pop-clip.
-        self.clip(bounds);
-    }
-    fn end_mask(&mut self, _: &mupdf::Function) {
-        self.masks = self.masks.saturating_sub(1);
-    }
-    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix) {
-        self.tiles += 1;
-    }
-    fn end_tile(&mut self) {
-        self.tiles = self.tiles.saturating_sub(1);
-    }
-    fn render_flags(&mut self, set: DeviceFlags, clear: DeviceFlags) {
-        // A pattern that fits within one cell is painted directly. Like
-        // repeated tiles, its images belong to the pattern, not the page
-        // or a form traversed by the image writer. Patterns can nest.
-        if set.pattern_content() {
-            self.tiles += 1;
-        }
-        if clear.pattern_content() {
-            self.end_tile();
-        }
-    }
-    fn fill_image(&mut self, image: &Image, m: Matrix, _: f32, _: ColorParams) {
-        self.draw(image, &m, false);
-    }
-    fn fill_image_mask(
-        &mut self,
-        i: &Image,
-        m: Matrix,
-        _: &Colorspace,
-        _: &[f32],
-        _: f32,
-        _: ColorParams,
-    ) {
-        self.draw(i, &m, true);
-    }
-}
-
-pub(super) fn images(list: &DisplayList) -> Result<Vec<ImageId>> {
-    Ok(list.replay(Inventory::default(), &Matrix::IDENTITY)?.images)
+    Ok(chosen)
 }
 
 pub(crate) struct FigureIndex {
@@ -303,7 +170,7 @@ fn find_image(
                 color: Image::from_pixmap(&color).ok()?,
                 level,
                 solid,
-                in_mask: source.in_mask,
+                in_mask: source.id.kind == ImageUse::Mask,
                 unpainted_mask: source.unpainted_mask,
                 clip: if solid { source.clip } else { None },
             });
@@ -331,54 +198,61 @@ pub(crate) fn enhanced(
     bounds: Rect,
     edits: &[Enhancement],
 ) -> Result<(DisplayList, usize)> {
-    // Locate the matching clip before recording. Replacing a neighbouring
-    // stencil or another use of a shared mask changes unrelated artwork.
-    let inventory = list.replay(
-        Inventory {
-            collect: true,
-            ..Default::default()
-        },
-        &Matrix::IDENTITY,
-    )?;
-    let mut replacements = Vec::with_capacity(edits.len());
-    let mut bytes = 0;
-    for edit in edits {
-        let index = edit.image.ordinal;
-        let id = *inventory
-            .images
-            .get(index)
-            .filter(|id| edit.image.matches(**id))
-            .ok_or_else(mismatch)?;
-        let source = inventory
-            .sources
-            .iter()
-            .find(|s| s.id.matches(id))
-            .ok_or_else(mismatch)?;
-        let (image, clip) = (&source.image, &source.clip);
-        if image.mask().is_some() != clip.is_some() {
-            return Err(mismatch());
-        }
-        let image = detail::restore(image, id, edit.strength)?;
-        // Image::from_samples copies packed RGB and optional 8-bit coverage.
-        bytes += image.width() as usize * image.height() as usize * 3;
-        if let Some(mask) = image.mask() {
-            bytes += mask.width() as usize * mask.height() as usize;
-        }
-        replacements.push(Replacement {
-            id,
-            image,
-            clip: *clip,
-        });
-    }
+    let replacements = replacements(list, edits, &AtomicBool::new(false))?;
+    let bytes = replacements.iter().map(|r| r.bytes).sum();
     let replay = Replay::new(Device::recording(bounds)?, replacements);
     let device = list.replay(replay, &Matrix::IDENTITY)?.finish()?;
     Ok((device.finish_recording()?, bytes))
 }
 
-struct Replacement {
-    id: ImageId,
-    image: Image,
+pub(super) struct Replacement {
+    pub id: ImageId,
+    pub image: Image,
     clip: Option<usize>,
+    bytes: usize,
+}
+
+/// Restore everything `edits` name on one page.
+pub(super) fn replacements(
+    list: &DisplayList,
+    edits: &[Enhancement],
+    stop: &AtomicBool,
+) -> Result<Vec<Replacement>> {
+    // Locate the matching clip before recording. Replacing a neighbouring
+    // stencil or another use of a shared mask changes unrelated artwork.
+    let sources = sources(list)?;
+    let mut found = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let source = (sources.iter())
+            .find(|s| s.id.matches(edit.image))
+            .ok_or_else(mismatch)?;
+        // Two different images can share a place inside one soft mask.
+        if source.image.mask().is_some() != source.clip.is_some()
+            || (sources.iter()).any(|s| {
+                s.id.matches(source.id) && !restored::same_picture(&s.image, &source.image)
+            })
+        {
+            return Err(mismatch());
+        }
+        found.push(source);
+    }
+    let parts: Vec<_> = (found.iter().zip(edits))
+        .map(|(s, e)| restored::Part {
+            id: s.id,
+            image: &s.image,
+            stencil: s.stencil,
+            settings: e.settings,
+        })
+        .collect();
+    let images = restored::restore(&parts, stop)?;
+    Ok((found.iter().zip(images))
+        .map(|(source, (image, bytes))| Replacement {
+            id: source.id,
+            image,
+            clip: source.clip,
+            bytes,
+        })
+        .collect())
 }
 
 struct Probe {
@@ -404,7 +278,8 @@ struct Replay {
     clip_depth: usize,
     edits: Vec<Replacement>,
     clip_count: usize,
-    changed: usize,
+    /// Which of `edits` have been drawn.
+    changed: Vec<bool>,
     error: Option<mupdf::Error>,
 }
 
@@ -419,14 +294,26 @@ impl Replay {
             selected_mask: false,
             mask_clip_depth: None,
             clip_depth: 0,
+            changed: vec![false; edits.len()],
             edits,
             clip_count: 0,
-            changed: 0,
             error: None,
         }
     }
+    /// The replacement for this draw.
+    fn edit(&self, id: ImageId) -> Option<usize> {
+        self.edits.iter().position(|e| {
+            if self.isolate.is_some() {
+                // The original transform was verified before applying the
+                // crop and resolution transform for this isolated draw.
+                e.id.same_draw(id)
+            } else {
+                e.id.matches(id)
+            }
+        })
+    }
     fn paints(&self) -> bool {
-        if self.contents_only && self.inventory.annotations {
+        if self.contents_only && self.inventory.layers.contains(&true) {
             return false;
         }
         self.isolate.is_none() || self.inventory.masks > 0 || self.mask_clip_depth.is_some()
@@ -453,7 +340,7 @@ impl Replay {
         if let Some(error) = self.error {
             return Err(error.into());
         }
-        if self.changed != self.edits.len() {
+        if self.changed.contains(&false) {
             return Err(mismatch());
         }
         Ok(self.target)
@@ -500,15 +387,8 @@ impl NativeDevice for Replay {
                 self.check(result);
                 return;
             }
-            if let Some(edit) = self.edits.iter().find(|e| {
-                if self.isolate.is_some() {
-                    // The original transform was verified before applying the
-                    // crop and resolution transform for this isolated draw.
-                    e.id.same_draw(id)
-                } else {
-                    e.id.matches(id)
-                }
-            }) {
+            if let Some(n) = self.edit(id) {
+                let edit = &self.edits[n];
                 // A color key or JPX alpha is now a separate soft mask,
                 // so there was no clip in the original list for that case.
                 let result = (|| {
@@ -523,7 +403,7 @@ impl NativeDevice for Replay {
                     }
                 })();
                 self.check(result);
-                self.changed += 1;
+                self.changed[n] = true;
                 return;
             }
         }
@@ -558,6 +438,12 @@ impl NativeDevice for Replay {
                     .fill_image_mask(i, &m, &Colorspace::device_rgb(), &[gray; 3], alpha, p)
             };
             self.check(result);
+            return;
+        }
+        if let Some(n) = id.and_then(|id| self.edit(id)) {
+            let image = self.edits[n].image.clone();
+            self.changed[n] = true;
+            self.check(self.target.fill_image_mask(&image, &m, cs, c, a, p));
             return;
         }
         self.check(self.target.fill_image_mask(i, &m, cs, c, a, p));
@@ -715,6 +601,7 @@ impl NativeDevice for Replay {
         self.check(self.target.begin_layer(name));
     }
     fn end_layer(&mut self) {
+        self.inventory.end_layer();
         self.check(self.target.end_layer());
     }
     fn begin_structure(&mut self, s: Structure, raw: &str, i: i32) {
@@ -781,33 +668,30 @@ pub(crate) fn pixels(
     list: &DisplayList,
     page: Rect,
     id: ImageId,
-    strength: Option<super::Strength>,
+    changes: &[Enhancement],
 ) -> Result<crate::engine::Bitmap> {
-    let inventory = list.replay(
-        Inventory {
-            collect: true,
-            ..Default::default()
-        },
-        &Matrix::IDENTITY,
-    )?;
-    let source = inventory
-        .sources
-        .into_iter()
+    let source = (sources(list)?.into_iter())
         .find(|s| s.id.matches(id))
         .ok_or_else(mismatch)?;
     let mut edits = Vec::new();
     let mut native = id.size;
-    if let Some(level) = strength {
-        if !id.can_sharpen() || source.image.mask().is_some() != source.clip.is_some() {
-            return Err(mismatch());
+    if changes.iter().any(|e| e.image.matches(id)) {
+        // Restore the whole figure as on the page, then keep what this
+        // image and the masks over it need.
+        let figure = whole_figure(list, Some(id))?;
+        let changes: Vec<_> = (changes.iter().copied())
+            .filter(|e| figure.iter().any(|f| f.matches(e.image)))
+            .collect();
+        for mut part in replacements(list, &changes, &AtomicBool::new(false))? {
+            if part.id.matches(id) {
+                native = (part.image.width(), part.image.height());
+            } else if let Some(mask) = source.masks.iter().find(|m| m.matches(part.id)) {
+                part.id = *mask;
+            } else {
+                continue;
+            }
+            edits.push(part);
         }
-        let image = detail::restore(&source.image, id, level)?;
-        native = (image.width(), image.height());
-        edits.push(Replacement {
-            id,
-            image,
-            clip: source.clip,
-        });
     } else if source.unpainted_mask {
         // Some lists store the separate mask plane on the image without
         // ever issuing its clip. Supply it at draw time, once only.
@@ -815,6 +699,7 @@ pub(crate) fn pixels(
             id,
             image: source.image,
             clip: None,
+            bytes: 0,
         });
     }
     let [a, b, c, d, e, f] = id.transform;

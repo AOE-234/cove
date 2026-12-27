@@ -79,6 +79,7 @@ impl Chat {
                             if let Err(e) = validate(&choice, key.as_deref()) {
                                 emit(Event::Failed(Problem::Other(e)));
                             } else {
+                                chat.answer_waiting();
                                 chat.client = Client::new(choice.provider, key.as_deref())
                                     .expect("validated key");
                                 chat.choice = choice;
@@ -89,14 +90,23 @@ impl Chat {
                         _ if !turn.current() => continue,
                         Command::Say(text, images) => {
                             chat.answer_waiting();
-                            if chat
+                            let question = chat.question(text, images);
+                            let compact = chat
                                 .choice
                                 .context()
-                                .is_some_and(|n| chat.last_input as f64 > n as f64 * COMPACT_AT)
-                            {
-                                chat.compact(&turn, &emit);
+                                .is_some_and(|n| chat.last_input as f64 > n as f64 * COMPACT_AT);
+                            // Keep the last full exchange when possible. If the first
+                            // exchange alone filled the context, keep the new question.
+                            let boundary = chat.boundary();
+                            let keep = if boundary == 0 {
+                                chat.history.len()
+                            } else {
+                                boundary
+                            };
+                            chat.history.push(question);
+                            if compact && keep > 0 {
+                                chat.compact(keep, &turn, &emit);
                             }
-                            chat.history.push(Message::user(text, images));
                         }
                         Command::Results(results) => {
                             if !chat.accept(results) {
@@ -259,6 +269,22 @@ impl Conversation {
         }
     }
 
+    /// The next question, together with one still unanswered after a stop or
+    /// a failure: providers expect questions and answers to take turns.
+    /// The same question asked again goes once.
+    fn question(&mut self, text: String, images: Vec<Arc<[u8]>>) -> Message {
+        let mut next = Message::user(text, images);
+        if let Some(Message::User(earlier, pictures)) =
+            self.history.pop_if(|m| matches!(m, Message::User(..)))
+            && let Message::User(text, images) = &mut next
+            && earlier != *text
+        {
+            *text = format!("{earlier}\n\n{text}");
+            images.splice(0..0, pictures);
+        }
+        next
+    }
+
     fn answer_waiting(&mut self) {
         let stopped = self
             .waiting
@@ -406,9 +432,21 @@ impl Conversation {
         }
         let mut reply = match result {
             Ok(r) => r,
-            Err(e) => return emit(Event::Failed(e)),
+            Err(e) => {
+                // What the model would not take must not go with every later
+                // question.
+                if matches!(
+                    e,
+                    Problem::ContextTooSmall | Problem::Refused | Problem::Other(_)
+                ) {
+                    self.history.pop_if(|m| matches!(m, Message::User(..)));
+                }
+                return emit(Event::Failed(e));
+            }
         };
-        self.last_input = reply.usage.input.unwrap_or_default();
+        if let Some(input) = reply.usage.input {
+            self.last_input = input;
+        }
         if let Some(cut) = reply.cut {
             emit(Event::Text(cut.note().into()));
         }
@@ -474,11 +512,7 @@ impl Conversation {
         }
     }
 
-    fn compact(&mut self, turn: &Turn<'_>, emit: &dyn Fn(Event)) {
-        let boundary = self.boundary();
-        if boundary == 0 {
-            return;
-        }
+    fn compact(&mut self, boundary: usize, turn: &Turn<'_>, emit: &dyn Fn(Event)) {
         emit(Event::Compacting);
         let mut kept = self.history.split_off(boundary);
         self.history

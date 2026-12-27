@@ -1,7 +1,7 @@
 use super::super::note_rows::{Row, Rows};
 use super::{column, *};
 
-fn fetch_page_annotation(
+pub(super) fn fetch_page_annotation(
     viewer: &PdfViewer,
     page: usize,
     id: String,
@@ -199,52 +199,6 @@ impl PdfWindow {
         self.viewer_update(PdfMessage::GoTo { page, point })
     }
 
-    pub(super) fn apply_note_color(
-        &mut self,
-        page: usize,
-        id: String,
-        color: Rgb,
-    ) -> Task<Message> {
-        if !self.can_edit_page_note(page) {
-            return Task::none();
-        }
-        // Optimistically reflect the chosen colour in the sidebar snapshot immediately.
-        if let Some((_, notes)) = self.notes.iter_mut().find(|(p, _)| *p == page)
-            && let Some(note) = notes.iter_mut().find(|n| n.id == id)
-        {
-            note.style.color = Some(color);
-        }
-        if self
-            .viewer()
-            .and_then(|viewer| viewer.annotation(page, &id))
-            .is_some()
-        {
-            self.latest_note_color.remove(&(page, id.clone()));
-            return self.viewer_update(PdfMessage::Editing(EditMessage::SetNoteColor {
-                page,
-                id,
-                color,
-            }));
-        }
-        // Off-screen page not cached yet: ask the PDF worker for the exact annotation,
-        // and count this accepted edit as pending until NoteColorReady lands so Close,
-        // Quit, Export, Print and native Share all wait for it.
-        self.note_color_ticket = self.note_color_ticket.wrapping_add(1);
-        let ticket = self.note_color_ticket;
-        self.latest_note_color.insert((page, id.clone()), ticket);
-        let task_id = id.clone();
-        let task = fetch_page_annotation(self.viewer().unwrap(), page, id, move |annotation| {
-            Message::NoteColorReady {
-                id: task_id,
-                color,
-                ticket,
-                annotation,
-            }
-        });
-        self.pending_note_colors += 1;
-        task
-    }
-
     pub(super) fn edit_sidebar_note(&mut self, page: usize, id: String) -> Task<Message> {
         if !self.can_edit_page_note(page) {
             return Task::none();
@@ -288,9 +242,8 @@ impl PdfWindow {
         responsive(move |size| self.notes_at(viewer, size)).into()
     }
 
-    fn notes_at<'a>(&'a self, viewer: &'a PdfViewer, size: iced::Size) -> Element<'a, Message> {
-        let all_notes: Vec<_> = self
-            .notes
+    fn sidebar_notes(&self) -> Vec<(usize, &Annotation)> {
+        self.notes
             .iter()
             .flat_map(|(page, notes)| {
                 notes
@@ -298,7 +251,43 @@ impl PdfWindow {
                     .filter(|annotation| Self::note_in_sidebar(annotation))
                     .map(move |note| (*page, note))
             })
+            .collect()
+    }
+
+    /// The notes the filter lets through, as positions in `all`: each
+    /// folder's, then those in none.
+    fn filed_notes(&self, all: &[(usize, &Annotation)]) -> (Vec<Vec<usize>>, Vec<usize>) {
+        let mut loose: Vec<usize> = (0..all.len())
+            .filter(|&index| self.note_filter.matches(&all[index].1.kind))
             .collect();
+        let folders = (self.note_folders.iter())
+            .map(|folder| {
+                let names: std::collections::HashSet<_> = folder.notes.iter().collect();
+                loose
+                    .extract_if(.., |index| {
+                        let note = all[*index].1;
+                        note.named && names.contains(&note.id)
+                    })
+                    .collect()
+            })
+            .collect();
+        (folders, loose)
+    }
+
+    /// The note cards in the order the sidebar shows them.
+    pub(super) fn shown_notes(&self) -> Vec<(usize, String)> {
+        let all = self.sidebar_notes();
+        let (folders, loose) = self.filed_notes(&all);
+        (self.note_folders.iter().zip(folders))
+            .filter(|(folder, _)| !folder.collapsed)
+            .flat_map(|(_, entries)| entries)
+            .chain(loose)
+            .map(|index| (all[index].0, all[index].1.id.clone()))
+            .collect()
+    }
+
+    fn notes_at<'a>(&'a self, viewer: &'a PdfViewer, size: iced::Size) -> Element<'a, Message> {
+        let all_notes = self.sidebar_notes();
         let total_count = all_notes.len();
         if total_count == 0 && self.note_folders.is_empty() {
             return component::empty_state(
@@ -307,12 +296,8 @@ impl PdfWindow {
                 crate::fl!("markup-notes-empty-hint"),
             );
         }
-        let notes: Vec<_> = all_notes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (_, note))| self.note_filter.matches(&note.kind).then_some(index))
-            .collect();
-        let shown_count = notes.len();
+        let (folders, loose) = self.filed_notes(&all_notes);
+        let shown_count = loose.len() + folders.iter().map(Vec::len).sum::<usize>();
         let mut heights = Rows::new(self, size);
         let card = |heights: &mut Rows<'_>, index: usize, inset| {
             let (page, annotation) = all_notes[index];
@@ -339,17 +324,7 @@ impl PdfWindow {
             )
         };
         let mut rows = column![].spacing(4);
-        let mut filed = std::collections::HashSet::new();
-        for folder in &self.note_folders {
-            let names: std::collections::HashSet<_> = folder.notes.iter().collect();
-            let entries: Vec<_> = notes
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    let note = all_notes[index].1;
-                    note.named && names.contains(&note.id) && filed.insert(note.id.as_str())
-                })
-                .collect();
+        for (folder, entries) in self.note_folders.iter().zip(folders) {
             if self.note_filter != super::super::NoteFilter::All && entries.is_empty() {
                 continue;
             }
@@ -365,12 +340,8 @@ impl PdfWindow {
             }
         }
         rows = rows.extend(
-            notes
+            loose
                 .into_iter()
-                .filter(|&index| {
-                    let note = all_notes[index].1;
-                    !note.named || !filed.contains(note.id.as_str())
-                })
                 .map(|item| card(&mut heights, item, false)),
         );
         if shown_count == 0 && self.note_filter != super::super::NoteFilter::All {
@@ -625,10 +596,6 @@ pub(in crate::pdf::window) fn note_entry<'a>(
     };
     let body: Element<'_, Message> = if annotation.contents.trim().is_empty() {
         snippet_line(fallback, titled).style(hint_style).into()
-    } else if expanded {
-        snippet_line(annotation.contents.as_str(), titled)
-            .wrapping(text::Wrapping::WordOrGlyph)
-            .into()
     } else {
         responsive(move |size| {
             iced::widget::lazy(
@@ -636,9 +603,10 @@ pub(in crate::pdf::window) fn note_entry<'a>(
                     &annotation.contents,
                     size.width.to_bits(),
                     titled,
+                    expanded,
                     crate::fl!("reading-note-more"),
                 ),
-                move |_| note_snippet(&annotation.contents, size.width, titled),
+                move |_| note_snippet(&annotation.contents, size.width, titled, expanded),
             )
             .into()
         })
@@ -650,7 +618,7 @@ pub(in crate::pdf::window) fn note_entry<'a>(
         column![
             note_line(title)
                 .font(semibold())
-                .wrapping(text::Wrapping::Word),
+                .wrapping(text::Wrapping::WordOrGlyph),
             body
         ]
         .into()
@@ -750,7 +718,9 @@ pub(in crate::pdf::window) fn note_entry<'a>(
     let meta = sidebar_cards::meta(link, edit, delete);
     let content = row![marker, column![body, meta].width(Fill).spacing(2)].spacing(10);
     let content: Element<'_, Message> = if annotation.named {
-        note_folders_ui::note_gesture(content.into(), page, id.clone())
+        let edit = matches!(annotation.kind, Kind::Note | Kind::FreeText)
+            .then(|| Message::EditSidebarNote(page, id.clone()));
+        note_folders_ui::note_gesture(content.into(), page, id.clone(), edit)
     } else {
         content.into()
     };
@@ -891,10 +861,25 @@ pub(super) fn fade_words(line: &str) -> impl Iterator<Item = (&str, f32)> {
     })
 }
 
-fn note_snippet(contents: &str, width: f32, titled: bool) -> Element<'static, Message> {
+fn note_snippet(
+    contents: &str,
+    width: f32,
+    titled: bool,
+    expanded: bool,
+) -> Element<'static, Message> {
     let more = crate::fl!("reading-note-more");
-    let chip_width = ui::font::measure(&more, Type::LabelSmall) * (10.5 / 11.) + 24.;
+    let chip_width = ui::font::measure_at(&more, 10.5, semibold()).ceil() + 24.;
     let (mut lines, overflow) = collapsed_note(contents, width, chip_width, titled);
+    if expanded {
+        let less = (overflow || contents.trim().contains('\n'))
+            .then(|| sidebar_cards::chip(crate::fl!("reading-note-less"), Icon::ExpandLess));
+        return column![
+            snippet_line(contents.to_owned(), titled).wrapping(text::Wrapping::WordOrGlyph)
+        ]
+        .extend(less)
+        .spacing(4)
+        .into();
+    }
     let last = overflow.then(|| lines.pop()).flatten();
     let result = column(lines.into_iter().map(|line| {
         snippet_line(line, titled)
@@ -904,28 +889,7 @@ fn note_snippet(contents: &str, width: f32, titled: bool) -> Element<'static, Me
     let Some(last) = last else {
         return result.into();
     };
-    let chip = container(
-        row![
-            text(more).font(semibold()).size(10.5),
-            icon::icon(Icon::ChevronRight, 10),
-        ]
-        .spacing(2)
-        .align_y(Center),
-    )
-    .padding([0, 6])
-    .height(16)
-    .align_y(Center)
-    .style(|theme| {
-        let accent = bar::accent(theme);
-        container::Style::default()
-            .color(accent)
-            .background(accent.scale_alpha(if theme.extended_palette().is_dark {
-                0.18
-            } else {
-                0.12
-            }))
-            .border(iced::border::rounded(8))
-    });
+    let chip = sidebar_cards::chip(more, Icon::ChevronRight);
     let mut words = row![];
     let plain = last.split_whitespace().count().saturating_sub(FADE.len());
     if plain > 0 {

@@ -110,6 +110,7 @@ impl ImageWindow {
             live_reload_in_flight: false,
             export_picker_open: 0,
             exports_running: 0,
+            select_after_save: None,
         };
         let task = window.load_next();
         (window, task)
@@ -173,6 +174,7 @@ impl ImageWindow {
                         == Some(crate::ui::reading::controls::Panel::Split)))
             || self.laser.options_open
             || self.chrome.name.is_some()
+            || self.chrome.rename_target.is_some()
             || self.reverting()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()
@@ -181,16 +183,7 @@ impl ImageWindow {
                 .is_some_and(|m| m.window.blocks_title_bar_drag())
     }
 
-    pub fn laser_wants_frames(&self) -> bool {
-        self.laser.wants_frames()
-    }
-
-    pub fn prune_laser(&mut self, now: Instant) {
-        self.laser.prune(now);
-    }
-
-    /// Whether the current Photo/SVG can safely reload from disk without
-    /// discarding any user edit, pending save/metadata change, or active dialog.
+    /// A live reload must preserve edits, saves and open dialogs.
     pub(in super::super) fn can_live_reload_current(&self) -> bool {
         let index = self.current;
         let Some(item) = self.items.get(index) else {
@@ -198,6 +191,7 @@ impl ImageWindow {
         };
         if !self.item_decoded(index)
             || self.item_is_early_preview(index)
+            || self.turned_svg(index)
             || self.item_is_marked(index)
             || self.saves_running.iter().any(|&(i, ..)| i == index)
             || self.pending_edits.iter().any(|(i, _, _)| *i == index)
@@ -215,9 +209,6 @@ impl ImageWindow {
             || self.close_prompt
             || self.unsaved_prompt
         {
-            return false;
-        }
-        if self.chrome.rename_target.is_some() {
             return false;
         }
         if let ItemState::Loaded(shown) = &item.state
@@ -288,6 +279,10 @@ impl ImageWindow {
         item.fitted = None;
         item.fitted_failed = None;
         self.last_shown = None;
+        // These describe the file as it was.
+        self.selection = None;
+        self.inspector = None;
+        self.color = ColorAdjust::default();
         let copy = image.reduced.take();
         let mut shown = Box::new(Shown::new(image));
         let reduced = queue_reduced(index, load_id, &mut shown, copy);
@@ -295,7 +290,12 @@ impl ImageWindow {
         item.early = None;
         self.frame = 0;
         self.next_frame = None;
-        Task::batch([reduced, self.schedule(), self.restart_animation()])
+        Task::batch([
+            reduced,
+            self.schedule(),
+            self.restart_animation(),
+            self.refresh_inspector(),
+        ])
     }
 
     pub(super) fn on_loaded(

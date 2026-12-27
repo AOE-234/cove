@@ -146,12 +146,6 @@ where
         self
     }
 
-    /// Sets whether the [`Tooltip`] is snapped within the viewport.
-    pub fn snap_within_viewport(mut self, snap: bool) -> Self {
-        self.snap_within_viewport = snap;
-        self
-    }
-
     /// Sets the style of the [`Tooltip`].
     #[must_use]
     pub fn style(
@@ -162,14 +156,6 @@ where
         Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
     {
         self.class = (Box::new(style) as container::StyleFn<'a, Theme>).into();
-        self
-    }
-
-    /// Sets the style class of the [`Tooltip`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
         self
     }
 }

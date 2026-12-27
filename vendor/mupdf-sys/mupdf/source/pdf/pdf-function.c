@@ -1083,6 +1083,11 @@ interpolate_sample(pdf_function_sa *func, int *scale, int *e0, int *e1, float *e
 	idx0 = e0[dim] * scale[dim] + idx;
 	idx1 = e1[dim] * scale[dim] + idx;
 
+	/* Cove: on a sample, both sides are the same. Working each one out would
+	 * double the work for every input, and a function may have 32. */
+	if (e0[dim] == e1[dim])
+		return dim == 0 ? func->samples[idx0] : interpolate_sample(func, scale, e0, e1, efrac, dim - 1, idx0);
+
 	if (dim == 0)
 	{
 		a = func->samples[idx0];

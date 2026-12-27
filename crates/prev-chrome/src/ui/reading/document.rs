@@ -435,11 +435,16 @@ pub fn menu_padded<'a, M: Clone + 'a>(
     inset: f32,
 ) -> Element<'a, M> {
     let rows = super::popover::menu_rows(content.width(Fill).into());
+    // The rows scroll between the rounded corners, never into them.
     let body = reading_scroll::decorate(
-        reading_scroll::scroll(container(rows).padding(inset), Kind::Menu).width(Fill),
+        reading_scroll::scroll(container(rows).padding([0., inset]), Kind::Menu).width(Fill),
         Kind::Menu,
     );
-    container(body).width(width).style(bar::menu_surface).into()
+    container(body)
+        .width(width)
+        .padding([inset, 0.])
+        .style(bar::menu_surface)
+        .into()
 }
 
 pub fn menu_label<'a, M: 'a>(label: String) -> Element<'a, M> {

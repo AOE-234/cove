@@ -383,6 +383,12 @@ typedef struct
 	int (*text_filter)(fz_context *ctx, void *opaque, int *ucsbuf, int ucslen, fz_matrix trm, fz_matrix ctm, fz_rect bbox, int tr, float ca, float CA);
 	void (*after_text_object)(fz_context *ctx, void *opaque, pdf_document *doc, pdf_processor *chain, fz_matrix ctm);
 	int (*culler)(fz_context *ctx, void *opaque, fz_rect bbox, fz_cull_type type);
+	/* Cove: also visit the images inside soft mask groups. Called with 1
+	 * before the group's content and 0 after it. NULL leaves groups alone. */
+	void (*mask_group)(fz_context *ctx, void *opaque, int inside);
+	/* Cove: how many letters and pictures the filters above took out or
+	 * changed, in this content and in the forms it draws. */
+	int removed;
 }
 pdf_sanitize_filter_options;
 

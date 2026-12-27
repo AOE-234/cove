@@ -426,18 +426,22 @@ impl PdfWindow {
     }
 }
 
+/// No `edit`: a second click closes the card.
 pub(super) fn note_gesture<'a>(
     content: Element<'a, Message>,
     page: usize,
     id: String,
+    edit: Option<Message>,
 ) -> Element<'a, Message> {
-    let hit = canvas(CardPress { page, id }).height(Fill).width(Fill);
+    let hit = canvas(CardPress { page, id, edit });
+    let hit = hit.height(Fill).width(Fill);
     iced::widget::stack![content].push_under(hit).into()
 }
 
 struct CardPress {
     page: usize,
     id: String,
+    edit: Option<Message>,
 }
 
 #[derive(Default)]
@@ -470,14 +474,10 @@ impl canvas::Program<Message> for CardPress {
                 let at = state.position.or(cursor.position())?;
                 let click = Click::new(at, Button::Left, state.last_click);
                 state.last_click = Some(click);
-                if matches!(click.kind(), Kind::Double) {
-                    return Some(
-                        canvas::Action::publish(Message::EditSidebarNote(
-                            self.page,
-                            self.id.clone(),
-                        ))
-                        .and_capture(),
-                    );
+                if matches!(click.kind(), Kind::Double)
+                    && let Some(edit) = &self.edit
+                {
+                    return Some(canvas::Action::publish(edit.clone()).and_capture());
                 }
                 Some(
                     canvas::Action::publish(Message::NoteCardPressed(

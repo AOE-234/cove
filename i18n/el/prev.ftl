@@ -27,28 +27,22 @@ settings-appearance = Εμφάνιση
 settings-colors = Χρώματα
 settings-windows = Παράθυρα
 settings-default-app = Προεπιλεγμένη εφαρμογή
-settings-default-app-label = Άνοιγμα αρχείων με το prev
+settings-default-app-label = Άνοιγμα αρχείων με το Cove
 settings-default-app-note-macos = Το macOS ζητά επιβεβαίωση για κάθε τύπο: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP και AVIF.
-settings-default-app-status = Τύποι αρχείων που ανοίγουν με το prev: { $set } από { $total }.
+settings-default-app-status = Τύποι αρχείων που ανοίγουν με το Cove: { $set } από { $total }.
 settings-default-app-button = Ορισμός ως προεπιλογής
-settings-default-app-no-bundle = Ανοίξτε το prev από το prev.app για να το ορίσετε ως προεπιλογή.
-settings-default-app-failed = Δεν ήταν δυνατός ο ορισμός του prev ως προεπιλογής: { $error }
+settings-default-app-no-bundle = Ανοίξτε το Cove από το Cove.app για να το ορίσετε ως προεπιλογή.
+settings-default-app-failed = Δεν ήταν δυνατός ο ορισμός του Cove ως προεπιλογής: { $error }
 settings-storage = Χώρος αποθήκευσης
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Επιλογή
 markup-tool-area = Ορθογώνια επιλογή
-markup-tool-sketch = Σκίτσο
-markup-tool-draw = Σχεδίαση
-markup-tool-shapes = Σχήματα
-markup-tool-text-box = Πλαίσιο κειμένου
 markup-tool-highlight = Επισήμανση
 markup-tool-note = Σημείωση
 markup-tool-sign = Υπογραφή
 markup-tool-redact = Απόκρυψη
-markup-apply = Εφαρμογή
 markup-apply-redactions = Εφαρμογή αποκρύψεων
 markup-shape-style = Στιλ σχήματος
 markup-border-color = Χρώμα περιγράμματος
@@ -56,7 +50,6 @@ markup-fill-color = Χρώμα γεμίσματος
 markup-text-style = Στιλ κειμένου
 markup-text-bold = Έντονα
 markup-text-italic = Πλάγια
-markup-text-box-color = Χρώμα πλαισίου
 markup-delete = Διαγραφή
 markup-undo = Αναίρεση
 markup-redo = Επανάληψη
@@ -129,14 +122,14 @@ signature-no-data-folder = δεν υπάρχει φάκελος δεδομένω
 signature-removing-stopped = η αφαίρεση διακόπηκε
 signature-saving-stopped = η αποθήκευση διακόπηκε
 signature-reading-stopped = η ανάγνωση διακόπηκε
-signature-not-an-image = το αρχείο δεν είναι εικόνα που μπορεί να διαβάσει το prev
+signature-not-an-image = το αρχείο δεν είναι εικόνα που μπορεί να διαβάσει το Cove
 signature-no-frames = η εικόνα δεν έχει καρέ
 signature-not-found = δεν βρέθηκε υπογραφή στην εικόνα
 
 ## Dragging
 
 drag-pages-need-document = Οι σελίδες μπορούν να αφεθούν μόνο σε έγγραφο.
-drag-image-unsupported = Το prev δεν μπορεί να ανοίξει αυτήν την εικόνα.
+drag-image-unsupported = Το Cove δεν μπορεί να ανοίξει αυτήν την εικόνα.
 drag-area-failed = Δεν ήταν δυνατή η μεταφορά της περιοχής: { $error }
 drag-pages-failed = Δεν ήταν δυνατή η μεταφορά των σελίδων: { $error }
 drag-start-failed = Δεν ήταν δυνατή η έναρξη της μεταφοράς.
@@ -144,12 +137,11 @@ drag-file-pages = Σελίδες
 drag-file-one-page = { $name } (σελίδα { $page })
 drag-file-page-range = { $name } (σελίδες { $first }–{ $last })
 drag-file-image = Εικόνα
-}
 
 ## PDF window
 
 pdf-opening = Άνοιγμα…
-pdf-open-failed = Το prev δεν μπορεί να ανοίξει αυτό το έγγραφο
+pdf-open-failed = Το Cove δεν μπορεί να ανοίξει αυτό το έγγραφο
 pdf-no-pages = Το έγγραφο δεν έχει σελίδες.
 pdf-document-closed = το έγγραφο έκλεισε
 pdf-keep-original-failed = δεν ήταν δυνατή η διατήρηση της αρχικής έκδοσης: { $error }
@@ -255,8 +247,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Δεν ήταν δυνατή η διαγραφή των προηγούμενων εκδόσεων: { $error }
 pages-redact-title = Εφαρμογή αποκρύψεων;
 pages-redact-body = { $count ->
-    [one] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τη σήμανση απόκρυψης αφαιρούνται οριστικά από το έγγραφο και η σήμανση γίνεται μαύρο πλαίσιο. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το prev διαγράφονται.
-   *[other] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τις { $count } σημάνσεις απόκρυψης αφαιρούνται οριστικά από το έγγραφο και οι σημάνσεις γίνονται μαύρα πλαίσια. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το prev διαγράφονται.
+    [one] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τη σήμανση απόκρυψης αφαιρούνται οριστικά από το έγγραφο και η σήμανση γίνεται μαύρο πλαίσιο. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το Cove διαγράφονται.
+   *[other] Το κείμενο, οι εικόνες και τα σχέδια κάτω από τις { $count } σημάνσεις απόκρυψης αφαιρούνται οριστικά από το έγγραφο και οι σημάνσεις γίνονται μαύρα πλαίσια. Αυτό δεν αναιρείται και οι προηγούμενες εκδόσεις αυτού του αρχείου που διατηρεί το Cove διαγράφονται.
 }
 pages-redact-apply = Εφαρμογή
 
@@ -299,8 +291,8 @@ pages-export-stopped = η εξαγωγή διακόπηκε
 
 app-start-open = Άνοιγμα…
 app-viewer-missing = { $kind }: αυτό το πρόγραμμα προβολής δεν έχει υλοποιηθεί ακόμη.
-app-cannot-open = Το prev δεν μπορεί να ανοίξει αυτό το είδος αρχείου.
-app-cannot-read = Το prev δεν μπορεί να διαβάσει αυτό το αρχείο: { $error }
+app-cannot-open = Το Cove δεν μπορεί να ανοίξει αυτό το είδος αρχείου.
+app-cannot-read = Το Cove δεν μπορεί να διαβάσει αυτό το αρχείο: { $error }
 app-kind-pdf = Έγγραφο PDF
 app-kind-image = Εικόνα { $format }
 app-kind-svg = Σχέδιο SVG
@@ -350,7 +342,6 @@ dialog-filter-svg = Σχέδια SVG
 dialog-filter-markdown = Αρχεία Markdown
 dialog-choose-signatures = Επιλέξτε τον φάκελο υπογραφών
 dialog-choose-versions = Επιλέξτε τον φάκελο ιστορικού εκδόσεων
-dialog-choose-bookmarks = Επιλέξτε το αρχείο σελιδοδεικτών
 
 ## Command line
 
@@ -379,7 +370,6 @@ settings-appearance-system = Σύστημα
 settings-appearance-light = Φωτεινή
 settings-appearance-dark = Σκούρα
 settings-system-accent-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του συστήματος.
-settings-system-accent-none = Το σύστημα δεν έχει χρώμα έμφασης, οπότε το prev χρησιμοποιεί αυτό που έχει επιλεγεί παρακάτω.
 settings-accent-chosen-note = Τα χρώματα προκύπτουν από το χρώμα που έχει επιλεγεί παρακάτω.
 settings-animations = Κινούμενα εφέ
 settings-animations-note = Γραμμές και πλαίσια που γλιστρούν, σελίδες που κινούνται ομαλά και μενού και παράθυρα διαλόγου που εμφανίζονται απαλά.
@@ -392,14 +382,14 @@ settings-storage-versions = Φάκελος ιστορικού εκδόσεων
 settings-storage-bookmarks = Αρχείο σελιδοδεικτών
 settings-storage-apply = Εφαρμογή
 settings-storage-choose = Επιλογή…
-settings-storage-note = Τα αρχεία που βρίσκονται ήδη σε παλιά θέση μένουν εκεί· μετακινήστε τα για να συνεχίσετε να τα χρησιμοποιείτε. Οι ρυθμίσεις της εφαρμογής prev αποθηκεύονται στο { $file }.
+settings-storage-note = Τα αρχεία που βρίσκονται ήδη σε παλιά θέση μένουν εκεί· μετακινήστε τα για να συνεχίσετε να τα χρησιμοποιείτε. Οι ρυθμίσεις της εφαρμογής Cove αποθηκεύονται στο { $file }.
 settings-save-failed = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων: { $error }
 settings-no-location = Δεν υπάρχει θέση για τις ρυθμίσεις: η μεταβλητή HOME δεν έχει οριστεί
-settings-full-path = Χρησιμοποιήστε πλήρη διαδρομή, π.χ. ~/Documents/prev.
+settings-full-path = Χρησιμοποιήστε πλήρη διαδρομή, π.χ. ~/Documents/Cove.
 settings-path-is-folder = Το { $path } είναι φάκελος, όχι αρχείο.
 settings-folder-missing = Ο φάκελος { $path } δεν υπάρχει. Δημιουργήστε τον πρώτα ή επιλέξτε έναν άλλο.
 settings-path-is-file = Το { $path } είναι αρχείο, όχι φάκελος.
-settings-cannot-write = Το prev δεν μπορεί να γράψει στο { $path }: { $error }.
+settings-cannot-write = Το Cove δεν μπορεί να γράψει στο { $path }: { $error }.
 
 ## Export dialog
 
@@ -408,8 +398,6 @@ export-format = Μορφή
 export-quality = Ποιότητα
 export-size = Μέγεθος
 export-choose = Εξαγωγή…
-export-menu-export = Εξαγωγή…
-export-menu-print = Εκτύπωση…
 export-format-webp = WebP (χωρίς απώλειες)
 export-format-unknown = εικόνα
 export-quality-low = Χαμηλή
@@ -426,8 +414,6 @@ export-stopped = η εξαγωγή διακόπηκε
 
 ## Image window
 
-image-marked-no-edit = Δεν είναι δυνατή η επεξεργασία εικόνων με σήμανση. Εξαγάγετε την εικόνα για να κρατήσετε τη σήμανση ή διαγράψτε τη σήμανση και κλείστε τη γραμμή σήμανσης.
-
 image-loading-stopped = η φόρτωση διακόπηκε
 image-reverting-stopped = η επαναφορά διακόπηκε
 image-rendering-stopped = η απόδοση διακόπηκε
@@ -440,7 +426,6 @@ image-keep-original-failed = Δεν ήταν δυνατή η διατήρηση 
 image-save-failed = Δεν ήταν δυνατή η αποθήκευση του { $path }: { $error }
 image-markup-start-failed = Δεν ήταν δυνατή η έναρξη της σήμανσης: { $error }
 image-cannot-edit = Δεν είναι δυνατή η επεξεργασία κινούμενων εικόνων και σχεδίων SVG.
-image-cannot-mark-up = Δεν είναι δυνατή η σήμανση σε κινούμενες εικόνες και σχέδια SVG.
 image-mark-up-wait = Περιμένετε να ολοκληρωθεί η επεξεργασία και μετά προσθέστε σήμανση.
 image-crop-needs-selection = Σύρετε πρώτα μια επιλογή (εργαλείο Επιλογή) και μετά περικόψτε.
 image-size-needed = Εισαγάγετε πλάτος και ύψος σε εικονοστοιχεία.
@@ -450,7 +435,7 @@ image-cannot-export-animation = Οι κινούμενες εικόνες δεν 
 image-drop-pages = Οι σελίδες μπορούν να αφεθούν μόνο σε έγγραφο.
 image-drag-failed = Δεν ήταν δυνατή η έναρξη της μεταφοράς.
 image-picture-save-failed = Δεν ήταν δυνατή η αποθήκευση της εικόνας στον φάκελο Λήψεις.
-image-open-failed = Το prev δεν μπορεί να ανοίξει αυτήν την εικόνα
+image-open-failed = Το Cove δεν μπορεί να ανοίξει αυτήν την εικόνα
 image-opening = Άνοιγμα…
 image-name-mismatch-title = Το όνομα δεν ταιριάζει με τη μορφή
 image-name-mismatch = Το «{ $name }» θα αποθηκευτεί ως αρχείο { $format }, αλλά το όνομά του τελειώνει σε .{ $extension }. Άλλες εφαρμογές ίσως να μην μπορούν να το ανοίξουν.
@@ -511,7 +496,7 @@ image-close-anyway = Κλείσιμο παρ’ όλα αυτά
 ## Markdown
 
 markdown-reading-stopped = η ανάγνωση διακόπηκε
-markdown-read-failed = Το prev δεν μπορεί να διαβάσει αυτό το αρχείο
+markdown-read-failed = Το Cove δεν μπορεί να διαβάσει αυτό το αρχείο
 markdown-draw-failed = Δεν ήταν δυνατή η σχεδίαση του εγγράφου
 markdown-export-size = Ολόκληρο το έγγραφο, { $width } × { $height } εικονοστοιχεία
 markdown-match = { $current } από { $total }
@@ -593,7 +578,7 @@ error-exif-malformed = τα δεδομένα EXIF είναι κατεστραμ�
 error-settings-read = δεν είναι δυνατή η ανάγνωση των ρυθμίσεων: { $detail }
 error-settings-invalid = μη έγκυρες ρυθμίσεις: { $detail }
 error-remove-location = δεν ήταν δυνατή η αφαίρεση της τοποθεσίας: { $error }
-error-location-unsupported = οι πληροφορίες τοποθεσίας μπορούν να αφαιρεθούν από αρχεία JPEG, PNG, WebP και TIFF
+error-location-unsupported = οι πληροφορίες τοποθεσίας μπορούν να αφαιρεθούν από αρχεία JPEG, PNG, HEIC, WebP και TIFF
 error-xmp-unsupported = οι λέξεις-κλειδιά και οι περιγραφές μπορούν να αποθηκευτούν μόνο σε αρχεία JPEG, PNG και WebP
 
 ## Formats
@@ -601,13 +586,13 @@ error-xmp-unsupported = οι λέξεις-κλειδιά και οι περιγ�
 format-camera-raw = RAW κάμερας
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Πληροφορίες για το prev
+menu-about = Πληροφορίες για το Cove
 menu-settings = Ρυθμίσεις…
 menu-services = Υπηρεσίες
-menu-hide = Απόκρυψη prev
+menu-hide = Απόκρυψη Cove
 menu-hide-others = Απόκρυψη άλλων
 menu-show-all = Εμφάνιση όλων
-menu-quit = Τερματισμός prev
+menu-quit = Τερματισμός Cove
 menu-file = Αρχείο
 menu-open = Άνοιγμα…
 menu-clear-recent = Εκκαθάριση μενού
@@ -627,8 +612,6 @@ menu-find-next = Εύρεση επόμενου
 menu-find-previous = Εύρεση προηγούμενου
 menu-view = Προβολή
 menu-hide-sidebar = Απόκρυψη πλαϊνής στήλης
-menu-thumbnails = Μικρογραφίες
-menu-contents = Πίνακας περιεχομένων
 menu-notes = Επισημάνσεις και σημειώσεις
 menu-bookmarks = Σελιδοδείκτες
 menu-zoom-in = Μεγέθυνση
@@ -638,7 +621,6 @@ menu-zoom-to-fit = Ζουμ για προσαρμογή
 menu-inspector = Εμφάνιση επιθεωρητή
 menu-slideshow = Παρουσίαση
 menu-full-screen = Είσοδος σε πλήρη οθόνη
-menu-exit-full-screen = Έξοδος από πλήρη οθόνη
 menu-go = Μετάβαση
 menu-next-page = Επόμενη σελίδα
 menu-previous-page = Προηγούμενη σελίδα
@@ -662,40 +644,28 @@ menu-bring-all-to-front = Μεταφορά όλων μπροστά
 settings-tab-general = Γενικά
 settings-tab-agents = Πράκτορες
 settings-allow-outside-control = Να επιτρέπεται ο εξωτερικός έλεγχος
-settings-allow-outside-control-note = Πράκτορες AI μπορούν να διαβάζουν και να αλλάζουν τα αρχεία σας στο prev, μέσω του prev --mcp. Το prev ρωτά πριν από κάθε νέο πράκτορα.
+settings-allow-outside-control-note = Πράκτορες AI μπορούν να διαβάζουν και να αλλάζουν τα αρχεία σας στο Cove, μέσω του prev --mcp. Το Cove ρωτά πριν από κάθε νέο πράκτορα.
 # $agents is a list of agent names.
 settings-allowed-agents = Επιτρέπονται: { $agents }
 settings-forget-agents = Διαγραφή
 # $agent is the agent's name.
-agent-prompt-title = Να επιτραπεί στο { $agent } να ελέγχει το prev;
-agent-prompt-body = Το { $agent } ζητά να χρησιμοποιήσει τον εξωτερικό έλεγχο του prev, για να διαβάζει τα ανοιχτά αρχεία σας και να τα αλλάζει. Μπορείτε να απενεργοποιήσετε τον εξωτερικό έλεγχο στις Ρυθμίσεις.
+agent-prompt-title = Να επιτραπεί στο { $agent } να ελέγχει το Cove;
+agent-prompt-body = Το { $agent } ζητά να χρησιμοποιήσει τον εξωτερικό έλεγχο του Cove, για να διαβάζει τα ανοιχτά αρχεία σας και να τα αλλάζει. Μπορείτε να απενεργοποιήσετε τον εξωτερικό έλεγχο στις Ρυθμίσεις.
 agent-prompt-allow = Να επιτραπεί
 agent-prompt-deny = Να μην επιτραπεί
 settings-ask-before-note = Ερώτηση πριν από τις εξής ενέργειες ενός πράκτορα:
 settings-ask-reading = Ανάγνωση αρχείου
 settings-ask-viewing = Αλλαγή προβολής ή παραθύρου
 settings-ask-marking-up = Σήμανση αρχείου
-settings-ask-editing = Επεξεργασία αρχείου
-settings-ask-signing = Υπογραφή αρχείου
-settings-ask-redacting = Εφαρμογή αποκρύψεων
-settings-ask-exporting = Εξαγωγή αρχείου
-settings-ask-printing = Εκτύπωση αρχείου
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Να επιτραπεί στο { $agent } να διαβάσει αυτό το αρχείο;
 agent-ask-view = Να επιτραπεί στο { $agent } να αλλάξει την προβολή;
 agent-ask-markup = Να επιτραπεί στο { $agent } να προσθέσει σήμανση σε αυτό το αρχείο;
-agent-ask-edit = Να επιτραπεί στο { $agent } να επεξεργαστεί αυτό το αρχείο;
-agent-ask-sign = Να επιτραπεί στο { $agent } να υπογράψει αυτό το αρχείο;
-agent-ask-redact = Να επιτραπεί στο { $agent } να εφαρμόσει αποκρύψεις;
-agent-ask-export = Να επιτραπεί στο { $agent } να εξαγάγει αυτό το αρχείο;
-agent-ask-print = Να επιτραπεί στο { $agent } να εκτυπώσει αυτό το αρχείο;
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = Το { $agent } ζητά να χρησιμοποιήσει το «{ $tool }». Στις Ρυθμίσεις επιλέγετε για τι ρωτά το prev.
-agent-ask-final = Αυτό δεν μπορεί να αναιρεθεί.
+agent-ask-body = Το { $agent } ζητά να χρησιμοποιήσει το «{ $tool }». Στις Ρυθμίσεις επιλέγετε για τι ρωτά το Cove.
 
 ## The assistant
 settings-tab-assistant = Βοηθός
-settings-assistant-note = Τα μοντέλα με τα οποία μπορεί να μιλά ο πίνακας του βοηθού. Τα κλειδιά φυλάσσονται στην κλειδοθήκη του συστήματος.
 settings-assistant-none = Δεν υπάρχουν ακόμη μοντέλα. Προσθέστε ένα παρακάτω: ένα τοπικό μοντέλο, όπως ένα του Ollama, μένει σε αυτόν τον υπολογιστή· ένα μοντέλο cloud χρειάζεται κλειδί API από τον πάροχό του.
 settings-assistant-in-use = Σε χρήση
 settings-assistant-use = Χρήση
@@ -723,7 +693,7 @@ settings-assistant-change-key = Αλλαγή κλειδιού
 settings-assistant-key-refused = Ο πάροχος { $provider } απέρριψε αυτό το κλειδί. Ελέγξτε ότι αντιγράφηκε ολόκληρο, από τον σωστό λογαριασμό.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = Ο διακομιστής { $provider } εκτελείται στη διεύθυνση { $address }.
-settings-assistant-no-server = Το prev δεν βρήκε διακομιστή { $provider } σε λειτουργία σε αυτόν τον υπολογιστή. Ξεκινήστε τον ή δώστε τη διεύθυνσή του παρακάτω.
+settings-assistant-no-server = Το Cove δεν βρήκε διακομιστή { $provider } σε λειτουργία σε αυτόν τον υπολογιστή. Ξεκινήστε τον ή δώστε τη διεύθυνσή του παρακάτω.
 settings-assistant-get-server = Λήψη { $provider }
 settings-assistant-look-again = Νέα αναζήτηση
 # Shows the address field, to use a server on another computer.
@@ -779,7 +749,7 @@ assistant-problem-rate-said = Ο πάροχος { $provider } ζητά να με
 assistant-problem-credit = Ο πάροχος { $provider } αναφέρει ότι ο λογαριασμός δεν έχει υπόλοιπο πίστωσης. Σε νέο λογαριασμό πρέπει πρώτα να αγοράσετε πίστωση στον ιστότοπο του παρόχου { $provider } για να λειτουργήσει το κλειδί· έπειτα δοκιμάστε ξανά.
 assistant-problem-model = Ο πάροχος { $provider } δεν έχει μοντέλο με το όνομα { $model }. Ελέγξτε το όνομά του στις Ρυθμίσεις.
 assistant-problem-unavailable = Ο πάροχος { $provider } είναι απασχολημένος ή αντιμετωπίζει προβλήματα. Δοκιμάστε ξανά σε λίγο.
-assistant-problem-unreachable = Το prev δεν μπόρεσε να συνδεθεί με τον πάροχο { $provider }. Ελέγξτε τη σύνδεσή σας ή ότι ο διακομιστής λειτουργεί.
+assistant-problem-unreachable = Το Cove δεν μπόρεσε να συνδεθεί με τον πάροχο { $provider }. Ελέγξτε τη σύνδεσή σας ή ότι ο διακομιστής λειτουργεί.
 assistant-problem-refused = Το μοντέλο { $model } αρνήθηκε να απαντήσει.
 # $message is what the provider said, untranslated.
 assistant-problem-other = Το μοντέλο { $model } δεν απάντησε: { $message }

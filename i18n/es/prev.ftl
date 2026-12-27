@@ -28,23 +28,18 @@ settings-appearance = Apariencia
 settings-colors = Colores
 settings-windows = Ventanas
 settings-default-app = App predeterminada
-settings-default-app-label = Abrir archivos con prev
+settings-default-app-label = Abrir archivos con Cove
 settings-default-app-note-macos = macOS te pide confirmar cada tipo: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP y AVIF.
-settings-default-app-status = { $set } de { $total } tipos de archivo se abren con prev.
+settings-default-app-status = { $set } de { $total } tipos de archivo se abren con Cove.
 settings-default-app-button = Establecer como predeterminada
-settings-default-app-no-bundle = Abre prev desde prev.app para establecerla como predeterminada.
-settings-default-app-failed = No se pudo establecer prev como predeterminada: { $error }
+settings-default-app-no-bundle = Abre Cove desde Cove.app para establecerla como predeterminada.
+settings-default-app-failed = No se pudo establecer Cove como predeterminada: { $error }
 settings-storage = Almacenamiento
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Seleccionar
 markup-tool-area = Selección rectangular
-markup-tool-sketch = Boceto
-markup-tool-draw = Dibujar
-markup-tool-shapes = Formas
-markup-tool-text-box = Cuadro de texto
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = Resaltar
 markup-tool-note = Nota
@@ -52,8 +47,6 @@ markup-tool-note = Nota
 markup-tool-sign = Firmar
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = Censurar
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = Aplicar
 markup-apply-redactions = Aplicar censuras
 markup-shape-style = Estilo de forma
 markup-border-color = Color del borde
@@ -61,7 +54,6 @@ markup-fill-color = Color de relleno
 markup-text-style = Estilo de texto
 markup-text-bold = Negrita
 markup-text-italic = Cursiva
-markup-text-box-color = Color del cuadro
 markup-delete = Eliminar
 markup-undo = Deshacer
 markup-redo = Rehacer
@@ -155,14 +147,14 @@ signature-no-data-folder = no hay carpeta de datos: HOME no está definido
 signature-removing-stopped = la eliminación se ha detenido
 signature-saving-stopped = el guardado se ha detenido
 signature-reading-stopped = la lectura se ha detenido
-signature-not-an-image = ese archivo no es una imagen que prev pueda leer
+signature-not-an-image = ese archivo no es una imagen que Cove pueda leer
 signature-no-frames = la imagen no tiene fotogramas
 signature-not-found = no se ha encontrado ninguna firma en la imagen
 
 ## Dragging
 
 drag-pages-need-document = Las páginas se pueden soltar en un documento.
-drag-image-unsupported = prev no puede abrir esta imagen.
+drag-image-unsupported = Cove no puede abrir esta imagen.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = No se ha podido arrastrar el área: { $error }
 drag-pages-failed = No se han podido arrastrar las páginas: { $error }
@@ -176,14 +168,11 @@ drag-file-page-range = { $name } (páginas { $first }–{ $last })
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = Imagen
-# Asked when PDF files are dropped on a document's page. $name is a
-# file name; $count is 2 or more.
-}
 
 ## PDF window
 
 pdf-opening = Abriendo…
-pdf-open-failed = prev no puede abrir este documento
+pdf-open-failed = Cove no puede abrir este documento
 pdf-no-pages = El documento no tiene páginas.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = el documento se ha cerrado
@@ -308,8 +297,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = No se han podido eliminar las versiones anteriores: { $error }
 pages-redact-title = ¿Aplicar las censuras?
 pages-redact-body = { $count ->
-    [one] El texto, las imágenes y los dibujos bajo la marca se eliminan del documento para siempre, y la marca se convierte en un recuadro negro. Esta acción no se puede deshacer, y se eliminan las versiones anteriores de este archivo que prev conserva.
-   *[other] El texto, las imágenes y los dibujos bajo las { $count } marcas se eliminan del documento para siempre, y las marcas se convierten en recuadros negros. Esta acción no se puede deshacer, y se eliminan las versiones anteriores de este archivo que prev conserva.
+    [one] El texto, las imágenes y los dibujos bajo la marca se eliminan del documento para siempre, y la marca se convierte en un recuadro negro. Esta acción no se puede deshacer, y se eliminan las versiones anteriores de este archivo que Cove conserva.
+   *[other] El texto, las imágenes y los dibujos bajo las { $count } marcas se eliminan del documento para siempre, y las marcas se convierten en recuadros negros. Esta acción no se puede deshacer, y se eliminan las versiones anteriores de este archivo que Cove conserva.
 }
 # Button that applies redactions.
 pages-redact-apply = Aplicar
@@ -362,8 +351,8 @@ pages-export-stopped = la exportación se ha detenido
 app-start-open = Abrir…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: este visor aún no está hecho.
-app-cannot-open = prev no puede abrir este tipo de archivo.
-app-cannot-read = prev no puede leer este archivo: { $error }
+app-cannot-open = Cove no puede abrir este tipo de archivo.
+app-cannot-read = Cove no puede leer este archivo: { $error }
 app-kind-pdf = Documento PDF
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = Imagen { $format }
@@ -418,7 +407,6 @@ dialog-filter-svg = Dibujos SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Elige la carpeta de firmas
 dialog-choose-versions = Elige la carpeta del historial de versiones
-dialog-choose-bookmarks = Elige el archivo de marcadores
 
 ## Command line
 
@@ -453,7 +441,6 @@ settings-appearance-system = Sistema
 settings-appearance-light = Claro
 settings-appearance-dark = Oscuro
 settings-system-accent-note = Los colores se crean a partir del color de acento del sistema.
-settings-system-accent-none = El sistema no tiene color de acento, así que prev usa el elegido abajo.
 settings-accent-chosen-note = Los colores se crean a partir del color elegido abajo.
 settings-animations = Animaciones
 settings-animations-note = Barras, paneles y páginas que se deslizan, y menús y diálogos que aparecen con un fundido suave.
@@ -467,14 +454,14 @@ settings-storage-bookmarks = Archivo de marcadores
 settings-storage-apply = Aplicar
 settings-storage-choose = Elegir…
 # $file is where the settings file is.
-settings-storage-note = Los archivos ya guardados en una ubicación anterior se quedan allí; muévelos para seguir usándolos. Los ajustes de prev se guardan en { $file }.
+settings-storage-note = Los archivos ya guardados en una ubicación anterior se quedan allí; muévelos para seguir usándolos. Los ajustes de Cove se guardan en { $file }.
 settings-save-failed = No se han podido guardar los ajustes: { $error }
 settings-no-location = No hay ubicación para los ajustes: HOME no está definido
-settings-full-path = Usa una ruta completa, como ~/Documents/prev.
+settings-full-path = Usa una ruta completa, como ~/Documents/Cove.
 settings-path-is-folder = { $path } es una carpeta, no un archivo.
 settings-folder-missing = No existe la carpeta { $path }. Créala primero o elige otra.
 settings-path-is-file = { $path } es un archivo, no una carpeta.
-settings-cannot-write = prev no puede escribir en { $path }: { $error }.
+settings-cannot-write = Cove no puede escribir en { $path }: { $error }.
 
 ## Export dialog
 
@@ -486,8 +473,6 @@ export-quality = Calidad
 export-size = Tamaño
 # Button that goes on to choose where to save the export.
 export-choose = Exportar…
-export-menu-export = Exportar…
-export-menu-print = Imprimir…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (sin pérdida)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -513,9 +498,6 @@ export-stopped = la exportación se ha detenido
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = Las imágenes con marcas no se pueden editar. Exporta para conservar las marcas, o elimínalas y cierra la barra de marcación.
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = la carga se ha detenido
 image-reverting-stopped = la restauración se ha detenido
@@ -529,7 +511,6 @@ image-keep-original-failed = No se ha podido conservar la versión original: { $
 image-save-failed = No se ha podido guardar { $path }: { $error }
 image-markup-start-failed = No se ha podido iniciar la marcación: { $error }
 image-cannot-edit = Las animaciones y los dibujos SVG no se pueden editar.
-image-cannot-mark-up = Las animaciones y los dibujos SVG no se pueden marcar.
 image-mark-up-wait = Espera a que termine la edición y luego marca.
 image-crop-needs-selection = Primero arrastra una selección (herramienta Seleccionar) y luego recorta.
 image-size-needed = Introduce un ancho y un alto en píxeles.
@@ -540,7 +521,7 @@ image-cannot-export-animation = Las animaciones aún no se pueden exportar.
 image-drop-pages = Las páginas se pueden soltar en un documento.
 image-drag-failed = No se ha podido empezar a arrastrar.
 image-picture-save-failed = No se ha podido guardar la imagen en tu carpeta Descargas.
-image-open-failed = prev no puede abrir esta imagen
+image-open-failed = Cove no puede abrir esta imagen
 image-opening = Abriendo…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = El nombre no coincide con el formato
@@ -619,7 +600,7 @@ image-close-anyway = Cerrar de todos modos
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = la lectura se ha detenido
-markdown-read-failed = prev no puede leer este archivo
+markdown-read-failed = Cove no puede leer este archivo
 markdown-draw-failed = No se ha podido dibujar el documento
 # Under the export's size choices.
 markdown-export-size = El documento completo, { $width } × { $height } píxeles
@@ -720,7 +701,7 @@ error-exif-malformed = los datos EXIF están mal formados
 error-settings-read = no se pueden leer los ajustes: { $detail }
 error-settings-invalid = ajustes no válidos: { $detail }
 error-remove-location = no se ha podido eliminar la ubicación: { $error }
-error-location-unsupported = la información de ubicación se puede eliminar de archivos JPEG, PNG, WebP y TIFF
+error-location-unsupported = la información de ubicación se puede eliminar de archivos JPEG, PNG, HEIC, WebP y TIFF
 error-xmp-unsupported = las palabras clave y las descripciones solo se pueden guardar en archivos JPEG, PNG y WebP
 
 ## Formats
@@ -729,13 +710,13 @@ error-xmp-unsupported = las palabras clave y las descripciones solo se pueden gu
 format-camera-raw = RAW de cámara
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Acerca de prev
+menu-about = Acerca de Cove
 menu-settings = Ajustes…
 menu-services = Servicios
-menu-hide = Ocultar prev
+menu-hide = Ocultar Cove
 menu-hide-others = Ocultar otros
 menu-show-all = Mostrar todo
-menu-quit = Salir de prev
+menu-quit = Salir de Cove
 menu-file = Archivo
 menu-open = Abrir…
 menu-clear-recent = Vaciar menú
@@ -755,8 +736,6 @@ menu-find-next = Buscar siguiente
 menu-find-previous = Buscar anterior
 menu-view = Visualización
 menu-hide-sidebar = Ocultar barra lateral
-menu-thumbnails = Miniaturas
-menu-contents = Tabla de contenido
 menu-notes = Resaltados y notas
 menu-bookmarks = Marcadores
 menu-zoom-in = Ampliar
@@ -766,7 +745,6 @@ menu-zoom-to-fit = Ajustar a la ventana
 menu-inspector = Mostrar inspector
 menu-slideshow = Pase de diapositivas
 menu-full-screen = Entrar en pantalla completa
-menu-exit-full-screen = Salir de pantalla completa
 menu-go = Ir
 menu-next-page = Página siguiente
 menu-previous-page = Página anterior
@@ -790,41 +768,29 @@ menu-bring-all-to-front = Traer todo al frente
 settings-tab-general = General
 settings-tab-agents = Agentes
 settings-allow-outside-control = Permitir el control externo
-settings-allow-outside-control-note = Los agentes de IA pueden leer y cambiar tus archivos en prev mediante prev --mcp. prev pregunta antes de cada agente nuevo.
+settings-allow-outside-control-note = Los agentes de IA pueden leer y cambiar tus archivos en Cove mediante prev --mcp. Cove pregunta antes de cada agente nuevo.
 # $agents is a list of agent names.
 settings-allowed-agents = Permitidos: { $agents }
 settings-forget-agents = Olvidar
 # $agent is the agent's name.
-agent-prompt-title = ¿Permitir que { $agent } controle prev?
-agent-prompt-body = { $agent } pide usar el control externo de prev para leer tus archivos abiertos y cambiarlos. Puedes desactivar el control externo en Ajustes.
+agent-prompt-title = ¿Permitir que { $agent } controle Cove?
+agent-prompt-body = { $agent } pide usar el control externo de Cove para leer tus archivos abiertos y cambiarlos. Puedes desactivar el control externo en Ajustes.
 agent-prompt-allow = Permitir
 agent-prompt-deny = No permitir
 settings-ask-before-note = Preguntar antes de que un agente:
 settings-ask-reading = Lea un archivo
 settings-ask-viewing = Cambie la visualización o una ventana
 settings-ask-marking-up = Añada marcas a un archivo
-settings-ask-editing = Edite un archivo
-settings-ask-signing = Firme un archivo
-settings-ask-redacting = Aplique censuras
-settings-ask-exporting = Exporte un archivo
-settings-ask-printing = Imprima un archivo
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = ¿Permitir que { $agent } lea este archivo?
 agent-ask-view = ¿Permitir que { $agent } cambie la visualización?
 agent-ask-markup = ¿Permitir que { $agent } añada marcas a este archivo?
-agent-ask-edit = ¿Permitir que { $agent } edite este archivo?
-agent-ask-sign = ¿Permitir que { $agent } firme este archivo?
-agent-ask-redact = ¿Permitir que { $agent } aplique censuras?
-agent-ask-export = ¿Permitir que { $agent } exporte este archivo?
-agent-ask-print = ¿Permitir que { $agent } imprima este archivo?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } pide usar “{ $tool }”. En Ajustes eliges sobre qué pregunta prev.
-agent-ask-final = Esto no se puede deshacer.
+agent-ask-body = { $agent } pide usar “{ $tool }”. En Ajustes eliges sobre qué pregunta Cove.
 
 ## The assistant
 
 settings-tab-assistant = Asistente
-settings-assistant-note = Los modelos con los que puede hablar el panel del asistente. Las claves se guardan en el llavero del sistema.
 settings-assistant-none = Aún no hay modelos. Añade uno abajo: un modelo local, como los de Ollama, se queda en este equipo; un modelo en la nube necesita una clave de API de su proveedor.
 settings-assistant-in-use = En uso
 settings-assistant-use = Usar
@@ -852,7 +818,7 @@ settings-assistant-change-key = Cambiar clave
 settings-assistant-key-refused = { $provider } ha rechazado esta clave. Comprueba que se copió entera y desde la cuenta correcta.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } se está ejecutando en { $address }.
-settings-assistant-no-server = prev no ha encontrado { $provider } en ejecución en este equipo. Inícialo o indica su dirección abajo.
+settings-assistant-no-server = Cove no ha encontrado { $provider } en ejecución en este equipo. Inícialo o indica su dirección abajo.
 settings-assistant-get-server = Obtener { $provider }
 settings-assistant-look-again = Buscar de nuevo
 # Shows the address field, to use a server on another computer.
@@ -908,7 +874,7 @@ assistant-problem-rate-said = { $provider } pide ir más despacio: { $message }
 assistant-problem-credit = { $provider } indica que la cuenta no tiene crédito. Una cuenta nueva necesita comprar crédito en el sitio web de { $provider } antes de que su clave funcione; después vuelve a intentarlo.
 assistant-problem-model = { $provider } no tiene ningún modelo llamado { $model }. Comprueba su nombre en Ajustes.
 assistant-problem-unavailable = { $provider } está ocupado o tiene problemas. Vuelve a intentarlo en un momento.
-assistant-problem-unreachable = prev no ha podido conectar con { $provider }. Comprueba tu conexión o que el servidor esté en ejecución.
+assistant-problem-unreachable = Cove no ha podido conectar con { $provider }. Comprueba tu conexión o que el servidor esté en ejecución.
 assistant-problem-refused = { $model } ha declinado responder.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } no ha respondido: { $message }

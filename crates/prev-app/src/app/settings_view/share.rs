@@ -36,7 +36,7 @@ impl Prev {
             fallback.as_slice()
         };
         let count = entries.len();
-        let mut rows = column![].spacing(4).padding([8, 20]);
+        let mut rows = Vec::with_capacity(count);
         for (idx, entry) in entries.iter().enumerate() {
             let enabled = !self.settings.share_hidden.iter().any(|h| h == &entry.id);
             let icon_el: Element<'_, Message> = if let Some(path) = &entry.app_path {
@@ -177,11 +177,12 @@ impl Prev {
                     }
                 });
             ctrl_row = ctrl_row.push(switch);
-            rows = rows.push(
+            rows.push(
                 row![body, ctrl_row]
                     .spacing(6)
                     .align_y(Center)
-                    .padding([6, 0]),
+                    .padding([6, 0])
+                    .into(),
             );
         }
 
@@ -263,7 +264,10 @@ impl Prev {
             })
         };
 
-        let list_body = component::scroll(rows);
+        let sheet_height = 560.0;
+        let around_list = 134.0;
+        let list_body =
+            container(share_drag::list(rows)).max_height(sheet_height - around_list);
         let sheet = container(
             column![
                 container(header).padding([18, 20]),
@@ -275,7 +279,7 @@ impl Prev {
             .width(440),
         )
         .width(440)
-        .max_height(560)
+        .max_height(sheet_height)
         .style(|theme| {
             let s = ui::Scheme::of(theme);
             container::Style::default()

@@ -13,10 +13,8 @@ use iced::{Center, Color, Element, Event, Point, Rectangle, Renderer, Size, Them
 use crate::ui::Scheme;
 use crate::ui::reading as bar;
 
-pub const POPOVER_WIDTH: f32 = 264.0;
-const SQUARE_W: f32 = 240.0;
+const WIDTH: f32 = 264.0;
 const SQUARE_H: f32 = 150.0;
-const HUE_W: f32 = 240.0;
 const HUE_H: f32 = 12.0;
 
 /// Live state for an open universal color picker.
@@ -332,14 +330,14 @@ pub fn popover_card<'a, M: Clone + 'a>(
         val: state.val,
         wrap,
     })
-    .width(SQUARE_W)
+    .width(WIDTH)
     .height(SQUARE_H);
 
     let hue_slider = iced::widget::canvas(HueBar {
         hue: state.hue,
         wrap,
     })
-    .width(HUE_W)
+    .width(WIDTH)
     .height(HUE_H + 6.0);
 
     let current = state.color();
@@ -355,7 +353,7 @@ pub fn popover_card<'a, M: Clone + 'a>(
     let hex_input = text_input("#RRGGBB", &state.hex_draft)
         .size(13)
         .padding([5, 10])
-        .width(114)
+        .width(iced::Fill)
         .on_input(move |s| wrap(Action::HexChanged(s)))
         .on_submit(wrap(Action::HexSubmitted))
         .style(move |theme, status| {
@@ -495,22 +493,7 @@ pub fn popover_card<'a, M: Clone + 'a>(
         }
     }
 
-    container(body)
-        .width(POPOVER_WIDTH)
-        .padding(12)
-        .style(|theme: &Theme| {
-            let s = Scheme::of(theme);
-            container::Style {
-                background: Some(s.surface_container_low.into()),
-                border: iced::Border {
-                    color: s.outline_variant,
-                    width: 1.0,
-                    radius: 10.0.into(),
-                },
-                ..Default::default()
-            }
-        })
-        .into()
+    container(body).width(WIDTH).padding([4, 0]).into()
 }
 
 struct EyedropperGlyph;
@@ -553,28 +536,58 @@ impl<M> canvas::Program<M> for EyedropperGlyph {
     }
 }
 
+/// How far each knob's middle stays inside its track.
+const SQUARE_INSET: f32 = 7.0;
+const HUE_INSET: f32 = 9.0;
+const MOST_HUE: f32 = 359.5;
+
+fn knob_at(value: f32, length: f32, inset: f32) -> f32 {
+    inset + value.clamp(0.0, 1.0) * (length - 2.0 * inset)
+}
+
+fn value_at(at: f32, length: f32, inset: f32) -> f32 {
+    ((at - inset) / (length - 2.0 * inset).max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Follows a drag of the knob drawn at `knob`, telling `pick` where in the
+/// track its middle goes. A press on the knob holds it where it was taken,
+/// so a click there leaves its value.
 fn drag_canvas<M>(
-    dragging: &mut bool,
+    held: &mut Option<iced::Vector>,
     event: &Event,
     bounds: Rectangle,
     cursor: mouse::Cursor,
-    fallback: Point,
+    (knob, radius): (Point, f32),
     pick: impl FnOnce(Point, bool) -> M,
 ) -> Option<canvas::Action<M>> {
-    let (pos, commit) = match event {
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-            let pos = cursor.position_in(bounds)?;
-            *dragging = true;
-            (Point::new(bounds.x + pos.x, bounds.y + pos.y), false)
+    let moved = |held: iced::Vector| {
+        let at = cursor.position()? - iced::Vector::new(bounds.x, bounds.y);
+        Some(at + held)
+    };
+    let (at, commit) = match (event, *held) {
+        (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), _) => {
+            let at = cursor.position_in(bounds)?;
+            let from = if at.distance(knob) <= radius {
+                knob - at
+            } else {
+                iced::Vector::ZERO
+            };
+            *held = Some(from);
+            (at + from, false)
         }
-        Event::Mouse(mouse::Event::CursorMoved { .. }) if *dragging => (cursor.position()?, false),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if *dragging => {
-            *dragging = false;
-            (cursor.position().unwrap_or(fallback), true)
+        (Event::Mouse(mouse::Event::CursorMoved { .. }), Some(held)) => (moved(held)?, false),
+        (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), Some(from)) => {
+            *held = None;
+            (moved(from).unwrap_or(knob), true)
+        }
+        // The release goes to the window that took over.
+        (Event::Window(iced::window::Event::Unfocused), Some(_)) => {
+            *held = None;
+            (knob, true)
         }
         _ => return None,
     };
-    Some(canvas::Action::publish(pick(pos, commit)).and_capture())
+    Some(canvas::Action::publish(pick(at, commit)).and_capture())
 }
 
 struct SatValSquare<F> {
@@ -584,30 +597,36 @@ struct SatValSquare<F> {
     wrap: F,
 }
 
+impl<F> SatValSquare<F> {
+    fn knob(&self, size: Size) -> Point {
+        Point::new(
+            knob_at(self.sat, size.width, SQUARE_INSET),
+            knob_at(1.0 - self.val, size.height, SQUARE_INSET),
+        )
+    }
+}
+
 impl<M, F: Fn(Action) -> M> canvas::Program<M> for SatValSquare<F> {
-    type State = bool;
+    type State = Option<iced::Vector>;
 
     fn update(
         &self,
-        dragging: &mut bool,
+        held: &mut Self::State,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<M>> {
-        let fallback = Point::new(
-            bounds.x + self.sat * bounds.width,
-            bounds.y + (1.0 - self.val) * bounds.height,
-        );
-        drag_canvas(dragging, event, bounds, cursor, fallback, |pos, commit| {
-            let sat = ((pos.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
-            let val = (1.0 - (pos.y - bounds.y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
+        let knob = (self.knob(bounds.size()), SQUARE_INSET);
+        drag_canvas(held, event, bounds, cursor, knob, |at, commit| {
+            let sat = value_at(at.x, bounds.width, SQUARE_INSET);
+            let val = 1.0 - value_at(at.y, bounds.height, SQUARE_INSET);
             (self.wrap)(Action::SatVal { sat, val, commit })
         })
     }
 
     fn draw(
         &self,
-        _: &bool,
+        _: &Self::State,
         renderer: &Renderer,
         theme: &Theme,
         bounds: Rectangle,
@@ -617,12 +636,18 @@ impl<M, F: Fn(Action) -> M> canvas::Program<M> for SatValSquare<F> {
         let rect = Path::rounded_rectangle(Point::ORIGIN, bounds.size(), 8.0.into());
         let [hr, hg, hb] = hsv_to_rgb(self.hue, 1.0, 1.0);
         let pure_hue = Color::from_rgb8(hr, hg, hb);
-        let sat_grad = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(bounds.width, 0.0))
-            .add_stop(0.0, Color::WHITE)
-            .add_stop(1.0, pure_hue);
-        let val_grad = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(0.0, bounds.height))
-            .add_stop(0.0, Color::TRANSPARENT)
-            .add_stop(1.0, Color::BLACK);
+        let sat_grad = canvas::gradient::Linear::new(
+            Point::new(SQUARE_INSET, 0.0),
+            Point::new(bounds.width - SQUARE_INSET, 0.0),
+        )
+        .add_stop(0.0, Color::WHITE)
+        .add_stop(1.0, pure_hue);
+        let val_grad = canvas::gradient::Linear::new(
+            Point::new(0.0, SQUARE_INSET),
+            Point::new(0.0, bounds.height - SQUARE_INSET),
+        )
+        .add_stop(0.0, Color::TRANSPARENT)
+        .add_stop(1.0, Color::BLACK);
         frame.fill(&rect, sat_grad);
         frame.fill(&rect, val_grad);
         frame.stroke(
@@ -631,12 +656,9 @@ impl<M, F: Fn(Action) -> M> canvas::Program<M> for SatValSquare<F> {
                 .with_width(1.0)
                 .with_color(bar::hairline(theme)),
         );
-        let thumb = Point::new(
-            (self.sat * bounds.width).clamp(7.0, bounds.width - 7.0),
-            ((1.0 - self.val) * bounds.height).clamp(7.0, bounds.height - 7.0),
-        );
+        let thumb = self.knob(bounds.size());
         frame.stroke(
-            &Path::circle(thumb, 7.0),
+            &Path::circle(thumb, SQUARE_INSET),
             Stroke::default()
                 .with_width(1.0)
                 .with_color(Color::BLACK.scale_alpha(0.30)),
@@ -654,29 +676,33 @@ struct HueBar<F> {
     wrap: F,
 }
 
+impl<F> HueBar<F> {
+    fn knob(&self, size: Size) -> Point {
+        let x = knob_at(self.hue / MOST_HUE, size.width, HUE_INSET);
+        Point::new(x, size.height / 2.0)
+    }
+}
+
 impl<M, F: Fn(Action) -> M> canvas::Program<M> for HueBar<F> {
-    type State = bool;
+    type State = Option<iced::Vector>;
 
     fn update(
         &self,
-        dragging: &mut bool,
+        held: &mut Self::State,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<M>> {
-        let fallback = Point::new(bounds.x + (self.hue / 360.0) * bounds.width, bounds.y);
-        drag_canvas(dragging, event, bounds, cursor, fallback, |pos, commit| {
-            let t = ((pos.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
-            (self.wrap)(Action::Hue {
-                hue: t * 359.5,
-                commit,
-            })
+        let knob = (self.knob(bounds.size()), HUE_INSET);
+        drag_canvas(held, event, bounds, cursor, knob, |at, commit| {
+            let hue = value_at(at.x, bounds.width, HUE_INSET) * MOST_HUE;
+            (self.wrap)(Action::Hue { hue, commit })
         })
     }
 
     fn draw(
         &self,
-        _: &bool,
+        _: &Self::State,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
@@ -689,18 +715,19 @@ impl<M, F: Fn(Action) -> M> canvas::Program<M> for HueBar<F> {
             Size::new(bounds.width, HUE_H),
             (HUE_H / 2.0).into(),
         );
-        let grad =
-            canvas::gradient::Linear::new(Point::new(0.0, bar_y), Point::new(bounds.width, bar_y))
-                .add_stop(0.0, Color::from_rgb8(255, 0, 0))
-                .add_stop(1.0 / 6.0, Color::from_rgb8(255, 255, 0))
-                .add_stop(2.0 / 6.0, Color::from_rgb8(0, 255, 0))
-                .add_stop(3.0 / 6.0, Color::from_rgb8(0, 255, 255))
-                .add_stop(4.0 / 6.0, Color::from_rgb8(0, 0, 255))
-                .add_stop(5.0 / 6.0, Color::from_rgb8(255, 0, 255))
-                .add_stop(1.0, Color::from_rgb8(255, 0, 0));
+        let grad = canvas::gradient::Linear::new(
+            Point::new(HUE_INSET, bar_y),
+            Point::new(bounds.width - HUE_INSET, bar_y),
+        )
+        .add_stop(0.0, Color::from_rgb8(255, 0, 0))
+        .add_stop(1.0 / 6.0, Color::from_rgb8(255, 255, 0))
+        .add_stop(2.0 / 6.0, Color::from_rgb8(0, 255, 0))
+        .add_stop(3.0 / 6.0, Color::from_rgb8(0, 255, 255))
+        .add_stop(4.0 / 6.0, Color::from_rgb8(0, 0, 255))
+        .add_stop(5.0 / 6.0, Color::from_rgb8(255, 0, 255))
+        .add_stop(1.0, Color::from_rgb8(255, 0, 0));
         frame.fill(&track, grad);
-        let thumb_x = ((self.hue / 360.0) * bounds.width).clamp(9.0, bounds.width - 9.0);
-        let thumb = Point::new(thumb_x, bounds.height / 2.0);
+        let thumb = self.knob(bounds.size());
         frame.fill(&Path::circle(thumb, 8.5), Color::WHITE);
         frame.stroke(
             &Path::circle(thumb, 8.5),
@@ -715,6 +742,48 @@ impl<M, F: Fn(Action) -> M> canvas::Program<M> for HueBar<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_on_a_knob_leaves_its_color() {
+        use canvas::Program;
+        let bounds = Rectangle::new(Point::new(40., 60.), Size::new(200., 150.));
+        let press = |button| Event::Mouse(mouse::Event::ButtonPressed(button));
+        let left = mouse::Button::Left;
+        for value in [0.0, 0.3, 1.0] {
+            let hue = value * MOST_HUE;
+            let bar = HueBar { hue, wrap: |a| a };
+            let square = SatValSquare {
+                hue,
+                sat: value,
+                val: value,
+                wrap: |a| a,
+            };
+            let near = iced::Vector::new(bounds.x + 4., bounds.y - 3.);
+            let on_bar = mouse::Cursor::Available(bar.knob(bounds.size()) + near);
+            let on_square = mouse::Cursor::Available(square.knob(bounds.size()) + near);
+            let mut held = None;
+            for event in [
+                press(left),
+                Event::Mouse(mouse::Event::ButtonReleased(left)),
+                press(left),
+                Event::Window(iced::window::Event::Unfocused),
+            ] {
+                let action = bar.update(&mut held, &event, bounds, on_bar).unwrap();
+                let Some(Action::Hue { hue: now, .. }) = action.into_inner().0 else {
+                    panic!("no hue")
+                };
+                assert!((now - hue).abs() < 0.1, "{now} for {hue}");
+                let mut grip = held;
+                let _ = square.update(&mut grip, &event, bounds, on_square);
+            }
+            assert_eq!(held, None);
+            let action = square.update(&mut held, &press(left), bounds, on_square);
+            let Some(Action::SatVal { sat, val, .. }) = action.unwrap().into_inner().0 else {
+                panic!("no color")
+            };
+            assert!((sat - value).abs() < 0.001 && (val - value).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn hex_and_hsv_round_trip_cleanly() {

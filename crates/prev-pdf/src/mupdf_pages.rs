@@ -10,8 +10,8 @@ use mupdf::pdf::{
 };
 
 use crate::engine::{
-    CropBox, DetachedField, Error, ExportOptions, FieldList, KeptObject, KeptObjects, Reduce,
-    RemovedPage, Result,
+    CropBox, DetachedField, Error, ExportOptions, FieldList, KeptObject, KeptObjects, Marks,
+    Reduce, RemovedPage, Result,
 };
 use crate::geometry::{Rect, Size};
 use crate::mupdf_annotations::Space;
@@ -20,6 +20,7 @@ mod copy_annots;
 mod crop_redact;
 mod merge;
 mod ops;
+mod shrink;
 mod whole;
 
 pub(crate) use copy_annots::*;
@@ -235,9 +236,16 @@ fn drop_orphans(document: &PdfDocument) -> Result<HashSet<i32>> {
     }
     detach_fields(document, &orphans)?;
     orphans.extend(orphan_pages);
-    // Whatever still leads to them lets go. Each is looked up again by
-    // its number to change it: a handle kept from the walk can be one
-    // MuPDF has since set aside, and a change to it would not be written.
+    let_go(document, &orphans)?;
+    walk_objects(document, |_, _| Ok(()))
+}
+
+/// Whatever still leads to the objects numbered `orphans` lets go of them, so
+/// that writing `document` leaves them out.
+fn let_go(document: &PdfDocument, orphans: &HashSet<i32>) -> Result<()> {
+    // Each holder is looked up again by its number to change it: a handle
+    // kept from the walk can be one MuPDF has since set aside, and a change
+    // to it would not be written.
     let mut holders = Vec::new();
     // A detached widget can still reach its parent through a deleted
     // page's outline. Cut only links from objects that will survive.
@@ -257,8 +265,7 @@ fn drop_orphans(document: &PdfDocument) -> Result<HashSet<i32>> {
             redirect(document, holder, &cut, 0)?;
         }
     }
-    redirect(document, document.trailer()?, &cut, 0)?;
-    walk_objects(document, |_, _| Ok(()))
+    redirect(document, document.trailer()?, &cut, 0)
 }
 
 /// Points every reference in `value` (and the arrays and dictionaries
@@ -496,7 +503,15 @@ impl PictureDocument {
 /// Writes with `password`, which then opens the file and allows everything.
 /// A PDF has room for 127 bytes of it.
 pub(crate) fn protect(options: &mut PdfWriteOptions, password: &str) -> Result<()> {
-    if password.is_empty() || password.len() > 127 || password.contains('\0') {
+    if password.is_empty() {
+        return Err(Error::Engine("enter a password to protect the PDF".into()));
+    }
+    if password.contains('\0') {
+        return Err(Error::Engine(
+            "the password cannot contain a null character".into(),
+        ));
+    }
+    if password.len() > 127 {
         return Err(Error::Engine(
             "the password is too long for a PDF; use a shorter one".into(),
         ));
@@ -534,8 +549,10 @@ pub(crate) fn export(document: &PdfDocument, options: &ExportOptions) -> Result<
         }
         None => clean_copy(document, false, None)?.0,
     };
-    if options.flatten {
-        flatten(&mut copy)?;
+    match options.marks {
+        Marks::Keep => {}
+        Marks::Flatten => flatten(&mut copy)?,
+        Marks::Remove => remove_marks(&copy)?,
     }
     if let Some(reduce) = options.reduce {
         reduce_images(&copy, reduce)?;
@@ -560,6 +577,56 @@ fn flatten(document: &mut PdfDocument) -> Result<()> {
     // The fields are drawn now; the form would only list empty entries.
     let mut catalog = document.catalog()?;
     catalog.dict_delete("AcroForm").map_err(Error::from)
+}
+
+/// The annotations that are part of a page rather than marks on it. Any
+/// other kind is taken for a mark, so that none is sent by oversight.
+const PAGE_ANNOTATIONS: [&[u8]; 9] = [
+    b"Link",
+    b"Widget",
+    b"Screen",
+    b"Movie",
+    b"RichMedia",
+    b"3D",
+    b"PrinterMark",
+    b"TrapNet",
+    b"Watermark",
+];
+
+/// Takes every mark off the pages of `document`, a copy about to be written
+/// whole. The page's own list is read, not MuPDF's, which passes over some
+/// marks it does not show.
+fn remove_marks(document: &PdfDocument) -> Result<()> {
+    let mut marks = HashSet::new();
+    for index in 0..page_count(document)? {
+        let mut page = document.find_page(index as i32)?;
+        let Some(annotations) = page.get_dict("Annots")? else {
+            continue;
+        };
+        if !annotations.is_array()? {
+            continue;
+        }
+        let mut kept = document.new_array()?;
+        for index in 0..annotations.len()? {
+            let Some(annotation) = annotations.get_array(index as i32)? else {
+                continue;
+            };
+            let kind = name(&annotation, "Subtype");
+            if kind.is_some_and(|kind| PAGE_ANNOTATIONS.contains(&&*kind)) {
+                kept.array_push(annotation)?;
+            } else if annotation.is_indirect()? {
+                marks.insert(annotation.as_indirect()?);
+            }
+        }
+        if kept.len()? == 0 {
+            page.dict_delete("Annots")?;
+        } else {
+            page.dict_put("Annots", kept)?;
+        }
+    }
+    // The tags for accessibility lead to marks too, which would keep their
+    // words in the file.
+    let_go(document, &marks)
 }
 
 fn name(object: &PdfObject, key: &str) -> Option<Vec<u8>> {
@@ -600,7 +667,12 @@ fn components(image: &PdfObject) -> Option<u8> {
 }
 
 /// The image's pixels, 8 bits per component, when prev can recompress it.
-fn image_pixels(image: &PdfObject, width: u32, height: u32, components: u8) -> Option<Vec<u8>> {
+fn image_pixels(
+    image: &PdfObject,
+    width: u32,
+    height: u32,
+    components: u8,
+) -> Option<(Vec<u8>, Option<usize>)> {
     let bits = image.get_dict("BitsPerComponent").ok()??.as_int().ok()?;
     if bits != 8 {
         return None;
@@ -615,11 +687,11 @@ fn image_pixels(image: &PdfObject, width: u32, height: u32, components: u8) -> O
                 1 => decoded.into_luma8().into_raw(),
                 _ => decoded.into_rgb8().into_raw(),
             };
-            (pixels.len() == length).then_some(pixels)
+            (pixels.len() == length).then_some((pixels, Some(raw.len())))
         }
         Some(b"FlateDecode") | None => {
             let pixels = image.read_stream().ok()?;
-            (pixels.len() >= length).then(|| pixels[..length].to_vec())
+            (pixels.len() >= length).then(|| (pixels[..length].to_vec(), None))
         }
         _ => None,
     }
@@ -660,36 +732,32 @@ fn reduce_image(image: &mut PdfObject, max_side: f32, quality: u8) -> Result<()>
     if is_jpeg && scale > 0.9 {
         return Ok(());
     }
-    let Some(pixels) = image_pixels(image, width, height, components) else {
+    let Some((pixels, raw_len)) = image_pixels(image, width, height, components) else {
         return Ok(());
     };
     let new_width = ((width as f32 * scale).round() as u32).max(1);
     let new_height = ((height as f32 * scale).round() as u32).max(1);
-    let filter = image::imageops::FilterType::Triangle;
-    let (pixels, color) = if components == 1 {
-        let gray = image::GrayImage::from_raw(width, height, pixels)
-            .ok_or_else(|| Error::Engine("image size mismatch".into()))?;
-        let gray = if scale < 1.0 {
-            image::imageops::resize(&gray, new_width, new_height, filter)
-        } else {
-            gray
-        };
-        (gray.into_raw(), image::ExtendedColorType::L8)
+    let pixels = if scale < 1.0 {
+        shrink::shrink(
+            &pixels,
+            [width, height],
+            [new_width, new_height],
+            components,
+        )?
     } else {
-        let rgb = image::RgbImage::from_raw(width, height, pixels)
-            .ok_or_else(|| Error::Engine("image size mismatch".into()))?;
-        let rgb = if scale < 1.0 {
-            image::imageops::resize(&rgb, new_width, new_height, filter)
-        } else {
-            rgb
-        };
-        (rgb.into_raw(), image::ExtendedColorType::Rgb8)
+        pixels
+    };
+    let color = if components == 1 {
+        image::ExtendedColorType::L8
+    } else {
+        image::ExtendedColorType::Rgb8
     };
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality.clamp(1, 100))
         .encode(&pixels, new_width, new_height, color)
         .map_err(|error| Error::Engine(error.to_string()))?;
-    let before = image.read_raw_stream().map_or(usize::MAX, |raw| raw.len());
+    let before =
+        raw_len.unwrap_or_else(|| image.read_raw_stream().map_or(usize::MAX, |raw| raw.len()));
     if jpeg.len() as f32 > before as f32 * 0.9 {
         return Ok(());
     }
@@ -726,4 +794,17 @@ fn reduce_images(document: &PdfDocument, reduce: Reduce) -> Result<()> {
         reduce_image(&mut image, max_side, reduce.quality)?;
     }
     Ok(())
+}
+
+#[test]
+fn invalid_pdf_passwords_explain_which_rule_failed() {
+    for (password, reason) in [
+        ("", "enter a password"),
+        ("a\0b", "null character"),
+        (&"é".repeat(64), "too long"),
+    ] {
+        let error = protect(&mut PdfWriteOptions::default(), password).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+    assert!(protect(&mut PdfWriteOptions::default(), &"a".repeat(127)).is_ok());
 }

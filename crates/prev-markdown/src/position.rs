@@ -61,6 +61,11 @@ pub struct Anchor {
 }
 
 impl Geometry {
+    /// Measured while the page was out of sight, as it is under the source.
+    pub fn hidden(&self) -> bool {
+        self.viewport <= 0. && self.extent <= 0.
+    }
+
     /// Leave the same space above headings reached by a link or the outline.
     pub fn heading_y(&self, index: usize) -> Option<f32> {
         let (top, _) = self.blocks.get(index).copied().flatten()?;

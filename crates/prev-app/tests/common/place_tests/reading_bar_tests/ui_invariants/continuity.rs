@@ -194,7 +194,18 @@ fn ui_invariant_oversized_photo_pdf_opens_whole_and_keeps_actual_size_and_fit() 
     whole(&app);
 }
 
-fn tall_reader(ext: &str) -> App {
+/// Two fingers moving the page by `dx`, then by `dy`.
+fn drag_view(app: &mut App, dx: f32, dy: f32) {
+    for (x, y) in [(-dx, 0.), (0., -dy)] {
+        app.pointer = mouse::Cursor::Available(app.scroller().0.center());
+        app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x, y },
+        })]);
+    }
+    app.pointer = mouse::Cursor::Unavailable;
+}
+
+pub(super) fn tall_reader(ext: &str) -> App {
     let mut app = App::open_with(
         &format!("Tall.{ext}"),
         |path| match ext {
@@ -224,7 +235,7 @@ fn ui_invariant_fit_width_fills_the_reader_and_space_pages_both_ways() {
     for ext in ["pdf", "png", "svg", "md"] {
         let mut app = tall_reader(ext);
         if ext != "md" {
-            // Text reflows to the reading column.
+            // Markdown reflows.
             app.shortcut(Action::FitWidth);
             finish(&mut app);
             let [left, right, ..] = gaps(&mut app, ext);
@@ -394,10 +405,7 @@ fn ui_invariant_reopening_a_photo_or_svg_restores_its_own_place_and_filmstrip() 
         app.prev.places = Places::new(Some(disk.clone()));
         app.send_image(I::ToggleSidebar);
         app.send_image(I::ZoomTo(3.));
-        app.send_image(I::Canvas(prev::image::canvas::CanvasEvent::Pan {
-            dx: 55.,
-            dy: 160.,
-        }));
+        drag_view(&mut app, 55., 160.);
         finish(&mut app);
         let offset = app.offset();
         assert!(offset.y > 100. && offset.x > 10.);
@@ -675,6 +683,12 @@ fn recognized_tides(app: &mut App) {
 }
 
 fn recognized_lines(app: &mut App, positions: &[f32]) {
+    let words: Vec<_> = positions.iter().map(|&y| ("tide", 0.4, y)).collect();
+    recognized_words(app, &words);
+}
+
+/// Words with where each starts, as a share of the picture's width and height.
+pub(super) fn recognized_words(app: &mut App, words: &[(&str, f32, f32)]) {
     use iced::futures::{StreamExt, executor::block_on};
     use prev_pdf::{
         geometry::Rect,
@@ -685,16 +699,15 @@ fn recognized_lines(app: &mut App, positions: &[f32]) {
     let mut stream = iced_runtime::task::into_stream(task).unwrap();
     while let Some(action) = block_on(stream.next()) {
         if let iced_runtime::Action::Output(I::Recognized(index, load, generation, _)) = action {
-            let lines = positions
+            let lines = words
                 .iter()
-                .copied()
-                .map(|y| TextLine {
-                    bounds: Rect::new(0.4, y, 0.48, y + 0.02),
-                    chars: "tide"
+                .map(|&(word, left, y)| TextLine {
+                    bounds: Rect::new(left, y, left + word.len() as f32 * 0.02, y + 0.02),
+                    chars: word
                         .chars()
                         .enumerate()
                         .map(|(n, character)| {
-                            let x = 0.4 + n as f32 * 0.02;
+                            let x = left + n as f32 * 0.02;
                             TextChar {
                                 character,
                                 quad: Rect::new(x, y, x + 0.02, y + 0.02).into(),
@@ -1205,10 +1218,7 @@ fn cleared_photo_and_svg_places_stay_forgotten_on_resize_and_close() {
         let disk = app._dir.path().join("places.toml");
         app.prev.places = Places::new(Some(disk.clone()));
         app.send_image(I::ZoomTo(3.));
-        app.send_image(I::Canvas(prev::image::canvas::CanvasEvent::Pan {
-            dx: 280.,
-            dy: 160.,
-        }));
+        drag_view(&mut app, 280., 160.);
         app.prev.flush_place(id, &path);
         assert!(Places::new(Some(disk.clone())).get(&path).unwrap().x > 0.);
         let _ = app.prev.clear_start_recents(None);
@@ -1299,8 +1309,10 @@ fn command_hand_reaches_the_window_on_the_input_that_changed_it() {
         deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false);
         deliver(cmd(), false);
         deliver(press(), false);
-        normal(deliver(Event::Mouse(Mouse::CursorLeft), false));
-        deliver(moved(), false);
+        // The page stays in the hand past the window's edge.
+        deliver(Event::Mouse(Mouse::CursorLeft), false);
+        assert_eq!(deliver(moved(), false), CursorIcon::Grabbing, "{ext}");
+        deliver(Event::Mouse(Mouse::ButtonReleased(Button::Left)), false);
         deliver(cmd(), false);
         assert_eq!(deliver(press(), false), CursorIcon::Grabbing, "{ext}");
         normal(deliver(Event::Window(window::Event::Unfocused), false));
@@ -1409,12 +1421,11 @@ fn generated_pointer_sequences_end_on_release_or_focus_loss() {
             } else {
                 Mode::Scale { locked: false }
             };
+            iced_winit::input::note_button_events(std::slice::from_ref(&event));
             let result = input.handle(&event, cursor, view, hand, mode);
             match event {
                 Event::Mouse(Mouse::ButtonPressed(_)) => dragging = hand || command,
-                Event::Mouse(Mouse::ButtonReleased(_) | Mouse::CursorLeft) | Event::Window(_) => {
-                    dragging = false
-                }
+                Event::Mouse(Mouse::ButtonReleased(_)) | Event::Window(_) => dragging = false,
                 Event::Keyboard(_) if !hand && !command => dragging = false,
                 Event::Mouse(Mouse::WheelScrolled { .. }) if dragging => {
                     assert!(matches!(result, Gesture::Zoom { .. } | Gesture::Capture))

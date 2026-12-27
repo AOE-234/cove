@@ -181,9 +181,10 @@ impl Prev {
                 self.session.sleeping.insert(doc, ready);
                 target = self.locate(doc).map(|(id, _)| id);
                 if let Some((id, index)) = slot
-                    && Some(id) == target
+                    && let Some((home, from)) = self.locate(doc)
+                    && home == id
                 {
-                    tasks.push(self.reorder_tab(doc, index));
+                    self.windows.get_mut(&id).unwrap().move_tab(from, index);
                 }
                 if index == active {
                     selected = Some(doc);

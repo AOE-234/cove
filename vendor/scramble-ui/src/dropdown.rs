@@ -354,6 +354,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
         }
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
             && hovered
+            && !shell.is_event_captured()
         {
             match &self.open {
                 Some((open, on_toggle)) => shell.publish(on_toggle(!open)),

@@ -71,8 +71,9 @@ impl Hand {
         let Self::Gliding { at, velocity } = self else {
             return None;
         };
-        let dt = now.saturating_duration_since(*at).as_secs_f32();
-        if dt > 0.1 || velocity.x.hypot(velocity.y) < 12. {
+        // A page that was slow to draw shortens the glide, it does not end it.
+        let dt = now.saturating_duration_since(*at).as_secs_f32().min(0.1);
+        if velocity.x.hypot(velocity.y) < 12. {
             *self = Self::Idle;
             return None;
         }

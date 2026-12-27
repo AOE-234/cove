@@ -23,7 +23,7 @@ pub(crate) fn areas(list: &DisplayList, bounds: Rect) -> Option<Vec<OriginalColo
         multiply: Vec::new(),
         dark_ink: 0,
         sampled: false,
-        runs: 0,
+        annotations: false,
         stamps: 0,
     };
     let regions = list.replay(watch, &Matrix::IDENTITY).ok()?.areas;
@@ -55,7 +55,8 @@ struct WatchPaper {
     // Number of undecided rectangles. Skip text processing on ordinary pages.
     dark_ink: usize,
     sampled: bool,
-    runs: usize,
+    // The page's own drawing is over. Its annotations come last.
+    annotations: bool,
     stamps: usize,
 }
 
@@ -83,7 +84,7 @@ impl WatchPaper {
     // grid line or an adjacent axis label does not. Decide once for all
     // tiles, even those showing just the solid part of the panel.
     fn backdrop(&mut self, ink: Bounds) {
-        if self.dark_ink == 0 || self.runs > 1 {
+        if self.dark_ink == 0 || self.annotations {
             return;
         }
         let ink = ink.intersect(Bounds::from_rect(self.clip()));
@@ -135,10 +136,8 @@ impl NativeDevice for WatchPaper {
         self.clips.pop();
     }
 
-    fn set_default_colorspaces(&mut self, _: &DefaultColorspaces) {
-        // As for the visibility check, one run for the page and then one
-        // per annotation. Restrict the ink exception to annotation images.
-        self.runs += 1;
+    fn begin_layer(&mut self, name: &str) {
+        self.annotations |= name == ANNOTATIONS;
     }
 
     fn fill_image(&mut self, image: &Image, matrix: Matrix, alpha: f32, params: ColorParams) {
@@ -160,7 +159,7 @@ impl NativeDevice for WatchPaper {
                 return;
             }
         }
-        if self.runs > 1
+        if self.annotations
             && self.stamps < 16
             && let Some(mask) = image.mask()
         {
@@ -230,7 +229,7 @@ impl NativeDevice for WatchPaper {
                 self.keep(rect, PaintKind::Highlight);
             } else if alpha >= OPAQUE
                 && dark
-                && self.runs <= 1
+                && !self.annotations
                 && rect.intersect(&self.clip()) != self.bounds
             {
                 // Treat dark bars like dark strokes, including colored ink.
@@ -251,7 +250,7 @@ impl NativeDevice for WatchPaper {
         alpha: f32,
         _: ColorParams,
     ) {
-        if self.dark_ink == 0 || self.runs > 1 || alpha <= TRANSPARENT {
+        if self.dark_ink == 0 || self.annotations || alpha <= TRANSPARENT {
             return;
         }
         // Use the actual letter positions. The default stroke expands a

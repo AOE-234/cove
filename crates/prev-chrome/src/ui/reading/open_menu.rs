@@ -122,7 +122,7 @@ pub fn distinguishing_folder<'a>(
 }
 
 /// Where a file lives, read outer to inner as Finder's path bar
-/// does ("Desktop › Coastal Survey › Final Exam"), without the
+/// does ("Desktop › Introductory Chemistry › Final Exam"), without the
 /// home folder, with iCloud Drive named plainly and long paths shortened
 /// in the middle.
 pub fn finder_location(path: &Path, home: Option<&Path>) -> String {
@@ -247,8 +247,7 @@ pub fn recent_row<'a, M: Clone + 'a>(
     let name = path
         .file_name()
         .map_or_else(|| name.to_owned(), |n| n.to_string_lossy().into_owned());
-    let (location, missing) = recent_detail(path);
-    bar::recent_reveal(row, name, location, missing, placement)
+    bar::recent_reveal(row, name, path, placement)
 }
 
 fn recents_panel<'a, M: Clone + 'a>(
@@ -292,13 +291,7 @@ fn recents_panel<'a, M: Clone + 'a>(
         ));
     }
 
-    items = items.push(
-        container(space())
-            .width(Fill)
-            .height(1)
-            .padding([3, 0])
-            .style(|theme| container::Style::default().background(bar::hairline(theme))),
-    );
+    items = items.push(container(bar::rule()).padding([3, 0]));
 
     let finder_label = "Open from Finder…";
     let shortcut = if target == OpenTarget::NewTab {
@@ -341,7 +334,7 @@ fn recents_panel<'a, M: Clone + 'a>(
 }
 
 fn flyout_chevron<'a, M: 'a>(pinned: bool) -> Element<'a, M> {
-    icon::icon(Icon::ChevronLeft, 15)
+    icon::icon(Icon::ChevronLeft, 13)
         .style(move |theme| text::Style {
             color: Some(if pinned {
                 bar::accent(theme)
@@ -494,8 +487,8 @@ mod tests {
         let home = Some(Path::new("/samples/home"));
         let at = |p: &str| finder_location(Path::new(p), home);
         assert_eq!(
-            at("/samples/home/Desktop/Coastal Survey/Final Exam/Key.pdf"),
-            "Desktop › Coastal Survey › Final Exam"
+            at("/samples/home/Desktop/Introductory Chemistry/Final Exam/Key.pdf"),
+            "Desktop › Introductory Chemistry › Final Exam"
         );
         assert_eq!(at("/samples/home/Notes.md"), "Home");
         assert_eq!(
@@ -509,7 +502,7 @@ mod tests {
         assert_eq!(at("/Volumes/USB/Exams/a.pdf"), "USB › Exams");
         assert_eq!(at("/private/tmp/a.pdf"), "Macintosh HD › private › tmp");
         let long = at(
-            "/samples/home/Documents/Courses 2026/Coastal Survey/Exam Four/Submitted Papers/Second Round/a.pdf",
+            "/samples/home/Documents/Courses 2026/Introductory Chemistry/Exam Four/Submitted Papers/Second Round/a.pdf",
         );
         assert!(
             long.starts_with("Documents › … › ") && long.ends_with("Second Round"),

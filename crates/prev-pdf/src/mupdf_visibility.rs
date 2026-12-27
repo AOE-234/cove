@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 pub(crate) mod paper;
 
-use mupdf::device::DefaultColorspaces;
+use crate::sharpen::ANNOTATIONS;
 use mupdf::path::PathWalker;
 use mupdf::{
     BlendMode, ColorParams, Colorspace, Device, DisplayList, Image, Matrix, NativeDevice, Path,
@@ -351,9 +351,8 @@ struct Clip {
 #[derive(Default)]
 struct Recorder {
     seq: u32,
-    /// How many times drawing began: once for the page, then once for each
-    /// annotation.
-    runs: u32,
+    /// The page's own drawing is over. Its annotations come last.
+    annotations: bool,
     groups: Vec<Group>,
     clips: Vec<Clip>,
     /// Soft-mask definitions open, and the area each will clip to.
@@ -385,7 +384,7 @@ impl Recorder {
     }
 
     fn page_content(&self) -> bool {
-        self.runs <= 1 && self.tiles == 0 && self.masks.is_empty()
+        !self.annotations && self.tiles == 0 && self.masks.is_empty()
     }
 
     fn push_clip(&mut self, bounds: Bounds, exact: bool) {
@@ -668,8 +667,8 @@ impl NativeDevice for Recorder {
         self.tiles = self.tiles.saturating_sub(1);
     }
 
-    fn set_default_colorspaces(&mut self, _: &DefaultColorspaces) {
-        self.runs += 1;
+    fn begin_layer(&mut self, name: &str) {
+        self.annotations |= name == ANNOTATIONS;
     }
 }
 

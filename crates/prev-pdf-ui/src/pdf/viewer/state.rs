@@ -127,6 +127,7 @@ impl PdfViewer {
             thumbnail_pages: HashSet::new(),
             enhancements: Default::default(),
             sharpening: None,
+            comparing: false,
             displays_requested: HashSet::new(),
             paper_mode: PaperMode::Original,
             pictures: Ticket::new(),
@@ -259,6 +260,23 @@ impl PdfViewer {
         self.enhancements.get(&page).map_or(&[], Vec::as_slice)
     }
 
+    /// The same for what is drawn on the screen, where Compare can show the
+    /// pictures as they were.
+    pub(in crate::pdf) fn screen_edits(&self, page: usize) -> &[prev_pdf::sharpen::Enhancement] {
+        if self.comparing {
+            &[]
+        } else {
+            self.image_edits(page)
+        }
+    }
+
+    pub(in crate::pdf) fn compare(&mut self, original: bool) -> Task<PdfMessage> {
+        if std::mem::replace(&mut self.comparing, original) == original {
+            return Task::none();
+        }
+        self.redraw_pages(self.enhancements.keys().copied().collect())
+    }
+
     pub(in crate::pdf) fn checking_figure(&mut self, entry: super::super::history::Entry) {
         self.sharpening = Some(entry);
         self.edits_in_flight += 1;
@@ -302,6 +320,10 @@ impl PdfViewer {
             .filter(|page| self.enhancements.get(page) != next.get(page))
             .collect();
         self.enhancements = next;
+        self.redraw_pages(changed)
+    }
+
+    fn redraw_pages(&mut self, changed: HashSet<usize>) -> Task<PdfMessage> {
         self.edit.forget_kept_lift();
         let mut tasks = Vec::new();
         for page in changed {

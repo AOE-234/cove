@@ -30,6 +30,52 @@ pub(super) fn tool_label(title: String, action: Action) -> String {
     }
 }
 
+/// Tools ▸ Format: what the Markdown editor's formatting bar offers.
+pub(super) fn format_menu(items: &mut HashMap<&'static str, MenuItem>) -> muda::Result<Submenu> {
+    let menu = Submenu::new("Format", true);
+    for &(action, id) in shortcuts::NAMES {
+        if !matches!(action, Action::Format(_)) {
+            continue;
+        }
+        if action == Action::Format(Format::Code) {
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+        let title = shortcuts::title(action);
+        let entry = MenuItem::with_id(id, title, true, accelerator(action));
+        menu.append(&entry)?;
+        items.insert(id, entry);
+    }
+    Ok(menu)
+}
+
+/// The Inspector's item, and the one that stands in for it while Italic has
+/// its key. A key cannot be taken off an item once it has one.
+pub(super) fn inspector(items: &mut HashMap<&'static str, MenuItem>) -> [MenuItem; 2] {
+    let usual = item("inspector", crate::fl!("menu-inspector"), items);
+    let italic = accelerator(Action::Format(Format::Italic));
+    let key = accelerator(Action::Inspector).filter(|key| Some(*key) != italic);
+    let stand_in = MenuItem::with_id("inspector:editing", usual.text(), true, key);
+    items.insert("inspector:editing", stand_in.clone());
+    [usual, stand_in]
+}
+
+impl FormatMenus {
+    pub(super) fn give_italic_its_key(&self, formatting: bool) -> muda::Result<()> {
+        let [usual, stand_in] = &self.inspector;
+        let (out, shown) = if formatting {
+            (usual, stand_in)
+        } else {
+            (stand_in, usual)
+        };
+        let items = self.view.items();
+        let Some(at) = items.iter().position(|item| item.id() == out.id()) else {
+            return Ok(());
+        };
+        self.view.insert(shown, at)?;
+        self.view.remove(out)
+    }
+}
+
 /// Copy, Paste and Select All: the system's own items while they keep
 /// their standard shortcuts, so text fields still get those keys; prev's,
 /// with the shortcut the settings give, when that changed.

@@ -122,6 +122,16 @@ impl PdfWindow {
         Task::batch([commit, self.write(generation, true)])
     }
 
+    /// Save, as asked for: once the file could not be written it is written no
+    /// more, so this offers the copy that keeps every edit instead of nothing.
+    pub(super) fn save_or_export(&mut self) -> Task<Message> {
+        if self.save_failed && !self.image_mode && self.export_dialog.is_none() {
+            let commit = self.commit_typing();
+            return Task::batch([commit, self.unsaved_choice(UnsavedChoice::Export)]);
+        }
+        self.save_everything()
+    }
+
     /// Queue live photo markup before rendering. Count all outstanding edits,
     /// including any already queued by closing the markup bar.
     pub fn commit_markup_typing(&mut self) -> (Task<Message>, u64) {
@@ -167,10 +177,39 @@ impl PdfWindow {
 
     /// How far the file is from holding every edit the window shows.
     pub fn save_state(&self) -> crate::saving::SaveState {
-        use crate::saving::SaveState;
         if self.has_exports_running() {
-            return SaveState::Saving;
+            return crate::saving::SaveState::Saving;
         }
+        self.write_state(self.save_failed || self.insert_failed)
+    }
+
+    /// Why the file is not all this window shows, and what to do about it.
+    /// `None` when dragging the file takes everything along.
+    pub fn file_gap(&self) -> Option<String> {
+        use crate::saving::SaveState;
+        match self.write_state(self.save_failed) {
+            SaveState::Failed => Some(crate::fl!(
+                "drag-pdf-save-failed",
+                save = crate::drag::how_to_save()
+            )),
+            SaveState::Saving | SaveState::Owed => Some(crate::fl!("drag-saving")),
+            SaveState::Saved => (matches!(self.state, State::Ready(_))
+                && !self.disk_identity_matches())
+            .then(|| crate::fl!("drag-changed-outside")),
+        }
+    }
+
+    /// Writes what the file still lacks at once, text being typed included,
+    /// so that waiting for it is never waiting for nothing.
+    pub(super) fn save_owed(&mut self) -> Task<Message> {
+        if self.write_state(self.save_failed) != crate::saving::SaveState::Owed {
+            return Task::none();
+        }
+        self.save_everything()
+    }
+
+    fn write_state(&self, failed: bool) -> crate::saving::SaveState {
+        use crate::saving::SaveState;
         let State::Ready(viewer) = &self.state else {
             return SaveState::Saved;
         };
@@ -188,7 +227,7 @@ impl PdfWindow {
         }
         // Edits owed are asked of the document thread first, which knows
         // of those the window has not heard back about.
-        if self.save_failed || self.insert_failed {
+        if failed {
             return SaveState::Failed;
         }
         let typing =

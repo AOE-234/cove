@@ -24,6 +24,7 @@ pub(super) use render::{area, view};
 use entries::{context_items, page_entries, word_entries};
 use render::{INSET, need};
 
+use crate::ui::reading::sharpen;
 use iced::widget::{button, column, container, row, space, text};
 use iced::{Center, Element, Fill};
 
@@ -196,10 +197,10 @@ struct ViewState {
 impl ViewState {
     fn of(viewer: &PdfViewer) -> Self {
         Self {
-            zoom_out: !viewer.locks.zoom && viewer.layout.zoom > MIN_ZOOM,
-            zoom_in: !viewer.locks.zoom && viewer.layout.zoom < MAX_ZOOM,
-            actual_size: !viewer.locks.zoom && viewer.fit != super::layout::Fit::Zoom(1.),
-            fit_page: !viewer.locks.zoom && viewer.fit != super::layout::Fit::Page,
+            zoom_out: viewer.layout.zoom > MIN_ZOOM,
+            zoom_in: viewer.layout.zoom < MAX_ZOOM,
+            actual_size: viewer.fit != super::layout::Fit::Zoom(1.),
+            fit_page: viewer.fit != super::layout::Fit::Page,
             back: viewer.can_go_back(),
             forward: viewer.can_go_forward(),
         }
@@ -359,8 +360,8 @@ impl MenuEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageAction {
     CopyImage,
+    /// Sharpen it if it is not yet, and open the panel with the choices.
     Sharpen,
-    More,
     Restore,
     Clear,
     Save,
@@ -370,9 +371,8 @@ impl ImageAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::CopyImage => "Copy Image",
-            Self::Sharpen => "Sharpen Image",
-            Self::More => "Sharpen More",
-            Self::Restore => "Restore Original Image",
+            Self::Sharpen => sharpen::NAME,
+            Self::Restore => sharpen::RESTORE,
             Self::Clear => "Clear All Sharpened Images",
             Self::Save => "Save Enhanced Copy…",
         }
@@ -381,7 +381,7 @@ impl ImageAction {
     fn icon(self) -> Icon {
         match self {
             Self::CopyImage => Icon::ContentCopy,
-            Self::Sharpen | Self::More => Icon::Tune,
+            Self::Sharpen => sharpen::ICON,
             Self::Restore => Icon::History,
             Self::Clear => Icon::ResetAll,
             Self::Save => Icon::FileExport,
@@ -389,29 +389,27 @@ impl ImageAction {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct ImageMenu {
-    pub copy_only: bool,
-    pub strength: Option<prev_pdf::sharpen::Strength>,
+    /// A picture. Diagrams drawn with lines are sharp already.
+    pub picture: bool,
+    pub sharpened: bool,
+    /// Other pictures in this document are sharpened too.
     pub multiple: bool,
 }
 impl ImageMenu {
     fn items(self) -> Vec<Entry> {
         use ImageAction::*;
         let mut actions = vec![CopyImage];
-        match self.strength {
-            _ if self.copy_only => {}
-            None => actions.push(Sharpen),
-            Some(strength) => {
-                if strength == prev_pdf::sharpen::Strength::Normal {
-                    actions.push(More);
-                }
-                actions.push(Restore);
-                if self.multiple {
-                    actions.push(Clear);
-                }
-                actions.push(Save);
+        if self.picture {
+            actions.push(Sharpen);
+        }
+        if self.sharpened {
+            actions.push(Restore);
+            if self.multiple {
+                actions.push(Clear);
             }
+            actions.push(Save);
         }
         actions
             .into_iter()
@@ -419,25 +417,34 @@ impl ImageMenu {
             .collect()
     }
 
-    /// The menu over the second pane of a split: the figure's commands and
-    /// Ask, which are all that act there.
-    pub(super) fn split_entries(image: Option<Self>, ask: Option<String>) -> Vec<MenuEntry> {
-        // Ask first, nearest the pointer, as in every right-click menu.
-        let mut entries = Vec::new();
-        if let Some(label) = ask {
-            entries.push(MenuEntry::item(MenuPick::Page(Command::Ask), label));
-        }
-        if let Some(image) = image {
-            if !entries.is_empty() {
-                entries.push(MenuEntry::Divider);
-            }
-            for entry in image.items() {
-                if let Entry::Item(command, _) = entry {
-                    entries.push(MenuEntry::item(MenuPick::Page(command), command.label("")));
-                }
-            }
-        }
-        entries
+    /// The menu over the second pane of a split, in the page menu's order:
+    /// the selected words' commands, the figure's and Ask act there.
+    pub(super) fn split_entries(
+        image: Option<Self>,
+        ask: Option<String>,
+        text: &str,
+    ) -> Vec<MenuEntry> {
+        let item = |command: Command| MenuEntry::item(MenuPick::Page(command), command.label(text));
+        let words = |command| (!text.trim().is_empty()).then(|| item(command));
+        let figure = image.map_or_else(Vec::new, Self::items);
+        context::grouped(
+            vec![
+                context::lookup_search_ask_group(
+                    words(Command::LookUp),
+                    None,
+                    words(Command::SearchWeb),
+                    ask.map(|label| MenuEntry::item(MenuPick::Page(Command::Ask), label)),
+                ),
+                (figure.into_iter())
+                    .filter_map(|entry| match entry {
+                        Entry::Item(command, _) => Some(item(command)),
+                        _ => None,
+                    })
+                    .collect(),
+                words(Command::Copy).into_iter().collect(),
+            ],
+            || MenuEntry::Divider,
+        )
     }
 }
 

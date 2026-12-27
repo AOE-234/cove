@@ -3430,7 +3430,7 @@ pdf_new_run_processor(fz_context *ctx, pdf_document *doc, fz_device *dev, fz_mat
 		if (fill_gstate)
 			proc->gstate[proc->gtop].fill.gstate_num = 0;
 		if (stroke_gstate)
-			proc->gstate[proc->gtop].fill.gstate_num = (fill_gstate != NULL);
+			proc->gstate[proc->gtop].stroke.gstate_num = (fill_gstate != NULL);
 
 		/* We need to save an extra level to allow for the parent gstate level. */
 		pdf_gsave(ctx, proc);

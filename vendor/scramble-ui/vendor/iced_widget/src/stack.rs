@@ -320,6 +320,8 @@ where
                     .rev()
                     .zip(tree.children.iter().rev())
                     .zip(layout.children().rev())
+                    // Nothing is under the bottom layer, so it is not asked.
+                    .take(self.children.len().saturating_sub(1))
                     .position(|((layer, tree), layout)| {
                         let interaction = layer.as_widget().mouse_interaction(
                             tree, layout, cursor, viewport, renderer,

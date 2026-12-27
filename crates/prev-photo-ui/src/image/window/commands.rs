@@ -103,7 +103,7 @@ impl ImageWindow {
     }
 
     pub fn dismiss_overflow(&mut self) {
-        self.overflow = false;
+        let _ = self.update(Message::CloseOverflow);
         self.chrome.context = None;
         self.chrome.filmstrip_context = None;
     }
@@ -131,13 +131,7 @@ impl ImageWindow {
         let Some(item) = self.items.get(index) else {
             return false;
         };
-        if !self.item_decoded(index)
-            || self.item_is_early_preview(index)
-            || self.saves_running.iter().any(|&(i, ..)| i == index)
-            || self.pending_edits.iter().any(|(i, _, _)| *i == index)
-            || self.restoring.is_some_and(|(i, _)| i == index)
-            || item.save_failed
-        {
+        if !self.item_decoded(index) || self.item_changing(index) {
             return false;
         }
         // Any edit not saved back into `item.path` — even an unwritable format
@@ -147,9 +141,6 @@ impl ImageWindow {
             && let Some(editor) = shown.editor.as_ref()
             && !editor.is_saved()
         {
-            return false;
-        }
-        if index == self.current && (self.has_unsaved_metadata() || self.metadata_running > 0) {
             return false;
         }
         item.known_revision
@@ -284,7 +275,9 @@ impl ImageWindow {
     }
 
     pub fn can_save_current(&self) -> bool {
-        (self.edited() && self.can_mark_up()) || self.has_unsaved_pixel_edits()
+        (self.edited() && self.can_mark_up())
+            || self.has_unsaved_pixel_edits()
+            || self.has_unsaved_metadata()
     }
 
     pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
@@ -416,7 +409,8 @@ impl ImageWindow {
             }
             Action::Escape
                 if (self.chrome.search.field.is_some() || !self.chrome.search.query.is_empty())
-                    && !self.modal_blocks_key() =>
+                    && !self.modal_blocks_key()
+                    && (self.chrome.search.focused || !self.tool_or_panel_open()) =>
             {
                 return Some(self.dismiss_search());
             }
@@ -438,10 +432,7 @@ impl ImageWindow {
         if action == Action::Paste && self.items[self.current].markup.is_none() {
             return Some(self.paste_into_new_markup());
         }
-        if action == Action::ActualSize && self.marked() {
-            return self.markup_zoom_to(1.0);
-        }
-        if self.marked() {
+        if self.marked() && !action.zooms() {
             let index = self.current;
             if let Some(markup) = self.items[index].markup.as_mut()
                 && let Some(task) = markup.window.shortcut(action)
@@ -488,8 +479,16 @@ impl ImageWindow {
             }
             Action::NextPage => self.step_photo(1),
             Action::PreviousPage => self.step_photo(-1),
-            Action::FirstPage => self.select(self.order[0]),
-            Action::LastPage => self.select(self.order[self.order.len() - 1]),
+            Action::FirstPage | Action::LastPage => {
+                let end = if action == Action::FirstPage {
+                    self.order.first()
+                } else {
+                    self.order.last()
+                };
+                // Empty once the last photo has gone to the Trash.
+                end.copied()
+                    .map_or_else(Task::none, |index| self.select(index))
+            }
             Action::RotateLeft => self.update(Message::Edit(Edit::RotateLeft)),
             Action::RotateRight => self.update(Message::Edit(Edit::RotateRight)),
             Action::Crop => self.update(Message::StartCrop),
@@ -510,6 +509,7 @@ impl ImageWindow {
                 self.update(Message::Edit(Edit::FlipVertical))
             }
             Action::AdjustColor => self.update(Message::TogglePanel(Panel::AdjustColor)),
+            Action::Sharpen => self.update(Message::OpenSharpen),
             Action::Inspector => self.update(Message::TogglePanel(Panel::Inspector)),
             Action::Export => self.export(),
             Action::Escape => return self.escape_shortcut(),
@@ -530,7 +530,7 @@ impl ImageWindow {
         } else if self.export_dialog_open() {
             return Some(self.update(Message::ExportCancel));
         } else if self.overflow {
-            self.overflow = false;
+            return Some(self.update(Message::CloseOverflow));
         } else if self.reverting() {
             return Some(self.update(Message::CancelRevert));
         } else if self.tips {
@@ -550,7 +550,12 @@ impl ImageWindow {
         Some(Task::none())
     }
 
-    fn modal_blocks_key(&self) -> bool {
+    /// Escape leaves these before it clears a search made earlier.
+    fn tool_or_panel_open(&self) -> bool {
+        self.cropping || self.laser.active || self.laser.options_open || self.panel.is_some()
+    }
+
+    pub(super) fn modal_blocks_key(&self) -> bool {
         self.export_dialog_open()
             || self.chrome.name.is_some()
             || self.reverting()
@@ -582,7 +587,10 @@ impl ImageWindow {
             && self.panel != Some(Panel::Inspector)
         {
             if self.markup_shown() {
-                self.explain_trash_refusal();
+                if !self.explain_trash_refusal() {
+                    self.notice =
+                        Some("Close Mark up first, or choose File > Move to Trash.".into());
+                }
                 return Some(Task::none());
             }
             return Some(Task::done(Message::AskTrash));
@@ -606,9 +614,7 @@ impl ImageWindow {
                     .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
                 {
                     if self.reading.locks.vertical {
-                        return Some(
-                            self.reading_control(crate::ui::reading::controls::Control::Blocked),
-                        );
+                        return Some(Task::none());
                     }
                     let step = if page { self.view.3 * 0.9 } else { 64. };
                     Some(operation::scroll_by(

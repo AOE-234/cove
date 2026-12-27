@@ -4,6 +4,7 @@ use super::*;
 pub mod chooser;
 pub mod edge;
 mod row;
+mod zoom;
 pub use chooser::{Choice, ComparisonState, Ticket};
 #[cfg(headless)]
 pub use edge::TEST_EDGE_TIME;
@@ -12,11 +13,12 @@ use prev::pdf::viewer::PdfMessage;
 use prev::pdf::window::{Comparison, PaneAction};
 use prev::ui::reading::controls::{LinkedScroll, Pane, Rate};
 use ui::resize::Drag;
+pub(super) use zoom::bar_zoom;
 
 fn passive_view(message: &pdf_window::Message) -> bool {
     matches!(
         message,
-        pdf_window::Message::Reading(ReadingControl::Blocked | ReadingControl::Unlock)
+        pdf_window::Message::Reading(ReadingControl::ZoomBlocked)
             | pdf_window::Message::Viewer(
                 PdfMessage::ViewChanged(_)
                     | PdfMessage::UserViewChanged(_)
@@ -24,10 +26,12 @@ fn passive_view(message: &pdf_window::Message) -> bool {
                     | PdfMessage::Zoom(_)
                     | PdfMessage::DeviceScale(_)
                     | PdfMessage::ScrollBy { .. }
-                    | PdfMessage::Pan { .. }
             )
     )
 }
+
+/// The least a pane gets of a wide enough window, filled or not.
+const MIN_PANE: f32 = 180.;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pair {
@@ -178,6 +182,7 @@ impl Window {
             left_active: pair.docs[0] == doc,
             ratio: pair.ratio,
             linked: pair.scroll.enabled,
+            pointed: &self.pointed,
             send: Box::new(move |action| ui::Outside::new(Message::Pair(id, doc, other, action))),
         })
     }
@@ -186,9 +191,11 @@ impl Window {
     // must start at the live reading place, not its earlier hidden offset.
     fn set_pair(&mut self, next: Option<Pair>) {
         let previous = self.pair();
+        self.pointed.forget();
         self.comparison_state = next.map(ComparisonState::Paired);
         if let Some(pair) = next {
             self.sync_pair_scrolling(pair);
+            self.strip.show_active();
         }
         let active = self.active_tab().id;
         for tab in &mut self.tabs {
@@ -213,7 +220,13 @@ impl Window {
 
     pub(super) fn selected_in_pair(&mut self, old: DocId) {
         self.file_split = None;
-        self.previous_pdf = Some(old);
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.id == old && t.reading_pdf().is_some())
+        {
+            self.previous_pdf = Some(old);
+        }
         if self.choosing().is_some() {
             self.set_pair(None);
         }
@@ -255,7 +268,6 @@ impl Prev {
     /// Only the active tab has a More menu, even in a comparison.
     pub(super) fn sync_pairing(&mut self) {
         for window in self.windows.values_mut() {
-            window.tabs_over_panes();
             let Some(tab) = window.tabs.get(window.active) else {
                 continue;
             };
@@ -274,6 +286,7 @@ impl Prev {
             if let Some(pair) = pair {
                 window.sync_pair_scrolling(pair);
             }
+            let hand = window.toolbar_hand();
             let choosing = window.choosing();
             let active = window.active_tab().id;
             // An inactive pane has its peer's divider and scroll bars.
@@ -304,6 +317,7 @@ impl Prev {
                     continue;
                 };
                 reading.comparison = orientation;
+                reading.viewport_hand = (tab.id != active && orientation.is_some()).then_some(hand);
                 reading.paired = pair.is_some_and(|p| p.docs.contains(&tab.id));
                 if let Some(c) = choosing.filter(|c| c.ticket.owner == tab.id) {
                     reading.linked = c.scroll;
@@ -318,6 +332,9 @@ impl Prev {
                 }
                 if tab.id != active || (orientation.is_none() && !reference) {
                     reading.split_options = false;
+                }
+                if let Some(image) = &mut document.images {
+                    image.sync_reading();
                 }
             }
         }
@@ -438,6 +455,7 @@ impl Prev {
         }
         match action {
             PaneAction::Activate => return self.select(id, other),
+            PaneAction::Context { at, image } => return self.peer_context(id, other, at, image),
             PaneAction::Done => {
                 let place = self.preserve_view(active);
                 self.windows.get_mut(&id).unwrap().set_pair(None);
@@ -475,7 +493,7 @@ impl Prev {
                             .sum()
                     };
                     if dx.is_finite() && width > 1.0 {
-                        let min = (180. / width).clamp(0.25, 0.5);
+                        let min = (MIN_PANE / width).clamp(0.25, 0.5);
                         pair.ratio = (start + dx / width).clamp(min, 1. - min);
                     }
                 }
@@ -486,6 +504,7 @@ impl Prev {
         let window = self.windows.get_mut(&id).unwrap();
         window.comparison_state = Some(ComparisonState::Paired(pair));
         if swap {
+            window.pointed.forget();
             window.sync_pair_scrolling(pair);
             Task::batch([self.preserve_view(active), self.preserve_view(other)])
         } else {

@@ -173,7 +173,6 @@ impl Prev {
             pdf_window::Message::Viewer(
                 prev::pdf::viewer::PdfMessage::UserViewChanged(_)
                     | prev::pdf::viewer::PdfMessage::ScrollBy { .. }
-                    | prev::pdf::viewer::PdfMessage::Pan { .. }
             )
         )
         .then(|| self.linked_y(id))
@@ -352,10 +351,7 @@ impl Prev {
         } else {
             Task::none()
         };
-        if drag_started {
-            self.drag_origin = Some(id);
-            self.drag_whole = self.title_press.take() == Some(id);
-        }
+        self.follow_drag(id, drag_started);
         if let Some(tab) = self.tab_mut(id)
             && let Content::Document(document) = &mut tab.content
             && document.path != path

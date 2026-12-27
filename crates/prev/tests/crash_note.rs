@@ -1,12 +1,13 @@
-//! A crash leaves a private note, and ends just as it would without one.
-//! Each crash happens in a disposable copy of this test program.
+//! A panic leaves a private note, and ends just as it would without one.
+//! Each happens in a disposable copy that ends with a code, never a signal.
 use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SECRET: &str = "Ada Lovelace essay.pdf";
 
-/// How a disposable copy crashes, and what its note must say.
+/// How a disposable copy panics, and what its note must say.
 const CRASHES: &[(&str, &[&str])] = &[
     ("words", &["thread main", "a fixed reason"]),
     ("quoted", &["message left out"]),
@@ -19,6 +20,18 @@ const CRASHES: &[(&str, &[&str])] = &[
 
 extern "C" fn mac_callback() {
     panic!("a fixed reason");
+}
+
+/// Leaves after the panic Rust aborts on, so macOS files no crash report.
+fn leave_before_the_abort() {
+    let usual = std::panic::take_hook();
+    let earlier = AtomicUsize::new(0);
+    std::panic::set_hook(Box::new(move |panic| {
+        usual(panic);
+        if earlier.fetch_add(1, Ordering::Relaxed) == 1 {
+            std::process::exit(9);
+        }
+    }));
 }
 
 fn crash(kind: &str) {
@@ -36,7 +49,6 @@ fn crash(kind: &str) {
             }
         }
         "worker" => {
-            // A caught panic: the program goes on and says how it ended.
             let worker = std::thread::Builder::new().name("grader".into());
             let ended = worker.spawn(|| panic!("a fixed reason")).unwrap().join();
             std::process::exit(if ended.is_err() { 7 } else { 1 });
@@ -51,11 +63,16 @@ fn run(kind: &str, notes: Option<&Path>) -> Output {
     if let Some(folder) = notes {
         child.env("NOTES", folder);
     }
-    child.output().unwrap()
+    let output = child.output().unwrap();
+    assert_eq!(output.status.signal(), None, "{kind}");
+    output
 }
 
 fn main() {
     if let Ok(kind) = std::env::var("CRASH") {
+        if kind == "callback" {
+            leave_before_the_abort();
+        }
         if let Some(folder) = std::env::var_os("NOTES") {
             prev::crash_note::start(Path::new(&folder));
         }
@@ -66,7 +83,6 @@ fn main() {
         let with = run(kind, Some(folder.path()));
         let without = run(kind, None);
         assert_eq!(with.status.code(), without.status.code(), "{kind}");
-        assert_eq!(with.status.signal(), without.status.signal(), "{kind}");
         assert!(
             !with.stderr.is_empty() && !without.stderr.is_empty(),
             "{kind}"

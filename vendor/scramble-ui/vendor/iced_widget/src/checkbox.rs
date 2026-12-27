@@ -140,37 +140,6 @@ where
         }
     }
 
-    /// Sets the label of the [`Checkbox`].
-    pub fn label(mut self, label: impl text::IntoFragment<'a>) -> Self {
-        self.label = Some(label.into_fragment());
-        self
-    }
-
-    /// Sets the function that will be called when the [`Checkbox`] is toggled.
-    /// It will receive the new state of the [`Checkbox`] and must produce a
-    /// `Message`.
-    ///
-    /// Unless `on_toggle` is called, the [`Checkbox`] will be disabled.
-    pub fn on_toggle<F>(mut self, f: F) -> Self
-    where
-        F: 'a + Fn(bool) -> Message,
-    {
-        self.on_toggle = Some(Box::new(f));
-        self
-    }
-
-    /// Sets the function that will be called when the [`Checkbox`] is toggled,
-    /// if `Some`.
-    ///
-    /// If `None`, the checkbox will be disabled.
-    pub fn on_toggle_maybe<F>(mut self, f: Option<F>) -> Self
-    where
-        F: Fn(bool) -> Message + 'a,
-    {
-        self.on_toggle = f.map(|f| Box::new(f) as _);
-        self
-    }
-
     /// Sets the size of the [`Checkbox`].
     pub fn size(mut self, size: impl Into<Pixels>) -> Self {
         self.size = size.into().0;
@@ -180,39 +149,6 @@ where
     /// Sets the width of the [`Checkbox`].
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
-        self
-    }
-
-    /// Sets the spacing between the [`Checkbox`] and the text.
-    pub fn spacing(mut self, spacing: impl Into<Pixels>) -> Self {
-        self.spacing = spacing.into().0;
-        self
-    }
-
-    /// Sets the text size of the [`Checkbox`].
-    pub fn text_size(mut self, text_size: impl Into<Pixels>) -> Self {
-        self.text_size = Some(text_size.into());
-        self
-    }
-
-    /// Sets the text [`text::LineHeight`] of the [`Checkbox`].
-    pub fn text_line_height(
-        mut self,
-        line_height: impl Into<text::LineHeight>,
-    ) -> Self {
-        self.text_line_height = line_height.into();
-        self
-    }
-
-    /// Sets the [`text::Shaping`] strategy of the [`Checkbox`].
-    pub fn text_shaping(mut self, shaping: text::Shaping) -> Self {
-        self.text_shaping = shaping;
-        self
-    }
-
-    /// Sets the [`text::Wrapping`] strategy of the [`Checkbox`].
-    pub fn text_wrapping(mut self, wrapping: text::Wrapping) -> Self {
-        self.text_wrapping = wrapping;
         self
     }
 
@@ -237,14 +173,6 @@ where
         Theme::Class<'a>: From<StyleFn<'a, Theme>>,
     {
         self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
-        self
-    }
-
-    /// Sets the style class of the [`Checkbox`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
         self
     }
 }
@@ -587,93 +515,6 @@ pub fn primary(theme: &Theme, status: Status) -> Style {
             palette.background.weaker,
             palette.primary.base.text,
             palette.background.strong,
-            is_checked,
-        ),
-    }
-}
-
-/// A secondary checkbox; denoting a complementary toggle.
-pub fn secondary(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-
-    match status {
-        Status::Active { is_checked } => styled(
-            palette.background.strong.color,
-            palette.background.base,
-            palette.background.base.text,
-            palette.background.strong,
-            is_checked,
-        ),
-        Status::Hovered { is_checked } => styled(
-            palette.background.strong.color,
-            palette.background.weak,
-            palette.background.base.text,
-            palette.background.strong,
-            is_checked,
-        ),
-        Status::Disabled { is_checked } => styled(
-            palette.background.weak.color,
-            palette.background.weak,
-            palette.background.base.text,
-            palette.background.weak,
-            is_checked,
-        ),
-    }
-}
-
-/// A success checkbox; denoting a positive toggle.
-pub fn success(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-
-    match status {
-        Status::Active { is_checked } => styled(
-            palette.background.weak.color,
-            palette.background.base,
-            palette.success.base.text,
-            palette.success.base,
-            is_checked,
-        ),
-        Status::Hovered { is_checked } => styled(
-            palette.background.strong.color,
-            palette.background.weak,
-            palette.success.base.text,
-            palette.success.strong,
-            is_checked,
-        ),
-        Status::Disabled { is_checked } => styled(
-            palette.background.weak.color,
-            palette.background.weak,
-            palette.success.base.text,
-            palette.success.weak,
-            is_checked,
-        ),
-    }
-}
-
-/// A danger checkbox; denoting a negative toggle.
-pub fn danger(theme: &Theme, status: Status) -> Style {
-    let palette = theme.extended_palette();
-
-    match status {
-        Status::Active { is_checked } => styled(
-            palette.background.strong.color,
-            palette.background.base,
-            palette.danger.base.text,
-            palette.danger.base,
-            is_checked,
-        ),
-        Status::Hovered { is_checked } => styled(
-            palette.background.strong.color,
-            palette.background.weak,
-            palette.danger.base.text,
-            palette.danger.strong,
-            is_checked,
-        ),
-        Status::Disabled { is_checked } => styled(
-            palette.background.weak.color,
-            palette.background.weak,
-            palette.danger.base.text,
-            palette.danger.weak,
             is_checked,
         ),
     }

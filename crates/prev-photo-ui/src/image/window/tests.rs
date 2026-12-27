@@ -2,9 +2,15 @@ use super::*;
 use prev_image::metadata::{ColorSpace, FlashMode, Label, Value};
 use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
-const PNG: Source = Source::Raster(prev_image::ImageFormat::Png);
+pub(super) const PNG: Source = Source::Raster(prev_image::ImageFormat::Png);
 
-fn write_png(dir: &tempfile::TempDir, name: &str, w: u32, h: u32, rgba: [u8; 4]) -> PathBuf {
+pub(super) fn write_png(
+    dir: &tempfile::TempDir,
+    name: &str,
+    w: u32,
+    h: u32,
+    rgba: [u8; 4],
+) -> PathBuf {
     let path = dir.path().join(name);
     image::RgbaImage::from_pixel(w, h, image::Rgba(rgba))
         .save(&path)
@@ -12,7 +18,7 @@ fn write_png(dir: &tempfile::TempDir, name: &str, w: u32, h: u32, rgba: [u8; 4])
     path
 }
 
-fn load_item(win: &mut ImageWindow, index: usize) {
+pub(super) fn load_item(win: &mut ImageWindow, index: usize) {
     let path = win.items[index].path.clone();
     let source = win.items[index].source;
     let _ = win.update(Message::Loaded(
@@ -22,7 +28,7 @@ fn load_item(win: &mut ImageWindow, index: usize) {
     ));
 }
 
-fn open_loaded(entries: Vec<(PathBuf, Source)>) -> ImageWindow {
+pub(super) fn open_loaded(entries: Vec<(PathBuf, Source)>) -> ImageWindow {
     let count = entries.len();
     let (mut win, _) = ImageWindow::open(entries);
     for index in 0..count {
@@ -58,28 +64,29 @@ fn words_camera_values() {
 }
 
 #[test]
-fn photo_context_sharpen_is_undoable_and_redoable() {
+fn photo_sharpen_is_undoable_and_leaves_the_color_controls_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_png(&dir, "test.png", 8, 8, [150, 160, 170, 255]);
     let mut win = open_loaded(vec![(path, PNG)]);
-    let _ = win.update(Message::Edit(Edit::Sharpen));
-    assert_eq!(win.color.sharpness, 0.5);
+    let _ = win.update(Message::OpenSharpen);
+    assert!(win.is_sharpened() && win.sharpen_view().is_some());
+    assert_eq!(win.color, ColorAdjust::default());
     assert!(!win.item_matches_clean_disk_file(0));
     let _ = win.update(Message::Edit(Edit::Undo));
-    assert_eq!(win.color.sharpness, 0.);
-    assert!(!win.edited());
+    assert!(!win.is_sharpened() && !win.edited());
     assert!(win.item_matches_clean_disk_file(0));
-    assert!(
-        win.shown()
-            .unwrap()
-            .editor
-            .as_ref()
-            .unwrap()
-            .stack
-            .is_empty()
-    );
+    let stack = |win: &ImageWindow| win.shown().unwrap().editor.as_ref().unwrap().stack.clone();
+    assert!(stack(&win).is_empty());
     let _ = win.update(Message::Edit(Edit::Redo));
-    assert_eq!(win.color.sharpness, 0.5);
+    assert!(win.is_sharpened());
+
+    // Opening the panel again shows the choice made and changes nothing.
+    let _ = win.update(Message::CloseOverflow);
+    assert!(win.sharpen_view().is_none());
+    let before = stack(&win).operations().to_vec();
+    let _ = win.update(Message::OpenSharpen);
+    assert!(win.sharpen_view().is_some());
+    assert_eq!(stack(&win).operations(), before);
 }
 
 #[test]
@@ -161,7 +168,7 @@ fn photo_trash_respects_safety_guards() {
     });
     assert!(!win.item_matches_clean_disk_file(1));
     let _ = win.update(Message::TrashCurrent);
-    assert!(p2.exists(), "unsaved caption must block Trash");
+    assert!(p2.exists(), "a caption must block Trash");
     win.inspector = None;
 
     // 3. Unexported GIF rotation (unwritable format) MUST block Trash & file URL.
@@ -174,7 +181,7 @@ fn photo_trash_respects_safety_guards() {
     let _ = gif_win.update(Message::Edit(Edit::RotateRight));
     assert!(
         !gif_win.item_matches_clean_disk_file(0),
-        "unexported GIF rotation must block Trash and file-url copy"
+        "GIF rotation must block Trash and file-url copy"
     );
     let _ = gif_win.update(Message::TrashCurrent);
     assert!(gif_path.exists(), "unexported GIF edit must not be trashed");
@@ -214,7 +221,7 @@ fn photo_trash_respects_safety_guards() {
         load_item(&mut win, 1);
         assert!(win.item_matches_clean_disk_file(1));
         let _ = win.update(Message::TrashCurrent);
-        assert!(!p2.exists(), "verified clean photo must move to Trash");
+        assert!(!p2.exists(), "clean photo must move to Trash");
         assert_eq!(win.order.len(), 1);
         assert_eq!(win.current, 0);
         assert!(!win.has_multiple());
@@ -222,10 +229,7 @@ fn photo_trash_respects_safety_guards() {
             .last_trashed_path
             .take()
             .expect("macOS trashItemAtURL must return the exact trashed URL");
-        assert!(
-            exact_trashed.exists(),
-            "exact trashed file must exist in Trash"
-        );
+        assert!(exact_trashed.exists(), "file must exist in Trash");
         std::fs::remove_file(&exact_trashed).unwrap();
     }
 }
@@ -555,7 +559,7 @@ fn photo_side_margins_scale_past_fit_in_both_panes() {
     let path = write_png(&dir, "photo.png", 800, 400, [0, 0, 0, 255]);
     let mut win = open_loaded(vec![(path, PNG)]);
     win.view = (0., 0., 848., 600.);
-    let mut split = SplitImagePane::new(848., 600.);
+    win.split_pane = Some(SplitImagePane::new(848., 600.));
     for (fit, gap) in [
         (Fit::Fit, 24.),
         (Fit::Width, 24.),
@@ -564,11 +568,8 @@ fn photo_side_margins_scale_past_fit_in_both_panes() {
         (Fit::Zoom(4.), 96.),
     ] {
         win.fit = fit;
-        split.fit = fit;
-        for p in [
-            win.placement().unwrap(),
-            split.placement((800., 400.), false),
-        ] {
+        win.split_pane.as_mut().unwrap().fit = fit;
+        for p in [win.placement().unwrap(), win.split_placement().unwrap()] {
             assert!((p.image.x - gap).abs() < 0.001);
             if p.image.height > 600. {
                 assert_eq!(p.image.y, gap);
@@ -605,12 +606,12 @@ fn short_photos_and_svg_center_at_fit_and_smaller_zoom_in_both_panes() {
     for entry in [(photo, PNG), (svg, Source::Svg)] {
         let mut win = open_loaded(vec![entry]);
         win.view = (0., 0., 800., 600.);
-        let mut split = SplitImagePane::new(400., 300.);
+        win.split_pane = Some(SplitImagePane::new(400., 300.));
         for fit in [Fit::Fit, Fit::Zoom(0.5)] {
             win.fit = fit;
-            split.fit = fit;
+            win.split_pane.as_mut().unwrap().fit = fit;
             let main = win.placement().unwrap().image;
-            let other = split.placement((120., 80.), win.is_svg()).image;
+            let other = win.split_placement().unwrap().image;
             assert_eq!(main.y + main.height / 2., 300.);
             assert_eq!(other.y + other.height / 2., 150.);
             assert_eq!(
@@ -659,4 +660,231 @@ fn a_photo_whose_words_could_not_be_read_says_so_and_find_asks_again() {
     answer(&mut win, Ok(Arc::new(TextLayout { lines: vec![line] })));
     assert_eq!(win.search_status().as_deref(), Some("1 / 1"));
     assert_eq!(win.notice, None);
+}
+
+mod save_state_tests;
+
+/// Runs `task` to its end and hands every answer to the window, with what
+/// those answers lead to.
+fn run(win: &mut ImageWindow, task: Task<Message>) {
+    use iced::futures::{StreamExt, executor::block_on};
+    let mut tasks = vec![task];
+    while let Some(task) = tasks.pop() {
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            continue;
+        };
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(message) = action {
+                tasks.push(win.update(message));
+            }
+        }
+    }
+}
+
+fn captioned(win: &mut ImageWindow, description: &str) {
+    let ready = Message::InspectorLoaded(win.current, Details::default(), true, vec![]);
+    let _ = win.update(ready);
+    let _ = win.update(Message::DescriptionChanged(description.into()));
+}
+
+#[test]
+fn a_typed_caption_is_saved_before_the_next_photo_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["first.png", "second.png"].map(|n| write_png(&dir, n, 20, 20, [90; 4]));
+    let caption = |path: &Path| {
+        let file = std::fs::read(path).unwrap();
+        prev_image::metadata::read(&file).description
+    };
+    let mut win = open_loaded(paths.iter().map(|p| (p.clone(), PNG)).collect());
+    captioned(&mut win, "Resubmit by Friday");
+    let step = win.step_photo(1);
+    assert_eq!(win.current, 0, "the photo waits for its caption");
+    run(&mut win, step);
+    assert_eq!(win.current, 1);
+    assert_eq!(caption(&paths[0]).as_deref(), Some("Resubmit by Friday"));
+    assert_eq!(caption(&paths[1]), None);
+
+    // One that cannot be saved stays, with its photo.
+    let mut win = open_loaded(paths.iter().map(|p| (p.clone(), PNG)).collect());
+    captioned(&mut win, "Keep this");
+    let other = write_png(&dir, "other.png", 9, 9, [30; 4]);
+    std::fs::rename(other, &paths[0]).unwrap();
+    let step = win.step_photo(1);
+    run(&mut win, step);
+    assert_eq!(win.current, 0);
+    assert_eq!(win.inspector.as_ref().unwrap().description, "Keep this");
+    assert!(win.notice.is_some());
+    assert_eq!(caption(&paths[0]), None);
+}
+
+/// The first photo's file has just been put back to an older version.
+pub(super) fn restored(win: &mut ImageWindow) -> Task<Message> {
+    let load = win.items[0].load;
+    win.restoring = Some((0, load));
+    win.update(Message::VersionRestored(0, load, Ok(())))
+}
+
+#[test]
+fn markup_made_of_a_photo_never_opens_on_the_version_it_went_back_to() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "essay.png", 60, 40, [200; 4]);
+    for reverted in [false, true] {
+        let mut win = open_loaded(vec![(path.clone(), PNG)]);
+        let making = win.update(Message::ToggleMarkup);
+        let mut making = iced_runtime::task::into_stream(making).unwrap();
+        let made = loop {
+            let action = block_on(making.next()).expect("the markup's page");
+            if let iced_runtime::Action::Output(made @ Message::MarkupMade(..)) = action {
+                break made;
+            }
+        };
+        if reverted {
+            let _ = restored(&mut win);
+            load_item(&mut win, 0);
+        }
+        let _ = win.update(made);
+        assert_eq!(win.items[0].markup.is_some(), !reverted);
+        assert_eq!(win.is_marking_up(), !reverted);
+    }
+}
+
+#[test]
+fn escape_leaves_crop_and_laser_before_an_earlier_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "scan.png", 60, 40, [255; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let _ = win.update(Message::FocusSearch);
+    let _ = win.update(Message::SearchChanged("grade".into()));
+    win.chrome.search.focused = false;
+    let _ = win.update(Message::StartCrop);
+    assert!(win.cropping);
+    let _ = win.shortcut(Action::Escape);
+    assert!(!win.cropping);
+    assert_eq!(win.chrome.search.query, "grade");
+    let _ = win.shortcut(Action::LaserPointer);
+    assert!(win.laser.active);
+    let _ = win.shortcut(Action::Escape);
+    assert!(!win.laser.active);
+    assert_eq!(win.chrome.search.query, "grade");
+    let _ = win.shortcut(Action::Escape);
+    assert!(win.chrome.search.query.is_empty());
+}
+
+#[test]
+fn home_and_end_do_nothing_once_the_last_photo_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "last.png", 20, 20, [255; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    win.order.clear();
+    for action in [
+        Action::FirstPage,
+        Action::LastPage,
+        Action::NextPage,
+        Action::PreviousPage,
+    ] {
+        let _ = win.shortcut(action);
+        assert_eq!(win.current, 0);
+    }
+}
+
+#[test]
+fn a_photo_changed_by_another_app_brings_its_own_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "photo.png", 40, 30, [120; 4]);
+    let mut win = open_loaded(vec![(path.clone(), PNG)]);
+    let _ = win.update(Message::TogglePanel(Panel::Inspector));
+    captioned(&mut win, "");
+    win.selection = Some((0.1, 0.1, 0.5, 0.5));
+    let replacement = write_png(&dir, "new.png", 40, 30, [10; 4]);
+    let bytes = std::fs::read(&replacement).unwrap();
+    let bytes =
+        prev_image::metadata::set_description_and_keywords(bytes, Some("From Preview"), &[])
+            .unwrap();
+    std::fs::write(&replacement, bytes).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    let changed = win.update(Message::FileChangedOnDisk);
+    run(&mut win, changed);
+    assert!(win.selection.is_none());
+    assert_eq!(win.inspector.as_ref().unwrap().description, "From Preview");
+}
+
+#[test]
+fn find_steps_down_a_tall_photo_without_leaving_fit_width() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "scan.png", 100, 1000, [255; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    win.view = (0., 0., 400., 300.);
+    win.fit = Fit::Width;
+    let line = |y| {
+        let bounds = prev_pdf::geometry::Rect::new(0.1, y, 0.9, y + 0.01);
+        TextLine {
+            bounds,
+            chars: "grade"
+                .chars()
+                .map(|character| TextChar {
+                    character,
+                    quad: bounds.into(),
+                })
+                .collect(),
+        }
+    };
+    let text = TextLayout {
+        lines: vec![line(0.1), line(0.8)],
+    };
+    let _ = win.update(Message::SearchChanged("grade".into()));
+    let load = win.items[0].load;
+    let _ = win.update(Message::Recognized(0, load, 0, Ok(Arc::new(text))));
+    let _ = win.update(Message::StepMatch { previous: false });
+    assert!(win.fit == Fit::Width && win.view.1 > 2000.);
+}
+
+#[test]
+fn export_starts_from_each_pictures_own_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg = |name: &str, width, height| {
+        let path = dir.path().join(name);
+        let art = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect width="9" height="9"/></svg>"#
+        );
+        std::fs::write(&path, art).unwrap();
+        (path, Source::Svg)
+    };
+    let mut win = open_loaded(vec![svg("icon.svg", 64, 64), svg("chart.svg", 1200, 800)]);
+    let size = |win: &mut ImageWindow| {
+        let _ = win.export();
+        let choice = win.export_choice.as_ref().unwrap();
+        (choice.custom_width.clone(), choice.custom_height.clone())
+    };
+    assert_eq!(size(&mut win), ("128".into(), "128".into()));
+    let _ = win.step_photo(1);
+    assert_eq!(size(&mut win), ("2400".into(), "1600".into()));
+}
+
+#[test]
+fn a_drop_in_a_narrow_window_lands_on_the_sidebar_only_while_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["a.png", "b.png"].map(|name| (write_png(&dir, name, 9, 9, [90; 4]), PNG));
+    let mut win = open_loaded(paths.to_vec());
+    win.sidebar = true;
+    assert!(win.drops_on_sidebar(60.));
+    win.chrome.narrow.set(true);
+    assert!(!win.drops_on_sidebar(60.));
+    win.sidebar = false;
+    win.chrome.filmstrip_overlay = true;
+    assert!(win.drops_on_sidebar(60.) && !win.drops_on_sidebar(200.));
+}
+
+#[test]
+fn going_back_to_an_older_version_starts_the_color_controls_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "essay.png", 60, 40, [200; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let old = Handle::from_rgba(1, 1, vec![0; 4]);
+    win.last_shown = Some((old, (60, 40)));
+    win.color.exposure = 0.4;
+    win.items[0].fitted_failed = Some((0, None));
+    let _ = restored(&mut win);
+    assert_eq!(win.color, ColorAdjust::default());
+    assert!(win.last_shown.is_none() && win.items[0].fitted_failed.is_none());
 }

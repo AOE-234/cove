@@ -103,6 +103,15 @@ impl MarkdownWindow {
     /// Drawing a missing diagram can be much slower than laying out the page.
     /// Finish those drawings off the window thread before measuring or printing.
     pub(super) fn start_output(&mut self, print: bool) -> Task<Message> {
+        if self
+            .pending_picture
+            .as_ref()
+            .is_some_and(|(source, _, _)| Arc::ptr_eq(source, self.edit.text()))
+        {
+            self.notice = Some("Wait for the current export to finish.".into());
+            return Task::none();
+        }
+        self.pending_picture = None;
         let preview = self.prepare_output();
         if !self.has_content() {
             return preview;
@@ -136,6 +145,11 @@ impl MarkdownWindow {
 
     pub(super) fn finish_output(&mut self, print: bool) -> Task<Message> {
         if !print {
+            if let Some((source, choice, target)) = self.pending_picture.take()
+                && Arc::ptr_eq(&source, &self.source)
+            {
+                return self.write_picture(choice, target);
+            }
             self.export_height = self
                 .picture_layout()
                 .map_or(0.0, |layout| layout.bounds.height);
@@ -326,21 +340,57 @@ impl MarkdownWindow {
         let Some(choice) = self.export.clone() else {
             return Task::none();
         };
+        // A newly typed picture, or one still loading from an earlier edit,
+        // must be in the layout before the output is drawn. Retain the exact
+        // destination revision from the dialog throughout the wait.
+        let earlier: Vec<_> = self
+            .images_requested
+            .iter()
+            .filter(|url| !self.images.contains_key(*url))
+            .cloned()
+            .collect();
+        let preview = self.prepare_output();
+        if self
+            .images_requested
+            .iter()
+            .any(|url| !self.images.contains_key(url))
+        {
+            let retry = earlier
+                .into_iter()
+                .filter(|url| self.images_requested.remove(url))
+                .collect();
+            self.pending_picture = Some((Arc::clone(&self.source), choice, target));
+            let ready = Message::OutputReady {
+                print: false,
+                load: self.edit.load,
+                source: Arc::clone(&self.source),
+                font_size: self.font_size,
+                pictures: Some(HashMap::new()),
+            };
+            return Task::batch([preview, self.request_images(retry)]).chain(Task::done(ready));
+        }
+        Task::batch([preview, self.write_picture(choice, target)])
+    }
+
+    fn write_picture(
+        &mut self,
+        choice: ExportChoice,
+        target: prev_store::atomic::ExportTarget,
+    ) -> Task<Message> {
         let Some(format) =
             crate::picture_export::format_for_choice(&choice.format, &choice.quality)
         else {
             return Task::none();
         };
-        let preview = self.prepare_output();
         let frame = match self.draw_picture(picture_scale(&choice.size)) {
             Ok(frame) => frame,
             Err(error) => {
                 self.notice = Some(error);
-                return preview;
+                return Task::none();
             }
         };
         let original = self.path.clone();
-        let exporting = Task::perform(
+        Task::perform(
             crate::bg::spawn(move || {
                 crate::saving::picture::export_revision(&original, &frame, &target, format, None)
                     .map(|()| target.into_path())
@@ -348,8 +398,7 @@ impl MarkdownWindow {
             |result| {
                 Message::Exported(result.unwrap_or_else(|_| Err(crate::fl!("export-stopped"))))
             },
-        );
-        Task::batch([preview, exporting])
+        )
     }
 
     pub(super) fn draw_picture(&self, scale: f32) -> Result<prev_image::decode::Frame, String> {

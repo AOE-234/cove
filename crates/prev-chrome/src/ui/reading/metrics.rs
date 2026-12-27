@@ -28,7 +28,9 @@ pub const SEARCH_TEXT: f32 = BarScale::Windowed.points(11.5);
 /// determines the spacing of neighbouring toolbar controls.
 pub(crate) const PLATE_X: f32 = 5.;
 pub(crate) const PLATE_Y: f32 = 4.;
-pub(crate) const CHEVRON_SPACE: f32 = 13.;
+/// Below the baseline: 2 points more, for the tails of y, p and g.
+pub(crate) const PLATE_BOTTOM: f32 = PLATE_Y + 2.;
+pub(crate) const CHEVRON_SPACE: f32 = 16.;
 
 /// Where a heading's ink sits in its box, in points from the box's top-left
 /// corner.
@@ -95,7 +97,23 @@ pub fn line_metrics(px: f32, font: iced::Font) -> LineMetrics {
 /// The horizontal extent of the text's ink from its layout origin, read
 /// from the glyph outlines.
 pub fn text_ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
-    type InkCache = HashMap<(String, u32, u16), Option<(f32, f32)>>;
+    ink_extents(s, px, font).map(|extents| (extents.left, extents.right))
+}
+
+/// Padding that puts a key symbol's ink, rather than its line, in the middle
+/// of a badge. ⌘, ⇧ and ↩ come from another font and sit high in their line;
+/// one already within half a point, such as −, stays level with letters.
+pub fn centred_ink(symbol: &str, px: f32, font: iced::Font) -> iced::Padding {
+    let line = text::LineHeight::default().to_absolute(iced::Pixels(px)).0;
+    let low = ink_extents(symbol, px, font)
+        .map(|extents| 2. * extents.baseline - extents.top - extents.bottom - line)
+        .filter(|low| low.abs() >= 1.)
+        .unwrap_or_default();
+    iced::padding::top((-low).max(0.)).bottom(low.max(0.))
+}
+
+fn ink_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents> {
+    type InkCache = HashMap<(String, u32, u16), Option<OutlineExtents>>;
     thread_local! {
         static INK: RefCell<InkCache> = Default::default();
     }
@@ -103,7 +121,7 @@ pub fn text_ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     if let Some(found) = INK.with_borrow(|cache| cache.get(&key).copied()) {
         return found;
     }
-    let found = outline_extents(s, px, font).map(|extents| (extents.left, extents.right));
+    let found = outline_extents(s, px, font);
     INK.with_borrow_mut(|cache| {
         if cache.len() >= 512 {
             cache.clear();
@@ -113,11 +131,13 @@ pub fn text_ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     found
 }
 
+#[derive(Clone, Copy)]
 struct OutlineExtents {
     left: f32,
     right: f32,
     /// Highest point above the baseline.
     top: f32,
+    bottom: f32,
     /// The baseline, from the top of the line.
     baseline: f32,
 }
@@ -139,7 +159,8 @@ fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents>
     thread_local! { static SWASH: std::cell::RefCell<cosmic_text::SwashCache> = std::cell::RefCell::new(cosmic_text::SwashCache::new()); }
     SWASH.with_borrow_mut(|swash| {
         let mut system = font_system().write().expect("Write font system");
-        let (mut left, mut right, mut top) = (f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut bottom, mut top) = (left, right);
         let mut baseline = None;
         for run in paragraph.buffer().layout_runs() {
             baseline.get_or_insert(run.line_y);
@@ -161,6 +182,7 @@ fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents>
                         left = left.min(origin + p.x);
                         right = right.max(origin + p.x);
                         top = top.max(p.y);
+                        bottom = bottom.min(p.y);
                     }
                 }
             }
@@ -169,6 +191,7 @@ fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents>
             left,
             right,
             top,
+            bottom,
             baseline: baseline?,
         })
     })

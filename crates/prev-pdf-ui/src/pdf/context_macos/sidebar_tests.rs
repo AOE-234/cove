@@ -32,12 +32,12 @@ fn package_a_menus_only_navigate_or_open_editors() {
     );
     assert_eq!(
         toolbar_entries(),
-        [item(MenuPick::CustomizeToolbar, "Customize Toolbar…")]
+        [item(MenuPick::CustomizeToolbar, "Customize Toolbar")]
     );
     assert_eq!(
         annotation_entries(&Kind::Redact),
         [
-            item(MenuPick::ApplyRedactions, "Apply Redactions…"),
+            item(MenuPick::ApplyRedactions, "Apply Redactions"),
             MenuEntry::Divider,
             item(MenuPick::DeleteNote, "Delete Redaction"),
         ]
@@ -57,9 +57,10 @@ fn package_a_menus_only_navigate_or_open_editors() {
     assert!(inserting.contains(&item(MenuPick::InsertFile, "Insert from File")));
     assert!(thumbs.contains(&item(MenuPick::ExportPages, "Export")));
     let bookmarked_thumbs = thumbnail_entries(true, 1, true, None);
-    assert!(
-        bookmarked_thumbs.contains(&item(MenuPick::Page(Command::Bookmark), "Remove Bookmark"))
-    );
+    assert!(bookmarked_thumbs.contains(&item(
+        MenuPick::Page(Command::RemoveBookmark),
+        "Remove Bookmark"
+    )));
     assert_eq!(Command::Bookmark.label(""), "Add Bookmark");
     assert_eq!(Command::RemoveBookmark.label(""), "Remove Bookmark");
 }

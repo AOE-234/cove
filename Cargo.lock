@@ -2782,7 +2782,6 @@ name = "prev"
 version = "2.4.2"
 dependencies = [
  "dispatch2",
- "i18n-embed",
  "i18n-embed-fl",
  "iced",
  "iced_runtime",
@@ -2794,8 +2793,10 @@ dependencies = [
  "prev-app",
  "prev-chrome",
  "prev-frame-timing",
+ "prev-pdf",
  "prev-store",
  "prev-test-kit",
+ "tempfile",
  "toml 1.1.6+spec-1.1.0",
  "winit",
 ]
@@ -2810,7 +2811,6 @@ dependencies = [
  "chrono",
  "flate2",
  "futures-timer",
- "i18n-embed",
  "i18n-embed-fl",
  "iced",
  "iced_runtime",
@@ -2869,6 +2869,7 @@ dependencies = [
  "block2 0.6.2",
  "chrono",
  "flate2",
+ "fluent-syntax",
  "futures-timer",
  "i18n-embed",
  "i18n-embed-fl",
@@ -2882,6 +2883,7 @@ dependencies = [
  "prev-frame-timing",
  "prev-image",
  "prev-pdf",
+ "prev-sharpen",
  "prev-store",
  "raw-window-handle",
  "rfd",
@@ -2914,6 +2916,7 @@ dependencies = [
  "img-parts",
  "kamadak-exif",
  "mupdf",
+ "prev-sharpen",
  "resvg",
  "roxmltree 0.21.3",
  "tiff",
@@ -2925,7 +2928,6 @@ dependencies = [
 name = "prev-markdown"
 version = "2.4.2"
 dependencies = [
- "i18n-embed",
  "i18n-embed-fl",
  "iced",
  "iced_runtime",
@@ -2951,6 +2953,7 @@ dependencies = [
  "image",
  "mupdf",
  "mupdf-sys",
+ "prev-sharpen",
  "roxmltree 0.21.3",
  "tempfile",
  "unicode-linebreak",
@@ -2961,12 +2964,10 @@ dependencies = [
 name = "prev-pdf-ui"
 version = "2.4.2"
 dependencies = [
- "i18n-embed",
  "i18n-embed-fl",
  "iced",
  "iced_runtime",
  "image",
- "libc",
  "mupdf",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
@@ -2992,7 +2993,6 @@ name = "prev-photo-ui"
 version = "2.4.2"
 dependencies = [
  "bytes",
- "i18n-embed",
  "i18n-embed-fl",
  "iced",
  "iced_runtime",
@@ -3006,6 +3006,13 @@ dependencies = [
  "prev-store",
  "tempfile",
  "winit",
+]
+
+[[package]]
+name = "prev-sharpen"
+version = "2.4.2"
+dependencies = [
+ "image",
 ]
 
 [[package]]
@@ -3024,6 +3031,7 @@ dependencies = [
  "prev-image",
  "prev-pdf",
  "prev-store",
+ "tempfile",
 ]
 
 [[package]]

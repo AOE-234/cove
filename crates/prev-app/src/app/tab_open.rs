@@ -589,16 +589,14 @@ impl Prev {
                         continue;
                     };
                     self.configure_pdf(&mut pdf);
-                    let (doc, inserted) = self.insert_document(
-                        Content::Document(Document {
+                    self.place_reader(
+                        Document {
                             pdf: Some(Box::new(pdf)),
                             ..Document::new(path, Ok(Some(FileKind::Pdf)))
-                        }),
+                        },
                         target,
-                    );
-                    (
-                        doc,
-                        Task::batch([inserted, ready.map(move |m| Message::Pdf(doc, m))]),
+                        ready,
+                        Message::Pdf,
                     )
                 }
                 Incoming::AnotherView(owner, path, FileKind::Markdown) => {
@@ -607,16 +605,14 @@ impl Prev {
                         continue;
                     };
                     md.share_edits_with(original);
-                    let (doc, inserted) = self.insert_document(
-                        Content::Document(Document {
+                    self.place_reader(
+                        Document {
                             markdown: Some(Box::new(md)),
                             ..Document::new(path, Ok(Some(FileKind::Markdown)))
-                        }),
+                        },
                         target,
-                    );
-                    (
-                        doc,
-                        Task::batch([inserted, loading.map(move |m| Message::Markdown(doc, m))]),
+                        loading,
+                        Message::Markdown,
                     )
                 }
                 Incoming::AnotherView(owner, path, kind) => {
@@ -633,16 +629,14 @@ impl Prev {
                         tasks.push(self.focus_doc(owner));
                         continue;
                     }
-                    let (doc, inserted) = self.insert_document(
-                        Content::Document(Document {
+                    self.place_reader(
+                        Document {
                             images: Some(Box::new(images)),
                             ..Document::new(path, Ok(None))
-                        }),
+                        },
                         target,
-                    );
-                    (
-                        doc,
-                        Task::batch([inserted, loading.map(move |m| Message::Image(doc, m))]),
+                        loading,
+                        Message::Image,
                     )
                 }
                 Incoming::Photos(files) if separate_photos => {

@@ -91,6 +91,7 @@ impl PdfWindow {
             PageAction::InsertFile
                 | PageAction::Export
                 | PageAction::ExportFlattened
+                | PageAction::ExportClean
                 | PageAction::Redact
         ) {
             self.close_overflow();
@@ -141,7 +142,7 @@ impl PdfWindow {
                     Task::perform(dialog::open_files(), Message::InsertChosen),
                 ]);
             }
-            PageAction::Export | PageAction::ExportFlattened => {
+            PageAction::Export | PageAction::ExportFlattened | PageAction::ExportClean => {
                 let edits = viewer.edits_sent();
                 self.export_dialog = Some(ExportDialog {
                     format: Format::Pdf,
@@ -149,7 +150,11 @@ impl PdfWindow {
                     quality: 92,
                     selected_only: action == PageAction::Export && viewer.selected_pages.len() > 1,
                     reduce: false,
-                    flatten: action == PageAction::ExportFlattened,
+                    marks: match action {
+                        PageAction::ExportFlattened => Marks::Flatten,
+                        PageAction::ExportClean => Marks::Remove,
+                        _ => Marks::Keep,
+                    },
                     encrypt: false,
                     password: String::new(),
                     confirm: String::new(),
@@ -170,11 +175,13 @@ impl PdfWindow {
 
     /// Runs a viewer task and handles the requests it left.
     pub(in crate::pdf::window) fn viewer_task(&mut self, task: Task<PdfMessage>) -> Task<Message> {
-        let task = task.map(Message::Viewer);
-        Task::batch([
-            task,
-            self.viewer_update(PdfMessage::ScrollBy { dx: 0.0, dy: 0.0 }),
-        ])
+        let requests = self.viewer_mut().map(PdfViewer::take_requests);
+        let mut tasks = vec![task.map(Message::Viewer)];
+        for request in requests.into_iter().flatten() {
+            tasks.push(self.perform_request(request));
+        }
+        tasks.push(self.after_viewer_update(None));
+        Task::batch(tasks)
     }
 
     pub(in crate::pdf::window) fn pages_copied(
@@ -311,6 +318,11 @@ impl PdfWindow {
             ),
             item(Icon::Crop, crate::fl!("pages-crop"), PageAction::Crop),
             Entry::item(
+                crate::ui::reading::sharpen::NAME,
+                Message::ReadingShortcut(crate::shortcuts::Action::Sharpen),
+            )
+            .icon(crate::ui::reading::sharpen::ICON),
+            Entry::item(
                 "Recognize Text",
                 Message::ReadingShortcut(crate::shortcuts::Action::RecognizeText),
             )
@@ -324,6 +336,11 @@ impl PdfWindow {
                 Icon::FileExport,
                 crate::fl!("pages-export-flattened"),
                 PageAction::ExportFlattened,
+            ),
+            item(
+                Icon::FileExport,
+                crate::fl!("pages-export-clean"),
+                PageAction::ExportClean,
             ),
         ]
     }

@@ -24,28 +24,22 @@ settings-appearance = Utseende
 settings-colors = Farger
 settings-windows = Vinduer
 settings-default-app = Standardapp
-settings-default-app-label = Åpne filer med prev
+settings-default-app-label = Åpne filer med Cove
 settings-default-app-note-macos = macOS ber deg bekrefte hver type: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP og AVIF.
-settings-default-app-status = { $set } av { $total } filtyper åpnes med prev.
+settings-default-app-status = { $set } av { $total } filtyper åpnes med Cove.
 settings-default-app-button = Gjør til standard
-settings-default-app-no-bundle = Åpne prev fra prev.app for å gjøre den til standard.
-settings-default-app-failed = Kunne ikke gjøre prev til standard: { $error }
+settings-default-app-no-bundle = Åpne Cove fra Cove.app for å gjøre den til standard.
+settings-default-app-failed = Kunne ikke gjøre Cove til standard: { $error }
 settings-storage = Lagring
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Velg
 markup-tool-area = Rektangulært utvalg
-markup-tool-sketch = Skisse
-markup-tool-draw = Tegn
-markup-tool-shapes = Figurer
-markup-tool-text-box = Tekstboks
 markup-tool-highlight = Uthev
 markup-tool-note = Notat
 markup-tool-sign = Signer
 markup-tool-redact = Sladd
-markup-apply = Bruk
 markup-apply-redactions = Bruk sladding
 markup-shape-style = Figurstil
 markup-border-color = Kantfarge
@@ -53,7 +47,6 @@ markup-fill-color = Fyllfarge
 markup-text-style = Tekststil
 markup-text-bold = Fet
 markup-text-italic = Kursiv
-markup-text-box-color = Boksens farge
 markup-delete = Slett
 markup-undo = Angre
 markup-redo = Gjør om
@@ -126,14 +119,14 @@ signature-no-data-folder = ingen datamappe: HOME er ikke angitt
 signature-removing-stopped = fjerningen stoppet
 signature-saving-stopped = lagringen stoppet
 signature-reading-stopped = lesingen stoppet
-signature-not-an-image = filen er ikke et bilde som prev kan lese
+signature-not-an-image = filen er ikke et bilde som Cove kan lese
 signature-no-frames = bildet har ingen bilderuter
 signature-not-found = fant ingen signatur i bildet
 
 ## Dragging
 
 drag-pages-need-document = Sider kan slippes på et dokument.
-drag-image-unsupported = prev kan ikke åpne dette bildet.
+drag-image-unsupported = Cove kan ikke åpne dette bildet.
 drag-area-failed = Kunne ikke dra området: { $error }
 drag-pages-failed = Kunne ikke dra sidene: { $error }
 drag-start-failed = Kunne ikke begynne å dra.
@@ -141,12 +134,11 @@ drag-file-pages = Sider
 drag-file-one-page = { $name } (side { $page })
 drag-file-page-range = { $name } (sider { $first }–{ $last })
 drag-file-image = Bilde
-}
 
 ## PDF window
 
 pdf-opening = Åpner…
-pdf-open-failed = prev kan ikke åpne dette dokumentet
+pdf-open-failed = Cove kan ikke åpne dette dokumentet
 pdf-no-pages = Dokumentet har ingen sider.
 pdf-document-closed = dokumentet ble lukket
 pdf-keep-original-failed = kunne ikke beholde originalversjonen: { $error }
@@ -252,8 +244,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Kunne ikke slette tidligere versjoner: { $error }
 pages-redact-title = Vil du bruke sladdingen?
 pages-redact-body = { $count ->
-    [one] Tekst, bilder og tegninger under merket fjernes fra dokumentet for godt, og merket blir en svart boks. Dette kan ikke angres, og de tidligere versjonene av filen som prev tar vare på, slettes.
-   *[other] Tekst, bilder og tegninger under de { $count } merkene fjernes fra dokumentet for godt, og merkene blir svarte bokser. Dette kan ikke angres, og de tidligere versjonene av filen som prev tar vare på, slettes.
+    [one] Tekst, bilder og tegninger under merket fjernes fra dokumentet for godt, og merket blir en svart boks. Dette kan ikke angres, og de tidligere versjonene av filen som Cove tar vare på, slettes.
+   *[other] Tekst, bilder og tegninger under de { $count } merkene fjernes fra dokumentet for godt, og merkene blir svarte bokser. Dette kan ikke angres, og de tidligere versjonene av filen som Cove tar vare på, slettes.
 }
 pages-redact-apply = Bruk
 
@@ -296,8 +288,8 @@ pages-export-stopped = eksporten stoppet
 
 app-start-open = Åpne…
 app-viewer-missing = { $kind }: denne visningen er ikke laget ennå.
-app-cannot-open = prev kan ikke åpne denne filtypen.
-app-cannot-read = prev kan ikke lese denne filen: { $error }
+app-cannot-open = Cove kan ikke åpne denne filtypen.
+app-cannot-read = Cove kan ikke lese denne filen: { $error }
 app-kind-pdf = PDF-dokument
 app-kind-image = { $format }-bilde
 app-kind-svg = SVG-tegning
@@ -347,7 +339,6 @@ dialog-filter-svg = SVG-tegninger
 dialog-filter-markdown = Markdown-filer
 dialog-choose-signatures = Velg mappen for signaturer
 dialog-choose-versions = Velg mappen for versjonslogg
-dialog-choose-bookmarks = Velg filen for bokmerker
 
 ## Command line
 
@@ -376,7 +367,6 @@ settings-appearance-system = Følg systemet
 settings-appearance-light = Lys
 settings-appearance-dark = Mørk
 settings-system-accent-note = Fargene bygger på systemets aksentfarge.
-settings-system-accent-none = Systemet har ingen aksentfarge, så prev bruker den som er valgt nedenfor.
 settings-accent-chosen-note = Fargene bygger på fargen som er valgt nedenfor.
 settings-animations = Animasjoner
 settings-animations-note = Glidende linjer, paneler og sider, og menyer og dialogbokser som tones mykt inn og ut.
@@ -389,14 +379,14 @@ settings-storage-versions = Mappe for versjonslogg
 settings-storage-bookmarks = Fil for bokmerker
 settings-storage-apply = Bruk
 settings-storage-choose = Velg…
-settings-storage-note = Filer som allerede ligger på et gammelt sted, blir liggende der; flytt dem over for å fortsette å bruke dem. Innstillingene for prev lagres i { $file }.
+settings-storage-note = Filer som allerede ligger på et gammelt sted, blir liggende der; flytt dem over for å fortsette å bruke dem. Innstillingene for Cove lagres i { $file }.
 settings-save-failed = Kunne ikke lagre innstillingene: { $error }
 settings-no-location = Ingen plassering for innstillinger: HOME er ikke angitt
-settings-full-path = Bruk en fullstendig bane, for eksempel ~/Documents/prev.
+settings-full-path = Bruk en fullstendig bane, for eksempel ~/Documents/Cove.
 settings-path-is-folder = { $path } er en mappe, ikke en fil.
 settings-folder-missing = Mappen { $path } finnes ikke. Opprett den først, eller velg en annen.
 settings-path-is-file = { $path } er en fil, ikke en mappe.
-settings-cannot-write = prev kan ikke skrive i { $path }: { $error }.
+settings-cannot-write = Cove kan ikke skrive i { $path }: { $error }.
 
 ## Export dialog
 
@@ -405,8 +395,6 @@ export-format = Filformat
 export-quality = Kvalitet
 export-size = Størrelse
 export-choose = Eksporter…
-export-menu-export = Eksporter…
-export-menu-print = Skriv ut…
 export-format-webp = WebP (tapsfri)
 export-format-unknown = bilde
 export-quality-low = Lav
@@ -423,8 +411,6 @@ export-stopped = eksporten stoppet
 
 ## Image window
 
-image-marked-no-edit = Bilder med markering kan ikke redigeres. Eksporter for å beholde markeringen, eller slett den og lukk markeringslinjen.
-
 image-loading-stopped = innlastingen stoppet
 image-reverting-stopped = tilbakestillingen stoppet
 image-rendering-stopped = gjengivelsen stoppet
@@ -437,7 +423,6 @@ image-keep-original-failed = Kunne ikke beholde originalversjonen: { $error }
 image-save-failed = Kunne ikke lagre { $path }: { $error }
 image-markup-start-failed = Kunne ikke starte markeringen: { $error }
 image-cannot-edit = Animasjoner og SVG-tegninger kan ikke redigeres.
-image-cannot-mark-up = Du kan ikke legge til markering i animasjoner og SVG-tegninger.
 image-mark-up-wait = Vent til redigeringen er ferdig, og legg deretter til markering.
 image-crop-needs-selection = Dra først et utvalg (Velg-verktøyet), og beskjær deretter.
 image-size-needed = Angi bredde og høyde i piksler.
@@ -447,7 +432,7 @@ image-cannot-export-animation = Animasjoner kan ikke eksporteres ennå.
 image-drop-pages = Sider kan slippes på et dokument.
 image-drag-failed = Kunne ikke begynne å dra.
 image-picture-save-failed = Kunne ikke lagre bildet i Nedlastinger-mappen.
-image-open-failed = prev kan ikke åpne dette bildet
+image-open-failed = Cove kan ikke åpne dette bildet
 image-opening = Åpner…
 image-name-mismatch-title = Navnet samsvarer ikke med formatet
 image-name-mismatch = «{ $name }» lagres som en { $format }-fil, men navnet slutter på .{ $extension }. Det kan hende andre apper ikke kan åpne den.
@@ -508,7 +493,7 @@ image-close-anyway = Lukk likevel
 ## Markdown
 
 markdown-reading-stopped = lesingen stoppet
-markdown-read-failed = prev kan ikke lese denne filen
+markdown-read-failed = Cove kan ikke lese denne filen
 markdown-draw-failed = Kunne ikke tegne dokumentet
 markdown-export-size = Hele dokumentet, { $width } × { $height } piksler
 markdown-match = { $current } av { $total }
@@ -590,7 +575,7 @@ error-exif-malformed = EXIF-dataene er feilformaterte
 error-settings-read = kan ikke lese innstillingene: { $detail }
 error-settings-invalid = ugyldige innstillinger: { $detail }
 error-remove-location = kunne ikke fjerne stedet: { $error }
-error-location-unsupported = stedsinformasjon kan fjernes fra JPEG-, PNG-, WebP- og TIFF-filer
+error-location-unsupported = stedsinformasjon kan fjernes fra JPEG-, PNG-, HEIC-, WebP- og TIFF-filer
 error-xmp-unsupported = nøkkelord og beskrivelser kan bare lagres i JPEG-, PNG- og WebP-filer
 
 ## Formats
@@ -598,13 +583,13 @@ error-xmp-unsupported = nøkkelord og beskrivelser kan bare lagres i JPEG-, PNG-
 format-camera-raw = Kamera-RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Om prev
+menu-about = Om Cove
 menu-settings = Innstillinger…
 menu-services = Tjenester
-menu-hide = Skjul prev
+menu-hide = Skjul Cove
 menu-hide-others = Skjul andre
 menu-show-all = Vis alle
-menu-quit = Avslutt prev
+menu-quit = Avslutt Cove
 menu-file = Arkiv
 menu-open = Åpne…
 menu-clear-recent = Tøm meny
@@ -624,8 +609,6 @@ menu-find-next = Søk etter neste
 menu-find-previous = Søk etter forrige
 menu-view = Vis
 menu-hide-sidebar = Skjul sidepanel
-menu-thumbnails = Miniatyrer
-menu-contents = Innholdsfortegnelse
 menu-notes = Uthevinger og notater
 menu-bookmarks = Bokmerker
 menu-zoom-in = Zoom inn
@@ -635,7 +618,6 @@ menu-zoom-to-fit = Zoom for å tilpasse
 menu-inspector = Vis inspektør
 menu-slideshow = Lysbildeserie
 menu-full-screen = Bruk fullskjerm
-menu-exit-full-screen = Avslutt fullskjerm
 menu-go = Gå
 menu-next-page = Neste side
 menu-previous-page = Forrige side
@@ -659,41 +641,29 @@ menu-bring-all-to-front = Legg alle fremst
 settings-tab-general = Generelt
 settings-tab-agents = Agenter
 settings-allow-outside-control = Tillat ekstern styring
-settings-allow-outside-control-note = KI-agenter kan lese og endre filene dine i prev via prev --mcp. prev spør før hver nye agent.
+settings-allow-outside-control-note = KI-agenter kan lese og endre filene dine i Cove via prev --mcp. Cove spør før hver nye agent.
 # $agents is a list of agent names.
 settings-allowed-agents = Tillatt: { $agents }
 settings-forget-agents = Glem
 # $agent is the agent's name.
-agent-prompt-title = Vil du la { $agent } styre prev?
-agent-prompt-body = { $agent } ber om å bruke prevs eksterne styring til å lese de åpne filene dine og endre dem. Du kan slå av ekstern styring i Innstillinger.
+agent-prompt-title = Vil du la { $agent } styre Cove?
+agent-prompt-body = { $agent } ber om å bruke Coves eksterne styring til å lese de åpne filene dine og endre dem. Du kan slå av ekstern styring i Innstillinger.
 agent-prompt-allow = Tillat
 agent-prompt-deny = Ikke tillat
 settings-ask-before-note = Spør før en agent:
 settings-ask-reading = Leser en fil
 settings-ask-viewing = Endrer visningen eller et vindu
 settings-ask-marking-up = Legger til markering i en fil
-settings-ask-editing = Redigerer en fil
-settings-ask-signing = Signerer en fil
-settings-ask-redacting = Bruker sladding
-settings-ask-exporting = Eksporterer en fil
-settings-ask-printing = Skriver ut en fil
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Vil du la { $agent } lese denne filen?
 agent-ask-view = Vil du la { $agent } endre visningen?
 agent-ask-markup = Vil du la { $agent } legge til markering i denne filen?
-agent-ask-edit = Vil du la { $agent } redigere denne filen?
-agent-ask-sign = Vil du la { $agent } signere denne filen?
-agent-ask-redact = Vil du la { $agent } bruke sladding?
-agent-ask-export = Vil du la { $agent } eksportere denne filen?
-agent-ask-print = Vil du la { $agent } skrive ut denne filen?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } ber om å bruke «{ $tool }». I Innstillinger velger du hva prev spør om.
-agent-ask-final = Dette kan ikke angres.
+agent-ask-body = { $agent } ber om å bruke «{ $tool }». I Innstillinger velger du hva Cove spør om.
 
 ## The assistant
 
 settings-tab-assistant = Assistent
-settings-assistant-note = Modellene assistenten kan snakke med. Nøkler oppbevares i systemets nøkkelring.
 settings-assistant-none = Ingen modeller ennå. Legg til en nedenfor: en lokal modell, som den fra Ollama, blir på denne datamaskinen; en skymodell trenger en API-nøkkel fra leverandøren.
 settings-assistant-in-use = I bruk
 settings-assistant-use = Bruk
@@ -721,7 +691,7 @@ settings-assistant-change-key = Endre nøkkel
 settings-assistant-key-refused = { $provider } avviste denne nøkkelen. Sjekk at den ble kopiert i sin helhet, fra riktig konto.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } kjører på { $address }.
-settings-assistant-no-server = prev fant ingen { $provider } som kjører på denne datamaskinen. Start den, eller oppgi adressen nedenfor.
+settings-assistant-no-server = Cove fant ingen { $provider } som kjører på denne datamaskinen. Start den, eller oppgi adressen nedenfor.
 settings-assistant-get-server = Last ned { $provider }
 settings-assistant-look-again = Søk igjen
 # Shows the address field, to use a server on another computer.
@@ -777,7 +747,7 @@ assistant-problem-rate-said = { $provider } ber deg om å ta det roligere: { $me
 assistant-problem-credit = { $provider } sier at kontoen ikke har noen saldo. For en ny konto må saldoen først fylles på via nettstedet til { $provider } før nøkkelen virker; prøv så igjen.
 assistant-problem-model = { $provider } har ingen modell som heter { $model }. Sjekk navnet i Innstillinger.
 assistant-problem-unavailable = { $provider } er opptatt eller har problemer. Prøv igjen om litt.
-assistant-problem-unreachable = prev fikk ikke kontakt med { $provider }. Sjekk tilkoblingen, eller at serveren kjører.
+assistant-problem-unreachable = Cove fikk ikke kontakt med { $provider }. Sjekk tilkoblingen, eller at serveren kjører.
 assistant-problem-refused = { $model } avslo å svare.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } svarte ikke: { $message }

@@ -141,7 +141,7 @@ fn ui_invariant_tab_hover_card_names_the_tab_and_says_it_drags_out() {
         let theme = cove_theme(dark);
         let mut app = two_tabs(1100.);
         app.prev.theme = theme.clone();
-        let _ = image_of(&mut app, &theme);
+        draw_only(&mut app, &theme);
         assert_eq!(app.window().tabs.len(), 2);
         let at = tab_name_at(&app, 0);
         hover_until_tip(&mut app, at);
@@ -225,7 +225,7 @@ fn ui_invariant_tab_clicks_lost_release_and_no_hover_card_while_carried() {
     let theme = cove_theme(false);
     let mut app = two_tabs(1100.);
     app.prev.theme = theme.clone();
-    let _ = image_of(&mut app, &theme);
+    draw_only(&mut app, &theme);
     let source = app.id;
     let tab = |a: &App, i: usize| a.prev.windows[&source].tabs[i].id;
     let idle = |a: &App| {
@@ -245,6 +245,7 @@ fn ui_invariant_tab_clicks_lost_release_and_no_hover_card_while_carried() {
     pointer_event(&mut app, page, mouse::Event::CursorMoved { position: page });
     assert!(idle(&app));
 
+    let button = OnDrop(|| tabs::BUTTON_DOWN.set(None));
     tabs::BUTTON_DOWN.set(Some(true));
     pointer_event(&mut app, second, press);
     assert_eq!(app.doc(), tab(&app, 1));
@@ -261,7 +262,7 @@ fn ui_invariant_tab_clicks_lost_release_and_no_hover_card_while_carried() {
     pointer_event(&mut app, page, press);
     assert!(idle(&app));
     pointer_event(&mut app, page, release);
-    tabs::BUTTON_DOWN.set(None);
+    drop(button);
     assert_eq!(app.prev.windows[&source].tabs.len(), 2);
     assert_eq!(app.doc(), tab(&app, 0));
 
@@ -296,7 +297,7 @@ fn ui_invariant_incoming_window_tabs_gap_fade_multi_tab_and_lone_tab_row() {
     // 1. Single visitor: faint when passing over, solid & exact geometry when settled, closes off-row.
     let mut app = two_tabs(1100.);
     app.prev.theme = theme.clone();
-    let _ = image_of(&mut app, &theme);
+    draw_only(&mut app, &theme);
     let id = app.id;
     let docs = tab_docs(&app);
     let row = app.window().strip.bounds.get().unwrap();
@@ -394,7 +395,7 @@ fn ui_invariant_incoming_window_tabs_gap_fade_multi_tab_and_lone_tab_row() {
     // 3. Lone tab shows its row only while another window is open.
     let mut lone = fixture(1100.);
     lone.prev.theme = theme.clone();
-    let _ = image_of(&mut lone, &theme);
+    draw_only(&mut lone, &theme);
     assert_eq!(lone.window().strip.bounds.get(), None);
     let other = lone._dir.path().join("Other student.pdf");
     numbered_packet(&other, &[(612, 792); 2]);
@@ -405,7 +406,7 @@ fn ui_invariant_incoming_window_tabs_gap_fade_multi_tab_and_lone_tab_row() {
     assert_eq!((lone.prev.windows.len(), lone.window().tabs.len()), (2, 1));
     lone.settle(vec![]);
     frames(&mut lone);
-    let _ = image_of(&mut lone, &theme);
+    draw_only(&mut lone, &theme);
     let strip = &lone.window().strip;
     let row = strip.bounds.get().expect("tab row with second window open");
     assert_eq!(row.height, tabs::HEIGHT);
@@ -424,7 +425,7 @@ fn ui_invariant_tabs_show_their_edges_while_a_tab_is_carried() {
             app.prev.theme = theme.clone();
             let at = format!("{width} pt, {} tabs, dark={dark}", extra + 1);
             let well = rgb(ui::reading::tab_well(&theme));
-            let _ = image_of(&mut app, &theme);
+            draw_only(&mut app, &theme);
             frames(&mut app);
             let docs = tab_docs(&app);
             let visible = |a: &App| -> Vec<(DocId, Rectangle)> {
@@ -517,7 +518,7 @@ fn ui_invariant_drag_and_hover_text_fits_its_bubble_at_every_size() {
             let at = format!("{width} pt, dark={dark}");
             let mut app = open_tabs(width, &names);
             app.prev.theme = theme.clone();
-            let _ = image_of(&mut app, &theme);
+            draw_only(&mut app, &theme);
             frames(&mut app);
             let row = app.window().strip.bounds.get().unwrap();
             let docs = tab_docs(&app);
@@ -575,7 +576,7 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
     load_ui_fonts();
     let mut app = many_tabs(prev::pdf::window::MIN_WINDOW.width, 7);
     let theme = app.prev.theme.clone();
-    let _ = image_of(&mut app, &theme);
+    draw_only(&mut app, &theme);
     frames(&mut app);
     let id = app.id;
     let docs = tab_docs(&app);
@@ -600,7 +601,7 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
     for (start, chosen) in [("end", 7), ("start", 0)] {
         let task = app.prev.select(id, docs[chosen]);
         app.absorb(task);
-        let _ = image_of(&mut app, &theme);
+        draw_only(&mut app, &theme);
         frames(&mut app);
         for (index, pill) in in_view(&app) {
             let before = places(&app);
@@ -612,7 +613,7 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
             ] {
                 pointer_event(&mut app, at, event);
                 frames(&mut app);
-                let _ = image_of(&mut app, &theme);
+                draw_only(&mut app, &theme);
                 assert_eq!(app.doc(), docs[index], "{start}: tab {index}");
                 let after = places(&app);
                 assert!(!before.iter().zip(&after).any(|(w, n)| (w - n).abs() > 0.5));
@@ -647,14 +648,14 @@ fn ui_invariant_new_window_card_and_markdown_join_card_arrow() {
             && i.x + i.width <= o.x + o.width - m
             && i.y + i.height <= o.y + o.height - m
     };
+    let choices = tempfile::tempdir().unwrap();
+    prev_store::paths::keep_folder_choices_in(Some(choices.path().to_owned()));
+    let _restore = OnDrop(|| prev_store::paths::keep_folder_choices_in(None));
     let mut checked = 0;
     for dark in [false, true] {
         let theme = cove_theme(dark);
-        let card_fill = if dark {
-            [0x35, 0x29, 0x27]
-        } else {
-            [0xFD, 0xF3, 0xF0]
-        };
+        let [r, g, b, _] = ui::reading::cards::card_paint(&theme).lit.into_rgba8();
+        let card_fill = [r, g, b];
         for (width, height) in [
             (420., 320.),
             (480., 400.),
@@ -666,10 +667,9 @@ fn ui_invariant_new_window_card_and_markdown_join_card_arrow() {
             let case = format!("dark {dark}, {width}×{height}");
             let mut app = two_tabs(1100.);
             app.prev.theme = theme.clone();
-            // Not the Folder Bar settings another test saved.
-            app.prev.pdf_mut(app.doc()).unwrap().folder.prefs = Default::default();
+
             app.frame(TITLE_BAR, Size::new(width, height), false);
-            let _ = image_of(&mut app, &theme);
+            draw_only(&mut app, &theme);
             let row = app.window().strip.bounds.get().unwrap();
             let below = Rectangle::new(
                 iced::Point::new(0., row.y + row.height),

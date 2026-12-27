@@ -82,11 +82,19 @@ fn try_store_lock(file: std::fs::File) -> std::io::Result<StoreLock> {
 }
 
 #[cfg(test)]
-static WRITES: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+static WRITES: std::sync::Mutex<Vec<(std::path::PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn count_writes(path: &std::path::Path) {
+    WRITES.lock().unwrap().push((path.to_owned(), 0));
+}
 
 #[cfg(test)]
 fn writes(path: &std::path::Path) -> usize {
-    WRITES.lock().unwrap().iter().filter(|p| *p == path).count()
+    let mut counts = WRITES.lock().unwrap();
+    let index = counts.iter().position(|(p, _)| p == path).unwrap();
+    counts.swap_remove(index).1
 }
 
 #[cfg(test)]

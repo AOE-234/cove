@@ -20,15 +20,11 @@ impl Prev {
         // Watchers and save timers are tasks owned by the tabs. Their messages
         // carry DocIds even when a tab is outside the active view.
         let now = std::time::Instant::now();
-        let moving = self
-            .windows
-            .values()
-            .any(|window| match &window.active_tab().content {
-                Content::Document(document) => document.wants_frames(now),
-                Content::Start(_) => false,
-            });
+        let moving = self.windows.values().any(|window| {
+            matches!(&window.active_tab().content, Content::Document(d) if d.wants_frames(now))
+        });
         let frames = if moving {
-            window::frames().map(Message::Frame)
+            window::frames().map(|_| Message::Frame)
         } else {
             Subscription::none()
         };
@@ -203,20 +199,21 @@ impl Prev {
                     ),
         );
         let strip = row.then(|| {
-            let mut pills: Vec<_> = window
-                .tabs
-                .iter()
+            let order = window.row_order();
+            let row = || order.iter().map(|&at| &window.tabs[at]);
+            let mut pills: Vec<_> = row()
                 .map(|tab| tabs::Pill {
                     doc: tab.id,
                     name: tab.content.title(),
                     folder: None,
                     closing: self.closing.contains_key(&tab.id),
                     badge: self.tab_badge(tab.id, doc),
+                    page: window.page_mark(tab.id),
                 })
                 .collect();
             tabs::distinguish(
                 &mut pills,
-                window.tabs.iter().map(|tab| match &tab.content {
+                row().map(|tab| match &tab.content {
                     Content::Document(document) => Some(document.shown_path()),
                     _ => None,
                 }),
@@ -235,7 +232,7 @@ impl Prev {
             tabs::view(
                 &window.strip,
                 pills,
-                window.active,
+                window.row_active(),
                 recents,
                 (!window.fullscreen).then_some(window.size),
                 !drop_down,
@@ -281,7 +278,7 @@ impl Prev {
         // shown, so opening one keeps the state underneath, such as the
         // scroll position.
         let full = || Element::from(space().width(Fill).height(Fill));
-        let notice = tab.notice_card();
+        let notice = window.notice();
         let card_layer = |content: Element<'static, Message>| {
             let area = window.card_area();
             container(container(content).width(area.width).height(area.height))

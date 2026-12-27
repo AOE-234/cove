@@ -51,7 +51,7 @@ impl ImageFixture {
     }
 
     pub fn lake(path: &Path) {
-        let frame = prev_image::svg::Svg::parse_isolated(LAKE)
+        let frame = prev_image::svg::Svg::parse(LAKE)
             .unwrap()
             .render(1.)
             .unwrap();

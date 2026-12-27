@@ -20,6 +20,16 @@ impl MarkdownWindow {
             .map(|(_, _, title)| title.clone())
     }
 
+    /// The originating link already recorded the previous page. Measure
+    /// the new note without adding its beginning as another history stop.
+    pub(super) fn show_linked_heading(&self, block: usize) -> Task<Message> {
+        self.measure_geometry().map(move |mut geometry| {
+            geometry.y = geometry.heading_y(block).unwrap_or(0.);
+            let anchor = geometry.anchor();
+            Message::Restore(geometry, anchor)
+        })
+    }
+
     pub(super) fn can_go_back(&self) -> bool {
         !self.back.is_empty() || self.geometry.y >= 0.5
     }
@@ -153,6 +163,7 @@ impl MarkdownWindow {
         self.rich_show_source.clear();
         self.images.clear();
         self.images_requested.clear();
+        self.pending_picture = None;
         self.export = None;
         self.error = None;
         self.edit.active = false;
@@ -163,16 +174,14 @@ impl MarkdownWindow {
         self.load_generation += 1;
         let generation = self.load_generation;
         let expected_path = path.clone();
-        let load = Task::perform(read(path.clone()), move |result| {
+        let load = Task::perform(read(path), move |result| {
             Message::FileLoaded(
                 generation,
                 expected_path,
                 result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
             )
         });
-        let changes = Task::run(watch(path, Arc::clone(&self.watching)), |()| {
-            Message::FileChanged
-        });
+        let changes = self.watch_changes();
         Task::batch([load, changes])
     }
 

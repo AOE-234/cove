@@ -144,7 +144,7 @@ fn pdf_find_probe(dir: &Path, rounds: usize) {
 
 fn build_long_markdown(sections: usize) -> String {
     let mut doc = String::with_capacity(64 * 1024);
-    doc.push_str("# Comprehensive Cellular Biochemistry Study Guide\n\n");
+    doc.push_str("# Comprehensive Cell Transport Handbook\n\n");
     for section in 1..=sections {
         doc.push_str(&format!(
             "## Section {section}: Membrane Transport & Enzyme Kinetics\n\n"

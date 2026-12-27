@@ -72,7 +72,7 @@ struct Swap {
                 try require(enabled() && !busy())
                 try swap(app, candidate)
             } catch {
-                if restart { _ = try prepare(ticket.old.release); start(app) }
+                if restart { _ = try? prepare(ticket.old.release); start(app) }
                 throw error
             }
             guard restart else { return }
@@ -126,7 +126,7 @@ func install(_ ticket: Ticket, app: URL, stage: URL, pid: pid_t, restart: Bool, 
     let lock = app.deletingLastPathComponent().appendingPathComponent(".Cove-install.lock")
     let candidate = stage.appendingPathComponent("unpacked/Cove.app")
     let deadline = ProcessInfo.processInfo.systemUptime + 60
-    while kill(pid, 0) == 0 || errno != ESRCH {
+    while kill(pid, 0) == 0 || (errno != ESRCH && errno != EPERM) {
         try require(ProcessInfo.processInfo.systemUptime < deadline)
         Thread.sleep(forTimeInterval: 0.1)
     }

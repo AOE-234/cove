@@ -20,9 +20,9 @@ impl Prev {
             self.control = false;
             prev::dnd::set_prefer_move(false);
         }
-        if let Some(images) = self.images_mut(doc) {
-            images.set_modifiers(Modifiers::empty());
-        }
+        let window = self.windows.get_mut(&id).unwrap();
+        window.set_modifiers(Modifiers::empty());
+        window.interrupt_hand_drags();
         let mut tasks = Vec::new();
         if self
             .window_drop
@@ -32,7 +32,6 @@ impl Prev {
             tasks.push(self.cancel_window_drop());
         }
         if let Some(pdf) = self.pdf_mut(doc) {
-            pdf.set_modifiers(Modifiers::empty());
             if pdf.has_sibling_tabs() {
                 tasks.push(pdf.commit_typing().map(move |m| Message::Pdf(doc, m)));
             }
@@ -40,9 +39,6 @@ impl Prev {
             pdf.toolbar_focus_lost();
             pdf.cancel_thumbnail_drag();
             pdf.cancel_note_gesture();
-            if let Some(viewer) = pdf.viewer() {
-                viewer.interrupt_hand_drag();
-            }
             if pdf.viewer().is_some_and(|v| v.eraser_active()) {
                 tasks.push(
                     pdf.update(pdf_window::Message::Viewer(
@@ -53,7 +49,6 @@ impl Prev {
             }
         }
         if let Some(md) = self.markdown_mut(doc) {
-            md.set_modifiers(Modifiers::empty());
             md.dismiss_selection_pill();
         }
         Task::batch(tasks)
@@ -184,11 +179,15 @@ impl Prev {
             window.size.width.min(room.width),
             window.size.height.min(room.height),
         );
-        let at = iced::Point::new(
-            (monitor.width - size.width) / 2.0,
-            (monitor.height - size.height) / 2.0,
-        );
-        Task::batch([window::resize(id, size), window::move_to(id, at)])
+        let resize = window::resize(id, size);
+        let Some(origin) = window.position else {
+            return resize;
+        };
+        let frame = iced::Rectangle::new(origin, window.size);
+        let Some(at) = session::displays::centered(frame, size) else {
+            return resize;
+        };
+        Task::batch([resize, window::move_to(id, at)])
     }
 
     pub(super) fn on_scale_factor(&mut self, id: window::Id, scale: f32) -> Task<Message> {
@@ -217,26 +216,6 @@ impl Prev {
         self.refresh_theme();
         // A change of accent often comes with one of mode.
         read_system_accent()
-    }
-
-    pub(super) fn on_frame(&mut self, now: std::time::Instant) -> Task<Message> {
-        let ids: Vec<_> = self
-            .windows
-            .values()
-            .map(|window| window.active_tab().id)
-            .collect();
-        for id in ids {
-            if let Some(md) = self.markdown_mut(id) {
-                md.prune_laser(now);
-            }
-            if let Some(images) = self.images_mut(id) {
-                images.prune_laser(now);
-            }
-            if let Some(pdf) = self.pdf_mut(id) {
-                pdf.prune_laser(now);
-            }
-        }
-        Task::none()
     }
 
     pub(super) fn on_surface_known(
@@ -270,6 +249,7 @@ impl Prev {
         if self.focused == Some(id) {
             self.focused = self.focus_order.last().copied();
         }
+        self.window_alphas.remove(&id);
         prev_frame_timing::remove(id);
         forget_paced_window(id);
         if let Some(surface) = window.surface {
@@ -284,6 +264,14 @@ impl Prev {
             self.closing.remove(&tab.id);
             self.close_prompts.remove(&tab.id);
             let doc = tab.id;
+            // The tab has left its window, so the place still waiting to be
+            // written is kept here. A PDF may also hold a new sidebar.
+            if let Content::Document(document) = &tab.content
+                && document.pdf.is_none()
+            {
+                let path = document.shown_path().to_owned();
+                self.stage_place(doc, &path);
+            }
             if let Some(pdf) = tab.pdf_mut() {
                 if let Some(place) = pdf.take_pending_sidebar_place() {
                     self.dirty_places.remove(&doc);
@@ -312,11 +300,7 @@ impl Prev {
                 saves.push(write.map(move |reply| Message::FinalSaveDone(doc, reply)));
             } else if !window.closing_native
                 && let Content::Document(document) = &tab.content
-                && (document.save_state() != SaveState::Saved
-                    || document
-                        .images
-                        .as_ref()
-                        .is_some_and(|images| images.has_unexported_markup()))
+                && document.has_unsaved_edits()
             {
                 // A requested close already asked about discarding markup.
                 // An unexpected native close never gave the reader that choice.
@@ -516,7 +500,7 @@ impl Prev {
         let layer = self.keyboard_layer(id, window);
         let doc = window.active_tab().id;
         let scope = if layer == KeyboardLayer::Settings {
-            settings_view::settings_scroll_id(id)
+            settings_view::settings_card_id(id)
         } else if layer == KeyboardLayer::MarkdownPrompt
             && let Some(scope) = window
                 .active_markdown()
@@ -595,25 +579,15 @@ impl Prev {
     }
 
     pub(super) fn on_modifiers(&mut self, id: window::Id, modifiers: Modifiers) -> Task<Message> {
-        let Some(doc) = self.active(id) else {
+        if !self.windows.contains_key(&id) {
             return Task::none();
-        };
+        }
         // Shift, or Command on macOS, moves dropped pages instead of
         // copying them; Ctrl puts drops in the sidebar.
         self.control = prev::dnd::sidebar_shortcut(modifiers);
         self.modifiers = modifiers;
         prev::dnd::set_prefer_move(modifiers.shift() || modifiers.logo());
-        if let Some(pdf) = self.pdf_mut(doc) {
-            pdf.set_modifiers(modifiers);
-        }
-        if let Some(images) = self.images_mut(doc) {
-            images.set_modifiers(modifiers);
-        }
-        // A key press and release can share a frame. Forward both in
-        // order even when the article is covered or being edited.
-        if let Some(md) = self.markdown_mut(doc) {
-            md.set_modifiers(modifiers);
-        }
+        self.windows.get_mut(&id).unwrap().set_modifiers(modifiers);
         Task::none()
     }
 

@@ -32,5 +32,6 @@ mod app {
         use super::*;
         pub(crate) use prev_app::app::window_drop::*;
         mod tests;
+        mod title_gap;
     }
 }

@@ -281,8 +281,9 @@ impl Prev {
             } else if self.system_terminating {
                 if self.pending_saves.is_empty() {
                     if confirm_system_quit {
-                        tasks.push(self.trash_before_quit());
                         self.finish_quit();
+                        tasks.push(self.trash_before_quit());
+                        prev::recents_macos::drain();
                         self.reply_to_system_quit(true);
                     } else {
                         self.queue_quit_check(&mut tasks);

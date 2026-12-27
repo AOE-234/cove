@@ -21,7 +21,6 @@ pub mod button;
 pub mod checkbox;
 pub mod container;
 pub mod overlay;
-pub mod pick_list;
 pub mod row;
 pub mod rule;
 pub mod scrollable;
@@ -55,8 +54,6 @@ pub use column::Column;
 pub use container::Container;
 #[doc(no_inline)]
 pub use mouse_area::MouseArea;
-#[doc(no_inline)]
-pub use pick_list::PickList;
 #[doc(no_inline)]
 pub use pin::Pin;
 #[doc(no_inline)]

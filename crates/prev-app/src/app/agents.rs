@@ -381,16 +381,8 @@ mod mcp_agents {
                 tools::Kind::Read => prev::fl!("agent-ask-read", agent = agent),
                 tools::Kind::View => prev::fl!("agent-ask-view", agent = agent),
                 tools::Kind::Markup => prev::fl!("agent-ask-markup", agent = agent),
-                tools::Kind::Edit => prev::fl!("agent-ask-edit", agent = agent),
-                tools::Kind::Sign => prev::fl!("agent-ask-sign", agent = agent),
-                tools::Kind::Redact => prev::fl!("agent-ask-redact", agent = agent),
-                tools::Kind::Export => prev::fl!("agent-ask-export", agent = agent),
-                tools::Kind::Print => prev::fl!("agent-ask-print", agent = agent),
             };
-            let mut body = prev::fl!("agent-ask-body", agent = agent, tool = asked.tool.title);
-            if asked.tool.kind.is_final() {
-                body = format!("{body} {}", prev::fl!("agent-ask-final"));
-            }
+            let body = prev::fl!("agent-ask-body", agent = agent, tool = asked.tool.title);
             Some(prompt_dialog(
                 title,
                 body,

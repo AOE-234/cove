@@ -124,27 +124,28 @@ fn ui_invariant_341_photo_and_svg_bar_has_the_assistant_and_more_the_inspector()
 }
 
 /// B1: the photo bar's one rotate button turns right, as the PDF bar's
-/// does. Full screen shows Rotate Left beside it, and so does a window as
-/// wide, as on the PDF bar.
+/// does. A wide window shows Rotate Left beside it, in full screen or not,
+/// as on the PDF bar; a narrow one never does.
 #[test]
-fn ui_invariant_341_photo_rotate_turns_right_and_full_screen_shows_both() {
+fn ui_invariant_341_photo_rotate_turns_right_and_a_wide_bar_shows_both() {
     use image_window::Edit;
     let left = |m: &Message| matches!(m, Message::Image(_, I::Edit(Edit::RotateLeft)));
     let right = |m: &Message| matches!(m, Message::Image(_, I::Edit(Edit::RotateRight)));
     let mut app = photo_app(1100.);
-    assert_eq!(first_on_bar(&mut app, left), None);
-    assert!(first_on_bar(&mut app, right).is_some());
-    for (width, fullscreen) in [(1100., true), (1512., true), (1512., false)] {
+    for (width, fullscreen) in [(1100., false), (1100., true), (1512., true), (1512., false)] {
         app.frame(
             if fullscreen { 0. } else { TITLE_BAR },
             Size::new(width, 900.),
             fullscreen,
         );
         finish(&mut app);
-        let (l, r) = (
-            first_on_bar(&mut app, left).expect("Rotate Left"),
-            first_on_bar(&mut app, right).expect("Rotate Right"),
-        );
+        let l = first_on_bar(&mut app, left);
+        let r = first_on_bar(&mut app, right).expect("Rotate Right");
+        if width < 1200. {
+            assert_eq!(l, None);
+            continue;
+        }
+        let l = l.expect("Rotate Left");
         assert!(
             l < r && r - l <= 44.,
             "{width} fullscreen={fullscreen}: left {l}, right {r}"
@@ -204,7 +205,7 @@ fn ui_invariant_341_markdown_search_shows_its_shortcut_like_the_pdf_bar() {
 fn ui_invariant_341_a_tabs_right_click_menu_shows_its_file_in_finder() {
     let mut tabs = super::tab_drag_out::two_tabs(1100.);
     let theme = tabs.prev.theme.clone();
-    let _ = render_app_rgba(&mut tabs, theme.clone());
+    draw_only(&mut tabs, &theme);
     let id = tabs.id;
     let front = tabs.doc();
     let (index, other) = tabs
@@ -234,7 +235,7 @@ fn ui_invariant_341_a_tabs_right_click_menu_shows_its_file_in_finder() {
     let start_id = start.id;
     tabs.prev.windows.get_mut(&id).unwrap().tabs.push(start);
     tabs.settle(vec![]);
-    let _ = render_app_rgba(&mut tabs, theme);
+    draw_only(&mut tabs, &theme);
     assert_eq!(tabs.prev.tab_file(id, start_id), None);
     let last = tabs.window().tabs.len() - 1;
     let strip = tabs.window().strip.bounds.get().expect("tab row");
@@ -367,12 +368,9 @@ fn command_hand_changes_on_the_key_and_press_without_waiting_for_motion() {
             Event::Window(window::Event::Unfocused),
             Event::Window(window::Event::Focused),
         ]);
-        let hover = move_pointer(&mut app, iced::Point::new(500., 350.));
-        assert!(!hover.iter().any(|m| matches!(
-            m,
-            Message::Pdf(_, P::Viewer(PdfMessage::Pan { .. }))
-                | Message::Image(_, I::Canvas(prev::image::canvas::CanvasEvent::Pan { .. }))
-        )));
+        let place = app.scroller().2;
+        move_pointer(&mut app, iced::Point::new(500., 350.));
+        assert_eq!(app.scroller().2, place);
         assert!(!matches!(
             reading_cursor(&mut app),
             mouse::Interaction::Grab | mouse::Interaction::Grabbing
@@ -437,7 +435,10 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
     );
     photo.frame(TITLE_BAR, Size::new(1100., 650.), false);
     finish(&mut photo);
-    for mut app in [photo, svg_with_bytes("Rubric.svg", svg, 1100.)] {
+    for (photographed, mut app) in [
+        (true, photo),
+        (false, svg_with_bytes("Rubric.svg", svg, 1100.)),
+    ] {
         for command in ["find", "find-next", "find-previous"] {
             assert!(app.prev.menu_state().enabled_for(command), "{command}");
         }
@@ -446,6 +447,14 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
             app.shortcut(Action::ZoomIn);
         }
         finish(&mut app);
+        // Real text recognition has its own tests, in prev-pdf-ui's ocr.rs.
+        if photographed {
+            let words = [
+                ("Grading rubric", 0.055, 0.1),
+                ("Grading rubric", 0.56, 0.82),
+            ];
+            super::continuity::recognized_words(&mut app, &words);
+        }
         // Zoom preserves the center. Start at the top for this wraparound check.
         let at = app.scroller().0.center();
         wheel_at(&mut app, at, 100_000.);
@@ -453,6 +462,7 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
         app.settle("grading".chars().map(|ch| typed(&ch.to_string())).collect());
         let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while shown(&mut app, "Searching…") {
+            std::thread::sleep(std::time::Duration::from_millis(2));
             finish(&mut app);
             assert!(
                 std::time::Instant::now() < until,
@@ -486,11 +496,15 @@ fn photo_and_svg_find_visible_words_and_step_in_both_directions() {
             } else {
                 assert_eq!(offset, first);
             }
+            let canvas = app.scroller().0;
             let picture = reading_image(&mut app, false);
             assert!(
-                picture
-                    .enumerate_pixels()
-                    .any(|(_, y, p)| y > 200 && p[0] > 160 && p[1] < 100 && p[2] < 80),
+                picture.enumerate_pixels().any(|(x, y, p)| {
+                    p[0] > 160
+                        && p[1] < 100
+                        && p[2] < 80
+                        && canvas.contains(iced::Point::new(x as f32 / 2., y as f32 / 2.))
+                }),
                 "current match ring on the visible page"
             );
         }

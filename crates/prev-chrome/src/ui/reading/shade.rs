@@ -126,7 +126,9 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Eased<'a, M> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 state.pressed = cursor.is_over(layout.bounds());
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            // A window left behind may never hear of the release.
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Window(window::Event::Unfocused) => {
                 state.pressed = false;
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
@@ -172,5 +174,58 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Eased<'a, M> {
             viewport,
         );
         SHOWN.set(before);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::{clipboard, renderer::Headless};
+    use iced::{Point, Size};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    use std::rc::Rc;
+
+    /// A press whose release went to another app leaves nothing pressed.
+    #[test]
+    fn leaving_the_window_lets_go_of_a_pressed_button() {
+        crate::ui::motion::set_reduced(true);
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut cache = Cache::default();
+        let mut pressed = |events: &[Event]| {
+            let seen = Rc::new(Cell::new(None));
+            let drawn = Rc::clone(&seen);
+            let face = button("")
+                .width(40)
+                .height(40)
+                .on_press(())
+                .style(move |_, _| {
+                    drawn.set(SHOWN.get());
+                    button::Style::default()
+                });
+            let mut ui = UserInterface::build(
+                eased(face),
+                Size::new(40.0, 40.0),
+                std::mem::take(&mut cache),
+                &mut renderer,
+            );
+            let at = Cursor::Available(Point::new(20.0, 20.0));
+            let _ = ui.update(events, at, &mut renderer, &mut clipboard::Null, &mut vec![]);
+            ui.draw(
+                &mut renderer,
+                &Theme::Light,
+                &renderer::Style::default(),
+                at,
+            );
+            cache = ui.into_cache();
+            seen.get().unwrap().1 == 1.0
+        };
+        let left = mouse::Button::Left;
+        assert!(pressed(&[Event::Mouse(mouse::Event::ButtonPressed(left))]));
+        assert!(!pressed(&[Event::Window(window::Event::Unfocused)]));
     }
 }

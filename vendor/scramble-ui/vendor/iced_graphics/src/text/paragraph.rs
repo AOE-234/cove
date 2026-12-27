@@ -79,11 +79,6 @@ impl Paragraph {
         result
     }
 
-    /// Creates a new empty [`Paragraph`].
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Returns the buffer of the [`Paragraph`].
     pub fn buffer(&self) -> &cosmic_text::Buffer {
         &self.internal().buffer

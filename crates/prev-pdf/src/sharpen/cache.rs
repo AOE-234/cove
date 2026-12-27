@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use super::Enhancement;
+use super::restored::{Packed, key};
+use std::hash::Hash;
 
 type Slot = Mutex<Option<Entry>>;
 static SLOTS: Mutex<Vec<Weak<Slot>>> = Mutex::new(Vec::new());
@@ -56,8 +58,47 @@ impl Cache {
     }
 }
 
+/// Restored pictures, newest last. Every save writes the whole file again,
+/// so without these a save would restore every picture once more.
+static PACKED: Mutex<Vec<(u128, Arc<Packed>)>> = Mutex::new(Vec::new());
+const PACKED_LIMIT: usize = 256 << 20;
+
+pub(super) fn packed(
+    request: impl Hash,
+    make: impl FnOnce() -> Result<Packed>,
+) -> Result<Arc<Packed>> {
+    let wanted = key(request);
+    let lock = || PACKED.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut kept = lock();
+        if let Some(at) = kept.iter().position(|(k, _)| *k == wanted) {
+            let entry = kept.remove(at);
+            let packed = entry.1.clone();
+            kept.push(entry);
+            return Ok(packed);
+        }
+    }
+    let packed = Arc::new(make()?);
+    let mut kept = lock();
+    kept.push((wanted, packed.clone()));
+    drop_oldest(&mut kept, PACKED_LIMIT);
+    Ok(packed)
+}
+
+fn drop_oldest(kept: &mut Vec<(u128, Arc<Packed>)>, limit: usize) {
+    let mut total: usize = kept.iter().map(|(_, p)| p.len()).sum();
+    kept.retain(|(_, p)| {
+        let keep = total <= limit;
+        if !keep {
+            total -= p.len();
+        }
+        keep
+    });
+}
+
 pub fn cached_bytes() -> usize {
-    BYTES.load(Relaxed)
+    let kept = PACKED.lock().unwrap_or_else(|e| e.into_inner());
+    BYTES.load(Relaxed) + kept.iter().map(|(_, p)| p.len()).sum::<usize>()
 }
 
 /// Release only idle intermediate reconstructions. Leave current tiles,
@@ -80,4 +121,11 @@ pub fn release_idle(mut bytes: usize) {
         }
         true
     });
+    drop(slots);
+    if bytes > 0
+        && let Ok(mut kept) = PACKED.try_lock()
+    {
+        let total: usize = kept.iter().map(|(_, p)| p.len()).sum();
+        drop_oldest(&mut kept, total.saturating_sub(bytes));
+    }
 }

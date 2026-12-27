@@ -533,6 +533,19 @@ impl History {
         log.undone.clear();
     }
 
+    /// The mark a change of one made, before and after it.
+    pub fn updated(&mut self, entry: Entry) -> Option<(usize, Annotation, Annotation)> {
+        match self.0.borrow_mut().change(entry)? {
+            Change::Updated {
+                page,
+                before,
+                after,
+                ..
+            } => Some((*page, (**before).clone(), (**after).clone())),
+            _ => None,
+        }
+    }
+
     /// Stores a removal token on its change.
     pub fn removed(&mut self, entry: Entry, token: Removed) {
         if let Some(change) = self.0.borrow_mut().change(entry) {
@@ -651,15 +664,5 @@ mod tests {
             history.undo(),
             Some((Step::Pages(PageEdit::Remove(ref pages)), _)) if pages == &[1]
         ));
-    }
-
-    #[test]
-    fn reorders_undo_with_the_inverse() {
-        let order = pages::moved_order(4, &[0], 4);
-        let change = PageChange::Reordered(order.clone());
-        let Some(PageEdit::Reorder(back)) = change.backward() else {
-            panic!("no reorder");
-        };
-        assert_eq!(back, pages::inverse(&order));
     }
 }

@@ -322,3 +322,27 @@ fn find_keeps_text_when_a_poster_or_many_layers_exceed_the_grid_budget() {
         );
     }
 }
+
+/// A figure that names its own colors tells the drawing to change them and
+/// then to change them back. Neither is the end of the page.
+#[test]
+fn text_hidden_after_a_figure_with_its_own_colors_stays_hidden() {
+    let content = b"q /Fig Do Q\n\
+        0 0 0 rg BT /F1 12 Tf 60 750 Td (covered enzyme) Tj ET\n\
+        1 1 1 rg 40 700 532 72 re f\n\
+        0 0 0 rg BT /F1 12 Tf 60 650 Td (shown enzyme) Tj ET\n";
+    let figure = stream_object(
+        "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << /ColorSpace \
+         << /DefaultRGB [/CalRGB << /WhitePoint [0.95 1 1.09] >>] >> >>",
+        b"1 0 0 rg 5 5 20 20 re f",
+    );
+    let pdf = page_pdf(content, "", vec![figure]);
+    let pdf = String::from_utf8(pdf).unwrap().replacen(
+        "/Resources << /Font",
+        "/Resources << /XObject << /Fig 6 0 R >> /Font",
+        1,
+    );
+    let hits = found(pdf.as_bytes(), "enzyme");
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].y0 > top_of(665.));
+}

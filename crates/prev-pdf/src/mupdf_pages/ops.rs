@@ -68,7 +68,11 @@ fn write_pdf_text(
     } else if object.is_int()? {
         let _ = write!(out, "{}", object.as_int()?);
     } else if object.is_real()? {
-        let _ = write!(out, "{}", object.as_float()?);
+        let number = object.as_float()?;
+        if !number.is_finite() {
+            return Err(Error::Engine("Invalid number in a PDF object.".into()));
+        }
+        let _ = write!(out, "{number}");
     } else if object.is_name()? {
         write_name(&object.as_name()?, out);
     } else if object.is_string()? {
@@ -247,10 +251,21 @@ pub(crate) fn left_out(
     streams: &mut KeptStreams,
 ) -> Result<Option<KeptObjects>> {
     let mut kept = Vec::new();
-    let mut size = 0;
+    let mut remaining = LEFT_OUT_LIMIT;
+    let mut fits = |object: &KeptObject| {
+        let bytes = object
+            .text
+            .len()
+            .saturating_add(object.stream.as_ref().map_or(0, |s| s.len()));
+        if bytes > remaining {
+            return false;
+        }
+        remaining -= bytes;
+        true
+    };
     let mut numbers = HashSet::new();
     for number in 1..document.xref_len()? as i32 {
-        if reachable.contains(&number) || size >= LEFT_OUT_LIMIT {
+        if reachable.contains(&number) {
             continue;
         }
         let Some(object) = document.new_indirect(number, 0)?.resolve()? else {
@@ -260,13 +275,15 @@ pub(crate) fn left_out(
             continue;
         }
         let (object, _) = keep_object(document, number, &object, streams)?;
-        size += object.text.len() + object.stream.as_ref().map_or(0, |bytes| bytes.len());
+        if !fits(&object) {
+            break;
+        }
         numbers.insert(number);
         kept.push(object);
     }
     if let Some(carried) = carried {
         for object in carried.0.iter() {
-            if !present(document, object.number)? && numbers.insert(object.number) {
+            if !present(document, object.number)? && numbers.insert(object.number) && fits(object) {
                 kept.push(object.clone());
             }
         }
@@ -370,11 +387,15 @@ pub(crate) fn is_signed(document: &PdfDocument) -> Result<bool> {
     let Some(fields) = form.get_dict("Fields")? else {
         return Ok(false);
     };
-    let mut stack: Vec<(PdfObject, u32)> = (0..fields.len()?)
+    let mut stack: Vec<PdfObject> = (0..fields.len()?)
         .filter_map(|index| fields.get_array(index as i32).ok().flatten())
-        .map(|field| (field, 0))
         .collect();
-    while let Some((field, depth)) = stack.pop() {
+    // Each field once: a form may hold itself, or one field in many places.
+    let mut seen = HashSet::new();
+    while let Some(field) = stack.pop() {
+        if field.as_indirect().is_ok_and(|n| n > 0 && !seen.insert(n)) {
+            continue;
+        }
         let signature = field
             .get_dict_inheritable("FT")
             .ok()
@@ -384,12 +405,10 @@ pub(crate) fn is_signed(document: &PdfDocument) -> Result<bool> {
         if signature && field.get_dict("V")?.is_some() {
             return Ok(true);
         }
-        if depth < FIELD_DEPTH
-            && let Some(kids) = field.get_dict("Kids")?
-        {
+        if let Some(kids) = field.get_dict("Kids")? {
             for index in 0..kids.len()? {
                 if let Some(kid) = kids.get_array(index as i32)? {
-                    stack.push((kid, depth + 1));
+                    stack.push(kid);
                 }
             }
         }

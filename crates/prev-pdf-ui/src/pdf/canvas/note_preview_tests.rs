@@ -29,7 +29,12 @@ impl Rig {
     }
 
     /// Moves the pointer to `at` and draws the canvas, as a window does.
+    /// The preview's dark fill stands out on the white page.
     fn hover(&mut self, v: &PdfViewer, at: iced::Point) -> Vec<u8> {
+        self.hover_in(v, at, &Theme::Dark)
+    }
+
+    fn hover_in(&mut self, v: &PdfViewer, at: iced::Point, theme: &Theme) -> Vec<u8> {
         let cursor = Cursor::Available(at);
         let mut ui = UserInterface::build(
             Element::new(PageCanvas::new(v, |m| m, false)),
@@ -47,8 +52,7 @@ impl Rig {
         );
         ui.draw(
             &mut self.renderer,
-            // The preview's dark fill stands out on the white page.
-            &Theme::Dark,
+            theme,
             &renderer::Style {
                 text_color: Color::BLACK,
             },
@@ -146,4 +150,60 @@ fn a_note_preview_stays_while_the_pointer_heads_for_it_and_wobbles_at_the_pin() 
     assert!(preview(
         &rig.hover(&v, iced::Point::new(pin.x + opens - 1., pin.y))
     ));
+}
+
+#[test]
+fn every_word_of_a_note_preview_stays_inside_its_bubble() {
+    let (_dir, mut v) = two_page_pdf_with_word();
+    let _ = v.update(PdfMessage::Zoom(Zoom::To(0.6)));
+    v.edit.tool = Tool::Select;
+    let (x, y) = v.layout.to_document(0, Point::new(300., 300.)).unwrap();
+    let pin = iced::Point::new(x, y);
+    let scale = super::super::layout::points_to_pixels(v.layout.zoom);
+    let mapping = Mapping {
+        origin: iced::Point::new(x - 300. * scale, y - 300. * scale),
+        scale,
+    };
+    let outlined_pin = 13.;
+    for contents in [
+        "Good work",
+        "Check:\nunits\naxis labels\nsignificant figures",
+        "GREAT WORK! SHOW MORE STEPS WHEN MOVING FROM MMOL TO MG",
+        "https://example.edu/docs/sample/report/chapters/a-long-page-about-coastal-field-surveys.html",
+        "iiiii lllll iiiii lllll iiiii",
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj",
+    ] {
+        let mut note = Annotation::new("pin", Kind::Note, Rect::new(293., 293., 307., 307.));
+        note.contents = contents.into();
+        let bubble = note_preview(&note, &mapping, SIZE).unwrap().1;
+        let page = prev_pdf::worker::PageMarkup {
+            annotations: vec![note],
+            fields: Vec::new(),
+        };
+        v.markup.insert(0, page.into());
+        let mut rig = Rig::new();
+        let away = rig.hover_in(&v, iced::Point::new(20., 20.), &Theme::Light);
+        let shown = rig.hover_in(&v, pin, &Theme::Light);
+        let ink = |inside: &dyn Fn(iced::Point) -> bool| {
+            (0..1400 * 1200)
+                .filter(|&i| shown[i * 4..i * 4 + 3] != away[i * 4..i * 4 + 3])
+                .filter(|&i| shown[i * 4..i * 4 + 3].iter().all(|&c| c < 130))
+                .map(|i| iced::Point::new((i % 1400) as f32 / 2., (i / 1400) as f32 / 2.))
+                .filter(|at| at.distance(pin) > outlined_pin && inside(*at))
+                .count()
+        };
+        let room = bubble.shrink(4.);
+        assert!(ink(&|at| room.contains(at)) > 60, "{contents:?} shows");
+        assert_eq!(ink(&|at| !room.contains(at)), 0, "{contents:?} spills");
+        let right = iced::Rectangle {
+            x: bubble.x + bubble.width - 26.,
+            width: 26.,
+            ..bubble
+        };
+        let one_line = !contents.contains('\n') && bubble.height < 30.;
+        assert!(
+            !one_line || ink(&|at| right.contains(at)) > 0,
+            "{contents:?}"
+        );
+    }
 }

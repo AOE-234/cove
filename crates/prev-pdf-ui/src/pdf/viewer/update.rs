@@ -42,7 +42,6 @@ impl PdfViewer {
                         | PdfMessage::NextPage
                         | PdfMessage::PreviousPage
                         | PdfMessage::ScrollBy { .. }
-                        | PdfMessage::Pan { .. }
                         | PdfMessage::ChooseMatch { .. }
                         | PdfMessage::NextMatch
                         | PdfMessage::PreviousMatch
@@ -85,7 +84,6 @@ impl PdfViewer {
         } else if matches!(
             &message,
             PdfMessage::UserViewChanged(_)
-                | PdfMessage::Pan { .. }
                 | PdfMessage::ScrollBy { .. }
                 | PdfMessage::EdgeScroll
                 | PdfMessage::Press { .. }
@@ -346,7 +344,7 @@ impl PdfViewer {
             PdfMessage::Show { page, point, fit } => self.show(page, point, fit),
             PdfMessage::NextPage => self.step_page(1),
             PdfMessage::PreviousPage => self.step_page(-1),
-            PdfMessage::ScrollBy { dx, dy } | PdfMessage::Pan { dx, dy } => {
+            PdfMessage::ScrollBy { dx, dy } => {
                 self.search.cancel_pending_jump();
                 self.zoom_anchor = None;
                 self.pending_scroll_to = None;

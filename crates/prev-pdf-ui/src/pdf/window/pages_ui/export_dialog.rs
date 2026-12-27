@@ -1,5 +1,17 @@
 use super::{column, *};
 
+impl ExportDialog {
+    fn password_error(&self) -> Option<String> {
+        if self.format != Format::Pdf || !self.encrypt {
+            None
+        } else if self.password.is_empty() {
+            Some(crate::fl!("pages-export-no-password"))
+        } else {
+            (self.password != self.confirm).then(|| crate::fl!("pages-export-password-mismatch"))
+        }
+    }
+}
+
 impl PdfWindow {
     pub(in crate::pdf::window) fn export_update(
         &mut self,
@@ -23,43 +35,58 @@ impl PdfWindow {
             ExportMessage::Quality(quality) => export.quality = quality,
             ExportMessage::SelectedOnly(selected) => export.selected_only = selected,
             ExportMessage::Reduce(reduce) => export.reduce = reduce,
-            ExportMessage::Flatten(flatten) => export.flatten = flatten,
+            // One or the other: marks drawn into the pages could not be left out.
+            ExportMessage::Flatten(on) => {
+                export.marks = if on { Marks::Flatten } else { Marks::Keep };
+            }
+            ExportMessage::Clean(on) => {
+                export.marks = if on { Marks::Remove } else { Marks::Keep };
+            }
             ExportMessage::Encrypt(encrypt) => export.encrypt = encrypt,
             ExportMessage::Password(password) => export.password = password,
             ExportMessage::Confirm(confirm) => export.confirm = confirm,
             ExportMessage::Cancel => self.export_dialog = None,
             ExportMessage::Choose => {
-                if export.format == Format::Pdf && export.encrypt {
-                    if export.password.is_empty() {
-                        export.error = Some(crate::fl!("pages-export-no-password"));
-                        return Task::none();
-                    }
-                    if export.password != export.confirm {
-                        export.error = Some(crate::fl!("pages-export-password-mismatch"));
-                        return Task::none();
-                    }
+                export.error = export.password_error();
+                if export.error.is_some() {
+                    return Task::none();
                 }
-                export.error = None;
                 let stem = self
                     .path
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into_owned())
                     .unwrap_or_else(|| crate::fl!("pages-export-untitled"));
-                let stem = if export.format == Format::Pdf && !export.selected_only {
-                    // Without the direction marks right to left languages
-                    // place around values, which would end up in the name.
-                    crate::fl!("pages-export-file-name", name = stem)
-                        .replace(['\u{2068}', '\u{2069}'], "")
-                } else {
-                    stem
+                let stem = match export.marks {
+                    Marks::Remove if export.format == Format::Pdf => {
+                        crate::fl!("pages-export-clean-file-name", name = stem)
+                    }
+                    _ if export.format == Format::Pdf && !export.selected_only => {
+                        crate::fl!("pages-export-file-name", name = stem)
+                    }
+                    _ => stem,
                 };
+                // Without the direction marks right to left languages
+                // place around values, which would end up in the name.
+                let stem = stem.replace(['\u{2068}', '\u{2069}'], "");
                 let name = format!("{stem}.{}", export.format.extension());
                 return Task::perform(
                     dialog::save_file(crate::fl!("pages-export-title"), name),
                     |result| Message::Export(ExportMessage::Target(result)),
                 );
             }
-            ExportMessage::Target(Ok(Some(target))) => return self.run_export(target),
+            ExportMessage::Target(Ok(Some(target))) => {
+                // The dialog and its choices stay up when the export cannot go ahead.
+                let same = crate::saving::same_file(&target, &self.path) || target == self.path;
+                // The password can be edited while the Save panel is open.
+                export.error = if same {
+                    Some(crate::fl!("pages-export-same-file"))
+                } else {
+                    export.password_error()
+                };
+                if export.error.is_none() {
+                    return self.run_export(target);
+                }
+            }
             ExportMessage::Target(Ok(None)) => {}
             ExportMessage::Target(Err(error)) => {
                 export.error = Some(crate::fl!("pdf-file-dialog-failed", error = error));
@@ -73,10 +100,6 @@ impl PdfWindow {
         let Some(export) = self.export_dialog.take() else {
             return Task::none();
         };
-        if target == self.path {
-            self.notice = Some(crate::fl!("pages-export-same-file"));
-            return Task::none();
-        }
         let target = prev_store::atomic::ExportTarget::capture(target);
         if self.pending_note_colors > 0 {
             self.pending_exports_after_note_colors
@@ -95,9 +118,10 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();
         }
-        // Like Print, flatten the in-memory edits without forcing a write
-        // to the editable original. Its normal autosave remains independent.
-        let save = if export.format == Format::Pdf && export.flatten {
+        // Like Print, flatten the in-memory edits, or leave them out, without
+        // forcing a write to the editable original. Its normal autosave
+        // remains independent.
+        let save = if export.format == Format::Pdf && export.marks != Marks::Keep {
             self.commit_typing()
         } else {
             self.save_everything()
@@ -121,7 +145,7 @@ impl PdfWindow {
                 password: export.encrypt.then(|| export.password.clone()),
                 reduce: export.reduce.then_some(Reduce::DEFAULT),
                 pages: export.selected_only.then_some(pages),
-                flatten: export.flatten,
+                marks: export.marks,
             };
             let destination = target;
             let export_guard = self.start_export();
@@ -234,7 +258,7 @@ impl PdfWindow {
                 ]
                 .spacing(if compact { 6 } else { 12 })
                 .width(Fill);
-                if (export.flatten || export.format != Format::Pdf)
+                if (export.marks == Marks::Flatten || export.format != Format::Pdf)
                     && (self.editing_note()
                         || self.notes_current_at != Some(viewer.edits_sent())
                         || viewer.has_note_markup()
@@ -255,16 +279,28 @@ impl PdfWindow {
                         export.reduce,
                         ExportMessage::Reduce,
                     ));
-                    options = options.push(check(
-                        crate::fl!("pages-export-flatten"),
-                        export.flatten,
-                        ExportMessage::Flatten,
-                    ));
-                    if export.flatten {
-                        options = options.push(ui::aligned(
-                            ui::styled(crate::fl!("pages-export-flatten-detail"), Type::BodySmall)
-                                .style(style::on_surface_variant),
-                        ));
+                    for (marks, label, detail, message) in [
+                        (
+                            Marks::Remove,
+                            crate::fl!("pages-export-without-marks"),
+                            crate::fl!("pages-export-without-marks-detail"),
+                            ExportMessage::Clean as fn(bool) -> ExportMessage,
+                        ),
+                        (
+                            Marks::Flatten,
+                            crate::fl!("pages-export-flatten"),
+                            crate::fl!("pages-export-flatten-detail"),
+                            ExportMessage::Flatten,
+                        ),
+                    ] {
+                        let on = export.marks == marks;
+                        options = options.push(check(label, on, message));
+                        if on {
+                            options = options.push(ui::aligned(
+                                ui::styled(detail, Type::BodySmall)
+                                    .style(style::on_surface_variant),
+                            ));
+                        }
                     }
                     options = options.push(check(
                         crate::fl!("pages-export-encrypt"),

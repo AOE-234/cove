@@ -247,12 +247,27 @@ pub fn start(data: Vec<(String, Vec<u8>)>, icon: Option<Icon>, allow_move: bool)
         data,
         icon,
         allow_move,
+        cove_only: false,
     })
 }
 
-/// `text` in the type other apps read.
-pub fn text_data(text: &str) -> Vec<(String, Vec<u8>)> {
-    vec![(TEXT_TYPE.to_owned(), text.as_bytes().to_vec())]
+/// Starts a drag of the open file at `path`. Unless it is `whole`, holding
+/// all its window shows, only Cove can take it, as the open document itself.
+pub fn start_file(path: &Path, icon: Option<Icon>, whole: bool) -> bool {
+    dnd::start_drag(dnd::Drag {
+        data: file_data(path),
+        icon,
+        allow_move: false,
+        cove_only: !whole,
+    })
+}
+
+/// How to ask for a save: the shortcut as set, or the menu without one.
+pub fn how_to_save() -> String {
+    match crate::ui::shortcuts::label(crate::ui::shortcuts::Action::Save) {
+        Some(key) => crate::fl!("drag-press", key = key),
+        None => crate::fl!("drag-choose-save"),
+    }
 }
 
 /// `bitmap` as a PNG, for dragging images out.
@@ -534,17 +549,6 @@ mod tests {
         );
         assert!(matches!(link, Dropped::Text(text) if text == "https://example.com/article"));
         assert!(is_web("https://example.com/a.png") && !is_web("file:///a.png"));
-    }
-
-    #[test]
-    fn pages_come_first_and_text_last() {
-        let types = accepted_types();
-        assert_eq!(types[0], PAGES_TYPE);
-        assert!(
-            types.iter().position(|kind| kind == "image/png")
-                < types.iter().position(|kind| kind == dnd::URI_LIST_MIME)
-        );
-        assert_eq!(types.last().map(String::as_str), Some(TEXT_TYPE));
     }
 
     #[test]

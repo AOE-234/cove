@@ -186,13 +186,20 @@ use list::list_row;
 use still_life::{cover_object, welcome};
 use toolbar::{bottom_open_bar, footer_button, pills, toolbar};
 
+/// What the window around Start is doing.
+#[derive(Clone, Copy, Default)]
+pub struct Around {
+    pub fullscreen: bool,
+    pub settings_open: bool,
+}
+
 pub fn page<'a>(
     id: window::Id,
     recent: &'a [RecentFile],
     pictures: Pictures<'a>,
     start: &'a Start,
     view: StartView,
-    fullscreen: bool,
+    around: Around,
     modifiers: keyboard::Modifiers,
 ) -> Element<'a, Message> {
     responsive(move |size| {
@@ -205,7 +212,7 @@ pub fn page<'a>(
             !recent.is_empty(),
             view,
             size.width,
-            fullscreen,
+            around.fullscreen,
         );
         let body = if recent.is_empty() {
             welcome(start.cleared_here, size.width)
@@ -354,7 +361,8 @@ pub fn page<'a>(
                     recent.is_empty(),
                     size.width,
                     start.scrolled > 0.5,
-                    start.picked_shown(recent).len(),
+                    // The bright button would show through beside Settings.
+                    (!around.settings_open).then(|| start.picked_shown(recent).len()),
                     toolbar::choices_at(size),
                 ),
             ]
@@ -391,42 +399,21 @@ fn no_matches<'a>(id: window::Id, query: &str) -> Element<'a, Message> {
     .into()
 }
 
-fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
-    let width = if selected {
-        24.0
-    } else {
-        (value.chars().count() as f32 * 8.0 + 12.0).max(26.0)
+fn return_key<'a>() -> Element<'a, Message> {
+    let symbol = label("↩", 13.0, Weight::Medium);
+    let face = iced::Font {
+        weight: Weight::Medium,
+        ..TEXT
     };
-    container(label(
-        value,
-        if selected { 13.0 } else { 11.5 },
-        Weight::Medium,
-    ))
-    .center_x(width)
-    .center_y(if selected { 22.0 } else { 20.0 })
-    .style(move |theme| {
-        let p = Palette::new(theme);
-        let selink = bar::active_ink(theme);
-        box_style(
-            p.card,
-            if selected {
-                edge(6.0, 1.0, selink.scale_alpha(0.35))
-            } else {
-                edge(5.0, 1.0, bar::search_outline(theme))
-            },
-            if selected {
-                Shadow::default()
-            } else {
-                shadow(
-                    Color::BLACK.scale_alpha(if p.dark { 0.45 } else { 0.12 }),
-                    1.0,
-                    0.0,
-                )
-            },
-        )
-        .color(if selected { selink } else { p.ink })
-    })
-    .into()
+    container(container(symbol).padding(bar::centred_ink("↩", 13.0, face)))
+        .center_x(24)
+        .center_y(22)
+        .style(|theme| {
+            let ink = bar::active_ink(theme);
+            let outline = edge(6.0, 1.0, ink.scale_alpha(0.35));
+            box_style(Palette::new(theme).card, outline, Shadow::default()).color(ink)
+        })
+        .into()
 }
 
 /// A recent file's selection circle.
@@ -506,14 +493,7 @@ fn recent_target<'a>(
     if ui::component::tooltips_suppressed() {
         return tile.into();
     }
-    let (location, missing) = bar::open_menu::recent_detail(&file.path);
-    bar::recent_reveal(
-        tile,
-        file.name(),
-        location,
-        missing,
-        bar::FilePlacement::Below,
-    )
+    bar::recent_reveal(tile, file.name(), &file.path, bar::FilePlacement::Below)
 }
 
 struct RecentPress {

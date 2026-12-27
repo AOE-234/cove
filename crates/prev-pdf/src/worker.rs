@@ -30,8 +30,13 @@ pub(crate) use save_checked::opened_whole;
 pub use protocol::*;
 
 const DISPLAY_CACHE_PAGES: usize = 48;
+/// Twice the main thread's: MuPDF calls itself once for each level of a nested
+/// file. Only what is touched takes memory.
+const WORKER_STACK: usize = 16 << 20;
 /// Pages Find has open at once, waiting for or being read by a worker.
 const SEARCH_AHEAD: usize = 16;
+/// The longest a search holds up the other requests while it waits for a page.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
 
 /// Marks work as no longer wanted. Cancelled jobs are skipped and their
 /// futures resolve to `Err(Canceled)`.
@@ -107,6 +112,7 @@ impl RenderPool {
             let pool = Arc::clone(&pool);
             std::thread::Builder::new()
                 .name(format!("prev-render-{index}"))
+                .stack_size(WORKER_STACK)
                 .spawn(move || pool.run())
                 .expect("spawn render thread");
         }
@@ -125,7 +131,7 @@ impl RenderPool {
     /// jobs of the same priority. Returns whether any was still waiting;
     /// a job already started or finished is left as it is.
     pub fn raise(&self, ticket: &Ticket, priority: u32) -> bool {
-        let mut queue = self.queue.lock().unwrap();
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         if !queue.iter().any(|queued| queued.ticket.is(ticket)) {
             return false;
         }
@@ -142,12 +148,17 @@ impl RenderPool {
     fn run(&self) {
         loop {
             let queued = {
-                let mut queue = self.queue.lock().unwrap();
+                let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
                     match queue.pop() {
                         Some(queued) if queued.ticket.is_cancelled() => continue,
                         Some(queued) => break queued,
-                        None => queue = self.available.wait(queue).unwrap(),
+                        None => {
+                            queue = self
+                                .available
+                                .wait(queue)
+                                .unwrap_or_else(|e| e.into_inner())
+                        }
                     }
                 }
             };
@@ -171,12 +182,15 @@ impl RenderPool {
             }
         });
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        self.queue.lock().unwrap().push(QueuedJob {
-            priority,
-            sequence,
-            ticket,
-            job,
-        });
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(QueuedJob {
+                priority,
+                sequence,
+                ticket,
+                job,
+            });
         self.available.notify_one();
         receiver
     }
@@ -253,6 +267,7 @@ impl DocumentHandle {
         // A crash note names the thread, so its name says nothing of the file.
         std::thread::Builder::new()
             .name("prev-document".into())
+            .stack_size(WORKER_STACK)
             .spawn(move || {
                 let (document, stamp) = match engine.open_with_stamp(&path) {
                     Ok(opened) => opened,

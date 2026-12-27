@@ -103,7 +103,6 @@ fn pen_tile_follows_the_markup_row_in_windowed_and_full_screen_bars() {
 #[test]
 fn reading_bar_clicks_send_the_installed_commands_to_the_clicked_document() {
     use pdf_window::Message as P;
-    use prev::pdf::viewer::Zoom;
     let mut app = App::open_pdf("Coastal survey.pdf", five_pages);
     app.tell_pdf(PdfMessage::GoTo {
         page: 2,
@@ -122,8 +121,8 @@ fn reading_bar_clicks_send_the_installed_commands_to_the_clicked_document() {
     app.tell_pdf(PdfMessage::Back);
     check!(174., P::Viewer(PdfMessage::Forward));
     check!(576., P::OpenReadingAssistant);
-    check!(618., P::Viewer(PdfMessage::Zoom(Zoom::FitWidth)));
-    check!(658., P::Viewer(PdfMessage::Zoom(Zoom::FitPage)));
+    check!(618., P::ReadingShortcut(Action::FitWidth));
+    check!(658., P::ReadingShortcut(Action::ZoomToFit));
     check!(698., P::PageAction(pdf_window::PageAction::RotateRight));
     check!(739., P::ToggleMarkupBar);
     check!(780., P::ToggleInspector);
@@ -264,6 +263,7 @@ fn reading_bar_preserves_the_original_pages_menu_at_ordinary_and_minimum_width()
                 prev::fl!("pages-export-flattened"),
                 PageAction::ExportFlattened,
             ),
+            (prev::fl!("pages-export-clean"), PageAction::ExportClean),
         ] {
             let got = click_label(&mut app, &label);
             assert!(
@@ -590,7 +590,6 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
                     _,
                     P::Viewer(
                         p @ (PdfMessage::Panning(_)
-                        | PdfMessage::Pan { .. }
                         | PdfMessage::Press { .. }
                         | PdfMessage::Drag { .. }
                         | PdfMessage::Release { .. }),
@@ -648,19 +647,18 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
     check_pan(&app.mouse(ButtonReleased(Left)), 2);
     assert!(app.viewer().selection().is_none());
 
+    // Too narrow for the Hand's button, the Hand still moves the page.
+    app.frame(0., Size::new(960., 700.), true);
+    move_pointer(&mut app, start);
     app.mouse(ButtonPressed(Left));
     assert!(app.viewer().panning());
-    app.frame(0., Size::new(960., 700.), true);
-    let moved = move_pointer(&mut app, end);
-    assert!(
-        !moved
-            .iter()
-            .any(|m| matches!(m, Message::Pdf(_, P::Viewer(PdfMessage::Pan { .. }))))
-            && !app.viewer().panning()
-    );
+    let before = app.offset();
+    let target = iced::Point::new(start.x, start.y - 9.);
+    move_pointer(&mut app, target);
+    assert_ne!(app.offset(), before);
     app.mouse(ButtonReleased(Left));
     app.frame(0., Size::new(1512., 700.), true);
-    press_hand(&mut app);
+    assert!(app.viewer().hand_active());
     let select = click_at(&mut app, 299., 27.);
     assert!(matches!(
         select.as_slice(),
@@ -687,7 +685,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
 }
 
 #[test]
-fn wide_hand_survives_full_screen_changes_and_clears_when_the_control_goes_away() {
+fn wide_hand_survives_full_screen_changes_and_a_narrow_window() {
     use pdf_window::Message as P;
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage as E};
     let mut app = reading_pointer_app(five_pages);
@@ -709,11 +707,15 @@ fn wide_hand_survives_full_screen_changes_and_clears_when_the_control_goes_away(
             assert!(app.viewer().hand_active());
             app.shortcut(Action::Escape);
         }
-        assert!(!app.viewer().hand_active(), "{exit}");
         if exit == "narrow" {
-            app.send_pdf(P::ChooseReadingHand);
-            assert!(!app.viewer().hand_active());
+            // Its button no longer fits; the Hand itself stays chosen.
+            assert!(!hand_shown(&mut app) && app.viewer().hand_active());
+            app.frame(0., Size::new(1512., 700.), true);
+            assert!(hand_shown(&mut app) && app.viewer().hand_active());
+            app.frame(0., Size::new(960., 700.), true);
+            app.shortcut(Action::Escape);
         }
+        assert!(!app.viewer().hand_active(), "{exit}");
         app.frame(0., Size::new(1512., 700.), true);
         assert!(!app.viewer().hand_active());
     }
@@ -943,7 +945,7 @@ fn wide_bar_commands_reach_the_same_document_as_the_menu() {
 }
 
 #[test]
-fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_pdf() {
+fn history_from_the_keyboard_and_more_preserves_live_notes_and_fields_in_the_shared_pdf() {
     use pdf_window::Message as P;
     use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
     use prev_pdf::{
@@ -1001,28 +1003,34 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
             for ch in "GRADE".chars() {
                 app.settle(vec![typed(&ch.to_string())]);
             }
-            assert!(!app.prev.menu_state().enabled_for("undo"));
+            // In a note they step through its typing; a form answer has none.
+            assert_eq!(app.prev.menu_state().enabled_for("undo"), !field);
             assert!(!app.prev.menu_state().enabled_for("redo"));
-            for (label, x) in [(prev::fl!("pdf-undo"), 745.), (prev::fl!("pdf-redo"), 793.)] {
-                let hits = if menu {
+            for (label, action) in [
+                (prev::fl!("pdf-undo"), Action::Undo),
+                (prev::fl!("pdf-redo"), Action::Redo),
+            ] {
+                if menu {
                     app.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
-                    click_label(&mut app, &label)
+                    let hits = click_label(&mut app, &label);
+                    assert_eq!(
+                        hits.iter()
+                            .any(|m| matches!(m, P::ReadingShortcut(a) if *a == action)),
+                        !field,
+                        "{label}: {hits:?}"
+                    );
+                    app.send_pdf_batch(hits);
                 } else {
-                    click_at(&mut app, x, 27.)
-                };
-                assert!(
-                    !hits
-                        .iter()
-                        .any(|m| matches!(m, P::ReadingShortcut(Action::Undo | Action::Redo))),
-                    "{label}: {hits:?}"
-                );
-                app.send_pdf_batch(hits);
+                    app.shortcut(action);
+                }
                 finish(&mut app);
                 let edit = &app.viewer().edit;
                 if field {
                     assert_eq!(edit.field.as_ref().unwrap().value, "GRADE");
                 } else {
-                    assert_eq!(edit.text.as_ref().unwrap().content.text(), "GRADEOriginal");
+                    let text = edit.text.as_ref().unwrap().content.text();
+                    assert!(text.ends_with("Original"), "{label}: {text}");
+                    assert_eq!(text == "GRADEOriginal", action == Action::Redo, "{label}");
                 }
             }
             app.deliver(vec![
@@ -1073,7 +1081,7 @@ fn hand_pan_ends_on_focus_loss_window_change_or_an_outside_release() {
     app.load(open);
     let other = *app.prev.windows.keys().find(|id| **id != app.id).unwrap();
     press_hand(&mut app);
-    for interruption in 0..4 {
+    for interruption in 0..3 {
         app.deliver(vec![Message::WindowFocused(app.id)]);
         let start = iced::Point::new(580., 370.);
         move_pointer(&mut app, start);
@@ -1082,22 +1090,28 @@ fn hand_pan_ends_on_focus_loss_window_change_or_an_outside_release() {
         let offset = app.scroller().2;
         match interruption {
             0 => app.settle(vec![Event::Window(window::Event::Unfocused)]),
-            1 => app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]),
-            2 => app.deliver(vec![Message::WindowFocused(other)]),
+            1 => app.deliver(vec![Message::WindowFocused(other)]),
             _ => app.deliver(vec![Message::MouseReleased(other)]),
         };
         app.deliver(vec![Message::WindowFocused(app.id)]);
-        let moved = move_pointer(&mut app, iced::Point::new(start.x, start.y - 120.));
-        assert!(!moved.iter().any(|m| matches!(
-            m,
-            Message::Pdf(_, pdf_window::Message::Viewer(PdfMessage::Pan { .. }))
-        )));
+        move_pointer(&mut app, iced::Point::new(start.x, start.y - 120.));
         assert_eq!(
             (app.scroller().2, reading_cursor(&mut app)),
             (offset, mouse::Interaction::Grab)
         );
         app.mouse(ButtonReleased(Left));
     }
+    // Past the window's edge the page stays in the hand.
+    app.deliver(vec![Message::WindowFocused(app.id)]);
+    let start = iced::Point::new(580., 370.);
+    move_pointer(&mut app, start);
+    app.mouse(ButtonPressed(Left));
+    let offset = app.scroller().2;
+    app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
+    move_pointer(&mut app, iced::Point::new(start.x, -80.));
+    assert!(app.viewer().panning() && app.scroller().2.y > offset.y + 300.);
+    app.mouse(ButtonReleased(Left));
+    assert!(!app.viewer().panning());
 }
 
 #[test]
@@ -1224,7 +1238,6 @@ fn reading_button_feedback_has_the_selected_tile_size_and_theme_colours() {
 #[test]
 fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
     use pdf_window::{Bar, Message as P};
-    use prev::pdf::viewer::Zoom;
 
     // 1. Short 420×320 More menu scrolls below bar, widens thumb on hover, reaches bottom Settings….
     let mut app = App::open_pdf("Menu.pdf", five_pages);
@@ -1259,8 +1272,9 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: -1500. },
     });
     assert!(menu_scroll(&mut app).2.y > before.y && app.offset() == doc_off);
+    let settings = label_bounds(&mut app, "Settings…").unwrap().center_x();
     assert!(
-        click_at(&mut app, bounds.center_x(), bounds.y + bounds.height - 12.)
+        click_at(&mut app, settings, bounds.y + bounds.height - 12.)
             .iter()
             .any(|m| matches!(m, P::OpenSettings))
     );
@@ -1401,7 +1415,7 @@ fn more_menu_scrolling_row_pitch_hover_press_seams_and_hidden_tools() {
     assert!(
         cmds[3]
             .iter()
-            .any(|m| matches!(m, P::Viewer(PdfMessage::Zoom(Zoom::FitWidth))))
+            .any(|m| matches!(m, P::ReadingShortcut(Action::FitWidth)))
     );
     assert!(cmds[6].iter().any(|m| matches!(m, P::ToggleMarkupBar)));
     assert!(cmds[8].iter().any(|m| matches!(m, P::ShowShareMenu)));

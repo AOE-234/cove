@@ -573,7 +573,7 @@ impl PdfWindow {
         let both = if hover.page_count.is_some() {
             WindowCards::ADD_ONLY
         } else {
-            cards.unwrap_or(WindowCards::files(hover.file_count))
+            cards.unwrap_or_else(|| self.file_cards(hover.file_count))
         };
         use crate::ui::{self, reading as bar};
         use iced::Center;

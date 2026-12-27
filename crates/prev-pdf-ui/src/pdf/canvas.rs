@@ -11,7 +11,7 @@ mod state;
 use input::show_lookup_word;
 #[cfg(test)]
 use state::NOTE_KEEP;
-use state::{NoteKeep, Outline, State, note_preview};
+use state::{NoteKeep, Outline, PREVIEW_PAD, State, note_preview};
 
 use super::viewer::HandDrag;
 use iced::advanced::image::{FilterMethod, Image};
@@ -48,9 +48,6 @@ pub struct PageCanvas<'a, Message> {
     pub(super) wheel_speed: f32,
     on_message: Box<dyn Fn(PdfMessage) -> Message + 'a>,
     pub(super) on_context: Option<fn(f32, f32) -> Message>,
-    /// AppKit has one pinch permission for the whole window. Both canvases
-    /// see the same move, so neither may disarm its visible neighbor.
-    pub(super) pinch_peer: Option<&'a std::cell::Cell<Rectangle>>,
     /// Page background, black in slideshow.
     backdrop: Option<Color>,
     /// True while the reading-side laser pointer overlay is active.
@@ -75,7 +72,6 @@ impl<'a, Message> PageCanvas<'a, Message> {
             laser_active: false,
             panels: 0,
             on_context: None,
-            pinch_peer: None,
         }
     }
 

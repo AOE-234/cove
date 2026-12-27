@@ -2322,7 +2322,7 @@ pdf_dict_find(fz_context *ctx, pdf_obj *obj, pdf_obj *key)
 		int r = len - 1;
 		pdf_obj *k = DICT(obj)->items[r].k;
 
-		if (k == key || (k >= PDF_LIMIT && strcmp(NAME(k)->n, PDF_NAME_LIST[(intptr_t)key]) < 0))
+		if ((k < PDF_LIMIT && k < key) || (k >= PDF_LIMIT && strcmp(NAME(k)->n, PDF_NAME_LIST[(intptr_t)key]) < 0))
 		{
 			return -1 - (r+1);
 		}
@@ -2881,19 +2881,22 @@ pdf_unmark_obj(fz_context *ctx, pdf_obj *obj)
 	obj->flags &= ~PDF_FLAGS_MARKED;
 }
 
+/* Each level is a call of its own, and drawing threads have small stacks. */
+#define MAX_CYCLE_STACK_DEPTH 256
+
 int
 pdf_cycle(fz_context *ctx, pdf_cycle_list *here, pdf_cycle_list *up, pdf_obj *obj)
 {
 	int num = pdf_to_num(ctx, obj);
-	if (num > 0)
+	int depth = 0;
+	pdf_cycle_list *x;
+
+	for (x = up; x; x = x->up)
 	{
-		pdf_cycle_list *x = up;
-		while (x)
-		{
-			if (x->num == num)
-				return 1;
-			x = x->up;
-		}
+		if (num > 0 && x->num == num)
+			return 1;
+		if (++depth > MAX_CYCLE_STACK_DEPTH)
+			return -1;
 	}
 	here->up = up;
 	here->num = num;
@@ -3068,10 +3071,10 @@ pdf_drop_array(fz_context *ctx, pdf_obj *obj)
 {
 	int i;
 
-	for (i = 0; i < DICT(obj)->len; i++)
+	for (i = 0; i < ARRAY(obj)->len; i++)
 		pdf_drop_obj(ctx, ARRAY(obj)->items[i]);
 
-	fz_free(ctx, DICT(obj)->items);
+	fz_free(ctx, ARRAY(obj)->items);
 	fz_free(ctx, obj);
 }
 
@@ -3732,7 +3735,7 @@ int pdf_obj_refs(fz_context *ctx, pdf_obj *obj)
 {
 	if (obj < PDF_LIMIT)
 		return 0;
-	return obj->refs;
+	return fz_count_refs(&obj->refs);
 }
 
 /* Convenience functions */

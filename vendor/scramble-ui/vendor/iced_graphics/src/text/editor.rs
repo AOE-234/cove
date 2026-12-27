@@ -20,6 +20,8 @@ pub struct Editor(Option<Arc<Internal>>);
 struct Internal {
     editor: cosmic_text::Editor<'static>,
     selection: RwLock<Option<Selection>>,
+    /// The word last double-clicked, while a drag can add whole words to it.
+    word: Option<(cosmic_text::Cursor, cosmic_text::Cursor)>,
     font: Font,
     bounds: Size,
     topmost_line_changed: Option<usize>,
@@ -174,6 +176,9 @@ impl editor::Editor for Editor {
                         )
                     })
                     .enumerate()
+                    .flat_map(|(visual_line, spans)| {
+                        spans.map(move |span| (visual_line, span))
+                    })
                     .filter_map(|(visual_line, (x, width))| {
                         if width > 0.0 {
                             Some(Rectangle {
@@ -199,13 +204,10 @@ impl editor::Editor for Editor {
                 let visual_lines_offset =
                     visual_lines_offset(cursor.line, buffer);
 
-                let line = buffer
-                    .lines
-                    .get(cursor.line)
-                    .expect("Cursor line should be present");
-
-                let layout =
-                    line.layout_opt().expect("Line layout should be cached");
+                let Some(layout) = buffer.lines.get(cursor.line)
+                    .and_then(|line| line.layout_opt()) else {
+                    return Selection::Caret(Point::ORIGIN);
+                };
 
                 // The first line that reaches the cursor. One that starts past
                 // it came after a break on a space, which no line draws: the
@@ -279,6 +281,7 @@ impl editor::Editor for Editor {
 
         self.with_internal_mut(|internal| {
             let editor = &mut internal.editor;
+            let picked_word = internal.word.take();
 
             match action {
                 // Motion events
@@ -338,9 +341,11 @@ impl editor::Editor for Editor {
                     }
                 }
                 Action::SelectWord => {
-                    let cursor = editor.cursor();
+                    let (start, end) = word_at(editor);
 
-                    editor.set_selection(cosmic_text::Selection::Word(cursor));
+                    editor.set_selection(cosmic_text::Selection::Normal(start));
+                    editor.set_cursor(end);
+                    internal.word = Some((start, end));
                 }
                 Action::SelectLine => {
                     let cursor = editor.cursor();
@@ -441,8 +446,8 @@ impl editor::Editor for Editor {
                     editor.action(
                         font_system.raw(),
                         cosmic_text::Action::Click {
-                            x: position.x as i32,
-                            y: position.y as i32,
+                            x: position.x.round() as i32,
+                            y: position.y.round() as i32,
                         },
                     );
                 }
@@ -450,10 +455,27 @@ impl editor::Editor for Editor {
                     editor.action(
                         font_system.raw(),
                         cosmic_text::Action::Drag {
-                            x: position.x as i32,
-                            y: position.y as i32,
+                            x: position.x.round() as i32,
+                            y: position.y.round() as i32,
                         },
                     );
+
+                    if let Some((start, end)) = picked_word {
+                        let (first, last) = word_at(editor);
+                        let backwards =
+                            (first.line, first.index) < (start.line, start.index);
+                        let (from, to) = if backwards {
+                            (end, first)
+                        } else {
+                            (start, last)
+                        };
+
+                        editor.set_selection(cosmic_text::Selection::Normal(
+                            from,
+                        ));
+                        editor.set_cursor(to);
+                        internal.word = picked_word;
+                    }
 
                     // Deselect if selection matches cursor position
                     if let Some((start, end)) = editor.selection_bounds()
@@ -615,15 +637,14 @@ impl editor::Editor for Editor {
         let mut window = (internal.bounds.height / buffer.metrics().line_height)
             .ceil() as i32;
 
+        if scroll.line >= buffer.lines.len() {
+            return;
+        }
         let last_visible_line = buffer.lines[scroll.line..]
             .iter()
             .enumerate()
             .find_map(|(i, line)| {
-                let visible_lines = line
-                    .layout_opt()
-                    .as_ref()
-                    .expect("Line layout should be cached")
-                    .len() as i32;
+                let visible_lines = line.layout_opt().map_or(1, Vec::len) as i32;
 
                 if window > visible_lines {
                     window -= visible_lines;
@@ -711,6 +732,7 @@ impl Default for Internal {
                 },
             )),
             selection: RwLock::new(None),
+            word: None,
             font: Font::default(),
             bounds: Size::ZERO,
             topmost_line_changed: None,
@@ -752,6 +774,31 @@ impl PartialEq for Weak {
     }
 }
 
+/// The word the cursor is in or touches, or the space or mark if it is on one.
+/// Between two, the one on the side it was put from.
+fn word_at(
+    editor: &cosmic_text::Editor<'static>,
+) -> (cosmic_text::Cursor, cosmic_text::Cursor) {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let cursor = editor.cursor();
+    let text = buffer_from_editor(editor).lines[cursor.line].text();
+    let mut touching = text
+        .split_word_bound_indices()
+        .map(|(start, word)| (start, start + word.len()))
+        .filter(|(start, end)| (*start..=*end).contains(&cursor.index));
+    let before = touching.next().unwrap_or((cursor.index, cursor.index));
+    let (start, end) = match cursor.affinity {
+        cosmic_text::Affinity::Before => before,
+        cosmic_text::Affinity::After => touching.next().unwrap_or(before),
+    };
+
+    (
+        cosmic_text::Cursor::new(cursor.line, start),
+        cosmic_text::Cursor::new(cursor.line, end),
+    )
+}
+
 /// The bytes of the text a line draws. In text that runs right to left, its
 /// first glyph need not be its first letter.
 fn reach(line: &cosmic_text::LayoutLine) -> (usize, usize) {
@@ -781,22 +828,28 @@ fn caret_x(line: &cosmic_text::LayoutLine, index: usize) -> f32 {
     }
 }
 
-/// Where the selected letters of every drawn line start, and their width.
+/// Where the selected letters of every drawn line start, and their width. A
+/// line that mixes directions can have unselected letters between them, so it
+/// gives one span for each run of selected letters that touch.
 fn highlight_line(
     line: &cosmic_text::BufferLine,
     from: usize,
     to: usize,
-) -> impl Iterator<Item = (f32, f32)> + '_ {
+) -> impl Iterator<Item = impl Iterator<Item = (f32, f32)>> {
     let layout = line.layout_opt().map(Vec::as_slice).unwrap_or_default();
 
     layout.iter().map(move |visual_line| {
         visual_line
             .glyphs
-            .iter()
-            .filter(|glyph| (from..to).contains(&glyph.start))
-            .map(|glyph| (glyph.x, glyph.x + glyph.w))
-            .reduce(|(left, right), (x, end)| (left.min(x), right.max(end)))
-            .map_or((0.0, 0.0), |(left, right)| (left, right - left))
+            .split(move |glyph| !(from..to).contains(&glyph.start))
+            .filter_map(|run| {
+                run.iter()
+                    .map(|glyph| (glyph.x, glyph.x + glyph.w))
+                    .reduce(|(left, right), (x, end)| {
+                        (left.min(x), right.max(end))
+                    })
+            })
+            .map(|(left, right)| (left, right - left))
     })
 }
 
@@ -806,8 +859,7 @@ fn visual_lines_offset(line: usize, buffer: &cosmic_text::Buffer) -> i32 {
     let start = scroll.line.min(line);
     let end = scroll.line.max(line);
 
-    let visual_lines_offset: usize = buffer.lines[start..]
-        .iter()
+    let visual_lines_offset: usize = buffer.lines.iter().skip(start)
         .take(end - start)
         .map(|line| line.layout_opt().map(Vec::len).unwrap_or_default())
         .sum();

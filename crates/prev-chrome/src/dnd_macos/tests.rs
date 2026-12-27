@@ -50,13 +50,21 @@ fn modifiers_drag_mask_and_green_plus_operations() {
     }
 
     // 2. Drag mask only offers Move inside Cove when allowed and modifier is held.
+    // A file its window shows more than goes nowhere else.
     for flags in [NSEventModifierFlags::empty(), cmd, shift, cmd | shift] {
-        for allow_move in [false, true] {
+        for (allow_move, only) in [(false, false), (false, true), (true, false), (true, true)] {
             assert_eq!(
-                source_mask(NSDraggingContext::OutsideApplication, allow_move, || {
-                    move_modifiers(flags)
-                }),
-                NSDragOperation::Copy
+                source_mask(
+                    NSDraggingContext::OutsideApplication,
+                    allow_move,
+                    only,
+                    || move_modifiers(flags)
+                ),
+                if only {
+                    NSDragOperation::None
+                } else {
+                    NSDragOperation::Copy
+                }
             );
             let want = if allow_move && !flags.is_empty() {
                 NSDragOperation::Move | NSDragOperation::Generic
@@ -64,9 +72,12 @@ fn modifiers_drag_mask_and_green_plus_operations() {
                 NSDragOperation::Copy | NSDragOperation::Generic
             };
             assert_eq!(
-                source_mask(NSDraggingContext::WithinApplication, allow_move, || {
-                    move_modifiers(flags)
-                }),
+                source_mask(
+                    NSDraggingContext::WithinApplication,
+                    allow_move,
+                    only,
+                    || move_modifiers(flags)
+                ),
                 want
             );
         }
@@ -91,7 +102,7 @@ fn modifiers_drag_mask_and_green_plus_operations() {
     let off = shown_operation(true, false, copy, finder);
     assert_eq!(off, NSDragOperation::Generic);
     assert!(!off.contains(copy) && !off.contains(NSDragOperation::Move));
-    let internal = source_mask(NSDraggingContext::WithinApplication, false, || false);
+    let internal = source_mask(NSDraggingContext::WithinApplication, false, false, || false);
     assert_eq!(
         shown_operation(true, false, copy, internal),
         NSDragOperation::Generic

@@ -365,15 +365,13 @@ pub(super) fn color_strip<'a>(
 ) -> Column<'a, Message> {
     let replace_mode = spec.allow_replace && spec.picker.is_some_and(|p| p.replace_mode);
     let mut row = Row::with_children(spec.swatches.iter().enumerate().map(
-        |(index, &(default_color, name))| {
-            let color = window
-                .color_prefs
-                .resolved(spec.palette, index, default_color);
+        |(index, &(default, name))| {
+            let color = window.color_prefs.resolved(spec.palette, index, default);
             let selected = (spec.picker.is_none() || !spec.allow_replace)
                 && (spec.current.channels() == color.channels()
                     || (spec.note
                         && palette::note_index(spec.current).is_some_and(|i| i == index)
-                        && color.channels() == default_color.channels()));
+                        && color.channels() == default.channels()));
             palette::dot(
                 color,
                 selected || replace_mode,
@@ -381,7 +379,7 @@ pub(super) fn color_strip<'a>(
                 spec.cell,
                 spec.ring,
                 on_pick(index, color),
-                name.into(),
+                palette::swatch_name(color, default, name),
             )
         },
     ))

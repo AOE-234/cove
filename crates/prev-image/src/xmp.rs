@@ -64,6 +64,31 @@ pub fn extract(file: &[u8]) -> Option<Vec<u8>> {
     packet(&open(Bytes::copy_from_slice(file))?)
 }
 
+/// Whether the file is a HEIC or AVIF photo. Canon's CR3 is built the same way.
+pub(crate) fn is_heif(file: &[u8]) -> bool {
+    file.get(4..8) == Some(b"ftyp") && file.get(8..12) != Some(b"crx ")
+}
+
+/// Where the XMP packets of a HEIC or AVIF photo are.
+pub(crate) fn heif_packets(file: &[u8]) -> Vec<std::ops::Range<usize>> {
+    const START: &[u8] = b"<x:xmpmeta";
+    const END: &[u8] = b"</x:xmpmeta>";
+    let mut found = Vec::new();
+    let mut from = 0;
+    let find = |from: usize, text: &[u8]| {
+        let at = file[from..].windows(text.len()).position(|w| w == text)?;
+        Some(from + at)
+    };
+    while is_heif(file)
+        && let Some(start) = find(from, START)
+        && let Some(end) = find(start, END)
+    {
+        from = end + END.len();
+        found.push(start..from);
+    }
+    found
+}
+
 pub(crate) fn packet(image: &DynImage) -> Option<Vec<u8>> {
     checked_packet(image).ok().flatten()
 }
@@ -93,10 +118,17 @@ pub(crate) fn checked_packet(image: &DynImage) -> Result<Option<Vec<u8>>, ()> {
             }
             Ok(first)
         }
-        DynImage::WebP(webp) => webp
-            .chunk_by_id(CHUNK_XMP)
-            .map(|c| c.content().data().map(|d| d.to_vec()).ok_or(()))
-            .transpose(),
+        DynImage::WebP(webp) => {
+            let mut notes = webp.chunks().iter().filter(|c| c.id() == CHUNK_XMP);
+            let first = notes
+                .next()
+                .map(|c| c.content().data().map(|d| d.to_vec()).ok_or(()))
+                .transpose()?;
+            if notes.next().is_some() {
+                return Err(());
+            }
+            Ok(first)
+        }
     }
 }
 
@@ -112,7 +144,7 @@ pub(crate) fn further_on(image: &DynImage) -> Result<Vec<u8>, ()> {
         .filter(|s| s.marker() == markers::APP1)
     {
         if let Some(part) = segment.contents().strip_prefix(JPEG_MORE_XMP) {
-            if part.len() <= 40 {
+            if part.len() <= 40 || parts.len() >= 4096 {
                 return Err(());
             }
             parts.push(part);
@@ -122,11 +154,14 @@ pub(crate) fn further_on(image: &DynImage) -> Result<Vec<u8>, ()> {
         return Ok(Vec::new());
     };
     let size = u32::from_be_bytes(first[32..36].try_into().unwrap()) as usize;
+    if size > MOST_XMP as usize {
+        return Err(());
+    }
     parts.sort_unstable_by_key(|part| &part[36..40]);
     let mut packet = Vec::new();
     for part in parts {
         let at = u32::from_be_bytes(part[36..40].try_into().unwrap()) as usize;
-        if part[..36] != first[..36] || at != packet.len() {
+        if part[..36] != first[..36] || at != packet.len() || part.len() - 40 > size - at {
             return Err(());
         }
         packet.extend_from_slice(&part[40..]);
@@ -253,24 +288,47 @@ pub(crate) fn for_edited(mut packet: Vec<u8>) -> Vec<u8> {
     }
 }
 
-/// Sets the orientation a packet gives to 1 (upright), in place.
+/// Edit only TIFF properties. Some cameras omit namespace declarations.
 fn reset_orientation(packet: &mut [u8]) {
-    const NAME: &[u8] = b"tiff:Orientation";
-    let mut from = 0;
-    while let Some(at) = packet[from..]
-        .windows(NAME.len())
-        .position(|window| window == NAME)
-    {
-        from += at + NAME.len();
-        // `="6"` as an attribute, `>6<` as an element.
-        let skip = match packet.get(from) {
-            Some(b'=') => 2,
-            Some(b'>') => 1,
-            _ => continue,
-        };
-        if let Some(turn @ b'1'..=b'8') = packet.get_mut(from + skip) {
-            *turn = b'1';
+    const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+    const ROOT: &str = r#"<root xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#;
+    let Ok(text) = std::str::from_utf8(packet) else {
+        return;
+    };
+    if !text.contains("Orientation") {
+        return;
+    }
+    let text = text.trim_end_matches('\0');
+    let wrapped;
+    let (doc, offset) = match roxmltree::Document::parse(text) {
+        Ok(doc) => (doc, 0),
+        Err(_) => {
+            wrapped = format!("{ROOT}{text}</root>");
+            let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
+                return;
+            };
+            (doc, ROOT.len())
         }
+    };
+    let mut digits = Vec::new();
+    let mut upright = |range: std::ops::Range<usize>| {
+        let raw = &text[range.start - offset..range.end - offset];
+        if matches!(raw.trim().as_bytes(), [b'1'..=b'8']) {
+            digits.push(range.start - offset + raw.len() - raw.trim_start().len());
+        }
+    };
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        if let Some(attr) = node.attribute_node((TIFF, "Orientation")) {
+            upright(attr.range_value());
+        }
+        if node.has_tag_name((TIFF, "Orientation"))
+            && let Some(value) = node.first_child().filter(|n| n.is_text())
+        {
+            upright(value.range());
+        }
+    }
+    for index in digits {
+        packet[index] = b'1';
     }
 }
 
@@ -369,6 +427,17 @@ mod tests {
         assert!(set_packet(&mut jpeg, &vec![b' '; room]));
         assert_eq!(extract(&into_bytes(jpeg)).unwrap().len(), room);
     }
+
+    #[test]
+    fn a_canon_raw_photo_is_not_taken_for_heic() {
+        let file = b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom".to_vec();
+        assert!(!is_heif(&file));
+        assert_eq!(
+            crate::metadata::remove_location(file),
+            Err(crate::metadata::MetadataError::LocationUnsupported)
+        );
+    }
+
     #[test]
     fn damaged_png_notes_cannot_be_overwritten() {
         let Some(DynImage::Png(mut png)) = open(encoded(image::ImageFormat::Png)) else {
@@ -419,4 +488,11 @@ mod tests {
             assert!(crate::metadata::remove_location(with_more([start, end])).is_err());
         }
     }
+}
+
+#[test]
+fn only_orientation_properties_are_reset() {
+    let xml = r#"<r xmlns:t="http://ns.adobe.com/tiff/1.0/" t:Orientation = '6'><t:Orientation> 8 </t:Orientation><d>tiff:Orientation="7"</d></r>"#;
+    let result = String::from_utf8(for_edited(xml.as_bytes().to_vec())).unwrap();
+    assert_eq!(result, xml.replace("'6'", "'1'").replace(" 8 ", " 1 "));
 }

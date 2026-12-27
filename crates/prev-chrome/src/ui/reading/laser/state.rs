@@ -31,15 +31,6 @@ impl LaserState {
         self.size.dot_radius()
     }
 
-    /// The Laser draws and fades its own strokes in `LaserOverlay`, so it
-    /// never needs a frame from the app. The readers still ask, and still
-    /// call `prune`.
-    pub fn wants_frames(&self) -> bool {
-        false
-    }
-
-    pub fn prune(&mut self, _now: Instant) {}
-
     pub fn deactivate(&mut self) {
         self.active = false;
         self.options_open = false;

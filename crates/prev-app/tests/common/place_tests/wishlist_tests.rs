@@ -2,6 +2,8 @@ use super::*;
 use iced::keyboard::key::Named;
 use prev_pdf::worker::SearchEvent;
 
+mod numbered_marks;
+
 fn named(key: Named, modifiers: Modifiers) -> Event {
     Event::Keyboard(keyboard::Event::KeyPressed {
         key: Key::Named(key),
@@ -186,22 +188,30 @@ fn pending_delete_of_printed_page_two_prevents_immediate_copy_of_printed_page_th
     assert_eq!(printed_numbers(&app.copied()), [3]);
 }
 
+fn ask(
+    app: &mut App,
+    name: &str,
+    arguments: serde_json::Value,
+) -> (
+    iced::Task<Message>,
+    std::sync::mpsc::Receiver<Result<serde_json::Value, prev::control::Error>>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let call = prev::control::Call::local(
+        "tools/call",
+        serde_json::json!({ "name": name, "arguments": arguments }),
+        move |result| tx.send(result).unwrap(),
+    );
+    let task = app.prev.run_tool_for_user(call, "assistant".into());
+    (task, rx)
+}
+
 /// The assistant names a page by its number. While a page is being deleted, or
 /// once it is gone, that number is another page's: say so and mark nothing.
 #[test]
 fn assistant_marks_never_claim_success_across_a_page_change() {
     use prev_pdf::engine::Engine;
     use serde_json::json;
-    let ask = |app: &mut App, name: &str, arguments: serde_json::Value| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let call = prev::control::Call::local(
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
-            move |result| tx.send(result).unwrap(),
-        );
-        let task = app.prev.run_tool_for_user(call, "assistant".into());
-        (task, rx)
-    };
     let notes = |app: &mut App| -> Vec<(usize, String)> {
         let reopened = app.saved_and_reopened();
         assert_eq!(printed_numbers(&reopened), [2, 3]);

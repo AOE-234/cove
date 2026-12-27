@@ -32,11 +32,10 @@ pub const DEFAULT_CORNER_RADIUS: f32 = 20.0;
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
     pub appearance: Appearance,
-    #[serde(rename = "open-in-tabs", default = "default_true")]
     pub open_in_tabs: bool,
     /// Where Start opens two or more picked recent files when the person
     /// clicks Open Both (Open 3, …) or presses Return.
-    #[serde(default, skip_serializing_if = "OpenSeveral::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub open_several: OpenSeveral,
     pub show_recent_previews: bool,
     /// The recent files layout on the Start page.
@@ -49,14 +48,13 @@ pub struct Settings {
     /// an empty field starts on; or `system` to follow the keyboard layout
     /// in use.
     pub input_language: String,
-    /// Follow the macOS accent color. Accept the original setting name
-    /// when upgrading an older preferences file.
-    #[serde(alias = "omarchy-palette", skip_serializing)]
+    /// Follow the macOS accent color.
+    #[serde(skip_serializing)]
     pub system_accent: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorChoice>,
     /// Light-mode surface warmth when `colors` is `Cove` (Warm Cream default or Soft Stone).
-    #[serde(default, skip_serializing_if = "CoveTone::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub cove_tone: CoveTone,
     /// The color picked for the scheme, as "#RRGGBB", used when the system
     /// accent is off or the system has none; prev's blue when unset.
@@ -100,57 +98,51 @@ pub struct Settings {
     /// The id of the model the panel uses, of those in the file the
     /// apps share.
     pub assistant_model: Option<String>,
-    #[serde(default)]
     pub assistant_mode: AssistantMode,
     /// Mac application activated by the reading bar.
     pub reading_assistant_app: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub share_apps: Vec<PathBuf>,
     /// Ordered share menu item keys ("airdrop", "mail", "app:/Applications/...").
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub share_order: Vec<String>,
     /// Hidden share menu item keys switched off in Customize Share Menu.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub share_hidden: Vec<String>,
     /// Shared list of up to 8 recently picked custom colors ("#RRGGBB"), newest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_colors: Vec<String>,
     /// Per-palette custom color slot ("pen", "highlight", "note", "line", "text", "accent").
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub custom_swatches: std::collections::BTreeMap<String, String>,
     /// Per-palette swatch overrides (palette -> slot index string -> "#RRGGBB").
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub palette_overrides:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Tools on the PDF reading bar, by name, in order. Unknown names are skipped.
     #[serde(
-        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient_reading_bar"
     )]
     pub reading_bar: Option<ReadingBar>,
     /// Tools on the wide full-screen PDF reading bar, by zone and name.
     #[serde(
-        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient_full_screen_bar"
     )]
     pub reading_bar_full_screen: Option<FullScreenBar>,
     #[serde(
-        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient_markup_tools"
     )]
     pub markup_tools: Option<MarkupTools>,
     #[serde(
-        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient_markup_bar"
     )]
     pub markup_bar: Option<MarkupBar>,
     /// A named tool snapshot can appear in more than one toolbar layout.
     #[serde(
-        default,
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "favorites::lenient_favorites"
     )]
@@ -161,52 +153,38 @@ pub struct Settings {
     /// Read Markdown across the full page width.
     pub markdown_full_width: bool,
     /// Automatically recognize text in scanned PDF pages using on-device OCR.
-    #[serde(default = "default_true")]
     pub live_text_ocr: bool,
     /// Show a compact quick-actions pill beside selected text in PDFs and Markdown.
-    #[serde(default = "default_true")]
     pub selection_pill: bool,
     /// Ask before moving files to the Trash from Cove (File > Move to
     /// Trash, ⌘⌫, the Start screen's menu). The warning's "Don't ask
     /// again" turns it off.
-    #[serde(default = "default_true")]
     pub ask_before_trash: bool,
     /// Laser pointer color (RGB). Reading-side pointing only; never changes PDFs.
-    #[serde(
-        default = "default_laser_color",
-        deserialize_with = "deserialize_laser_color"
-    )]
     pub laser_color: [u8; 3],
     /// Whether the laser pointer draws a fading trail (true) or a dot only (false).
-    #[serde(default = "default_true")]
     pub laser_tail: bool,
-    #[serde(default = "default_true")]
     pub laser_gravity: bool,
-    #[serde(default)]
     pub scroll_speed: ScrollSpeed,
-    #[serde(default)]
     pub linked_scroll_mode: LinkedScrollMode,
     /// How long the laser pointer trail lingers before fading out completely.
-    #[serde(default)]
     pub laser_trail_duration: LaserTrailDuration,
     /// Laser pointer size (scales dot radius, wake width, and trail width).
-    #[serde(default)]
     pub laser_size: LaserSize,
     /// Preferred Split View layout across PDF, Markdown, Photo, and SVG
     /// (`vertical` = side by side, `horizontal` = top and bottom).
-    #[serde(default, skip_serializing_if = "SplitOrientation::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub split_orientation: SplitOrientation,
-    #[serde(default)]
     pub edge_split_delay: EdgeSplitDelay,
     /// The space beside PDF pages when they fit, including manual zoom.
-    #[serde(default, skip_serializing_if = "WidthMargins::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub width_margins: WidthMargins,
     /// The paper a PDF or Markdown file starts on when it opens.
-    #[serde(default, skip_serializing_if = "DefaultPaper::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub default_paper: DefaultPaper,
     /// How a PDF with no remembered place, its own or its folder's, first
     /// lays out its pages.
-    #[serde(default, skip_serializing_if = "PdfLayout::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub pdf_layout: PdfLayout,
 }
 
@@ -220,12 +198,6 @@ pub enum DefaultPaper {
     Hearth,
 }
 
-impl DefaultPaper {
-    fn is_default(&self) -> bool {
-        *self == Self::Original
-    }
-}
-
 /// Settings → Reading's PDF Page Layout.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -233,12 +205,6 @@ pub enum PdfLayout {
     #[default]
     OnePage,
     TwoPages,
-}
-
-impl PdfLayout {
-    fn is_default(&self) -> bool {
-        *self == Self::OnePage
-    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,12 +266,6 @@ pub enum WidthMargins {
     ExtraWide,
 }
 
-impl WidthMargins {
-    fn is_default(&self) -> bool {
-        *self == Self::Medium
-    }
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SplitOrientation {
@@ -315,10 +275,6 @@ pub enum SplitOrientation {
 }
 
 impl SplitOrientation {
-    fn is_default(&self) -> bool {
-        *self == Self::Vertical
-    }
-
     pub const fn toggled(self) -> Self {
         match self {
             Self::Vertical => Self::Horizontal,
@@ -389,12 +345,6 @@ pub enum OpenSeveral {
     SeparateWindows,
 }
 
-impl OpenSeveral {
-    fn is_default(&self) -> bool {
-        *self == Self::Tabs
-    }
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartView {
@@ -410,24 +360,8 @@ fn lenient_markdown_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D
         .map_or(16, |n| n as u8))
 }
 
-fn default_true() -> bool {
-    true
-}
-
-const LEGACY_LASER_RED: [u8; 3] = [0xFF, 0x2D, 0x20];
-const NOTABILITY_LASER_RED: [u8; 3] = [0xEA, 0x33, 0x23];
-
-fn default_laser_color() -> [u8; 3] {
-    NOTABILITY_LASER_RED
-}
-
-fn deserialize_laser_color<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
-    let rgb = <[u8; 3]>::deserialize(d)?;
-    Ok(if rgb == LEGACY_LASER_RED {
-        NOTABILITY_LASER_RED
-    } else {
-        rgb
-    })
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Default for Settings {
@@ -480,7 +414,7 @@ impl Default for Settings {
             live_text_ocr: true,
             selection_pill: true,
             ask_before_trash: true,
-            laser_color: default_laser_color(),
+            laser_color: [0xEA, 0x33, 0x23],
             laser_tail: true,
             laser_gravity: true,
             scroll_speed: ScrollSpeed::Normal,
@@ -518,12 +452,6 @@ pub enum CoveTone {
     #[default]
     WarmCream,
     SoftStone,
-}
-
-impl CoveTone {
-    fn is_default(&self) -> bool {
-        *self == Self::WarmCream
-    }
 }
 
 impl Settings {
@@ -600,52 +528,14 @@ fn lenient_full_screen_bar<'de, D: serde::Deserializer<'de>>(
     }))
 }
 
-/// Whether prev asks before an agent's tool of each kind runs. Signing,
-/// applying redactions and printing ask at first, as Undo cannot take
-/// them back; printing asks for the assistant too, as paper is spent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Whether Cove asks before an agent's tool of each kind runs. Settings
+/// saved with switches for tools since removed still load.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AskBefore {
     pub reading: bool,
     pub viewing: bool,
     pub marking_up: bool,
-    pub editing: bool,
-    pub signing: bool,
-    pub redacting: bool,
-    pub exporting: bool,
-    pub printing: bool,
-}
-
-impl AskBefore {
-    /// Asking before nothing: for the assistant, which acts on what the
-    /// user asks it.
-    pub fn never() -> Self {
-        Self {
-            reading: false,
-            viewing: false,
-            marking_up: false,
-            editing: false,
-            signing: false,
-            redacting: false,
-            exporting: false,
-            printing: false,
-        }
-    }
-}
-
-impl Default for AskBefore {
-    fn default() -> Self {
-        Self {
-            reading: false,
-            viewing: false,
-            marking_up: false,
-            editing: false,
-            signing: true,
-            redacting: true,
-            exporting: false,
-            printing: true,
-        }
-    }
 }
 
 impl Settings {
@@ -858,6 +748,8 @@ impl Settings {
 mod color_tests;
 #[cfg(test)]
 mod markdown_preferences;
+#[cfg(test)]
+mod old_switches_tests;
 #[cfg(test)]
 mod reading_bar_tests;
 #[cfg(test)]

@@ -85,6 +85,9 @@ impl PdfViewer {
             .filter(|(page, _)| open || *page == self.current)
             .map_or((self.current, None), |(page, id)| (page, Some(id)));
         let count = self.page_count();
+        if count == 0 {
+            return commit;
+        }
         let mut pages = (0..=count).map(move |offset| {
             let p = if back {
                 (page + count - offset) % count

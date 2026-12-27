@@ -116,6 +116,7 @@ impl Storage {
         queue: &wgpu::Queue,
         viewport: &cryoglyph::Viewport,
         encoder: &mut wgpu::CommandEncoder,
+        swash: &mut cryoglyph::SwashCache,
         format: wgpu::TextureFormat,
         state: &cryoglyph::Cache,
         cache: &Cache,
@@ -155,6 +156,7 @@ impl Storage {
                             queue,
                             viewport,
                             encoder,
+                            swash,
                             &mut upload.renderer,
                             &mut group.atlas,
                             &mut upload.buffer_cache,
@@ -192,6 +194,7 @@ impl Storage {
                         queue,
                         viewport,
                         encoder,
+                        swash,
                         &mut renderer,
                         &mut group.atlas,
                         &mut buffer_cache,
@@ -307,17 +310,24 @@ impl Pipeline {
     }
 }
 
-#[derive(Default)]
 pub struct State {
     renderers: Vec<cryoglyph::TextRenderer>,
     prepare_layer: usize,
     cache: BufferCache,
     storage: Storage,
+    // Holds the font scaler's scratch space. The atlas keeps the glyphs.
+    swash: cryoglyph::SwashCache,
 }
 
 impl State {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            renderers: Vec::new(),
+            prepare_layer: 0,
+            cache: BufferCache::default(),
+            storage: Storage::default(),
+            swash: cryoglyph::SwashCache::new(),
+        }
     }
 
     pub fn prepare(
@@ -339,13 +349,16 @@ impl State {
                     transformation,
                     text,
                 } => {
-                    if self.renderers.len() <= self.prepare_layer {
-                        self.renderers.push(cryoglyph::TextRenderer::new(
-                            &mut atlas,
+                    let new_renderer = |atlas: &mut cryoglyph::TextAtlas| {
+                        cryoglyph::TextRenderer::new(
+                            atlas,
                             device,
                             wgpu::MultisampleState::default(),
                             None,
-                        ));
+                        )
+                    };
+                    if self.renderers.len() <= self.prepare_layer {
+                        self.renderers.push(new_renderer(&mut atlas));
                     }
 
                     let renderer = &mut self.renderers[self.prepare_layer];
@@ -354,6 +367,7 @@ impl State {
                         queue,
                         &viewport.0,
                         encoder,
+                        &mut self.swash,
                         renderer,
                         &mut atlas,
                         &mut self.cache,
@@ -362,16 +376,14 @@ impl State {
                         layer_transformation * *transformation,
                     );
 
-                    match result {
-                        Ok(()) => {
-                            self.prepare_layer += 1;
-                        }
-                        Err(cryoglyph::PrepareError::AtlasFull) => {
-                            // If the atlas cannot grow, then all bets are off.
-                            // Instead of panicking, we will just pray that the result
-                            // will be somewhat readable...
-                        }
+                    if let Err(cryoglyph::PrepareError::AtlasFull) = result {
+                        // The atlas cannot grow. Draw nothing for this group,
+                        // not the glyphs an earlier frame left here.
+                        *renderer = new_renderer(&mut atlas);
                     }
+
+                    // `render` counts every group, prepared or not.
+                    self.prepare_layer += 1;
                 }
                 Item::Cached {
                     transformation,
@@ -382,6 +394,7 @@ impl State {
                         queue,
                         &viewport.0,
                         encoder,
+                        &mut self.swash,
                         pipeline.format,
                         &pipeline.cache,
                         cache,
@@ -450,6 +463,7 @@ fn prepare(
     queue: &wgpu::Queue,
     viewport: &cryoglyph::Viewport,
     encoder: &mut wgpu::CommandEncoder,
+    swash: &mut cryoglyph::SwashCache,
     renderer: &mut cryoglyph::TextRenderer,
     atlas: &mut cryoglyph::TextAtlas,
     buffer_cache: &mut BufferCache,
@@ -648,6 +662,6 @@ fn prepare(
         atlas,
         viewport,
         text_areas,
-        &mut cryoglyph::SwashCache::new(),
+        swash,
     )
 }

@@ -68,8 +68,11 @@ pub(super) fn zoom_view(fit: Fit, view: (f32, f32), bottom: f32) -> (f32, f32) {
     }
 }
 
+/// `finer` is how many pixels sharpening made of each one across. Fitting
+/// shows the photo no larger for it.
 pub(super) fn placement(
     image: (f32, f32),
+    finer: f32,
     viewport: (f32, f32),
     fit: Fit,
     svg: bool,
@@ -86,6 +89,8 @@ pub(super) fn placement(
             window_fit
         };
         target.clamp(MIN_ZOOM, MAX_ZOOM)
+    } else if fit == Fit::Fit {
+        resolve_zoom(fit, image, zoom_view).min(1. / finer)
     } else {
         resolve_zoom(fit, image, zoom_view)
     };
@@ -249,15 +254,6 @@ mod tests {
                 assert!(p.image.y + p.image.height <= pane.1 - bottom.max(24.) + 0.001);
             }
         }
-    }
-
-    #[test]
-    fn fractions_round_trip() {
-        let placement = place((400.0, 200.0), 2.0, (500.0, 500.0));
-        let fraction = image_fraction(&placement, 200.0, 250.0);
-        assert_eq!(fraction, (0.25, 0.5));
-        let (x, y) = fraction_to_content(&placement, fraction);
-        assert!((x - 200.0).abs() < 0.01 && (y - 250.0).abs() < 0.01);
     }
 
     #[test]

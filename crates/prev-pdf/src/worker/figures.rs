@@ -2,7 +2,7 @@
 //! color profiles and interpolation. Histories hold only occurrence keys.
 //! Every output is derived from the latest markup on that original layer.
 use super::*;
-use crate::sharpen::Enhancement;
+use crate::sharpen::{Enhancement, Follow};
 
 #[derive(Default, Clone)]
 pub(super) struct Shared {
@@ -46,23 +46,16 @@ impl Figures {
         if self.active.is_empty() && self.baseline.is_empty() && self.removed.is_empty() {
             return Ok(None);
         }
-        let affected = |p| self.active.contains_key(p) || self.baseline.contains_key(p);
-        let unsupported = match edit {
-            PageEdit::Crop { pages, .. } => pages.iter().any(affected),
-            PageEdit::SetCrop(crops) => crops.iter().any(|(p, _)| affected(p)),
-            PageEdit::ApplyRedactions => !self.active.is_empty() || !self.baseline.is_empty(),
-            _ => false,
-        };
-        if unsupported {
-            return Err(Error::Engine(
-                "Restore the original images and save before cropping or redacting these pages."
-                    .into(),
-            ));
-        }
         Ok(Some((edit.clone(), doc.page_sizes()?)))
     }
 
-    pub fn remap(&mut self, mapping: Option<(PageEdit, Vec<Size>)>, outcome: &PageOutcome) {
+    /// Follow every image to where the edit left it, in `doc` as it is now.
+    pub fn remap(
+        &mut self,
+        doc: &dyn Document,
+        mapping: Option<(PageEdit, Vec<Size>)>,
+        outcome: &PageOutcome,
+    ) {
         let Some((edit, sizes)) = mapping else { return };
         if let PageOutcome::Removed(pages) = outcome {
             for (p, removed) in pages {
@@ -106,7 +99,26 @@ impl Figures {
                         _ => {}
                     },
                 }
-                map.insert(index, changes);
+                // A crop moves everything on the page alike. Redaction can
+                // take a whole image away, but moves nothing.
+                let find = match edit {
+                    PageEdit::Crop { .. } | PageEdit::SetCrop(_) => Some(Follow::Order),
+                    PageEdit::ApplyRedactions => Some(Follow::Place),
+                    _ => None,
+                };
+                if let Some(find) = find {
+                    let page = doc.display(index).ok();
+                    changes.retain_mut(|change| {
+                        let now = page.as_ref().and_then(|p| p.follow(change.image, find));
+                        now.is_some_and(|image| {
+                            change.image = image;
+                            true
+                        })
+                    });
+                }
+                if !changes.is_empty() {
+                    map.insert(index, changes);
+                }
             }
         }
         if let PageEdit::Restore(pages) = edit {

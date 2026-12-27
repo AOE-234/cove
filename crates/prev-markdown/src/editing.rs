@@ -1,7 +1,187 @@
-//! Preview and save the current buffer, navigate anchors and render rich content.
+//! Edit, preview and save the current buffer, navigate anchors and render rich content.
 use super::*;
 
 impl MarkdownWindow {
+    /// Limit keyboard navigation to the save question in this document.
+    pub fn edit_sheet_id(&self) -> Option<&Id> {
+        (self.edit.confirm_show_theirs
+            || self.edit.conflict_sheet
+            || self.edit.pending_leave.is_some()
+            || self.edit.revert.is_some())
+        .then_some(&self.edit.sheet_id)
+    }
+
+    /// A conflict can cover a pending close. Dismiss only the front question.
+    pub fn cancel_edit_sheet(&self) -> Message {
+        if self.edit.confirm_show_theirs || self.edit.conflict_sheet {
+            Message::DismissConflict
+        } else if self.edit.revert.is_some() {
+            Message::Revert(revert::RevertMessage::Cancel)
+        } else {
+            Message::LeaveDecision(LeaveChoice::Cancel)
+        }
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.edit.active
+    }
+
+    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
+        use prev_chrome::undo::{Label, UndoState};
+        if !self.edit.active || self.edit_sheet_id().is_some() || self.file_edits.another_writer() {
+            return UndoState::default();
+        }
+        UndoState {
+            undo: self.edit.next_step(false).map(Label::Step),
+            redo: self.edit.next_step(true).map(Label::Step),
+        }
+    }
+
+    pub fn reset_quit_discard(&mut self) {
+        self.edit.discarded_for_close = false;
+    }
+
+    /// Whether the document can close now. If not, the Save sheet asks.
+    pub fn request_close(&mut self) -> bool {
+        if !self.has_unsaved_edits() || self.saving_to_revert() {
+            return true;
+        }
+        self.dismiss_sheets();
+        self.edit.revert = None;
+        self.edit.pending_leave = Some(edit::PendingLeave::Close);
+        false
+    }
+
+    /// Whether the source is showing for the formatting bar to work on.
+    pub fn formatting(&self) -> bool {
+        self.search_source() && self.edit_sheet_id().is_none()
+    }
+
+    /// Like a menu shortcut, an editor event queued before a question appeared
+    /// can arrive after it, and then changes nothing.
+    pub(super) fn update_editing(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ToggleEdit => {
+                self.edit.typing = None;
+                self.edit.more = false;
+                self.chrome.context = None;
+                if self.edit.active {
+                    self.edit.active = false;
+                    self.release_if_clean();
+                    return self.show_reading();
+                }
+                if !self.take_edit_access() {
+                    return Task::none();
+                }
+                self.release_if_clean();
+                self.edit.editor_mut();
+                self.edit.active = true;
+                self.laser.deactivate();
+                self.chrome.pan_mode = false;
+                Task::batch([self.focus_editor(), self.show_reading()])
+            }
+            Message::SetEditPane(pane) => {
+                let from = std::mem::replace(&mut self.edit.pane, pane);
+                self.edit.more = false;
+                match (from, pane) {
+                    (_, edit::EditPane::Preview) => self.show_reading(),
+                    (edit::EditPane::Preview, _) => {
+                        Task::batch([self.focus_editor(), self.show_reading()])
+                    }
+                    _ => Task::batch([
+                        self.focus_editor(),
+                        self.keep_passage(),
+                        self.refresh_find(true),
+                    ]),
+                }
+            }
+            Message::EditAction(_) if self.edit_sheet_id().is_some() => Task::none(),
+            Message::EditAction(action) => {
+                if action.is_edit() && !self.take_edit_access() {
+                    return Task::none();
+                }
+                if self.edit.perform(action) {
+                    self.rewritten()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::EditorPlaced { past, at } => self.placed(past, at),
+            Message::FormatMenu(open) => {
+                self.edit.more = open && self.formatting();
+                Task::none()
+            }
+            Message::Format(format) => {
+                if matches!(format, Format::Link | Format::Divider) {
+                    self.edit.more = false;
+                }
+                if !self.formatting() || !self.take_edit_access() {
+                    return Task::none();
+                }
+                let selection = self.edit.selected();
+                if let Some((text, selection)) = format::apply(self.edit.text(), selection, format)
+                {
+                    self.edit.rewrite(text, selection, "formatting");
+                }
+                Task::batch([self.rewritten(), self.focus_editor()])
+            }
+            Message::ToggleTask { index, done } => {
+                if !self.edit.active
+                    || self.edit_sheet_id().is_some()
+                    || self.source != *self.edit.text()
+                    || !self.take_edit_access()
+                {
+                    return Task::none();
+                }
+                if let Some(text) = format::tick(self.edit.text(), index, done) {
+                    self.edit.rewrite(text, self.edit.selected(), "checkbox");
+                }
+                self.rewritten()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn focus_editor(&self) -> Task<Message> {
+        operation::focus(self.edit.editor_id.clone())
+    }
+
+    fn show_reading(&mut self) -> Task<Message> {
+        let page = self.keep_passage();
+        let land = self.land();
+        Task::batch([page, land.unwrap_or_else(|| self.refresh_find(true))])
+    }
+
+    /// Draws the edited words on the page, with the same passage at its top.
+    pub(super) fn keep_passage(&mut self) -> Task<Message> {
+        let anchor = self.geometry.anchor();
+        let old = anchor.block.and_then(|(index, _)| self.item_key(index));
+        let drawn = self.sync_preview_from_buffer();
+        if !self.query.trim().is_empty() {
+            return drawn;
+        }
+        let anchor = anchor.after_reload(old.as_deref(), |i| self.item_key(i));
+        Task::batch([drawn, self.restore(anchor)])
+    }
+
+    /// Brings Find, the other tabs and the page up to date with an edit.
+    pub(super) fn rewritten(&mut self) -> Task<Message> {
+        if self.pending_picture.take().is_some() {
+            self.notice = Some("The text changed. Export again to include your edits.".into());
+        }
+        if self.search_source() {
+            let _ = self.refresh_find(false);
+        }
+        self.release_if_clean();
+        match self.edit.pane {
+            edit::EditPane::Source => Task::none(),
+            edit::EditPane::Split => self.sync_preview_from_buffer(),
+            edit::EditPane::Preview => {
+                Task::batch([self.sync_preview_from_buffer(), self.refresh_find(false)])
+            }
+        }
+    }
+
     pub(super) fn sync_preview_from_buffer(&mut self) -> Task<Message> {
         if Arc::ptr_eq(&self.source, self.edit.text()) {
             return Task::none();
@@ -32,6 +212,7 @@ impl MarkdownWindow {
         let (begun, load) = (path.clone(), self.edit.load);
         let identity = self.edit.disk_identity.clone();
         let expected_saved = self.edit.saved_text.clone();
+        let keep = !self.edit.kept;
         self.edit.typing = None;
         self.edit.saving = true;
         self.edit.last_save_failed = false;
@@ -39,7 +220,7 @@ impl MarkdownWindow {
         self.edit.confirm_show_theirs = false;
         Task::perform(
             crate::bg::spawn(move || {
-                edit::atomic_save_markdown(&path, &text, identity.as_ref(), &expected_saved)
+                revert::save_keeping(&path, &text, identity.as_ref(), &expected_saved, keep)
             }),
             move |res| {
                 let outcome = res
@@ -71,6 +252,31 @@ impl MarkdownWindow {
         self.chrome.pan_mode
     }
 
+    pub(super) fn zoom_step(&self, higher: bool) -> (Option<Message>, String) {
+        let peer = self.peer_zoom.get();
+        let (message, action, name) = if higher {
+            (
+                Message::ZoomIn,
+                Action::ZoomIn,
+                crate::fl!("reading-larger-text"),
+            )
+        } else {
+            (
+                Message::ZoomOut,
+                Action::ZoomOut,
+                crate::fl!("reading-smaller-text"),
+            )
+        };
+        let size = peer.map_or(Some(self.font_size), |p| p.text_size);
+        let enabled = size.is_none_or(|v| step_size(v, higher) != v);
+        let tip = if size.is_some() {
+            chrome_style::zoom_hint(name, action)
+        } else {
+            chrome_style::zoom_tip(action)
+        };
+        (enabled.then_some(message), tip)
+    }
+
     pub(super) fn zoom(&self) -> f32 {
         f32::from(self.font_size) / f32::from(NORMAL_SIZE)
     }
@@ -82,10 +288,14 @@ impl MarkdownWindow {
         }
         if self.reading.locks.zoom {
             return self.update(Message::Reading(
-                crate::ui::reading::controls::Control::Blocked,
+                crate::ui::reading::controls::Control::ZoomBlocked,
             ));
         }
         let anchor = self.geometry.anchor();
+        if self.pending_picture.take().is_some() {
+            self.notice =
+                Some("The text size changed. Export again to include the new size.".into());
+        }
         self.font_size = size;
         let rich_task = self.request_all_rich();
         let restore = self.restore(anchor);

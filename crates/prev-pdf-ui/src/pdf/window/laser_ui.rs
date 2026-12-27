@@ -2,6 +2,7 @@
 
 use super::{Message, PdfWindow};
 use crate::ui::reading::laser::{self, BarZone, SplitCanvases, bars};
+use crate::ui::reading::split::Pointed;
 use iced::Element;
 use iced::widget::space;
 
@@ -39,28 +40,33 @@ impl PdfWindow {
         self.laser.active && !self.image_mode && !self.laser_paused_by_overlay()
     }
 
-    pub(super) fn page_laser_overlay<'a>(&'a self, peer: Option<&'a Self>) -> Element<'a, Message> {
+    pub(super) fn page_laser_overlay<'a>(
+        &'a self,
+        beside: Option<(&'a Self, &'a Pointed)>,
+    ) -> Element<'a, Message> {
         if !self.laser.active || self.image_mode {
             return space().into();
         }
         let split = if self.slideshow.is_some() {
             None
-        } else if let Some(other) = peer {
+        } else if let Some((other, pointed)) = beside {
             Some(SplitCanvases {
                 first: &self.canvas_bounds,
                 second: &other.canvas_bounds,
+                pointed,
             })
         } else {
             self.split_viewer.as_ref().map(|_| SplitCanvases {
                 first: &self.canvas_bounds,
                 second: &self.split_canvas_bounds,
+                pointed: &self.split_controls.pointed,
             })
         };
         laser::overlay_with_pinch_zoom(
             &self.laser,
             self.laser_paused_by_overlay(),
             true,
-            self.laser_bars(peer),
+            self.laser_bars(beside.is_some()),
             split,
         )
         .map(Message::Laser)
@@ -69,7 +75,7 @@ impl PdfWindow {
     /// The scroll bars the Laser leaves to the pointer: the
     /// page's, and the split pane's while it is open. None in a slideshow,
     /// which has no bar, or while the Laser is off or paused.
-    pub(super) fn laser_bars(&self, peer: Option<&Self>) -> Vec<BarZone> {
+    pub(super) fn laser_bars(&self, paired: bool) -> Vec<BarZone> {
         if !self.laser.active
             || self.image_mode
             || self.slideshow.is_some()
@@ -77,7 +83,7 @@ impl PdfWindow {
         {
             return Vec::new();
         }
-        if peer.is_some() || self.active_split().is_some() {
+        if paired || self.active_split().is_some() {
             Vec::new()
         } else {
             bars(&[&self.main_bars])

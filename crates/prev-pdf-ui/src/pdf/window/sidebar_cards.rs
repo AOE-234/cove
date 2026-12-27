@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use iced::widget::{button, container, row, space};
+use iced::widget::{button, container, row, space, text};
 use iced::{Center, Color, Element, Fill, Padding, Theme};
 
 use super::Message;
@@ -146,4 +146,28 @@ pub(super) fn meta<'a>(
         .height(22)
         .align_y(Center)
         .into()
+}
+
+/// The small coral pill that says a card opens or closes.
+pub(super) fn chip<'a>(label: String, glyph: Icon) -> Element<'a, Message> {
+    container(
+        row![
+            text(label).font(bar::name_font()).size(10.5),
+            icon::icon(glyph, 10),
+        ]
+        .spacing(2)
+        .align_y(Center),
+    )
+    .padding([0, 6])
+    .height(16)
+    .align_y(Center)
+    .style(|theme| {
+        let dark = theme.extended_palette().is_dark;
+        let accent = bar::accent(theme);
+        container::Style::default()
+            .color(accent)
+            .background(accent.scale_alpha(if dark { 0.18 } else { 0.12 }))
+            .border(iced::border::rounded(8))
+    })
+    .into()
 }

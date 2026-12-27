@@ -29,6 +29,8 @@ over a zoomable view scrolled instead of zooming.
   grapheme's glyph by its byte offset (glyphs are in visual order) and
   measures a right to left glyph from its right edge; past the end of the
   text it uses the logically last glyph.
+- `iced_widget/src/table.rs`: a table's header is square at the bottom, where
+  the line under it runs the full width, and round only at the top;
 - `iced_widget/src/text_input.rs`: a selection is drawn from its leftmost
   to its rightmost edge, since in right to left text its logical start is
   on the right; in text that starts right to left, Left and Right are
@@ -46,19 +48,36 @@ over a zoomable view scrolled instead of zooming.
   several characters (an accent and its letter) inserts them all. In a single
   line field, pasted line breaks become spaces, a paste without text or a cut
   without a selection changes nothing, and a double click takes one word.
+- `iced_widget/src/text_input.rs`: a secure field measures its dots, not the
+  letters behind them, as soon as something is typed.
 - `iced_widget/src/slider.rs`: a change by arrow key, wheel or Command-click
   sends `on_release` too, since no release follows it.
 - `iced_graphics/src/text.rs` slants Roboto Flex for italics, which the font
   has no letters for. `src/text/editor.rs` finds the caret and selection by
-  glyph position, so a right to left line may begin with a number.
+  glyph position, so a right to left line may begin with a number. A
+  selection in a line that mixes directions is one box for each run of
+  selected letters, so the letters between them stay unshaded.
 - `iced_graphics/src/text/paragraph.rs`: `hit_test` counts the lines before
   the one hit. `highlights`, with `highlights` in `iced_widget`'s
   `src/text/rich.rs`, draws marks on text already laid out.
-- `iced_widget/src/pick_list.rs` and `src/overlay/menu.rs`: a
-  `right_to_left` option puts a pick list's text and its menu's options
-  on the right and the handle on the left. The text is measured and
-  drawn from its left edge, since right aligned text laid out wider than
-  itself is misplaced.
+- `iced_widget/src/text_editor.rs` takes the Mac's keys and pointer: Option
+  and Command with Delete take a word or the rest of the line (a selection
+  goes by itself), Command with the up and down arrows goes to the ends of
+  the text, a drag goes on selecting past the edges and scrolls when held
+  above or below, and a Shift-click moves the end of the selection.
+  `iced_graphics/src/text/editor.rs` picks one word on a double click, also
+  at the word's first and last letter, and a drag from it whole words.
+- `iced_widget/src/toggler.rs`: a switch's knob and colors glide across in
+  0.12 seconds, and are there at once with Reduced Motion or when another
+  setting's switch takes the place of this one (`tests/switch_glide.rs`).
+- `iced_widget/src/scrollable/hand.rs`: a slow frame shortens the glide after
+  a Hand drag and no longer ends it (`tests/hand_glide.rs`).
+- `iced_widget/src/slider.rs`: the pointer and the handle use the same track,
+  and a handle taken hold of stays under the pointer, so a click on it leaves
+  the value alone.
+- `iced_widget/src/text/rich.rs` keeps where highlighted and underlined
+  pieces stand until the text is laid out again. `src/stack.rs` does not ask
+  the bottom layer about the pointer, as nothing is under it.
 - `iced_widget/src/button.rs`: a button's hover and press are kept in
   its tree state and worked out from the pointer when it is drawn, so a
   button rebuilt on every layout (inside `responsive` or a popover)
@@ -76,6 +95,8 @@ over a zoomable view scrolled instead of zooming.
   with them. The reader can also lock direct input by axis, adjust wheel
   speed and give a new viewport its existing document offset before the
   first frame. Once the widget is mounted, its own scrolling takes over.
+  A page held with the Hand follows the pointer past the window's edge for
+  as long as the button is down.
 - `iced_widget/src/scrollable.rs` and `src/scrollable/stretch.rs` (new):
   a scrollable built with `.stretch(true)` lets fingers pull its content
   past the top or bottom and springs it back on the lift; a glide that
@@ -110,20 +131,22 @@ over a zoomable view scrolled instead of zooming.
 - `iced_widget/src/markdown.rs` shows every word: indented text, words before
   a picture, text inside HTML and `<br>` used to vanish. A reply that arrives
   in parts reads its last two blocks again and ends up as the whole would.
+  A minus sign in a power or an index is raised or lowered with its number.
   The reader gets images from the parsed items.
 
 **Left out:** Cove is for the Mac only and draws only some of iced's
 widgets. These are deleted from the copies:
 
 - the widgets nothing in Cove uses: combo box, float, grid, image viewer,
-  keyed column, lazy component, pane grid, progress bar, QR code, radio
-  button, shader, SVG and vertical slider, with their helpers and macros;
+  keyed column, lazy component, pane grid, pick list and its menu (Cove has
+  `src/dropdown.rs`), progress bar, QR code, radio button, shader, SVG,
+  vertical slider and wrapping column, with their helpers and macros;
 - finger touch events, which macOS never sends (its trackpad scrolls and
   pinches arrive as wheel and gesture events), and the branches for Windows,
   Linux and the web;
 - middle-button automatic scrolling and its overlay, delayed visibility
   notifications, borrowed row keys, deferred button messages, extra preset
-  styles and unused widget and canvas shortcuts;
+  styles, icons in text fields and unused widget and canvas shortcuts;
 - syntax highlighting by `iced_highlighter`, which Cove does itself;
 - the Fira Sans font, which only the web build used. The `fira-sans` feature
   stays, empty, because `iced_test` names it.

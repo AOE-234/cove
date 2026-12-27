@@ -30,7 +30,6 @@ scramble-ui.workspace = true
 # Public builds draw the turning ↻ on Start from the icon font.
 ttf-parser = { version = "0.25", optional = true }
 # The interface's text, from i18n/<language>/prev.ftl (Project Fluent).
-i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }

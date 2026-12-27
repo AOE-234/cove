@@ -264,6 +264,9 @@ pub struct Prev {
     /// it carries that whole document (not some of its pages, a picture or
     /// text), and another Cove window may take the tab itself into Split View.
     pub drag_whole: bool,
+    /// The file named by that title lacked something its window shows when
+    /// the drag began, so it was held back from other apps.
+    pub drag_gap: bool,
     pub reading_app_picker: bool,
     pub share_customizer_entries: Vec<prev::share_macos::ShareEntry>,
     /// Whether Ctrl (Control on macOS) is held, which puts drops in the

@@ -28,23 +28,18 @@ settings-appearance = ظاهر
 settings-colors = رنگ‌ها
 settings-windows = پنجره‌ها
 settings-default-app = برنامهٔ پیش‌فرض
-settings-default-app-label = باز کردن فایل‌ها با prev
+settings-default-app-label = باز کردن فایل‌ها با Cove
 settings-default-app-note-macos = macOS برای هر نوع تأیید می‌خواهد: PDF، PNG، JPEG، HEIC، GIF، TIFF، WebP و AVIF.
-settings-default-app-status = { $set } از { $total } نوع فایل با prev باز می‌شوند.
+settings-default-app-status = { $set } از { $total } نوع فایل با Cove باز می‌شوند.
 settings-default-app-button = پیش‌فرض کردن
-settings-default-app-no-bundle = برای پیش‌فرض کردن prev، آن را از prev.app باز کنید.
-settings-default-app-failed = نمی‌توان prev را پیش‌فرض کرد: { $error }
+settings-default-app-no-bundle = برای پیش‌فرض کردن Cove، آن را از Cove.app باز کنید.
+settings-default-app-failed = نمی‌توان Cove را پیش‌فرض کرد: { $error }
 settings-storage = ذخیره‌سازی
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = انتخاب
 markup-tool-area = انتخاب مستطیلی
-markup-tool-sketch = طراحی آزاد
-markup-tool-draw = ترسیم
-markup-tool-shapes = شکل‌ها
-markup-tool-text-box = کادر متن
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = برجسته‌سازی
 markup-tool-note = یادداشت
@@ -52,8 +47,6 @@ markup-tool-note = یادداشت
 markup-tool-sign = امضا
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = پوشاندن
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = اعمال
 markup-apply-redactions = اعمال پوشش‌ها
 markup-shape-style = سبک شکل
 markup-border-color = رنگ حاشیه
@@ -61,7 +54,6 @@ markup-fill-color = رنگ پرکردن
 markup-text-style = سبک متن
 markup-text-bold = پررنگ
 markup-text-italic = کج
-markup-text-box-color = رنگ کادر
 markup-delete = حذف
 markup-undo = واگرد
 markup-redo = ازنو
@@ -155,14 +147,14 @@ signature-no-data-folder = پوشهٔ داده‌ای وجود ندارد: HOME 
 signature-removing-stopped = حذف متوقف شد
 signature-saving-stopped = ذخیره متوقف شد
 signature-reading-stopped = خواندن متوقف شد
-signature-not-an-image = این پرونده تصویری نیست که prev بتواند بخواند
+signature-not-an-image = این پرونده تصویری نیست که Cove بتواند بخواند
 signature-no-frames = تصویر هیچ فریمی ندارد
 signature-not-found = هیچ امضایی در تصویر پیدا نشد
 
 ## Dragging
 
 drag-pages-need-document = صفحه‌ها را می‌توان روی یک سند رها کرد.
-drag-image-unsupported = prev نمی‌تواند این تصویر را باز کند.
+drag-image-unsupported = Cove نمی‌تواند این تصویر را باز کند.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = کشیدن ناحیه ممکن نشد: { $error }
 drag-pages-failed = کشیدن صفحه‌ها ممکن نشد: { $error }
@@ -176,14 +168,11 @@ drag-file-page-range = { $name } (صفحه‌های { $first }–{ $last })
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = تصویر
-# Asked when PDF files are dropped on a document's page. $name is a
-# file name; $count is 2 or more.
-}
 
 ## PDF window
 
 pdf-opening = در حال باز کردن…
-pdf-open-failed = prev نمی‌تواند این سند را باز کند
+pdf-open-failed = Cove نمی‌تواند این سند را باز کند
 pdf-no-pages = سند هیچ صفحه‌ای ندارد.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = سند بسته شد
@@ -308,8 +297,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = حذف نسخه‌های قبلی ممکن نشد: { $error }
 pages-redact-title = پوشش‌ها اعمال شوند؟
 pages-redact-body = { $count ->
-    [one] متن، تصویرها و نقاشی‌های زیر علامت برای همیشه از سند حذف می‌شوند و علامت به کادری سیاه تبدیل می‌شود. این کار برگشت‌پذیر نیست و نسخه‌های قبلی این پرونده که prev نگه می‌دارد حذف می‌شوند.
-   *[other] متن، تصویرها و نقاشی‌های زیر { $count } علامت برای همیشه از سند حذف می‌شوند و علامت‌ها به کادرهای سیاه تبدیل می‌شوند. این کار برگشت‌پذیر نیست و نسخه‌های قبلی این پرونده که prev نگه می‌دارد حذف می‌شوند.
+    [one] متن، تصویرها و نقاشی‌های زیر علامت برای همیشه از سند حذف می‌شوند و علامت به کادری سیاه تبدیل می‌شود. این کار برگشت‌پذیر نیست و نسخه‌های قبلی این پرونده که Cove نگه می‌دارد حذف می‌شوند.
+   *[other] متن، تصویرها و نقاشی‌های زیر { $count } علامت برای همیشه از سند حذف می‌شوند و علامت‌ها به کادرهای سیاه تبدیل می‌شوند. این کار برگشت‌پذیر نیست و نسخه‌های قبلی این پرونده که Cove نگه می‌دارد حذف می‌شوند.
 }
 # Button that applies redactions.
 pages-redact-apply = اعمال
@@ -362,8 +351,8 @@ pages-export-stopped = صادر کردن متوقف شد
 app-start-open = باز کردن…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: این نمایشگر هنوز ساخته نشده است.
-app-cannot-open = prev نمی‌تواند این نوع پرونده را باز کند.
-app-cannot-read = prev نمی‌تواند این پرونده را بخواند: { $error }
+app-cannot-open = Cove نمی‌تواند این نوع پرونده را باز کند.
+app-cannot-read = Cove نمی‌تواند این پرونده را بخواند: { $error }
 app-kind-pdf = سند PDF
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = تصویر { $format }
@@ -418,7 +407,6 @@ dialog-filter-svg = نقاشی‌های SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = پوشهٔ امضاها را انتخاب کنید
 dialog-choose-versions = پوشهٔ تاریخچهٔ نسخه‌ها را انتخاب کنید
-dialog-choose-bookmarks = پروندهٔ نشانک‌ها را انتخاب کنید
 
 ## Command line
 
@@ -453,7 +441,6 @@ settings-appearance-system = سیستم
 settings-appearance-light = روشن
 settings-appearance-dark = تیره
 settings-system-accent-note = رنگ‌ها از رنگ تأکیدی سیستم ساخته می‌شوند.
-settings-system-accent-none = سیستم رنگ تأکیدی ندارد، پس prev از رنگ انتخاب‌شده در پایین استفاده می‌کند.
 settings-accent-chosen-note = رنگ‌ها از رنگ انتخاب‌شده در پایین ساخته می‌شوند.
 settings-animations = پویانمایی‌ها
 settings-animations-note = نوارها و پنل‌های لغزان، صفحه‌های روان، و منوها و پنجره‌های گفتگویی که به‌نرمی پدیدار و محو می‌شوند.
@@ -467,14 +454,14 @@ settings-storage-bookmarks = پروندهٔ نشانک‌ها
 settings-storage-apply = اعمال
 settings-storage-choose = انتخاب…
 # $file is where the settings file is.
-settings-storage-note = پرونده‌هایی که پیش‌تر در مکان قدیمی نگه داشته شده‌اند همان‌جا می‌مانند؛ برای ادامهٔ استفاده، آن‌ها را منتقل کنید. تنظیمات برنامهٔ prev در { $file } ذخیره می‌شوند.
+settings-storage-note = پرونده‌هایی که پیش‌تر در مکان قدیمی نگه داشته شده‌اند همان‌جا می‌مانند؛ برای ادامهٔ استفاده، آن‌ها را منتقل کنید. تنظیمات برنامهٔ Cove در { $file } ذخیره می‌شوند.
 settings-save-failed = ذخیرهٔ تنظیمات ممکن نشد: { $error }
 settings-no-location = مکانی برای تنظیمات وجود ندارد: HOME تنظیم نشده است
-settings-full-path = از یک مسیر کامل استفاده کنید، مانند ~/Documents/prev.
+settings-full-path = از یک مسیر کامل استفاده کنید، مانند ~/Documents/Cove.
 settings-path-is-folder = { $path } یک پوشه است، نه پرونده.
 settings-folder-missing = پوشه‌ای به نام { $path } وجود ندارد. ابتدا آن را بسازید یا پوشهٔ دیگری انتخاب کنید.
 settings-path-is-file = { $path } یک پرونده است، نه پوشه.
-settings-cannot-write = prev نمی‌تواند در { $path } بنویسد: { $error }.
+settings-cannot-write = Cove نمی‌تواند در { $path } بنویسد: { $error }.
 
 ## Export dialog
 
@@ -486,8 +473,6 @@ export-quality = کیفیت
 export-size = اندازه
 # Button that goes on to choose where to save the export.
 export-choose = صادر کردن…
-export-menu-export = صادر کردن…
-export-menu-print = چاپ…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (بدون افت کیفیت)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -513,9 +498,6 @@ export-stopped = صادر کردن متوقف شد
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = تصویرهای دارای حاشیه‌نویسی را نمی‌توان ویرایش کرد. برای نگه‌داشتن حاشیه‌نویسی، تصویر را صادر کنید، یا حاشیه‌نویسی را حذف کنید و نوار حاشیه‌نویسی را ببندید.
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = بارگذاری متوقف شد
 image-reverting-stopped = بازگردانی متوقف شد
@@ -529,7 +511,6 @@ image-keep-original-failed = نگه‌داشتن نسخهٔ اصلی ممکن ن
 image-save-failed = ذخیرهٔ { $path } ممکن نشد: { $error }
 image-markup-start-failed = شروع حاشیه‌نویسی ممکن نشد: { $error }
 image-cannot-edit = پویانمایی‌ها و نقاشی‌های SVG را نمی‌توان ویرایش کرد.
-image-cannot-mark-up = روی پویانمایی‌ها و نقاشی‌های SVG نمی‌توان حاشیه‌نویسی کرد.
 image-mark-up-wait = صبر کنید ویرایش تمام شود، سپس حاشیه‌نویسی کنید.
 image-crop-needs-selection = ابتدا با کشیدن، ناحیه‌ای را انتخاب کنید (ابزار انتخاب)، سپس برش دهید.
 image-size-needed = عرض و ارتفاع را به پیکسل وارد کنید.
@@ -540,7 +521,7 @@ image-cannot-export-animation = پویانمایی‌ها هنوز صادر نم
 image-drop-pages = صفحه‌ها را می‌توان روی یک سند رها کرد.
 image-drag-failed = شروع کشیدن ممکن نشد.
 image-picture-save-failed = ذخیرهٔ تصویر در پوشهٔ بارگیری‌ها ممکن نشد.
-image-open-failed = prev نمی‌تواند این تصویر را باز کند
+image-open-failed = Cove نمی‌تواند این تصویر را باز کند
 image-opening = در حال باز کردن…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = نام با قالب مطابقت ندارد
@@ -619,7 +600,7 @@ image-close-anyway = در هر حال بسته شود
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = خواندن متوقف شد
-markdown-read-failed = prev نمی‌تواند این پرونده را بخواند
+markdown-read-failed = Cove نمی‌تواند این پرونده را بخواند
 markdown-draw-failed = ترسیم سند ممکن نشد
 # Under the export's size choices.
 markdown-export-size = کل سند، { $width } × { $height } پیکسل
@@ -720,7 +701,7 @@ error-exif-malformed = ساختار داده‌های EXIF نادرست است
 error-settings-read = خواندن تنظیمات ممکن نیست: { $detail }
 error-settings-invalid = تنظیمات نامعتبر: { $detail }
 error-remove-location = حذف مکان ممکن نشد: { $error }
-error-location-unsupported = اطلاعات مکان را می‌توان از پرونده‌های JPEG، PNG، WebP و TIFF حذف کرد
+error-location-unsupported = اطلاعات مکان را می‌توان از پرونده‌های JPEG، PNG، HEIC، WebP و TIFF حذف کرد
 error-xmp-unsupported = کلیدواژه‌ها و توضیحات را فقط می‌توان در پرونده‌های JPEG، PNG و WebP ذخیره کرد
 
 ## Formats
@@ -729,13 +710,13 @@ error-xmp-unsupported = کلیدواژه‌ها و توضیحات را فقط م
 format-camera-raw = RAW دوربین
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = دربارهٔ prev
+menu-about = دربارهٔ Cove
 menu-settings = تنظیمات…
 menu-services = خدمات
-menu-hide = پنهان کردن prev
+menu-hide = پنهان کردن Cove
 menu-hide-others = پنهان کردن بقیه
 menu-show-all = نمایش همه
-menu-quit = خروج از prev
+menu-quit = خروج از Cove
 menu-file = پرونده
 menu-open = باز کردن…
 menu-close = بستن پنجره
@@ -754,8 +735,6 @@ menu-find-next = یافتن بعدی
 menu-find-previous = یافتن قبلی
 menu-view = نما
 menu-hide-sidebar = پنهان کردن نوار کناری
-menu-thumbnails = تصویرهای بندانگشتی
-menu-contents = فهرست مطالب
 menu-notes = برجسته‌سازی‌ها و یادداشت‌ها
 menu-bookmarks = نشانک‌ها
 menu-zoom-in = بزرگ‌نمایی
@@ -765,7 +744,6 @@ menu-zoom-to-fit = بزرگ‌نمایی متناسب
 menu-inspector = نمایش بازرس
 menu-slideshow = نمایش اسلاید
 menu-full-screen = ورود به حالت تمام‌صفحه
-menu-exit-full-screen = خروج از حالت تمام‌صفحه
 menu-go = رفتن
 menu-next-page = صفحهٔ بعد
 menu-previous-page = صفحهٔ قبل
@@ -789,40 +767,28 @@ menu-bring-all-to-front = آوردن همه به جلو
 settings-tab-general = عمومی
 settings-tab-agents = عامل‌ها
 settings-allow-outside-control = اجازهٔ کنترل از بیرون
-settings-allow-outside-control-note = عامل‌های هوش مصنوعی می‌توانند از راه prev --mcp فایل‌های شما را در prev بخوانند و تغییر دهند. prev پیش از هر عامل تازه می‌پرسد.
+settings-allow-outside-control-note = عامل‌های هوش مصنوعی می‌توانند از راه prev --mcp فایل‌های شما را در Cove بخوانند و تغییر دهند. Cove پیش از هر عامل تازه می‌پرسد.
 # $agents is a list of agent names.
 settings-allowed-agents = مجاز: { $agents }
 settings-forget-agents = فراموش کردن
 # $agent is the agent's name.
-agent-prompt-title = به { $agent } اجازهٔ کنترل prev داده شود؟
-agent-prompt-body = { $agent } می‌خواهد از کنترل از بیرون prev استفاده کند تا فایل‌های باز شما را بخواند و تغییر دهد. می‌توانید کنترل از بیرون را در تنظیمات خاموش کنید.
+agent-prompt-title = به { $agent } اجازهٔ کنترل Cove داده شود؟
+agent-prompt-body = { $agent } می‌خواهد از کنترل از بیرون Cove استفاده کند تا فایل‌های باز شما را بخواند و تغییر دهد. می‌توانید کنترل از بیرون را در تنظیمات خاموش کنید.
 agent-prompt-allow = اجازه دادن
 agent-prompt-deny = اجازه ندادن
 settings-ask-before-note = پرسیدن پیش از این کارهای عامل:
 settings-ask-reading = خواندن فایل
 settings-ask-viewing = تغییر نما یا پنجره
 settings-ask-marking-up = حاشیه‌نویسی فایل
-settings-ask-editing = ویرایش فایل
-settings-ask-signing = امضای فایل
-settings-ask-redacting = اعمال پوشش‌ها
-settings-ask-exporting = صادر کردن فایل
-settings-ask-printing = چاپ کردن فایل
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = به { $agent } اجازهٔ خواندن این فایل داده شود؟
 agent-ask-view = به { $agent } اجازهٔ تغییر نما داده شود؟
 agent-ask-markup = به { $agent } اجازهٔ حاشیه‌نویسی این فایل داده شود؟
-agent-ask-edit = به { $agent } اجازهٔ ویرایش این فایل داده شود؟
-agent-ask-sign = به { $agent } اجازهٔ امضای این فایل داده شود؟
-agent-ask-redact = به { $agent } اجازهٔ اعمال پوشش‌ها داده شود؟
-agent-ask-export = به { $agent } اجازهٔ صادر کردن این فایل داده شود؟
-agent-ask-print = به { $agent } اجازهٔ چاپ کردن این فایل داده شود؟
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } می‌خواهد از «{ $tool }» استفاده کند. در تنظیمات انتخاب می‌کنید prev دربارهٔ چه چیزهایی بپرسد.
-agent-ask-final = این کار را نمی‌توان واگرد کرد.
+agent-ask-body = { $agent } می‌خواهد از «{ $tool }» استفاده کند. در تنظیمات انتخاب می‌کنید Cove دربارهٔ چه چیزهایی بپرسد.
 
 ## The assistant
 settings-tab-assistant = دستیار
-settings-assistant-note = مدل‌هایی که پنل دستیار می‌تواند با آن‌ها گفتگو کند. کلیدها در جاکلیدی سیستم نگه داشته می‌شوند.
 settings-assistant-none = هنوز مدلی نیست. یکی را در پایین اضافه کنید: مدل محلی، مانند مدل‌های Ollama، روی همین رایانه می‌ماند؛ مدل ابری به کلید API از ارائه‌دهندهٔ خود نیاز دارد.
 settings-assistant-in-use = در حال استفاده
 settings-assistant-use = استفاده
@@ -850,7 +816,7 @@ settings-assistant-change-key = تغییر کلید
 settings-assistant-key-refused = { $provider } این کلید را نپذیرفت. بررسی کنید که کامل و از حساب درست کپی شده باشد.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } در { $address } در حال اجراست.
-settings-assistant-no-server = prev هیچ { $provider } در حال اجرایی روی این رایانه پیدا نکرد. آن را اجرا کنید، یا نشانی‌اش را در پایین وارد کنید.
+settings-assistant-no-server = Cove هیچ { $provider } در حال اجرایی روی این رایانه پیدا نکرد. آن را اجرا کنید، یا نشانی‌اش را در پایین وارد کنید.
 settings-assistant-get-server = دریافت { $provider }
 settings-assistant-look-again = جستجوی دوباره
 # Shows the address field, to use a server on another computer.
@@ -906,7 +872,7 @@ assistant-problem-rate-said = { $provider } می‌خواهد درخواست‌�
 assistant-problem-credit = { $provider } می‌گوید حساب اعتباری ندارد. برای حساب تازه باید پیش از کار کردن کلیدش مقداری اعتبار از سایت { $provider } خرید؛ سپس دوباره امتحان کنید.
 assistant-problem-model = { $provider } مدلی به نام { $model } ندارد. نام آن را در تنظیمات بررسی کنید.
 assistant-problem-unavailable = { $provider } مشغول است یا مشکلی دارد. کمی بعد دوباره امتحان کنید.
-assistant-problem-unreachable = prev نتوانست به { $provider } دسترسی پیدا کند. اتصال خود را بررسی کنید، یا اینکه سرور در حال اجرا باشد.
+assistant-problem-unreachable = Cove نتوانست به { $provider } دسترسی پیدا کند. اتصال خود را بررسی کنید، یا اینکه سرور در حال اجرا باشد.
 assistant-problem-refused = { $model } از پاسخ دادن خودداری کرد.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } پاسخ نداد: { $message }

@@ -65,7 +65,7 @@ pub(super) fn cover_tile<'a>(
     let tray = stack![
         tray,
         container(if returns {
-            keycap("↩".into(), true)
+            return_key()
         } else {
             space().into()
         })

@@ -151,13 +151,6 @@ where
         self
     }
 
-    /// Sets the padding of the cells of the [`Table`].
-    pub fn padding(self, padding: impl Into<Pixels>) -> Self {
-        let padding = padding.into();
-
-        self.padding_x(padding).padding_y(padding)
-    }
-
     /// Sets the horizontal padding of the cells of the [`Table`].
     pub fn padding_x(mut self, padding: impl Into<Pixels>) -> Self {
         self.padding_x = padding.into().0;
@@ -168,13 +161,6 @@ where
     pub fn padding_y(mut self, padding: impl Into<Pixels>) -> Self {
         self.padding_y = padding.into().0;
         self
-    }
-
-    /// Sets the thickness of the line separator between the cells of the [`Table`].
-    pub fn separator(self, separator: impl Into<Pixels>) -> Self {
-        let separator = separator.into();
-
-        self.separator_x(separator).separator_y(separator)
     }
 
     /// Sets the thickness of the horizontal line separator between the cells of the [`Table`].
@@ -247,6 +233,11 @@ where
     ) -> layout::Node {
         let metrics = tree.state.downcast_mut::<Metrics>();
         let columns = self.columns.len();
+        if columns == 0 {
+            metrics.columns.clear();
+            metrics.rows.clear();
+            return layout::Node::new(limits.resolve(self.width, self.height, Size::ZERO));
+        }
         let rows = self.cells.len() / columns;
 
         let limits = limits.width(self.width).height(self.height);
@@ -516,7 +507,14 @@ where
                         height: first_row + 2.0 * self.padding_y,
                         ..bounds
                     },
-                    border: crate::core::border::rounded(8.0),
+                    // Square where the line under it runs the full width.
+                    border: if metrics.rows.len() > 1 {
+                        crate::core::border::rounded(
+                            crate::core::border::top(8.0),
+                        )
+                    } else {
+                        crate::core::border::rounded(8.0)
+                    },
                     ..renderer::Quad::default()
                 },
                 background,
@@ -682,15 +680,6 @@ impl<'a, 'b, T, Message, Theme, Renderer>
         alignment: impl Into<alignment::Horizontal>,
     ) -> Self {
         self.align_x = alignment.into();
-        self
-    }
-
-    /// Sets the alignment for the vertical axis of the [`Column`].
-    pub fn align_y(
-        mut self,
-        alignment: impl Into<alignment::Vertical>,
-    ) -> Self {
-        self.align_y = alignment.into();
         self
     }
 }

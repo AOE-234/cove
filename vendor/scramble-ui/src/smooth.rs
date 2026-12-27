@@ -153,7 +153,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
                 .saturating_duration_since(last)
                 .as_secs_f32()
                 .min(LONGEST_FRAME),
-            None => 1.0 / 60.0,
+            None => motion::FIRST_FRAME,
         };
         let share = 1.0 - (-elapsed / TAU).exp();
         let mut step = state.remaining * share;
@@ -275,7 +275,9 @@ mod tests {
         let mut page = Page::new();
         let first = page.frame(&[NOTCH]);
         let last = page.after(SETTLED);
-        assert!(0.0 < first && first < last, "{first} to {last}");
+        // One frame at 120 Hz, as every later step is.
+        let share = 1.0 - (-1.0 / 120.0 / TAU).exp();
+        assert!((first - 45.0 * share).abs() < 0.01, "{first} of {last}");
         assert!((last - 45.0).abs() < 0.01, "three lines of 15: {last}");
     }
 

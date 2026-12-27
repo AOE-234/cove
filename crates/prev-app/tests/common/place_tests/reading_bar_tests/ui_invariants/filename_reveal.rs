@@ -517,7 +517,7 @@ fn ui_invariant_duplicate_open_tabs_and_tab_plus_hover_path() {
     });
     app.recent(&files);
     let theme = app.prev.theme.clone();
-    let _ = render_app_rgba(&mut app, theme);
+    draw_only(&mut app, &theme);
     let strip = app.window().strip.bounds.get().unwrap();
     let plus = Point::new(strip.x + strip.width - 20., strip.y + 16.);
     let outside = Point::new(400., 410.);

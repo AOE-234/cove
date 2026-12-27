@@ -219,7 +219,7 @@ fn unfinished_favorite_cross_window_broadcast_and_font_persistence() {
         (
             FavoriteFont::Courier,
             15.,
-            [0, 122, 255],
+            [0x1F, 0x5F, 0xD1],
             [3, 4, 5],
             &layout
         )

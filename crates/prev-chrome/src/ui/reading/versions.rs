@@ -1,8 +1,8 @@
-//! Revert To: one list of the versions Cove kept, for PDFs and photos.
+//! Revert To: one list of the versions Cove kept, for PDFs, photos and Markdown.
+use super::frame;
 use super::reading_scroll::{self, Kind};
-use super::{document as doc, frame};
 use crate::ui::{self, Icon, Type, component, icon, style};
-use iced::widget::{column, container, responsive, row};
+use iced::widget::{column, container, responsive, row, scrollable::Direction};
 use iced::{Center, Element, Fill, Shrink};
 use prev_store::versions::{Version, describe_age};
 
@@ -32,7 +32,8 @@ pub fn rows<'a, M: Clone + 'a>(versions: &[Version], ask: fn(Version) -> M) -> E
 
 fn size(bytes: u64) -> String {
     match bytes {
-        0..1_000_000 => crate::fl!(
+        0..1_000 => crate::info::human_size(bytes),
+        1_000..1_000_000 => crate::fl!(
             "image-size-kb",
             size = format!("{:.0}", bytes as f64 / 1000.0)
         ),
@@ -82,13 +83,16 @@ pub fn sheet<'a, M: Clone + 'a>(
             Sheet::Choosing(versions) => rows(versions, ask),
             Sheet::Reverting => quiet(crate::fl!("revert-running")),
         };
-        let list = reading_scroll::scroll(
-            container(list).padding(iced::Padding::ZERO.right(12)),
-            Kind::Sidebar,
-        );
+        // With spacing, the bar takes room only when the list scrolls.
+        let list = reading_scroll::scroll(list, Kind::Sidebar)
+            .direction(Direction::Vertical(Kind::Sidebar.native().spacing(0)));
         // The title and Cancel stay in view in Cove's smallest window.
-        let list = container(reading_scroll::decorate(list.height(Shrink), Kind::Sidebar))
-            .max_height((room.height - 236.0).clamp(72.0, 280.0));
+        let list = container(reading_scroll::on_dialog(
+            list.height(Shrink),
+            Kind::Sidebar,
+            true,
+        ))
+        .max_height((room.height - 236.0).clamp(72.0, 280.0));
         let cancel = (*sheet != Sheet::Reverting).then(|| cancel.clone());
         component::dialog_with(
             frame::full_layer(),
@@ -117,8 +121,22 @@ pub fn confirm<'a, M: Clone + 'a>(
         crate::fl!("reading-revert-version"),
         crate::fl!("reading-revert-confirm"),
         vec![
-            doc::menu_row(Icon::Close, crate::fl!("reading-cancel"), "", Some(cancel)),
-            doc::menu_row(Icon::History, crate::fl!("reading-revert"), "", revert),
+            ui::button(ui::button::Kind::Text, crate::fl!("reading-cancel"))
+                .on_press(cancel)
+                .into(),
+            ui::button(ui::button::Kind::Filled, crate::fl!("reading-revert"))
+                .on_press_maybe(revert)
+                .into(),
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_short_note_shows_its_real_size() {
+        assert_eq!(super::size(280), "280 bytes");
+        assert_eq!(super::size(1_600), "2 KB");
+        assert_eq!(super::size(2_500_000), "2.5 MB");
+    }
 }

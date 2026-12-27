@@ -221,31 +221,29 @@ fn horizontal_page_drags_write_exact_pages_live_grades_and_refuse_unreadable() {
             copy.fields(0).unwrap()[0].value == "Final grade"
                 && copy.annotations(0).unwrap()[0].contents == "Graded with feedback"
         );
-        if std::env::var_os("COVE_TEST_DRAG_PDF_TOOLS").is_some() {
-            assert!(
-                std::process::Command::new("qpdf")
-                    .args(["--check"])
-                    .arg(&file.path)
-                    .output()
-                    .unwrap()
-                    .status
-                    .success()
-            );
-            let poppler = std::process::Command::new("pdftotext")
+        assert!(
+            std::process::Command::new("qpdf")
+                .args(["--check"])
                 .arg(&file.path)
-                .arg("-")
                 .output()
-                .unwrap();
-            assert!(poppler.status.success());
-            let text = String::from_utf8(poppler.stdout).unwrap();
-            let tp: Vec<_> = text.split_terminator('\x0c').collect();
-            assert!(tp.len() == pages.len() && tp[0].contains("Final grade"));
-            for (t, &p) in tp.iter().zip(pages) {
-                assert_eq!(
-                    t.lines().find(|l| l.starts_with("Source page ")),
-                    Some(format!("Source page {}", p + 1).as_str())
-                );
-            }
+                .unwrap()
+                .status
+                .success()
+        );
+        let poppler = std::process::Command::new("pdftotext")
+            .arg(&file.path)
+            .arg("-")
+            .output()
+            .unwrap();
+        assert!(poppler.status.success());
+        let text = String::from_utf8(poppler.stdout).unwrap();
+        let tp: Vec<_> = text.split_terminator('\x0c').collect();
+        assert!(tp.len() == pages.len() && tp[0].contains("Final grade"));
+        for (t, &p) in tp.iter().zip(pages) {
+            assert_eq!(
+                t.lines().find(|l| l.starts_with("Source page ")),
+                Some(format!("Source page {}", p + 1).as_str())
+            );
         }
         w.set_outgoing_pages(exported);
         assert!(iced_runtime::task::into_stream(w.drag_ended(Some(Action::Copy))).is_none());
@@ -572,6 +570,7 @@ fn overlapping_drops_and_insert_from_file_preserve_exact_gaps() {
         for (insert_file, orders) in [(false, [false, true]), (true, [true, false])] {
             for reverse in orders {
                 let (dir, mut w) = crate::pdf::window::tests::open_test_pdf();
+                let _ = w.set_live_text_enabled(false);
                 let (front_p, back_p) = (dir.path().join("front.pdf"), dir.path().join("back.pdf"));
                 make_sized_pdf(&front_p, &[(215.0, 300.0)]);
                 make_sized_pdf(&back_p, &[(275.0, 300.0)]);
@@ -671,6 +670,8 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
     make_sized_pdf(&ins, &[(333., 160.)]);
     let (mut w, open) = PdfWindow::open(host);
     let _ = w.update(test_output(open));
+    // These pages have no words, so the Mac's text recognition would start.
+    let _ = w.set_live_text_enabled(false);
     w.sidebar = None;
     w.canvas_bounds.set(iced::Rectangle::new(
         Point::new(0.0, 54.0),

@@ -11,6 +11,7 @@ use crate::ui::reading::search_pill::{self, SearchPillSpec, StatusAttach};
 use crate::ui::reading::{self as bar, Glyph, document as doc, laser, popover, reading_scroll};
 use crate::ui::{self, Icon};
 
+mod edit_strip;
 mod editor;
 pub use editor::tips_sheet;
 mod outline;
@@ -20,14 +21,13 @@ mod toolbar;
 const OUTLINE_WIDTH: f32 = 232.;
 const OUTLINE_MIN: f32 = 640.;
 /// The contents list's 10-point padding on each side, the gutter its rows
-/// leave for the scroll bar, and the row's 1-point right padding.
-const OUTLINE_ROW_CHROME: f32 = 10. * 2. + OUTLINE_BAR_GUTTER + 1.;
+/// leave for the scroll bar, and the row's right padding.
+const OUTLINE_ROW_CHROME: f32 = 10. * 2. + OUTLINE_BAR_GUTTER + OUTLINE_ROW_PAD;
+const OUTLINE_ROW_PAD: f32 = 10.;
 /// The rows' tint (selected or hovered) stops this far from the list's right
 /// edge. The sidebar scroll bar is 7 points wide when widened, 4.5 points in
 /// from the edge, plus a dark-mode outline of at most 1 point: 12.5 points.
 /// 17 leaves at least 4.5 points of paper between the tint and the bar.
-/// The text keeps the same room as before (the row's right padding shrank
-/// by as much as the gutter grew), so no heading moves or shortens.
 pub(super) const OUTLINE_BAR_GUTTER: f32 = 17.;
 
 /// The text a contents row shows: the heading itself, cut at the end with one
@@ -50,7 +50,7 @@ pub(super) fn outline_label(
 pub(super) fn fit_end(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let content = content.trim();
-    if fits(content) {
+    if content.is_empty() || fits(content) {
         return content.to_owned();
     }
     let ends: Vec<usize> = content
@@ -410,8 +410,7 @@ impl MarkdownWindow {
     pub fn blocks_shortcut_input(&self) -> bool {
         self.export_open()
             || self.edit.active
-            || self.edit.conflict_sheet
-            || self.edit.pending_leave.is_some()
+            || self.edit_sheet_id().is_some()
             || self.chrome.name.is_some()
             || self.tips
             || self.chrome.search
@@ -435,8 +434,7 @@ impl MarkdownWindow {
         if modifiers.intersects(Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT)
             || self.export_open()
             || self.edit.active
-            || self.edit.conflict_sheet
-            || self.edit.pending_leave.is_some()
+            || self.edit_sheet_id().is_some()
             || self.chrome.name.is_some()
             || self.tips
         {
@@ -456,9 +454,7 @@ impl MarkdownWindow {
                 )
             )
         {
-            return Some(self.update(Message::Reading(
-                crate::ui::reading::controls::Control::Blocked,
-            )));
+            return Some(Task::none());
         }
         let page = (self.geometry.viewport - 32.).max(160.);
         let by = match key {
@@ -490,7 +486,7 @@ impl MarkdownWindow {
         )
     }
 
-    fn measure_geometry(&self) -> Task<position::Geometry> {
+    pub(super) fn measure_geometry(&self) -> Task<position::Geometry> {
         iced::advanced::widget::operate(position::Measure::new(
             self.scroll_id.clone(),
             &self.blocks,
@@ -503,16 +499,6 @@ impl MarkdownWindow {
         }
         self.measure_geometry()
             .map(move |geometry| Message::Restore(geometry, anchor))
-    }
-
-    /// The originating link already recorded the previous page. Measure
-    /// the new note without adding its beginning as another history stop.
-    pub(super) fn show_linked_heading(&self, block: usize) -> Task<Message> {
-        self.measure_geometry().map(move |mut geometry| {
-            geometry.y = geometry.heading_y(block).unwrap_or(0.);
-            let anchor = geometry.anchor();
-            Message::Restore(geometry, anchor)
-        })
     }
 
     pub(super) fn item_key(&self, index: usize) -> Option<String> {
@@ -650,6 +636,7 @@ impl MarkdownWindow {
                 self.geometry = geometry;
                 Task::none()
             }
+            Message::Restore(geometry, _) if geometry.hidden() => Task::none(),
             Message::Restore(geometry, anchor) => {
                 let y = geometry.restore(anchor);
                 self.geometry = geometry;
@@ -932,8 +919,12 @@ impl MarkdownWindow {
                         Some("Close the other tabs for this file before renaming it.".into());
                     return Task::none();
                 }
-                match RenameController::submit(&mut self.chrome.name, &self.path, Message::Renamed)
-                {
+                match RenameController::submit(
+                    &mut self.chrome.name,
+                    &self.path,
+                    self.edit.disk_identity.clone(),
+                    Message::Renamed,
+                ) {
                     Ok(Some(task)) => return task,
                     Ok(None) => {}
                     Err(error) => self.notice = Some(error),
@@ -954,9 +945,10 @@ impl MarkdownWindow {
                 self.watching = Arc::new(AtomicBool::new(true));
                 self.path = path.clone();
                 self.chrome.name = None;
-                return Task::run(super::watch(path, Arc::clone(&self.watching)), |()| {
-                    Message::FileChanged
-                });
+                if let Some(problem) = super::revert::follow_rename(&from, &path) {
+                    self.notice = Some(problem);
+                }
+                return self.watch_changes();
             }
             Message::Renamed(from, failed) => {
                 if self.path != from && !matches!(failed, RenameMove::Recovery(_)) {

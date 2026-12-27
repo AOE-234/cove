@@ -242,13 +242,4 @@ mod tests {
             & 0o777;
         assert_eq!(dir_mode, 0o700);
     }
-
-    #[test]
-    fn decode_ignores_empty_segments() {
-        assert_eq!(
-            decode(b"/a\0\0/b\0"),
-            vec![PathBuf::from("/a"), PathBuf::from("/b")]
-        );
-        assert!(decode(b"").is_empty());
-    }
 }

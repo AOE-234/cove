@@ -6,7 +6,7 @@ mod title;
 
 use super::motion::{LONGEST, Stage};
 use super::premium_a::image_of;
-use super::split_drops::{SURFACE, drop_file, enter, hover, prepare, send, within};
+use super::split_drops::{drop_file, enter, finder_surface, hover, prepare, send, within};
 use super::*;
 use prev::dnd::DragEvent;
 use prev_store::settings::EdgeSplitDelay::{BriefHold, Instant as Immediate};
@@ -56,11 +56,14 @@ fn drag_to(stage: &mut Stage, at: iced::Point) {
         is_single_image: false,
     };
     let ev = DragEvent::Moved {
-        surface: SURFACE,
+        surface: finder_surface(),
         x: at.x.into(),
         y: at.y.into(),
     };
-    let task = stage.app.prev.handle_surface_drag(ev, SURFACE, info);
+    let task = stage
+        .app
+        .prev
+        .handle_surface_drag(ev, finder_surface(), info);
     stage.app.absorb(task);
 }
 
@@ -81,7 +84,7 @@ fn carry(app: &mut App, at: iced::Point) {
 }
 
 fn pull_tab(app: &mut App, at: iced::Point) {
-    let _ = image_of(app, &cove(false));
+    draw_only(app, &cove(false));
     let from = tab_drag_out::tab_name_at(app, 1);
     pointer(app, from, mouse::Event::ButtonPressed(mouse::Button::Left));
     for step in 1..=6 {
@@ -183,7 +186,12 @@ fn ui_invariant_split_spots_rest_positions_and_fit_every_window() {
                         && (label.center_y() - half.center_y()).abs() <= 1.
                 );
             }
-            send(&mut app, DragEvent::Left { surface: SURFACE });
+            send(
+                &mut app,
+                DragEvent::Left {
+                    surface: finder_surface(),
+                },
+            );
         }
     }
 }
@@ -246,90 +254,116 @@ fn ui_invariant_a_chosen_half_leaves_nothing_else_over_the_page() {
                 );
             }
             assert!(cards > 1000);
-            send(&mut app, DragEvent::Left { surface: SURFACE });
+            send(
+                &mut app,
+                DragEvent::Left {
+                    surface: finder_surface(),
+                },
+            );
         }
     }
 }
 
 #[test]
-fn ui_invariant_the_held_spot_grows_warms_switches_without_motion_and_accepts_mid_growth_drops() {
+fn ui_invariant_the_held_spot_grows_into_its_half_pdf() {
+    grows_and_returns("PDF", fixture(1100.));
+}
+
+#[test]
+fn ui_invariant_the_held_spot_grows_into_its_half_markdown() {
+    grows_and_returns("Markdown", markdown_app(1100.));
+}
+
+#[test]
+fn ui_invariant_the_held_spot_grows_into_its_half_photo() {
+    grows_and_returns("Photo", photo_app(1100.));
+}
+
+#[test]
+fn ui_invariant_the_held_spot_grows_into_its_half_svg() {
+    grows_and_returns("SVG", svg_app(1100.));
+}
+
+/// The chosen box only ever grows into its half, and goes back cleanly.
+fn grows_and_returns(format: &str, mut app: App) {
+    load_ui_fonts();
+    let area = prepare(&mut app, SIZE);
+    app.prev.settings.edge_split_delay = Immediate;
+    enter(&mut app, area.center());
+    let spots = edges(&app);
+    let mut stage = Stage::new(app, true);
+    let resting = stage.picture();
+    for (edge, name) in spots.into_iter().zip(NAMES) {
+        drag_to(&mut stage, edge.bounds().center());
+        let (rest, half) = (edge.rest(), edge.half());
+        let (near, far) = match name {
+            "Split Left" => (
+                iced::Point::new(rest.x + rest.width - 4., rest.y + 12.),
+                iced::Point::new(half.x + half.width - 4., rest.y + 12.),
+            ),
+            "Split Right" => (
+                iced::Point::new(rest.x + 4., rest.y + 12.),
+                iced::Point::new(half.x + 4., rest.y + 12.),
+            ),
+            "Split Top" => (
+                iced::Point::new(rest.x + 12., rest.y + rest.height - 4.),
+                iced::Point::new(rest.x + 12., half.y + half.height - 4.),
+            ),
+            _ => (
+                iced::Point::new(rest.x + 12., rest.y + 4.),
+                iced::Point::new(rest.x + 12., half.y + 4.),
+            ),
+        };
+        let reach = |pic: &[u8]| {
+            (0..=100)
+                .rev()
+                .find(|s| {
+                    let t = *s as f32 / 100.;
+                    let p = iced::Point::new(
+                        near.x + (far.x - near.x) * t,
+                        near.y + (far.y - near.y) * t,
+                    );
+                    (0..3).all(|c| pixel(pic, p)[c].abs_diff([253_u8, 243, 240][c]) <= 2)
+                })
+                .unwrap_or(0)
+        };
+        let (mut reached, mut frames) = (Vec::new(), 0);
+        while stage.frame(vec![]).1 {
+            frames += 1;
+            assert!(frames < 100, "{format} {name}");
+            let pic = stage.picture();
+            if frames % 3 == 0 {
+                reached.push(reach(&pic));
+            }
+            for y in 70..690 {
+                for x in [1., 3., 5., 1095., 1097., 1099.] {
+                    let [r, _, b] = pixel(&pic, iced::Point::new(x, y as f32));
+                    assert!(r < b.saturating_add(30));
+                }
+            }
+        }
+        assert!((24..=LONGEST).contains(&frames) && reached.windows(2).all(|p| p[0] <= p[1]));
+        assert!(
+            reached.iter().filter(|s| (5..95).contains(*s)).count() >= 3
+                && reach(&stage.picture()) == 100
+        );
+        drag_to(&mut stage, area.center());
+        assert!((20..=LONGEST).contains(&stage.frames_to_rest()) && stage.picture() == resting);
+        drag_to(&mut stage, edge.bounds().center());
+        for _ in 0..8 {
+            stage.frame(vec![]);
+        }
+        drag_to(&mut stage, area.center());
+        stage.frames_to_rest();
+        assert!(stage.picture() == resting);
+    }
+}
+
+#[test]
+fn ui_invariant_the_held_spot_warms_switches_without_motion_and_accepts_mid_growth_drops() {
     load_ui_fonts();
 
-    // 1. Chosen box grows monotonically into its half and returns cleanly across all 4 formats.
-    for (format, mut app) in formats() {
-        let area = prepare(&mut app, SIZE);
-        app.prev.settings.edge_split_delay = Immediate;
-        enter(&mut app, area.center());
-        let spots = edges(&app);
-        let mut stage = Stage::new(app, true);
-        let resting = stage.picture();
-        for (edge, name) in spots.into_iter().zip(NAMES) {
-            drag_to(&mut stage, edge.bounds().center());
-            let (rest, half) = (edge.rest(), edge.half());
-            let (near, far) = match name {
-                "Split Left" => (
-                    iced::Point::new(rest.x + rest.width - 4., rest.y + 12.),
-                    iced::Point::new(half.x + half.width - 4., rest.y + 12.),
-                ),
-                "Split Right" => (
-                    iced::Point::new(rest.x + 4., rest.y + 12.),
-                    iced::Point::new(half.x + 4., rest.y + 12.),
-                ),
-                "Split Top" => (
-                    iced::Point::new(rest.x + 12., rest.y + rest.height - 4.),
-                    iced::Point::new(rest.x + 12., half.y + half.height - 4.),
-                ),
-                _ => (
-                    iced::Point::new(rest.x + 12., rest.y + 4.),
-                    iced::Point::new(rest.x + 12., half.y + 4.),
-                ),
-            };
-            let reach = |pic: &[u8]| {
-                (0..=100)
-                    .rev()
-                    .find(|s| {
-                        let t = *s as f32 / 100.;
-                        let p = iced::Point::new(
-                            near.x + (far.x - near.x) * t,
-                            near.y + (far.y - near.y) * t,
-                        );
-                        (0..3).all(|c| pixel(pic, p)[c].abs_diff([253_u8, 243, 240][c]) <= 2)
-                    })
-                    .unwrap_or(0)
-            };
-            let (mut reached, mut frames) = (Vec::new(), 0);
-            while stage.frame(vec![]).1 {
-                frames += 1;
-                assert!(frames < 100, "{format} {name}");
-                let pic = stage.picture();
-                if frames % 3 == 0 {
-                    reached.push(reach(&pic));
-                }
-                for y in 70..690 {
-                    for x in [1., 3., 5., 1095., 1097., 1099.] {
-                        let [r, _, b] = pixel(&pic, iced::Point::new(x, y as f32));
-                        assert!(r < b.saturating_add(30));
-                    }
-                }
-            }
-            assert!((24..=LONGEST).contains(&frames) && reached.windows(2).all(|p| p[0] <= p[1]));
-            assert!(
-                reached.iter().filter(|s| (5..95).contains(*s)).count() >= 3
-                    && reach(&stage.picture()) == 100
-            );
-            drag_to(&mut stage, area.center());
-            assert!((20..=LONGEST).contains(&stage.frames_to_rest()) && stage.picture() == resting);
-            drag_to(&mut stage, edge.bounds().center());
-            for _ in 0..8 {
-                stage.frame(vec![]);
-            }
-            drag_to(&mut stage, area.center());
-            stage.frames_to_rest();
-            assert!(stage.picture() == resting);
-        }
-    }
-
-    // 2. BriefHold warms toward accent while keeping all 4 spot names, then cools on exit.
+    // 1. BriefHold warms toward accent while keeping all 4 spot names, then cools on exit.
     let mut app = fixture(1100.);
     let area = prepare(&mut app, SIZE);
     app.prev.settings.edge_split_delay = BriefHold;
@@ -366,7 +400,7 @@ fn ui_invariant_the_held_spot_grows_warms_switches_without_motion_and_accepts_mi
     }
     paired::TEST_EDGE_TIME.set(None);
 
-    // 3. With animations off or reduced system motion, spots switch in one frame.
+    // 2. With animations off or reduced system motion, spots switch in one frame.
     for mac_asks in [false, true] {
         let mut app = fixture(1100.);
         let area = prepare(&mut app, SIZE);
@@ -395,7 +429,7 @@ fn ui_invariant_the_held_spot_grows_warms_switches_without_motion_and_accepts_mi
         paired::TEST_EDGE_TIME.set(None);
     }
 
-    // 4. Drops mid-growth (center & document edge) split onto chosen side leaving owner bytes untouched.
+    // 3. Drops mid-growth (center & document edge) split onto chosen side leaving owner bytes untouched.
     for index in 0..4 {
         for at_the_edge in [false, true] {
             let mut app = fixture(1100.);

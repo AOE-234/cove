@@ -17,7 +17,7 @@ use crate::{column, row};
 use iced::keyboard::Modifiers;
 use iced::widget::container;
 use iced::{Element, Fill, Point, Task};
-use prev_pdf::engine::{ExportOptions, PageDisplay, Reduce};
+use prev_pdf::engine::{ExportOptions, Marks, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
 use super::drag_ui::{PageOrder, PagesDragFile, SidebarStamp};
@@ -77,12 +77,11 @@ pub struct ExportDialog {
     /// Only the pages selected in the sidebar.
     pub(super) selected_only: bool,
     reduce: bool,
-    /// Annotations and form fields drawn into the pages for good.
-    flatten: bool,
+    marks: Marks,
     encrypt: bool,
     password: String,
     confirm: String,
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +92,7 @@ pub enum ExportMessage {
     SelectedOnly(bool),
     Reduce(bool),
     Flatten(bool),
+    Clean(bool),
     Encrypt(bool),
     Password(String),
     Confirm(String),

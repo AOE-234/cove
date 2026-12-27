@@ -28,23 +28,18 @@ settings-appearance = 外观
 settings-colors = 颜色
 settings-windows = 窗口
 settings-default-app = 默认应用
-settings-default-app-label = 用 prev 打开文件
+settings-default-app-label = 用 Cove 打开文件
 settings-default-app-note-macos = macOS 会要求逐一确认每种类型：PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP 和 AVIF。
-settings-default-app-status = { $total } 种文件类型中有 { $set } 种用 prev 打开。
+settings-default-app-status = { $total } 种文件类型中有 { $set } 种用 Cove 打开。
 settings-default-app-button = 设为默认
-settings-default-app-no-bundle = 请从 prev.app 打开 prev，才能将其设为默认。
-settings-default-app-failed = 无法将 prev 设为默认：{ $error }
+settings-default-app-no-bundle = 请从 Cove.app 打开 Cove，才能将其设为默认。
+settings-default-app-failed = 无法将 Cove 设为默认：{ $error }
 settings-storage = 存储位置
-settings-version = prev { $version }（{ $build }）
+settings-version = Cove { $version }（{ $build }）
 
 ## Markup toolbar
 
-markup-tool-select = 选择
 markup-tool-area = 矩形选择
-markup-tool-sketch = 草绘
-markup-tool-draw = 绘制
-markup-tool-shapes = 形状
-markup-tool-text-box = 文本框
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = 高亮
 markup-tool-note = 备注
@@ -52,8 +47,6 @@ markup-tool-note = 备注
 markup-tool-sign = 签名
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = 涂黑
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = 应用
 markup-apply-redactions = 应用涂黑
 markup-shape-style = 形状样式
 markup-border-color = 边框颜色
@@ -61,7 +54,6 @@ markup-fill-color = 填充颜色
 markup-text-style = 文本样式
 markup-text-bold = 粗体
 markup-text-italic = 斜体
-markup-text-box-color = 文本框颜色
 markup-delete = 删除
 markup-undo = 撤销
 markup-redo = 重做
@@ -155,14 +147,14 @@ signature-no-data-folder = 没有数据文件夹：未设置 HOME
 signature-removing-stopped = 移除已中断
 signature-saving-stopped = 保存已中断
 signature-reading-stopped = 读取已中断
-signature-not-an-image = 该文件不是 prev 可以读取的图像
+signature-not-an-image = 该文件不是 Cove 可以读取的图像
 signature-no-frames = 该图像没有帧
 signature-not-found = 在图像中未找到签名
 
 ## Dragging
 
 drag-pages-need-document = 页面可以拖放到文档上。
-drag-image-unsupported = prev 无法打开此图像。
+drag-image-unsupported = Cove 无法打开此图像。
 # $error is a lowercase reason or a technical message.
 drag-area-failed = 无法拖移该区域：{ $error }
 drag-pages-failed = 无法拖移页面：{ $error }
@@ -182,7 +174,7 @@ drag-file-image = 图像
 ## PDF window
 
 pdf-opening = 正在打开…
-pdf-open-failed = prev 无法打开此文档
+pdf-open-failed = Cove 无法打开此文档
 pdf-no-pages = 此文档没有页面。
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = 文档已关闭
@@ -288,7 +280,7 @@ pages-no-redactions = 没有可应用的涂黑。
 pages-redactions-applied = 已应用 { $count } 处涂黑。
 pages-forget-versions-failed = 无法删除早期版本：{ $error }
 pages-redact-title = 要应用涂黑吗？
-pages-redact-body = { $count } 处标记下的文本、图像和绘图将从文档中永久移除，标记会变成黑色方块。此操作无法撤销，并且 prev 保留的此文件的早期版本也会被删除。
+pages-redact-body = { $count } 处标记下的文本、图像和绘图将从文档中永久移除，标记会变成黑色方块。此操作无法撤销，并且 Cove 保留的此文件的早期版本也会被删除。
 # Button that applies redactions.
 pages-redact-apply = 应用
 
@@ -337,8 +329,8 @@ pages-export-stopped = 导出已中断
 app-start-open = 打开…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }：此查看器尚未完成。
-app-cannot-open = prev 无法打开此类文件。
-app-cannot-read = prev 无法读取此文件：{ $error }
+app-cannot-open = Cove 无法打开此类文件。
+app-cannot-read = Cove 无法读取此文件：{ $error }
 app-kind-pdf = PDF 文档
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format } 图像
@@ -393,7 +385,6 @@ dialog-filter-svg = SVG 绘图
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = 选择签名文件夹
 dialog-choose-versions = 选择版本历史记录文件夹
-dialog-choose-bookmarks = 选择书签文件
 
 ## Command line
 
@@ -428,7 +419,6 @@ settings-appearance-system = 系统
 settings-appearance-light = 浅色
 settings-appearance-dark = 深色
 settings-system-accent-note = 颜色根据系统的强调色生成。
-settings-system-accent-none = 系统没有强调色，因此 prev 使用下方选择的颜色。
 settings-accent-chosen-note = 颜色根据下方选择的颜色生成。
 settings-animations = 动画
 settings-animations-note = 滑动的栏、面板和页面，以及柔和淡入淡出的菜单和对话框。
@@ -442,14 +432,14 @@ settings-storage-bookmarks = 书签文件
 settings-storage-apply = 应用
 settings-storage-choose = 选择…
 # $file is where the settings file is.
-settings-storage-note = 已存放在旧位置的文件会留在原处；如需继续使用，请将它们移过去。prev 的应用设置保存在 { $file } 中。
+settings-storage-note = 已存放在旧位置的文件会留在原处；如需继续使用，请将它们移过去。Cove 的应用设置保存在 { $file } 中。
 settings-save-failed = 无法保存设置：{ $error }
 settings-no-location = 没有存放设置的位置：未设置 HOME
-settings-full-path = 请使用完整路径，例如 ~/Documents/prev。
+settings-full-path = 请使用完整路径，例如 ~/Documents/Cove。
 settings-path-is-folder = { $path } 是文件夹，不是文件。
 settings-folder-missing = 文件夹 { $path } 不存在。请先创建它，或选择一个文件夹。
 settings-path-is-file = { $path } 是文件，不是文件夹。
-settings-cannot-write = prev 无法写入 { $path }：{ $error }。
+settings-cannot-write = Cove 无法写入 { $path }：{ $error }。
 
 ## Export dialog
 
@@ -461,8 +451,6 @@ export-quality = 质量
 export-size = 大小
 # Button that goes on to choose where to save the export.
 export-choose = 导出…
-export-menu-export = 导出…
-export-menu-print = 打印…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP（无损）
 # Stands in for a format name in a sentence when the format is unknown.
@@ -488,9 +476,6 @@ export-stopped = 导出已中断
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = 带有标记的图像无法编辑。请导出以保留标记，或删除标记并关闭标记栏。
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = 载入已中断
 image-reverting-stopped = 复原已中断
@@ -504,7 +489,6 @@ image-keep-original-failed = 无法保留原始版本：{ $error }
 image-save-failed = 无法保存 { $path }：{ $error }
 image-markup-start-failed = 无法开始标记：{ $error }
 image-cannot-edit = 动画和 SVG 绘图无法编辑。
-image-cannot-mark-up = 动画和 SVG 绘图无法添加标记。
 image-mark-up-wait = 请等待编辑完成，然后再添加标记。
 image-crop-needs-selection = 请先拖出一个选区（选择工具），然后再裁剪。
 image-size-needed = 请输入以像素为单位的宽度和高度。
@@ -515,7 +499,7 @@ image-cannot-export-animation = 暂时无法导出动画。
 image-drop-pages = 页面可以拖放到文档上。
 image-drag-failed = 无法开始拖移。
 image-picture-save-failed = 无法将图像保存到“下载”文件夹。
-image-open-failed = prev 无法打开此图像
+image-open-failed = Cove 无法打开此图像
 image-opening = 正在打开…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = 名称与格式不符
@@ -591,7 +575,7 @@ image-close-anyway = 仍然关闭
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = 读取已中断
-markdown-read-failed = prev 无法读取此文件
+markdown-read-failed = Cove 无法读取此文件
 markdown-draw-failed = 无法绘制文档
 # Under the export's size choices.
 markdown-export-size = 整个文档，{ $width } × { $height } 像素
@@ -692,7 +676,7 @@ error-exif-malformed = EXIF 数据格式错误
 error-settings-read = 无法读取设置：{ $detail }
 error-settings-invalid = 设置无效：{ $detail }
 error-remove-location = 无法移除位置：{ $error }
-error-location-unsupported = 只能从 JPEG、PNG、WebP 和 TIFF 文件中移除位置信息
+error-location-unsupported = 只能从 JPEG、PNG、HEIC、WebP 和 TIFF 文件中移除位置信息
 error-xmp-unsupported = 关键词和描述只能保存在 JPEG、PNG 和 WebP 文件中
 
 ## Formats
@@ -701,13 +685,13 @@ error-xmp-unsupported = 关键词和描述只能保存在 JPEG、PNG 和 WebP �
 format-camera-raw = 相机 RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = 关于 prev
+menu-about = 关于 Cove
 menu-settings = 设置…
 menu-services = 服务
-menu-hide = 隐藏 prev
+menu-hide = 隐藏 Cove
 menu-hide-others = 隐藏其他
 menu-show-all = 全部显示
-menu-quit = 退出 prev
+menu-quit = 退出 Cove
 menu-file = 文件
 menu-open = 打开…
 menu-clear-recent = 清除菜单
@@ -727,8 +711,6 @@ menu-find-next = 查找下一个
 menu-find-previous = 查找上一个
 menu-view = 显示
 menu-hide-sidebar = 隐藏边栏
-menu-thumbnails = 缩略图
-menu-contents = 目录
 menu-notes = 高亮和备注
 menu-bookmarks = 书签
 menu-zoom-in = 放大
@@ -738,7 +720,6 @@ menu-zoom-to-fit = 缩放以适合
 menu-inspector = 显示检查器
 menu-slideshow = 幻灯片放映
 menu-full-screen = 进入全屏幕
-menu-exit-full-screen = 退出全屏幕
 menu-go = 前往
 menu-next-page = 下一页
 menu-previous-page = 上一页
@@ -762,40 +743,28 @@ menu-bring-all-to-front = 前置全部窗口
 settings-tab-general = 通用
 settings-tab-agents = 智能体
 settings-allow-outside-control = 允许外部控制
-settings-allow-outside-control-note = AI 智能体可以通过 prev --mcp 读取和更改你在 prev 中的文件。每个新智能体接入前，prev 都会先询问。
+settings-allow-outside-control-note = AI 智能体可以通过 prev --mcp 读取和更改你在 Cove 中的文件。每个新智能体接入前，Cove 都会先询问。
 # $agents is a list of agent names.
 settings-allowed-agents = 已允许：{ $agents }
 settings-forget-agents = 忘记
 # $agent is the agent's name.
-agent-prompt-title = 允许 { $agent } 控制 prev？
-agent-prompt-body = { $agent } 请求使用 prev 的外部控制，以读取和更改你打开的文件。你可以在“设置”中关闭外部控制。
+agent-prompt-title = 允许 { $agent } 控制 Cove？
+agent-prompt-body = { $agent } 请求使用 Cove 的外部控制，以读取和更改你打开的文件。你可以在“设置”中关闭外部控制。
 agent-prompt-allow = 允许
 agent-prompt-deny = 不允许
 settings-ask-before-note = 智能体执行以下操作前先询问：
 settings-ask-reading = 读取文件
 settings-ask-viewing = 更改视图或窗口
 settings-ask-marking-up = 为文件添加标记
-settings-ask-editing = 编辑文件
-settings-ask-signing = 为文件签名
-settings-ask-redacting = 应用涂黑
-settings-ask-exporting = 导出文件
-settings-ask-printing = 打印文件
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = 允许 { $agent } 读取此文件？
 agent-ask-view = 允许 { $agent } 更改视图？
 agent-ask-markup = 允许 { $agent } 为此文件添加标记？
-agent-ask-edit = 允许 { $agent } 编辑此文件？
-agent-ask-sign = 允许 { $agent } 为此文件签名？
-agent-ask-redact = 允许 { $agent } 应用涂黑？
-agent-ask-export = 允许 { $agent } 导出此文件？
-agent-ask-print = 允许 { $agent } 打印此文件？
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } 请求使用“{ $tool }”。你可以在“设置”中选择 prev 询问哪些操作。
-agent-ask-final = 此操作无法撤销。
+agent-ask-body = { $agent } 请求使用“{ $tool }”。你可以在“设置”中选择 Cove 询问哪些操作。
 
 ## The assistant
 settings-tab-assistant = 助手
-settings-assistant-note = 助手面板可以使用的模型。密钥保存在系统密钥环中。
 settings-assistant-none = 还没有模型。请在下方添加：本地模型（例如 Ollama 的模型）只在这台电脑上运行；云端模型需要其提供商的 API 密钥。
 settings-assistant-in-use = 使用中
 settings-assistant-use = 使用
@@ -823,7 +792,7 @@ settings-assistant-change-key = 更改密钥
 settings-assistant-key-refused = { $provider } 拒绝了此密钥。请检查是否从正确的账户完整复制了密钥。
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } 正在 { $address } 运行。
-settings-assistant-no-server = prev 未在这台电脑上找到正在运行的 { $provider }。请启动它，或在下方输入它的地址。
+settings-assistant-no-server = Cove 未在这台电脑上找到正在运行的 { $provider }。请启动它，或在下方输入它的地址。
 settings-assistant-get-server = 获取 { $provider }
 settings-assistant-look-again = 重新查找
 # Shows the address field, to use a server on another computer.
@@ -879,7 +848,7 @@ assistant-problem-rate-said = { $provider } 要求降低请求频率：{ $messag
 assistant-problem-credit = { $provider } 表示账户没有余额。新账户需要先在 { $provider } 的网站上购买额度，密钥才能使用；购买后请再试一次。
 assistant-problem-model = { $provider } 没有名为 { $model } 的模型。请在“设置”中检查名称。
 assistant-problem-unavailable = { $provider } 繁忙或出现问题。请稍后再试。
-assistant-problem-unreachable = prev 无法连接到 { $provider }。请检查网络连接，或确认服务器正在运行。
+assistant-problem-unreachable = Cove 无法连接到 { $provider }。请检查网络连接，或确认服务器正在运行。
 assistant-problem-refused = { $model } 拒绝回答。
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } 未回答：{ $message }

@@ -18,8 +18,8 @@ impl PdfWindow {
                     .can_go_forward()
                     .then_some(Message::Viewer(PdfMessage::Forward));
             }
-            Glyph::Width => Message::Viewer(PdfMessage::Zoom(Zoom::FitWidth)),
-            Glyph::Page => Message::Viewer(PdfMessage::Zoom(Zoom::FitPage)),
+            Glyph::Width => Message::ReadingShortcut(Action::FitWidth),
+            Glyph::Page => Message::ReadingShortcut(Action::ZoomToFit),
             Glyph::Rotate => Message::PageAction(PageAction::RotateRight),
             Glyph::Pen => Message::ToggleMarkupBar,
             Glyph::Info => Message::ToggleInspector,
@@ -60,8 +60,6 @@ impl PdfWindow {
         })
     }
 
-    /// Full screen keeps the window's larger controls, so entering it
-    /// does not change their size.
     pub(super) fn bar_scale(&self) -> BarScale {
         if self.image_mode {
             BarScale::Standard
@@ -137,7 +135,7 @@ impl PdfWindow {
     }
 
     pub(super) fn glyph_active(&self, viewer: &PdfViewer, glyph: Glyph) -> bool {
-        Self::reading_active(viewer, glyph)
+        self.reading_active(viewer, glyph)
             || match glyph {
                 Glyph::Split => self.active_split().is_some(),
                 Glyph::Sidebar => self.sidebar.is_some(),
@@ -151,9 +149,10 @@ impl PdfWindow {
             }
     }
 
-    pub(super) fn reading_active(viewer: &PdfViewer, glyph: Glyph) -> bool {
-        (glyph == Glyph::Width && viewer.fit == Fit::Width)
-            || (glyph == Glyph::Page && viewer.fit == Fit::Page)
+    pub(super) fn reading_active(&self, viewer: &PdfViewer, glyph: Glyph) -> bool {
+        let selected = self.bar_zoom(viewer).selected;
+        (glyph == Glyph::Width && selected == Some(Action::FitWidth))
+            || (glyph == Glyph::Page && selected == Some(Action::ZoomToFit))
             || (glyph == Glyph::OneColumn && viewer.mode == ViewMode::Continuous)
             || (glyph == Glyph::TwoPages && viewer.mode == ViewMode::TwoPages)
             || glyph == Glyph::Bookmarked
@@ -354,7 +353,7 @@ impl PdfWindow {
             let source = state.active_drag().is_some_and(|drag| {
                 drag.item == Some(item) && matches!(drag.source, customize::Source::Bar(..))
             });
-            let button = if let Item::Markup(mark) = item {
+            return if let Item::Markup(mark) = item {
                 let face = markup_ui::capsules::strip_preview(
                     self, mark, viewer, false, true, false, width,
                 );
@@ -390,12 +389,6 @@ impl PdfWindow {
                     },
                 )
             };
-            #[cfg(test)]
-            return container(button)
-                .id(layout_tests::arranged_tool_id(item))
-                .into();
-            #[cfg(not(test))]
-            return button;
         }
         match item {
             Item::Markup(mark) => self.main_markup_button(viewer, mark, width, false),
@@ -466,7 +459,7 @@ impl PdfWindow {
                     .style(|theme| container::Style::default().color(bar::ink(theme)))
                     .into();
             }
-            let selected = Self::reading_active(viewer, glyph);
+            let selected = self.reading_active(viewer, glyph);
             bar::hover(
                 button(face)
                     .width(28.)
@@ -536,7 +529,7 @@ impl PdfWindow {
         let pointer = &viewer.reading_pointer;
         if WIDE && pointer.get() == ReadingPointer::Hidden {
             pointer.set(ReadingPointer::Select);
-        } else if !WIDE && pointer.get() != ReadingPointer::KeyHand {
+        } else if !WIDE && !viewer.hand_active() {
             pointer.set(ReadingPointer::Hidden);
         }
         let bar_layout = &layout;

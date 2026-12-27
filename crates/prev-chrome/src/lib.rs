@@ -19,7 +19,7 @@ pub mod paste;
 pub mod picture_export;
 pub mod portal;
 pub mod print;
-mod print_macos;
+pub mod print_macos;
 pub mod rename;
 pub mod rotation;
 pub mod saving;

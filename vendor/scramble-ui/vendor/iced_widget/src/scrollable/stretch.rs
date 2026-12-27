@@ -43,9 +43,14 @@ pub fn set_button_source(source: fn() -> bool) {
     BUTTONS.set(Some(source));
 }
 
-/// Turns stretching off, for Reduced Motion.
+/// Turns stretching and gliding switches off, for Reduced Motion.
 pub fn set_stretch_allowed(allowed: bool) {
     ALLOWED.set(allowed);
+}
+
+/// Whether Reduced Motion is off.
+pub(crate) fn motion_allowed() -> bool {
+    ALLOWED.get()
 }
 
 pub(super) fn button_down() -> Option<bool> {

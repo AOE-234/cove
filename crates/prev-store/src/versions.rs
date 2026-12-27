@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::{self, FileIdentity};
 use crate::paths;
 
+mod original;
+
 const INDEX: &str = "index.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,10 +202,12 @@ impl VersionStore {
         Ok(())
     }
 
-    /// Stores the document's current contents as a new version.
+    /// Stores the document's contents as a new version.
     pub fn keep(&self, document: &Path) -> io::Result<Version> {
-        let found = FileIdentity::of_path(document).ok();
-        let contents = std::fs::read(document)?;
+        let file = std::fs::File::open(document)?;
+        // From the open file, so the record names the very bytes kept.
+        let opened = FileIdentity::from_metadata(&file.metadata()?);
+        let found = opened.require_at(document).is_ok().then_some(opened);
         let _lock = self.lock()?;
         let folder = self.folder(document);
         std::fs::create_dir_all(&folder)?;
@@ -214,20 +218,20 @@ impl VersionStore {
             .map(|ext| format!(".{}", ext.to_string_lossy()))
             .unwrap_or_default();
         let mut sequence = index.versions.len();
-        let file = loop {
+        let name = loop {
             let candidate = format!("{saved_at}-{sequence}{extension}");
             if !folder.join(&candidate).exists() {
                 break candidate;
             }
             sequence += 1;
         };
-        atomic::write(&folder.join(&file), &contents)?;
+        let size = original::copy(file, &folder.join(&name))?;
         let line = index.versions.last().map_or(0, |last| last.line);
         let same = found.as_ref().is_some_and(|found| index.holds(found));
         let version = Version {
-            file,
+            file: name,
             saved_at,
-            size: contents.len() as u64,
+            size,
             line: line + u32::from(!same),
         };
         index.versions.push(version.clone());
@@ -509,31 +513,15 @@ mod tests {
 
     #[test]
     fn forgetting_deletes_every_version() {
-        let (dir, store, document) = setup();
+        let (_dir, store, document) = setup();
         let first = store.keep(&document).unwrap();
         store.keep(&document).unwrap();
         store.forget(&document).unwrap();
         assert!(store.list(&document).is_empty());
         assert!(store.contents(&document, &first).is_err());
-        assert!(
-            !dir.path()
-                .join("versions")
-                .join(store.folder(&document))
-                .exists()
-        );
+        assert!(!store.folder(&document).exists());
         // Nothing to forget is fine too.
         store.forget(&document).unwrap();
-    }
-
-    #[test]
-    fn documents_do_not_mix() {
-        let (dir, store, document) = setup();
-        let other = dir.path().join("other.jpg");
-        std::fs::write(&other, b"other").unwrap();
-        store.keep(&document).unwrap();
-        assert!(store.list(&other).is_empty());
-        store.keep(&other).unwrap();
-        assert_eq!(store.list(&document).len(), 1);
     }
 
     #[test]

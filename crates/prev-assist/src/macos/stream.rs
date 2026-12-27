@@ -258,7 +258,8 @@ impl<'a> Decoder<'a> {
         if let Some(cut) = self.reply.cut {
             let parts = &mut self.reply.parts;
             // Thinking that was cut off has no signature to send back.
-            while matches!(parts.last(), Some(Part::Signed(_))) {
+            while matches!(parts.last(), Some(Part::Signed(v)) if v["thought"] == true || !v["text"].is_string())
+            {
                 parts.pop();
             }
             // A step the model had not finished asking for must not run.

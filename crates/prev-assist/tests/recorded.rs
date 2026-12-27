@@ -27,8 +27,7 @@ fn serve(replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<Request>>>) {
     let taken = Arc::new(Mutex::new(Vec::new()));
     let log = taken.clone();
     std::thread::spawn(move || {
-        let mut replies = replies.into_iter();
-        for stream in listener.incoming() {
+        for (reply, stream) in replies.into_iter().zip(listener.incoming()) {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -57,11 +56,10 @@ fn serve(replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<Request>>>) {
                 path,
                 body: serde_json::from_slice(&body).unwrap_or(Value::Null),
             });
-            let (status, kind, text) = match replies.next() {
-                Some(Reply::Stream(events)) => (200, "text/event-stream", events),
-                Some(Reply::Json(v)) => (200, "application/json", v.to_string()),
-                Some(Reply::Failure(s, b)) => (s, "application/json", b.to_owned()),
-                None => (500, "application/json", "{}".to_owned()),
+            let (status, kind, text) = match reply {
+                Reply::Stream(events) => (200, "text/event-stream", events),
+                Reply::Json(v) => (200, "application/json", v.to_string()),
+                Reply::Failure(s, b) => (s, "application/json", b.to_owned()),
             };
             let reply = format!(
                 "HTTP/1.1 {status} OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",

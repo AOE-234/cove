@@ -52,16 +52,6 @@ impl ImageWindow {
     }
 
     pub(super) fn split_canvas_event(&mut self, event: CanvasEvent) -> Task<Message> {
-        let Some((w, h)) = self
-            .items
-            .get(self.current)
-            .and_then(|item| item.size)
-            .or_else(|| self.last_shown.as_ref().map(|(_, s)| *s))
-        else {
-            return Task::none();
-        };
-        let size = (w as f32, h as f32);
-        let svg = self.is_svg();
         let Some(pane) = self.split_pane.as_mut() else {
             return Task::none();
         };
@@ -75,40 +65,56 @@ impl ImageWindow {
                 pane.view = (x, y, width, height);
                 self.schedule()
             }
-            CanvasEvent::ZoomBy { factor, anchor } => {
-                let old_place = pane.placement(size, svg);
-                let next_zoom = (old_place.zoom * factor).clamp(view::MIN_ZOOM, view::MAX_ZOOM);
-                let frac = view::zoom_fraction(&old_place, pane.view, anchor, None);
-                pane.fit = Fit::Zoom(next_zoom);
-                let new_place = pane.placement(size, svg);
-                let content_pt = view::fraction_to_content(&new_place, frac);
-                let max_x = (new_place.content.0 - pane.view.2).max(0.0);
-                let max_y = (new_place.content.1 - pane.view.3).max(0.0);
-                let target_x = (content_pt.0 - anchor.0).clamp(0.0, max_x);
-                let target_y = (content_pt.1 - anchor.1).clamp(0.0, max_y);
-                pane.view.0 = target_x;
-                pane.view.1 = target_y;
-                let scroll = operation::scroll_to(
-                    pane.scroll_id.clone(),
-                    scrollable::AbsoluteOffset {
-                        x: Some(target_x),
-                        y: Some(target_y),
-                    },
-                );
-                Task::batch([scroll, self.schedule()])
-            }
-            CanvasEvent::Pan { dx, dy } => operation::scroll_by(
-                pane.scroll_id.clone(),
-                scrollable::AbsoluteOffset { x: dx, y: dy },
-            ),
+            CanvasEvent::ZoomBy { factor, anchor } => self.zoom_split(Zoom::By { factor, anchor }),
             CanvasEvent::Selection(_) | CanvasEvent::Tick(_) => Task::none(),
         }
+    }
+
+    /// Whether zooming means the second view of this photo.
+    pub(super) fn split_pointed(&self) -> bool {
+        self.split_pane.is_some()
+            && self.split_controls.pointed.page() == Some(self.reading.pane.other())
+    }
+
+    pub(super) fn zoom_split(&mut self, zoom: Zoom) -> Task<Message> {
+        let (Some(before), Some(pane)) = (self.split_placement(), self.split_pane.as_mut()) else {
+            return Task::none();
+        };
+        let to = |zoom: f32| Fit::Zoom(zoom.clamp(view::MIN_ZOOM, view::MAX_ZOOM));
+        let middle = (pane.view.2 / 2., pane.view.3 / 2.);
+        let (fit, anchor) = match zoom {
+            Zoom::In => (to(before.zoom * ZOOM_STEP), middle),
+            Zoom::Out => (to(before.zoom / ZOOM_STEP), middle),
+            Zoom::ActualSize => (to(1.), middle),
+            Zoom::To(zoom) => (to(zoom), middle),
+            Zoom::By { factor, anchor } => (to(before.zoom * factor), anchor),
+            Zoom::FitPage => (Fit::Fit, middle),
+            Zoom::FitWidth => (Fit::Width, middle),
+        };
+        let fraction = view::zoom_fraction(&before, pane.view, anchor, None);
+        pane.fit = fit;
+        let (Some(after), Some(pane)) = (self.split_placement(), self.split_pane.as_mut()) else {
+            return Task::none();
+        };
+        let (x, y) = view::fraction_to_content(&after, fraction);
+        let within = |at: f32, content: f32, shown: f32| at.clamp(0., (content - shown).max(0.));
+        pane.view.0 = within(x - anchor.0, after.content.0, pane.view.2);
+        pane.view.1 = within(y - anchor.1, after.content.1, pane.view.3);
+        let scroll = operation::scroll_to(
+            pane.scroll_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: Some(pane.view.0),
+                y: Some(pane.view.1),
+            },
+        );
+        Task::batch([scroll, self.schedule()])
     }
 
     pub fn sync_reading(&mut self) {
         for item in &mut self.items {
             if let Some(markup) = &mut item.markup {
                 markup.window.reading = self.shell.reading;
+                markup.window.reading.split_options = false;
                 markup.window.sync_locks();
             }
         }
@@ -122,16 +128,53 @@ impl ImageWindow {
         let task = self.shell.apply_reading(control);
         if !before.zoom && self.reading.locks.zoom {
             self.fit = Fit::Zoom(self.zoom());
-            let svg = self.is_svg();
-            if let Some(pane) = self.split_pane.as_mut()
-                && let Some((w, h)) = self.items[self.current].size
-            {
-                pane.fit = Fit::Zoom(pane.placement((w as f32, h as f32), svg).zoom);
+            let split = self.split_placement();
+            if let (Some(pane), Some(split)) = (&mut self.split_pane, split) {
+                pane.fit = Fit::Zoom(split.zoom);
             }
         }
         if self.reading.locks != before {
             self.sync_reading();
         }
         task.map(Message::Reading)
+    }
+}
+
+impl ImageWindow {
+    pub fn zoom_state(&self) -> reading::shell::ZoomState {
+        let (fit, zoom) = if self.split_pointed()
+            && let Some(pane) = &self.split_pane
+        {
+            (pane.fit, self.split_placement().map_or(1., |p| p.zoom))
+        } else if let Some(markup) = self.markup()
+            && let Some(viewer) = markup.window.viewer()
+        {
+            let mut state = markup.window.zoom_state(viewer);
+            let scale = prev_pdf::engine::zoom_to_scale(viewer.layout.zoom) / markup.scale;
+            state.percent = (scale * 100.).round() as u32;
+            state.locked = self.reading.locks.zoom;
+            return state;
+        } else {
+            (self.fit, self.zoom())
+        };
+        reading::shell::ZoomState {
+            locked: self.reading.locks.zoom,
+            selected: match fit {
+                Fit::Width => Some(Action::FitWidth),
+                Fit::Fit => Some(Action::ZoomToFit),
+                Fit::Zoom(1.) => Some(Action::ActualSize),
+                _ => None,
+            },
+            percent: (zoom * 100.).round() as u32,
+            text_size: None,
+        }
+    }
+
+    pub(super) fn bar_zoom(&self) -> reading::shell::ZoomState {
+        self.peer_zoom.get().unwrap_or_else(|| self.zoom_state())
+    }
+
+    pub fn picture_id(&self) -> u64 {
+        self.items[self.current].load
     }
 }

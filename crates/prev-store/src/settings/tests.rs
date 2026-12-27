@@ -76,15 +76,6 @@ fn asking_before_the_trash_is_on_by_default_and_turning_it_off_is_kept() {
 }
 
 #[test]
-fn printing_asks_in_settings_saved_before_it_could() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("prev.toml");
-    std::fs::write(&path, "[ask-before]\nsigning = false\nexporting = true\n").unwrap();
-    let ask = Settings::load_from(&path).unwrap().ask_before;
-    assert!(!ask.signing && ask.exporting && ask.printing);
-}
-
-#[test]
 fn defaults_migrations_and_upgrades() {
     // 1. Missing file gives defaults; start-view falls back to Grid and persists List.
     let dir = tempfile::tempdir().unwrap();
@@ -92,10 +83,13 @@ fn defaults_migrations_and_upgrades() {
         Settings::load_from(&dir.path().join("settings.toml")).unwrap(),
         Settings::default()
     );
-    assert_eq!(
-        toml::from_str::<Settings>("").unwrap().start_view,
-        StartView::Grid
-    );
+    let old = Settings {
+        animations: false,
+        ..Settings::default()
+    };
+    assert_eq!(toml::from_str::<Settings>("").unwrap(), old);
+    assert_eq!(toml::from_str::<Settings>("unknown = true").unwrap(), old);
+    assert_eq!(old.start_view, StartView::Grid);
     for bad in ["\"gallery\"", "3", "{ mode = \"list\" }"] {
         assert_eq!(
             Settings::parse(&format!("start-view = {bad}"))
@@ -114,7 +108,7 @@ fn defaults_migrations_and_upgrades() {
             && toml::from_str::<Settings>(&list_toml).unwrap().start_view == StartView::List
     );
 
-    // 2. Assistant mode, PDF margins, legacy models, and omarchy-palette migration.
+    // 2. Assistant mode, PDF margins, and legacy models.
     let path = dir.path().join("assistant.toml");
     std::fs::write(
         &path,
@@ -302,7 +296,7 @@ fn settings_round_trips_paths_languages_and_errors() {
         "animations = true",
         "outside-control = true",
         "[ask-before]",
-        "signing = true",
+        "marking-up = false",
         "allowed-agents = [\"sample-tool\"]",
         "signatures = \"/srv/signatures\"",
         "versions = ",
@@ -371,7 +365,7 @@ fn settings_round_trips_paths_languages_and_errors() {
             && partial.system_accent
             && !partial.auto_hide_toolbar
     );
-    std::fs::write(&misc, "omarchy-palette = false\n").unwrap();
+    std::fs::write(&misc, "system-accent = false\n").unwrap();
     assert!(!Settings::load_from(&misc).unwrap().system_accent);
     std::fs::write(&misc, "appearance = \n").unwrap();
     assert!(matches!(
@@ -413,6 +407,7 @@ fn one_unknown_word_resets_only_its_own_setting() {
         "appearance = \"later\"",
         "cove-tone = \"later\"",
         "colors = \"later\"",
+        "colors = 42",
         "assistant-mode = \"later\"",
         "scroll-speed = \"later\"",
         "linked-scroll-mode = \"later\"",

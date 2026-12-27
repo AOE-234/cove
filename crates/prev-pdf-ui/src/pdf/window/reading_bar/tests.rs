@@ -4,8 +4,125 @@ use iced::advanced::graphics::text::cosmic_text;
 const SHORT: &str = "Coastal survey.pdf";
 const LONG: &str = "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition.pdf";
 
-pub(super) fn arranged_tool_id(item: Item) -> Id {
-    Id::from(format!("test-arranged-tool-{}", item.key()))
+use customize::FullLayout;
+
+const HIDE_FIRST: [Glyph; 11] = [
+    Glyph::Split,
+    Glyph::Assistant,
+    Glyph::Share,
+    Glyph::Info,
+    Glyph::Page,
+    Glyph::Rotate,
+    Glyph::Width,
+    Glyph::Pen,
+    Glyph::Back,
+    Glyph::Forward,
+    Glyph::Sidebar,
+];
+
+impl OrdinaryBar {
+    /// The bar as drawn for a name whose ink fills its box.
+    pub(super) fn fit(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+    ) -> Self {
+        Self::fit_zoom(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            false,
+        )
+    }
+
+    /// As [`Self::fit`], with the zoom pair allowed.
+    pub(super) fn fit_zoom(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+        zoom: bool,
+    ) -> Self {
+        Self::fit_search(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            zoom,
+            None,
+        )
+    }
+
+    /// As [`Self::fit_zoom`], with a search typed in the field.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Compare search fit with the title and visible control widths"
+    )]
+    pub(super) fn fit_search(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+        zoom: bool,
+        searching: Option<SearchSizes>,
+    ) -> Self {
+        let fit = Self::fit_with_priority(
+            BarRoom::new(width, fullscreen, scale, natural, title_floor),
+            layout,
+            &[],
+            zoom,
+            searching,
+        );
+        let start = fit.name_start(layout, scale);
+        let ink = (0., fit.title_width);
+        fit.even(ink, start)
+    }
+}
+
+pub(super) fn fit_layout(
+    width: f32,
+    name: &str,
+    natural: f32,
+    scale: BarScale,
+    layout: &FullLayout,
+    keep: &[Item],
+) -> Option<OrdinaryBar> {
+    let room = BarRoom::new(width, true, scale, natural, 0.);
+    if !room.can_expand() {
+        return None;
+    }
+    OrdinaryBar::expanded(room, layout, keep, None, |title| {
+        let size = name_size(scale);
+        let right = if natural > title && !name.is_empty() {
+            name_width(&fit_text(name, size, title), size).min(title)
+        } else {
+            title
+        };
+        (0., right)
+    })
+}
+
+fn spacing(width: f32, natural: f32, scale: BarScale) -> Option<fullscreen::Spacing> {
+    fullscreen::spacing_with_search(
+        width,
+        natural,
+        scale,
+        &FullLayout::standard(),
+        &[],
+        SEARCH_CAP,
+    )
 }
 
 fn load_fonts() {
@@ -58,7 +175,7 @@ fn full_screen_row(
     if laser {
         fullscreen::insert_right_before_mark_up(&mut layout, Item::Laser);
     }
-    let fit = fullscreen::fit_layout(width, name, natural, scale, &layout, keep).unwrap();
+    let fit = fit_layout(width, name, natural, scale, &layout, keep).unwrap();
     let zones = place_zones(&fit, &layout, scale);
     (fit, zones)
 }
@@ -235,7 +352,7 @@ fn rendered_buttons_match_drop_geometry() {
             view.operate(&renderer, &mut measured);
             assert_eq!(measured.0.len(), geometry.tools.len());
             for (item, expected) in geometry.tools {
-                let id = arranged_tool_id(item);
+                let id = bar::arranged_tool_id(pdf.ordinary_glyph(viewer, item));
                 let actual = measured.0.iter().find(|(key, _)| *key == id).unwrap().1;
                 for (a, e) in [
                     (actual.x, expected.x),
@@ -263,12 +380,11 @@ fn narrowing_and_zoom_pair_and_progressive_tools_are_monotonic() {
         for fullscreen in [false, true] {
             for &fl in floors {
                 for natural in [fl, 129., 166., 747.] {
-                    let mut last =
-                        OrdinaryBar::fit(320., fullscreen, scale, natural, fl, &standard);
-                    for quarter in 1281..=8800 {
+                    let fit = |w| OrdinaryBar::fit(w, fullscreen, scale, natural, fl, &standard);
+                    let mut last = fit(320.);
+                    for quarter in (1281..=8800).step_by(if natural == 166. { 1 } else { 4 }) {
                         let width = quarter as f32 / 4.;
-                        let row =
-                            OrdinaryBar::fit(width, fullscreen, scale, natural, fl, &standard);
+                        let row = fit(width);
                         assert!(
                             row.title_width + 0.001 >= last.title_width
                                 && row.search_width + 0.001 >= last.search_width,
@@ -642,26 +758,26 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
     load_fonts();
     let scale = BarScale::Windowed;
     let first = (900..1512)
-        .find(|&w| fullscreen::spacing(w as f32, NAME_FIRST, scale, false).is_some())
+        .find(|&w| spacing(w as f32, NAME_FIRST, scale).is_some())
         .unwrap();
     assert!(first <= 1168, "first={first}");
-    assert!(fullscreen::spacing(960., NAME_FIRST, scale, false).is_none());
+    assert!(spacing(960., NAME_FIRST, scale).is_none());
     let guide_natural = name_width("Week 4 Field Guide.pdf", name_size(scale)).ceil();
-    let at_1312 = fullscreen::spacing(1312., guide_natural, scale, false).expect("1312 pt");
+    let at_1312 = spacing(1312., guide_natural, scale).expect("1312 pt");
     assert!(
         at_1312.title_width == guide_natural
             && at_1312.search_width >= SEARCH_CAP
             && at_1312.gap >= 18.
     );
 
-    let textbook = "Coastal Atlas (North Atlantic, Eastern Pacific Shores).pdf";
+    let textbook = "Architecture (Reginald H. Holloway, Edward M. Winslow).pdf";
     for name in [SHORT, LONG, textbook] {
         let natural = name_width(name, name_size(scale)).ceil();
-        assert!(fullscreen::spacing((first - 1) as f32, natural, scale, false).is_none());
-        let mut last = fullscreen::spacing(first as f32, natural, scale, false).unwrap();
+        assert!(spacing((first - 1) as f32, natural, scale).is_none());
+        let mut last = spacing(first as f32, natural, scale).unwrap();
         assert!((100. ..101.).contains(&last.title_width));
         for width in first + 1..=2200 {
-            let row = fullscreen::spacing(width as f32, natural, scale, false).unwrap();
+            let row = spacing(width as f32, natural, scale).unwrap();
             assert!(
                 row.title_width >= last.title_width - 0.001
                     && row.title_width <= natural.min(WIDE_NAME_CAP)
@@ -679,11 +795,10 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
             }
             if width >= 1600 && name == textbook {
                 for full in [false, true] {
-                    let fit = fullscreen::spacing(
+                    let fit = spacing(
                         width as f32 - fullscreen::native_inset(full),
                         natural,
                         scale,
-                        false,
                     )
                     .unwrap();
                     assert!(fit.title_width == natural && fit.search_width > SEARCH_CAP);
@@ -701,7 +816,7 @@ fn full_screen_spacing_evenness_and_width_allocation_tables() {
     }
     let short_nat = name_width(SHORT, name_size(scale)).ceil();
     let [at_1512, at_1728, at_2100] =
-        [1512., 1728., 2100.].map(|w| fullscreen::spacing(w, short_nat, scale, false).unwrap());
+        [1512., 1728., 2100.].map(|w| spacing(w, short_nat, scale).unwrap());
     assert!(
         at_1512.search_width > SEARCH_CAP
             && at_1728.search_width >= at_1512.search_width

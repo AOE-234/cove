@@ -2,20 +2,6 @@
 use super::*;
 use prev_chrome::page_area::{margin_scale, markdown as margins};
 
-// In Split View the other pane owns the pinch whenever we are outside ours.
-fn pinch_zoom(paired: bool, over: bool, locked: bool) -> Option<bool> {
-    (!paired || over).then_some(over && locked)
-}
-
-#[test]
-fn markdown_leaves_the_other_panes_pinch_routing_alone() {
-    for locked in [false, true] {
-        assert_eq!(pinch_zoom(true, false, locked), None);
-        assert_eq!(pinch_zoom(true, true, locked), Some(locked));
-        assert_eq!(pinch_zoom(false, false, locked), Some(false));
-    }
-}
-
 /// Give the scroller a full pane as its minimum height so short pages
 /// center inside it and the scroll and pointer coordinates stay pane-relative.
 struct Pane<'a>(Element<'a, Message>);
@@ -65,6 +51,7 @@ impl MarkdownWindow {
         let extra = self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
+            || self.edit.more
             || self.edit_sheet_id().is_some();
         self.shell.view_suppressed(extra, || {
             self.view_with_inner(theme, side, strip, width, companion)
@@ -88,6 +75,65 @@ impl MarkdownWindow {
         // The alternate paper is scoped to the reading panes. Keep chrome,
         // the source editor, exported pictures and print on the app theme.
         *self.theme.borrow_mut() = Some(theme.clone());
+        let page_width = (companion.as_ref()).map_or(body_width, |c| c.primary_width(body_width));
+        let canvas = if self.edit.active {
+            self.edit_body(theme, page_width)
+        } else {
+            self.reading_body(theme, body_width, page_width)
+        };
+        let reading_body = bar::frame::with_companion(canvas, companion, 0, Message::Side);
+        let paper = self.paper;
+        let reading_body = ui::follow::follow(reading_body, u8::from(self.folder.sidebar_shown()))
+            .backdrop(move |theme| crate::paper_style(paper, theme));
+        let reading_body = self.folder.frame(reading_body.into(), 0, Message::Side);
+        // The page moves over, or down, as these come and go.
+        let around = u8::from(self.inspector) << 1
+            | u8::from(side.is_some()) << 2
+            | u8::from(self.edit.active) << 3
+            | u8::from(self.edit.external_change) << 4;
+        let mut top_bars = vec![self.toolbar(width, strip.is_some())];
+        if let Some(strip) = strip {
+            top_bars.push(strip);
+        }
+        let formatting = self.edit.active.then(|| self.edit_strip(width));
+        top_bars.push(bar::frame::top_strip(formatting));
+        let changed = (self.edit.external_change).then(|| self.external_change_banner());
+        top_bars.push(bar::frame::top_strip(changed));
+        let body = self.with_outline(reading_body, body_width, around);
+        let inspector = self.inspector.then(|| {
+            chrome_style::sheet(
+                crate::fl!("markdown-inspector"),
+                self.inspector_view(inspector_width),
+                inspector_width,
+                Message::ToggleInspector,
+                Message::InspectorResized,
+            )
+        });
+        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
+        let notice = self.notice.as_deref();
+        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, false);
+        let tips = self.tips.then(|| self.with_tips(bar::frame::full_layer()));
+        let export = self
+            .export
+            .as_ref()
+            .filter(|choice| choice.open)
+            .map(|choice| self.export_dialog(bar::frame::full_layer(), choice));
+        let question = self.edit_sheet();
+        let page = if question.is_some() {
+            Element::new(ui::bound::Bound::new((), page).block_keyboard(true))
+        } else {
+            page
+        };
+        bar::frame::with_dialog(page, question.or(export).or(tips), None)
+    }
+
+    /// The document as it reads, not while it is edited.
+    fn reading_body(
+        &self,
+        theme: &Theme,
+        body_width: f32,
+        page_width: f32,
+    ) -> Element<'_, Message> {
         let paper_theme = (self.paper != PaperMode::Original).then(|| self.paper_theme(theme));
         let page_theme = paper_theme.as_ref().unwrap_or(theme);
         let reading_body: Element<'_, Message> = match &self.error {
@@ -121,30 +167,10 @@ impl MarkdownWindow {
                 );
                 ui::probe::probe(split_pane, &self.split_viewport_bounds)
             }
-            None => self.document(
-                page_theme,
-                companion
-                    .as_ref()
-                    .map_or(body_width, |c| c.primary_width(body_width)),
-            ),
+            None => self.document(page_theme, page_width),
         };
         let reading_body = ui::probe::probe(reading_body, &self.split_viewport_bounds);
-        let paired = companion.is_some();
-        let reading_body: Element<'_, Message> = ui::bound::Bound::new((), reading_body)
-            .observe(move |event, cursor, bounds| {
-                // AppKit emits a synthetic Command-wheel only where pinch is
-                // armed. Route a locked pinch to the notice, even over Laser.
-                if matches!(
-                    event,
-                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
-                ) && let Some(zooms) =
-                    pinch_zoom(paired, cursor.is_over(bounds), self.reading.locks.zoom)
-                {
-                    winit::platform::pinch::set_zooms(zooms);
-                }
-                None
-            })
-            .into();
+        let reading_body = self.locked_pinch(reading_body);
         let reading_body: Element<'_, Message> = match paper_theme {
             Some(theme) => iced::widget::themer(Some(theme), reading_body).into(),
             None => reading_body,
@@ -153,71 +179,13 @@ impl MarkdownWindow {
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
             || self.export_open();
-        let reading_body = if self.edit.active {
-            reading_body
-        } else {
-            self.shell.laser_layer(
-                reading_body,
-                self.split_active,
-                laser_paused,
-                self.reading.locks.zoom,
-                Message::Laser,
-            )
-        };
-        let canvas = if self.edit.active {
-            let width = companion
-                .as_ref()
-                .map_or(body_width, |c| c.primary_width(body_width));
-            self.edit_body(theme, width)
-        } else {
-            reading_body
-        };
-        let reading_body = bar::frame::with_companion(canvas, companion, 0, Message::Side);
-        let paper = self.paper;
-        let reading_body = ui::follow::follow(reading_body, u8::from(self.folder.sidebar_shown()))
-            .backdrop(move |theme| crate::paper_style(paper, theme));
-        let reading_body = self.folder.frame(reading_body.into(), 0, Message::Side);
-        let around = u8::from(self.inspector) << 1 | u8::from(side.is_some()) << 2;
-        let mut top_bars = vec![self.toolbar(width, strip.is_some())];
-        if let Some(strip) = strip {
-            top_bars.push(strip);
-        }
-        if self.edit.active {
-            top_bars.push(self.edit_strip(width));
-        }
-        if self.edit.external_change {
-            top_bars.push(self.external_change_banner());
-        }
-        let body: Element<'_, Message> = if self.edit.active {
-            if self.results.open {
-                self.with_outline(reading_body, body_width, around)
-            } else {
-                reading_body
-            }
-        } else {
-            self.with_outline(reading_body, body_width, around)
-        };
-        let inspector = self.inspector.then(|| {
-            chrome_style::sheet(
-                crate::fl!("markdown-inspector"),
-                self.inspector_view(inspector_width),
-                inspector_width,
-                Message::ToggleInspector,
-                Message::InspectorResized,
-            )
-        });
-        let page = bar::frame::compose_window(top_bars, None, body, inspector, side);
-        let notice = self.notice.as_deref();
-        let page = (self.folder).with_notice(page, notice, Message::DismissNotice, false);
-        let page = self.with_edit_sheets(page);
-        let tips = self.tips.then(|| self.with_tips(bar::frame::full_layer()));
-        let export = self
-            .export
-            .as_ref()
-            .filter(|choice| choice.open)
-            .map(|choice| self.export_dialog(bar::frame::full_layer(), choice));
-        let sheet = export.or(tips).filter(|_| self.edit_sheet_id().is_none());
-        bar::frame::with_dialog(page, sheet, None)
+        self.shell.laser_layer(
+            reading_body,
+            self.split_active,
+            laser_paused,
+            self.reading.locks.zoom,
+            Message::Laser,
+        )
     }
 
     fn paper_theme(&self, theme: &Theme) -> Theme {
@@ -290,6 +258,20 @@ impl MarkdownWindow {
         self.split_viewport_bounds.get()
     }
 
+    fn locked_pinch<'a>(&'a self, reading_body: Element<'a, Message>) -> Element<'a, Message> {
+        ui::bound::Bound::new((), reading_body)
+            .observe(move |event, cursor, bounds| {
+                // AppKit emits a synthetic Command-wheel only where pinch is
+                // armed. Route a locked pinch to the notice, even over Laser.
+                if let iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) = event {
+                    let zooms = cursor.is_over(bounds) && self.reading.locks.zoom;
+                    winit::platform::pinch::set_zooms_at((*position).into(), zooms);
+                }
+                None
+            })
+            .into()
+    }
+
     pub fn comparison_canvas(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
         if self.edit.active {
             return self.edit_body(theme, width);
@@ -298,11 +280,11 @@ impl MarkdownWindow {
             return self.folder.trouble(&self.path, trouble, Message::Side);
         }
         if self.paper == PaperMode::Original {
-            return self.document(theme, width);
+            return self.locked_pinch(self.document(theme, width));
         }
         let paper = self.paper_theme(theme);
         let page = self.document(&paper, width);
-        iced::widget::themer(Some(paper), page).into()
+        self.locked_pinch(iced::widget::themer(Some(paper), page).into())
     }
 
     fn markdown_page_width(&self, available_width: f32, side: f32) -> f32 {
@@ -388,9 +370,11 @@ impl MarkdownWindow {
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
         // never replaces the root widget type or resets Rich text drag state.
-        let pill = self
-            .markdown_pill_overlay(page_width, column_left(page_width, side, width), width)
-            .unwrap_or_else(|| iced::widget::space().width(0).height(0).into());
+        let pill = ui::selection_pill::place_for(self.markdown_pill_overlay(
+            page_width,
+            column_left(page_width, side, width),
+            width,
+        ));
         let dark = ui::Scheme::of(theme).dark;
         iced::widget::sensor(iced::widget::stack![base, pill])
             .key(dark)
@@ -429,12 +413,7 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
-        let split_scroll = laser::note_bars(
-            Element::new(Pane(split_scroll)),
-            laser::READING,
-            &self.split_bars,
-        );
-        container(split_scroll)
+        container(Element::new(Pane(split_scroll)))
             .width(Fill)
             .height(Fill)
             .style(move |t| self.page_style(t))

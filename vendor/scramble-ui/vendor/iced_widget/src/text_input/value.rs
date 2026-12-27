@@ -19,6 +19,10 @@ impl Value {
         Self { graphemes }
     }
 
+    pub(super) fn is_right_to_left(&self) -> bool {
+        super::right_to_left_chars(self.graphemes.iter().flat_map(|g| g.chars()))
+    }
+
     /// Returns whether the [`Value`] is empty or not.
     ///
     /// A [`Value`] is empty when it contains no graphemes.
@@ -98,14 +102,6 @@ impl Value {
     pub fn select(&self, start: usize, end: usize) -> Self {
         let graphemes =
             self.graphemes[start.min(self.len())..end.min(self.len())].to_vec();
-
-        Self { graphemes }
-    }
-
-    /// Returns a new [`Value`] containing the graphemes until the given
-    /// `index`.
-    pub fn until(&self, index: usize) -> Self {
-        let graphemes = self.graphemes[..index.min(self.len())].to_vec();
 
         Self { graphemes }
     }

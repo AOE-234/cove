@@ -189,6 +189,7 @@ fn ui_invariant_page_crop_keeps_page_tools_open() {
 
 #[test]
 fn ui_invariant_more_keeps_every_non_modal_choice_open() {
+    let _file = prev_test_kit::bookmark_file_lock();
     for (index, mut app) in readers().into_iter().enumerate() {
         more(&mut app);
         choices(

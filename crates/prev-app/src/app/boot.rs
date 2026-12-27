@@ -91,6 +91,7 @@ impl Prev {
             drag_origin: None,
             title_press: None,
             drag_whole: false,
+            drag_gap: false,
             reading_app_picker: false,
             share_customizer_entries: Vec::new(),
             control: false,

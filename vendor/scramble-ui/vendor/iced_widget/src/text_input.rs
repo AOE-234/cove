@@ -117,7 +117,6 @@ pub struct TextInput<
     on_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
     on_paste: Option<Box<dyn Fn(String) -> Message + 'a>>,
     on_submit: Option<Message>,
-    icon: Option<Icon<Renderer::Font>>,
     class: Theme::Class<'a>,
     last_status: Option<Status>,
 }
@@ -149,7 +148,6 @@ where
             on_input: None,
             on_paste: None,
             on_submit: None,
-            icon: None,
             class: Theme::default(),
             last_status: None,
         }
@@ -193,27 +191,11 @@ where
         self
     }
 
-    /// Sets the message that should be produced when some text is pasted into
-    /// the [`TextInput`].
-    pub fn on_paste(
-        mut self,
-        on_paste: impl Fn(String) -> Message + 'a,
-    ) -> Self {
-        self.on_paste = Some(Box::new(on_paste));
-        self
-    }
-
     /// Sets the [`Font`] of the [`TextInput`].
     ///
     /// [`Font`]: text::Renderer::Font
     pub fn font(mut self, font: Renderer::Font) -> Self {
         self.font = Some(font);
-        self
-    }
-
-    /// Sets the [`Icon`] of the [`TextInput`].
-    pub fn icon(mut self, icon: Icon<Renderer::Font>) -> Self {
-        self.icon = Some(icon);
         self
     }
 
@@ -274,13 +256,6 @@ where
         self
     }
 
-    /// Sets the style class of the [`TextInput`].
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
-        self
-    }
-
     /// Lays out the [`TextInput`], overriding its [`Value`] if provided.
     ///
     /// [`Renderer`]: text::Renderer
@@ -324,61 +299,10 @@ where
             ..placeholder_text
         });
 
-        if let Some(icon) = &self.icon {
-            let mut content = [0; 4];
+        let text = layout::Node::new(text_bounds)
+            .move_to(Point::new(padding.left, padding.top));
 
-            let icon_text = Text {
-                line_height: self.line_height,
-                content: icon.code_point.encode_utf8(&mut content) as &_,
-                font: icon.font,
-                size: icon.size.unwrap_or_else(|| renderer.default_size()),
-                bounds: Size::new(f32::INFINITY, text_bounds.height),
-                align_x: text::Alignment::Center,
-                align_y: alignment::Vertical::Center,
-                shaping: text::Shaping::Advanced,
-                wrapping: text::Wrapping::default(),
-            };
-
-            let _ = state.icon.update(icon_text);
-
-            let icon_width = state.icon.min_width();
-
-            let (text_position, icon_position) = match icon.side {
-                Side::Left => (
-                    Point::new(
-                        padding.left + icon_width + icon.spacing,
-                        padding.top,
-                    ),
-                    Point::new(padding.left, padding.top),
-                ),
-                Side::Right => (
-                    Point::new(padding.left, padding.top),
-                    Point::new(
-                        padding.left + text_bounds.width - icon_width,
-                        padding.top,
-                    ),
-                ),
-            };
-
-            let text_node = layout::Node::new(
-                text_bounds - Size::new(icon_width + icon.spacing, 0.0),
-            )
-            .move_to(text_position);
-
-            let icon_node =
-                layout::Node::new(Size::new(icon_width, text_bounds.height))
-                    .move_to(icon_position);
-
-            layout::Node::with_children(
-                text_bounds.expand(padding),
-                vec![text_node, icon_node],
-            )
-        } else {
-            let text = layout::Node::new(text_bounds)
-                .move_to(Point::new(padding.left, padding.top));
-
-            layout::Node::with_children(text_bounds.expand(padding), vec![text])
-        }
+        layout::Node::with_children(text_bounds.expand(padding), vec![text])
     }
 
     fn input_method<'b>(
@@ -468,25 +392,6 @@ where
             style.background,
         );
 
-        if self.icon.is_some() {
-            let icon_layout = children_layout.next().unwrap();
-
-            let icon = state.icon.raw();
-
-            renderer.fill_paragraph(
-                icon,
-                icon_layout.bounds().anchor(
-                    icon.min_bounds(),
-                    Alignment::Center,
-                    Alignment::Center,
-                ),
-                style.icon,
-                *viewport,
-            );
-        }
-
-        let text = value.to_string();
-
         let (cursor, offset, is_selecting) = if let Some(focus) = state
             .is_focused
             .as_ref()
@@ -575,7 +480,7 @@ where
         };
 
         let draw = |renderer: &mut Renderer, viewport| {
-            let paragraph = if text.is_empty()
+            let paragraph = if value.is_empty()
                 && state
                     .preedit
                     .as_ref()
@@ -626,7 +531,7 @@ where
                     Alignment::Start,
                     Alignment::Center,
                 ) + Vector::new(alignment_offset - offset, 0.0),
-                if text.is_empty() {
+                if value.is_empty() {
                     style.placeholder
                 } else {
                     style.value
@@ -708,12 +613,14 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let update_cache = |state, value| {
+        let is_secure = self.is_secure;
+        let update_cache = |state, value: &Value| {
+            let secure_value = is_secure.then(|| value.secure());
             replace_paragraph(
                 renderer,
                 state,
                 layout,
-                value,
+                secure_value.as_ref().unwrap_or(value),
                 self.font,
                 self.size,
                 self.line_height,
@@ -1338,6 +1245,7 @@ where
             },
             Event::Window(window::Event::Unfocused) => {
                 let state = state::<Renderer>(tree);
+                state.is_pasting = None;
 
                 if let Some(focus) = &mut state.is_focused {
                     focus.is_window_focused = false;
@@ -1460,36 +1368,11 @@ where
     }
 }
 
-/// The content of the [`Icon`].
-#[derive(Debug, Clone)]
-pub struct Icon<Font> {
-    /// The font that will be used to display the `code_point`.
-    pub font: Font,
-    /// The unicode code point that will be used as the icon.
-    pub code_point: char,
-    /// The font size of the content.
-    pub size: Option<Pixels>,
-    /// The spacing between the [`Icon`] and the text in a [`TextInput`].
-    pub spacing: f32,
-    /// The side of a [`TextInput`] where to display the [`Icon`].
-    pub side: Side,
-}
-
-/// The side of a [`TextInput`].
-#[derive(Debug, Clone)]
-pub enum Side {
-    /// The left side of a [`TextInput`].
-    Left,
-    /// The right side of a [`TextInput`].
-    Right,
-}
-
 /// The state of a [`TextInput`].
 #[derive(Debug, Default, Clone)]
 pub struct State<P: text::Paragraph> {
     value: paragraph::Plain<P>,
     placeholder: paragraph::Plain<P>,
-    icon: paragraph::Plain<P>,
     is_focused: Option<Focus>,
     is_dragging: Option<Drag>,
     is_pasting: Option<Value>,
@@ -1648,12 +1531,14 @@ fn offset<P: text::Paragraph>(
     }
 }
 
-/// prev: whether `value` reads right to left, by its first letter with a
+/// prev: whether `text` reads right to left, by its first letter with a
 /// direction.
-fn right_to_left(value: &Value) -> bool {
-    value
-        .to_string()
-        .chars()
+pub(crate) fn right_to_left(text: &str) -> bool {
+    right_to_left_chars(text.chars())
+}
+
+fn right_to_left_chars(mut chars: impl Iterator<Item = char>) -> bool {
+    chars
         .find_map(|c| {
             let code = c as u32;
             if matches!(
@@ -1677,7 +1562,7 @@ fn right_to_left(value: &Value) -> bool {
 /// prev: the cursor position at the text's left edge, for presses left of
 /// the text: its start, or its end in right to left text.
 fn left_edge(value: &Value, is_secure: bool) -> usize {
-    if !is_secure && right_to_left(value) {
+    if !is_secure && value.is_right_to_left() {
         value.len()
     } else {
         0
@@ -1687,7 +1572,7 @@ fn left_edge(value: &Value, is_secure: bool) -> usize {
 /// prev: the arrow key that moves the cursor the way it points: in right to
 /// left text, logically backwards is to the right.
 fn visual_arrows(key: &keyboard::Key, value: &Value) -> keyboard::Key {
-    let right_to_left = right_to_left(value);
+    let right_to_left = value.is_right_to_left();
     match key.as_ref() {
         keyboard::Key::Named(key::Named::ArrowLeft) if right_to_left => {
             keyboard::Key::Named(key::Named::ArrowRight)
@@ -1696,6 +1581,26 @@ fn visual_arrows(key: &keyboard::Key, value: &Value) -> keyboard::Key {
             keyboard::Key::Named(key::Named::ArrowLeft)
         }
         _ => key.clone(),
+    }
+}
+
+#[test]
+fn arrows_and_left_edge_follow_the_first_strong_character() {
+    let left = keyboard::Key::Named(key::Named::ArrowLeft);
+    let right = keyboard::Key::Named(key::Named::ArrowRight);
+    for (text, rtl) in [
+        ("", false),
+        ("abc", false),
+        ("… 123 שלום", true),
+        ("العربية", true),
+    ] {
+        let value = Value::new(text);
+        assert_eq!(left_edge(&value, false), if rtl { value.len() } else { 0 });
+        assert_eq!(left_edge(&value, true), 0);
+        assert_eq!(
+            &visual_arrows(&left, &value),
+            if rtl { &right } else { &left },
+        );
     }
 }
 

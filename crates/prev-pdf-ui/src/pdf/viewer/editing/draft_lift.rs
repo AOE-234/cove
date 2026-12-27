@@ -99,7 +99,7 @@ impl PdfViewer {
         let id = annotation.id.clone();
         let mode = self.paper_mode();
         let ink = paper::moving_ink(annotation, mode);
-        let images = self.image_edits(page).to_vec();
+        let images = self.screen_edits(page).to_vec();
         self.picture(
             None,
             async move {
@@ -308,7 +308,7 @@ impl PdfViewer {
         let pool = std::sync::Arc::clone(&self.pool);
         let mode = self.paper_mode();
         let ink = paper::moving_ink(&shaped, mode);
-        let images = self.image_edits(page).to_vec();
+        let images = self.screen_edits(page).to_vec();
         let opaque = matches!(shaped.kind, Kind::Markup { .. });
         self.picture(
             None,

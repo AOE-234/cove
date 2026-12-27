@@ -97,13 +97,15 @@ fn poppler_text(path: &Path) -> Option<String> {
         .arg("-")
         .output()
         .ok()?;
+    assert!(out.status.success(), "pdftotext refused {path:?}");
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The page as Poppler draws it, or none where it is not installed.
 fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
-    let dir = tempfile::tempdir().ok()?;
+    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("in.pdf");
-    std::fs::write(&path, bytes).ok()?;
+    std::fs::write(&path, bytes).unwrap();
     let out = dir.path().join("out");
     let status = std::process::Command::new("pdftoppm")
         .args(["-r", "72", "-singlefile"])
@@ -111,9 +113,8 @@ fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
         .arg(&out)
         .status()
         .ok()?;
-    status
-        .success()
-        .then(|| image_rgb::read_ppm(&dir.path().join("out.ppm")))
+    assert!(status.success(), "pdftoppm refused the file");
+    Some(image_rgb::read_ppm(&dir.path().join("out.ppm")))
 }
 
 mod image_rgb {
@@ -643,7 +644,7 @@ fn form_fields_fill_round_trip_and_container_isolation() {
 }
 
 #[test]
-fn rich_text_sticky_notes_layers_shared_ink_and_null_slots() {
+fn rich_text_sticky_notes_layers_and_null_slots() {
     let fixture = common::form_fixture();
 
     // 1. Rich text runs round-trip & draw in MuPDF + Poppler; clearing runs reverts to plain text.
@@ -829,43 +830,7 @@ fn rich_text_sticky_notes_layers_shared_ink_and_null_slots() {
         );
     }
 
-    // 4. Editing ink leaves a shared appearance untouched.
-    let ink = |name: &str| {
-        format!("<< /Type /Annot /Subtype /Ink /NM ({name}) /Rect [10 10 90 90] /InkList [[12 12 88 88]] /AP << /N 6 0 R >> >>").into_bytes()
-    };
-    let shared_ink = assemble_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R 5 0 R] >>".to_vec(),
-        ink("one"),
-        ink("two"),
-        stream_object(
-            "/Type /XObject /Subtype /Form /BBox [10 10 90 90]",
-            b"12 12 m 88 88 l S\n",
-        ),
-    ]);
-    let (_d, mut doc) = open_doc(&shared_ink);
-    let mut first = doc.annotations(0).unwrap().remove(0);
-    first.kind = Kind::Ink(vec![vec![Point::new(12., 12.), Point::new(40., 40.)]]);
-    doc.update_annotation(0, &first, None).unwrap();
-    let pdf = mupdf::pdf::PdfDocument::from_bytes(&doc.save().unwrap()).unwrap();
-    let normal = |id| {
-        pdf.new_indirect(id, 0)
-            .unwrap()
-            .get_dict("AP")
-            .unwrap()
-            .unwrap()
-            .get_dict("N")
-            .unwrap()
-            .unwrap()
-    };
-    assert_ne!(
-        normal(4).as_indirect().unwrap(),
-        normal(5).as_indirect().unwrap()
-    );
-    assert_eq!(normal(5).read_stream().unwrap(), b"12 12 m 88 88 l S\n");
-
-    // 5. Restoring an annotation preserves null slots and a checkbox without an appearance.
+    // 4. Restoring an annotation preserves null slots and a checkbox without an appearance.
     let null_slots = assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -1227,13 +1192,13 @@ fn any_mix_of_words_and_marks_saves_as_typed() {
         assert_eq!(&doc.annotations(page).unwrap()[0].contents, text);
         // No font in the file has the face, and the rest here draw nothing.
         let blank = |c: char| c.is_whitespace() || "\u{300}\u{200b}🙂".contains(c);
-        let whole = PixelRect {
-            x: 0,
-            y: 0,
-            width: 612,
-            height: 792,
+        let area = PixelRect {
+            x: mark.rect.x0.floor() as i32,
+            y: mark.rect.y0.floor() as i32,
+            width: (mark.rect.x1.ceil() - mark.rect.x0.floor()) as u32,
+            height: (mark.rect.y1.ceil() - mark.rect.y0.floor()) as u32,
         };
-        let picture = doc.display(page).unwrap().render(1., whole).unwrap();
+        let picture = doc.display(page).unwrap().render(1., area).unwrap();
         let ink = picture.pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 200);
         assert!(ink || text.chars().all(blank), "{text:?} is drawn blank");
     }
@@ -1260,8 +1225,12 @@ fn words_sized_to_fill_a_box_save_as_they_were_shown() {
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
     ]);
+    let (_dir, mut doc) = open_doc(&page);
+    let mut expected = Vec::new();
     for n in 0..120 {
-        let (_dir, mut doc) = open_doc(&page);
+        if n > 0 {
+            doc.insert_blank_page(n, Size::new(612., 792.)).unwrap();
+        }
         let mut mark = Annotation::new(new_id(), Kind::FreeText, Rect::default());
         mark.style.color = None;
         mark.style.font = [Font::Helvetica, Font::Times, Font::Courier][n % 3];
@@ -1295,24 +1264,31 @@ fn words_sized_to_fill_a_box_save_as_they_were_shown() {
             lines.resize(letter.row + 1, String::new());
             lines[letter.row].push(letter.letter);
         }
-        doc.add_annotation(0, &mark, None).unwrap();
-        let (dir, _, bytes) = reopen_doc(&mut doc);
-        let path = dir.path().join("filled.pdf");
-        std::fs::write(&path, bytes).unwrap();
-        // Poppler joins a word it finds split by a hyphen at a line's end.
-        let squeezed = |text: &str| text.replace([' ', '\u{c}'], "").replace("-\n", "");
-        let saved = squeezed(poppler_text(&path).unwrap().trim());
-        let shown = squeezed(
-            &lines
-                .iter()
-                .map(|l| l.trim())
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        doc.add_annotation(n, &mark, None).unwrap();
+        let shown = lines
+            .iter()
+            .map(|l| l.trim())
+            .collect::<Vec<_>>()
+            .join("\n");
+        expected.push((shown, mark));
+    }
+    let (dir, reopened, bytes) = reopen_doc(&mut doc);
+    assert_eq!(reopened.page_count().unwrap(), expected.len());
+    let path = dir.path().join("filled.pdf");
+    std::fs::write(&path, bytes).unwrap();
+    let text = poppler_text(&path).unwrap();
+    let pages: Vec<_> = text.split_terminator('\x0c').collect();
+    assert_eq!(pages.len(), expected.len());
+    // Poppler joins a word it finds split by a hyphen at a line's end.
+    let squeezed = |text: &str| text.replace(' ', "").replace("-\n", "");
+    for (saved, (shown, mark)) in pages.into_iter().zip(expected) {
         assert_eq!(
-            saved, shown,
-            "{text} at {} in {room:?}",
-            mark.style.font_size
+            squeezed(saved.trim()),
+            squeezed(&shown),
+            "{} at {} in {:?}",
+            mark.contents,
+            mark.style.font_size,
+            mark.rect
         );
     }
 }

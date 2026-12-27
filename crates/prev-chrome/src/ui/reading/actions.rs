@@ -16,6 +16,8 @@ pub enum PageAction {
     SelectAll,
     Export,
     ExportFlattened,
+    /// Without highlights, notes or markup.
+    ExportClean,
     /// Asks before applying redactions.
     Redact,
 }

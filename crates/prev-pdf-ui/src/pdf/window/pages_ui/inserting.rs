@@ -126,6 +126,9 @@ impl PdfWindow {
         self.pending_inserts
             .retain(|pending| pending.ready.is_none() || pending.base_map == current_map);
         if self.pending_inserts.len() < before_len {
+            if self.pending_inserts.is_empty() {
+                self.insert_at = None;
+            }
             self.notice = Some(crate::fl!("pages-insert-cancelled"));
         }
         while let Some(pos) = self
@@ -147,10 +150,7 @@ impl PdfWindow {
             }
             let result = pending.ready.expect("checked ready");
             let documents = match result {
-                Ok(documents) => {
-                    self.insert_failed = false;
-                    documents
-                }
+                Ok(documents) => documents,
                 Err(error) => {
                     self.notice = Some(crate::fl!("pages-read-failed", error = error));
                     self.insert_failed = true;

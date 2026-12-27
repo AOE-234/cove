@@ -58,6 +58,15 @@ const LEGACY_NOTES: [Rgb; 6] = [
     Rgb::from_rgb8(0x4f, 0x4a, 0x45),
 ];
 
+/// What a swatch is called: a color of the reader's own goes by its code.
+pub(super) fn swatch_name(color: Rgb, default: Rgb, name: &str) -> String {
+    if color == default {
+        name.to_owned()
+    } else {
+        crate::ui::color_picker::format_hex(color.channels())
+    }
+}
+
 use iced::widget::{button, container, space};
 use iced::{Color, Element};
 

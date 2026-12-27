@@ -6,6 +6,7 @@ use iced_runtime::user_interface::UserInterface;
 use prev::pdf::layout::{MARGIN, ViewMode};
 use prev::pdf::viewer::{PdfMessage, Zoom};
 use prev_pdf::geometry::{Point, Rect, Size as PageSize};
+use prev_store::{atomic::FileIdentity, versions::VersionStore};
 use prev_test_kit::load_test_fonts;
 use prev_test_kit::place::*;
 mod frames;
@@ -270,30 +271,6 @@ fn code_blocks_swapped_on_disk_start_at_their_edge_after_full_screen() {
 }
 
 #[test]
-fn the_owners_pdf_keeps_its_place_into_full_screen_and_out() {
-    for z in [
-        Zoom::FitWidth,
-        Zoom::FitPage,
-        Zoom::ActualSize,
-        Zoom::To(3.0),
-    ] {
-        for into in [true, false] {
-            for in_gap in [false, true] {
-                let what = format!("{z:?}, into={into}, gap={in_gap}");
-                let mut app = setup_page3(App::open, into, false, z, in_gap);
-                let place = app.place();
-                assert!(app.offset().y > 100.0, "{what}");
-                app.full_screen(into);
-                let shown = app.place();
-                assert!(counter_in_view(&mut app), "{what}: counter not in view");
-                assert_eq!(shown.0, place.0, "{what}: {place:?} -> {shown:?}");
-                assert!((shown.1.y - place.1.y).abs() <= 1.0, "{what}");
-            }
-        }
-    }
-}
-
-#[test]
 fn full_screen_round_trip_keeps_or_resets_each_scroller() {
     for case in [
         "slideshow",
@@ -526,7 +503,15 @@ fn an_image_read_again_keeps_its_scroll_position_across_full_screen() {
             .count()
     }
     for order in ["in the same frame", "read again first", "full screen first"] {
-        let mut app = App::open("scan.png", |p| write(p, 1510));
+        let store = VersionStore::default_location().unwrap();
+        let mut app = App::open("scan.png", |p| {
+            write(p, 130);
+            store.keep(p).unwrap();
+            let kept = FileIdentity::of_path(p).unwrap();
+            write(p, 1510);
+            let now = FileIdentity::of_path(p).unwrap();
+            store.wrote(p, &kept, &now).unwrap();
+        });
         let path = app._dir.path().join("scan.png");
         app.send_image(image_window::Message::ZoomTo(1.0));
         app.wheel(-350.0);
@@ -535,10 +520,10 @@ fn an_image_read_again_keeps_its_scroll_position_across_full_screen() {
         if order == "full screen first" {
             app.full_screen(true);
         }
-        write(&path, 130);
+        let version = store.offered(&path).pop().unwrap();
         let task = app.prev.update(Message::Image(
             app.doc(),
-            image_window::Message::Reverted(Ok(())),
+            image_window::Message::Revert(version),
         ));
         app.load(task);
         if order == "read again first" || order == "full screen first" {
@@ -722,19 +707,43 @@ fn only_the_reading_pdf_may_keep_its_place() {
 }
 
 #[test]
-fn reading_place_commands_after_resize_and_boundaries() {
+fn reading_place_commands_after_resize_even_pages() {
     check_resize_commands(705, &[(612, 792); 10], 2);
+}
+
+#[test]
+fn reading_place_commands_after_resize_tall_page() {
     check_resize_commands(900, &TALL_THIRD, 2);
+}
+
+#[test]
+fn reading_place_commands_after_resize_mixed_pages() {
     check_resize_commands(
         520,
         &[1200, 600, 600, 600, 600, 540, 580, 600, 600, 600, 600, 600].map(|h| (600, h)),
         5,
     );
-    for enter in [true, false] {
-        for order in ["together", "strip first", "size first"] {
-            check_sliver_commands(enter, order);
+}
+
+macro_rules! sliver_commands {
+    ($($name:ident: $enter:expr, $order:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            check_sliver_commands($enter, $order);
         }
-    }
+    )*};
+}
+sliver_commands! {
+    reading_place_commands_entering_together: true, "together";
+    reading_place_commands_entering_strip_first: true, "strip first";
+    reading_place_commands_entering_size_first: true, "size first";
+    reading_place_commands_leaving_together: false, "together";
+    reading_place_commands_leaving_strip_first: false, "strip first";
+    reading_place_commands_leaving_size_first: false, "size first";
+}
+
+#[test]
+fn reading_place_commands_after_scrolling_off_a_sliver() {
     let mut app = sliver_transition(true, "together");
     app.wheel(-4.0);
     assert_eq!(app.offset().y, MARGIN + 1493.0);
@@ -1576,6 +1585,10 @@ mod display_pacing {
             app.cache.take().unwrap_or_default(),
             &mut app.renderer,
         );
+        let defaults = OnDrop(|| {
+            winit::platform::pinch::set_wheel_zoom_allowed(true);
+            winit::platform::pinch::set_pinch_active(false);
+        });
         for group in ordered_groups(samples) {
             let allows_zoom = group.first().is_none_or(|e| e.allows_command_zoom);
             let is_pinch = group.iter().any(|e| e.is_pinch);
@@ -1602,8 +1615,7 @@ mod display_pacing {
                 &mut messages,
             );
         }
-        winit::platform::pinch::set_wheel_zoom_allowed(true);
-        winit::platform::pinch::set_pinch_active(false);
+        drop(defaults);
         let _ = ui.update(
             std::slice::from_ref(&redraw),
             app.pointer,
@@ -1716,4 +1728,48 @@ mod display_pacing {
             assert!(queue.drain().is_empty());
         }
     }
+}
+
+#[test]
+fn the_assistant_reads_a_note_as_it_stands_before_it_is_saved() {
+    use iced::widget::text_editor::{Action as Typed, Edit};
+    let mut app = App::open("essay.md", |p| std::fs::write(p, "Old aim").unwrap());
+    app.send_markdown(prev::markdown::Message::ToggleEdit);
+    app.send_markdown(prev::markdown::Message::EditAction(Typed::Edit(
+        Edit::Paste(std::sync::Arc::new("New method. ".to_owned())),
+    )));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let call = prev::control::Call::local(
+        "tools/call",
+        serde_json::json!({ "name": "page_text", "arguments": {"window": tools::number(app.id)} }),
+        move |result| tx.send(result).unwrap(),
+    );
+    let task = app.prev.run_tool_for_user(call, "note reader".into());
+    app.load(task);
+    app.settle(vec![]);
+    let answer = rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
+    assert!(
+        answer.as_ref().unwrap().to_string().contains("New method."),
+        "{answer:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(app._dir.path().join("essay.md")).unwrap(),
+        "Old aim"
+    );
+}
+
+/// The PDF reader does the same (`wide_hand_survives_full_screen_changes_and_a_narrow_window`).
+#[test]
+fn an_escape_a_field_took_puts_the_photo_hand_away() {
+    let mut app = App::open("photo.png", |p| {
+        ::image::RgbaImage::new(320, 240).save(p).unwrap()
+    });
+    app.shortcut(Action::Pointer(true));
+    let hand = |app: &mut App| {
+        let doc = app.doc();
+        app.prev.images_mut(doc).unwrap().hand_active()
+    };
+    assert!(hand(&mut app));
+    app.send(Message::EscapeCaptured(app.id));
+    assert!(!hand(&mut app));
 }

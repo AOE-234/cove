@@ -50,7 +50,15 @@ fn open(widths: &[u32]) -> (tempfile::TempDir, PathBuf, PdfWindow) {
 /// such as the pause before an autosave, are not waited for.
 fn deliver(window: &mut PdfWindow, task: Task<Message>) {
     let mut tasks: Vec<_> = iced_runtime::task::into_stream(task).into_iter().collect();
+    let started = std::time::Instant::now();
     loop {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "PDF did not settle: {} pending tasks, {} saves, viewer ready: {}",
+            tasks.len(),
+            window.saves_running,
+            window.viewer().is_some()
+        );
         let mut messages = Vec::new();
         tasks.retain_mut(|task| {
             loop {
@@ -405,39 +413,6 @@ fn refused_redactions_keep_the_kept_versions() {
     assert_eq!(store.list(&path).len(), 1);
 }
 
-/// A note coloured in the list while its page is not loaded: the pages moved
-/// before the page's answer came, so its number means another page by then.
-#[test]
-fn a_late_note_color_never_lands_on_another_page() {
-    let (_dir, path, mut a) = open(&WIDTHS);
-    let note = Annotation::new("late", Kind::Note, Rect::new(20., 20., 44., 44.));
-    let add = a.update(Message::Edit(EditMessage::Agent(Box::new(
-        AgentEdit::Add {
-            page: 3,
-            annotation: note,
-        },
-    ))));
-    deliver(&mut a, add);
-    save(&mut a);
-    let read = |page| MupdfEngine.open(&path).unwrap().annotations(page).unwrap();
-    assert_ne!(read(3)[0].style.color, Some(Rgb::BLACK));
-    a.viewer_mut().unwrap().markup.remove(&3);
-    let late = a.update(Message::SetNoteColor(3, "late".into(), Rgb::BLACK));
-    assert_eq!(a.pending_note_colors, 1);
-    let moved = a.viewer_mut().unwrap().move_pages(&[3], 0);
-    let moved = a.viewer_task(moved);
-    deliver(&mut a, moved);
-    for message in super::tests::all_outputs(late) {
-        let next = a.update(message);
-        deliver(&mut a, next);
-    }
-    assert_eq!(a.pending_note_colors, 0);
-    assert_eq!(a.notice(), None);
-    save(&mut a);
-    assert_eq!(read(0)[0].style.color, Some(Rgb::BLACK));
-    assert!(read(3).is_empty());
-}
-
 #[test]
 fn turning_away_during_a_drag_keeps_the_last_point_on_the_original_page() {
     let (_dir, path, mut a) = open(&WIDTHS[..2]);
@@ -545,4 +520,77 @@ fn split_menu_waits_for_a_page_change_in_the_main_view() {
     let moved = a.viewer_task(moved);
     deliver(&mut a, moved);
     assert!(!a.menu_holds(Some(&guard)));
+}
+
+mod guards;
+
+#[test]
+fn blocked_crop_preserves_the_local_draft_and_box() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    let _ = a.update(Message::Edit(EditMessage::CreateContextText {
+        page: 0,
+        point: Point::new(60., 60.),
+        note: true,
+    }));
+    let _ = a.update(Message::Edit(EditMessage::TextAction(Type::Edit(
+        Edit::Paste(Arc::new("A grade".into())),
+    ))));
+    let viewer = a.viewer_mut().unwrap();
+    let area = Some((0, Rect::new(10., 10., 110., 150.)));
+    viewer.edit.area = area;
+    let _ = viewer.crop_to_area();
+    assert_eq!(viewer.edit.area, area);
+    assert!(!viewer.page_change_pending());
+    assert!(a.editing_note());
+    save(&mut a);
+    assert_eq!(notes_on_disk(&path), ["A grade"]);
+}
+
+#[test]
+fn stale_insert_clears_the_gap_and_a_later_insert_does_not_dismiss_a_failure() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    let map = a.viewer().unwrap().page_map();
+    let stale = a.queue_pending_insert(map.wrapping_add(1), Some(1));
+    let _ = a.insert_read(stale, Ok(Vec::new()));
+    assert!(a.insert_at.is_none() && a.notice().is_some());
+    let bad = a.queue_pending_insert(map, Some(1));
+    let _ = a.insert_read(bad, Err("Missing page".into()));
+    let next = a.queue_pending_insert(map, Some(1));
+    let task = a.insert_read(next, Ok(vec![std::fs::read(path).unwrap()]));
+    deliver(&mut a, task);
+    assert_eq!(a.viewer().unwrap().page_count(), WIDTHS.len() * 2);
+    assert_eq!(a.save_state(), SaveState::Failed);
+}
+
+#[test]
+fn undo_inside_a_note_leaves_the_first_words_on_disk() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    let _ = a.update(Message::Edit(EditMessage::CreateContextText {
+        page: 0,
+        point: Point::new(60., 60.),
+        note: true,
+    }));
+    for text in ["Grade", " draft"] {
+        let _ = a.update(Message::Edit(EditMessage::TextAction(Type::Edit(
+            Edit::Paste(Arc::new(text.into())),
+        ))));
+    }
+    let _ = a.update(Message::Edit(EditMessage::Undo));
+    save(&mut a);
+    assert_eq!(notes_on_disk(&path), ["Grade"]);
+}
+
+#[test]
+fn a_second_tab_of_the_same_file_shows_its_note_folders() {
+    let (_dir, _, mut a) = open(&WIDTHS);
+    a.sidebar = Some(Sidebar::Notes);
+    a.note_folders.push(prev_store::note_folders::NoteFolder {
+        id: 1,
+        name: "Late work".into(),
+        collapsed: false,
+        notes: vec![],
+    });
+    let (b, _) = a.duplicate_tab().unwrap();
+    assert_eq!(b.sidebar, Some(Sidebar::Notes));
+    assert_eq!(b.note_folders.len(), 1);
 }

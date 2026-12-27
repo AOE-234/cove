@@ -26,9 +26,12 @@ pub(super) fn page() -> iced::widget::Column<'static, Message> {
         .lines()
         .filter(|line| !line.is_empty())
         .fold(column![title].spacing(12), |page, line| {
-            page.push(match line.strip_prefix("## ") {
-                Some(heading) => component::section(heading),
-                None => item(line),
+            page.push(if let Some(version) = line.strip_prefix("## ") {
+                component::section(version)
+            } else if let Some(kind) = line.strip_prefix("### ") {
+                ui::aligned(ui::styled(kind, Type::TitleSmall))
+            } else {
+                item(line)
             })
         })
 }

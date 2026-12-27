@@ -64,15 +64,21 @@ impl Linear {
     /// Any stop added after the 8th will be silently ignored.
     pub fn add_stop(mut self, offset: f32, color: Color) -> Self {
         if offset.is_finite() && (0.0..=1.0).contains(&offset) {
-            let (Ok(index) | Err(index)) =
+            let position =
                 self.stops.binary_search_by(|stop| match stop {
                     None => Ordering::Greater,
                     Some(stop) => stop.offset.partial_cmp(&offset).unwrap(),
                 });
 
-            if index < 8 {
-                self.stops[index] = Some(ColorStop { offset, color });
-            }
+            let index = match position {
+                Ok(i) => i,
+                Err(i) if self.stops.last() == Some(&None) => {
+                    self.stops[i..].rotate_right(1);
+                    i
+                }
+                Err(_) => return self,
+            };
+            self.stops[index] = Some(ColorStop { offset, color });
         } else {
             log::warn!("Gradient: ColorStop must be within 0.0..=1.0 range.");
         };
@@ -174,4 +180,12 @@ fn pack_f16s(f: [f16; 2]) -> u32 {
     let two = f[1].to_bits() as u32;
 
     one | two
+}
+
+#[test]
+fn adding_an_earlier_stop_keeps_the_later_color() {
+    let gradient = Linear::new(Point::ORIGIN, Point::new(1.0, 0.0))
+        .add_stop(1.0, Color::BLACK)
+        .add_stop(0.0, Color::WHITE);
+    assert_eq!(gradient.stops[1].map(|stop| stop.color), Some(Color::BLACK));
 }

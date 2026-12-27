@@ -1,6 +1,7 @@
 //! The markup toolbar and its menus, text and form editors over the page,
 //! the notes sidebar, and the signature library and its dialog.
 
+mod note_color;
 mod notes_sidebar;
 mod page_editors;
 mod signatures;

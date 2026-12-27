@@ -1,182 +1,9 @@
-//! Editing controls, conflict banners and save sheets.
+//! The editor, conflict banners and save sheets.
 use super::*;
 use iced::widget::column;
+use iced::widget::text_editor::{Binding, KeyPress};
 
 impl MarkdownWindow {
-    pub(crate) fn edit_strip(&self, width: f32) -> Element<'_, Message> {
-        use crate::edit::EditPane;
-        let dirty = self.edit.is_dirty();
-        let status_label = if self.edit.saving {
-            crate::fl!("markdown-saving")
-        } else if dirty {
-            crate::fl!("markdown-edited")
-        } else {
-            crate::fl!("markdown-saved")
-        };
-        let left = row![
-            text(crate::fl!("markdown-editing"))
-                .size(12)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..ui::font::TEXT
-                })
-                .style(|t| text::Style {
-                    color: Some(bar::ink(t)),
-                }),
-            text(status_label).size(12).style(|t| text::Style {
-                color: Some(bar::paper_hint(t)),
-            }),
-        ]
-        .spacing(8)
-        .align_y(Center);
-
-        let allow_split = width >= 900.0
-            || self.split_orientation == prev_store::settings::SplitOrientation::Horizontal;
-        let effective_pane = if !allow_split && self.edit.pane == EditPane::Split {
-            EditPane::Source
-        } else {
-            self.edit.pane
-        };
-        let mut segs = row![].spacing(2).align_y(Center);
-        let seg = |label: String, pane: EditPane| {
-            let active = effective_pane == pane;
-            button(container(text(label).size(11.5)).center_x(64).center_y(24))
-                .width(64)
-                .height(24)
-                .padding(0)
-                .on_press(Message::SetEditPane(pane))
-                .style(move |t, status| bar::segment_style(t, status, active))
-        };
-        segs = segs.push(seg(crate::fl!("markdown-source"), EditPane::Source));
-        if allow_split {
-            segs = segs.push(seg(crate::fl!("markdown-split"), EditPane::Split));
-        }
-        segs = segs.push(seg(crate::fl!("markdown-preview"), EditPane::Preview));
-        let panes: &[EditPane] = if allow_split {
-            &[EditPane::Source, EditPane::Split, EditPane::Preview]
-        } else {
-            &[EditPane::Source, EditPane::Preview]
-        };
-        let chosen = panes.iter().position(|&pane| pane == effective_pane);
-        let switcher_box = container(bar::pill::track(segs, panes.len(), chosen))
-            .padding(2)
-            .style(|t| {
-                let s = ui::Scheme::of(t);
-                container::Style::default()
-                    .background(s.tab_well)
-                    .border(iced::border::rounded(8))
-            });
-        let switcher: Element<'_, Message> = if effective_pane == EditPane::Split {
-            let next = self.split_orientation.toggled();
-            let (sym, tip) = match self.split_orientation {
-                prev_store::settings::SplitOrientation::Vertical => {
-                    ("rectangle.split.1x2", "Switch to Top & Bottom Split")
-                }
-                prev_store::settings::SplitOrientation::Horizontal => {
-                    ("rectangle.split.2x1", "Switch to Side by Side Split")
-                }
-            };
-            let flip = bar::hover(
-                button(
-                    container(bar::sf_symbol(
-                        sym,
-                        Icon::TwoPager,
-                        12.0,
-                        14,
-                        false,
-                        bar::SymbolTint::Ink,
-                    ))
-                    .center(24),
-                )
-                .width(26)
-                .height(26)
-                .padding(0)
-                .on_press(Message::SetSplitOrientation(next))
-                .style(|t, status| bar::menu_row_style(t, status, false)),
-                tip.to_owned(),
-            );
-            row![switcher_box, flip].spacing(6).align_y(Center).into()
-        } else {
-            switcher_box.into()
-        };
-
-        let done_btn = button(container(text(crate::fl!("reading-done")).size(12)).center_y(24))
-            .height(24)
-            .padding([0, 10])
-            .on_press(Message::ToggleEdit)
-            .style(|t, status| bar::menu_row_style(t, status, false));
-
-        let can_save = dirty && !self.edit.saving;
-        let save_btn = bar::hover(
-            button(
-                container(text(crate::fl!("menu-save")).size(12).font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..ui::font::TEXT
-                }))
-                .center_y(24),
-            )
-            .height(24)
-            .padding([0, 12])
-            .on_press_maybe(can_save.then_some(Message::SaveEdit))
-            .style(move |t, status| {
-                let s = ui::Scheme::of(t);
-                let (bg, fg) = if !can_save {
-                    (s.tool_sel, s.disabled)
-                } else {
-                    match status {
-                        button::Status::Hovered => (s.filled_hover, s.on_filled),
-                        button::Status::Pressed => (s.filled_pressed, s.on_filled),
-                        _ => (s.filled, s.on_filled),
-                    }
-                };
-                button::Style {
-                    background: Some(bg.into()),
-                    text_color: fg,
-                    border: iced::border::rounded(7),
-                    ..button::Style::default()
-                }
-            }),
-            format!(
-                "{}  {}",
-                crate::fl!("menu-save"),
-                crate::shortcuts::label(Action::Save).unwrap_or_else(|| "⌘S".to_owned())
-            ),
-        );
-
-        let right = row![done_btn, save_btn].spacing(6).align_y(Center);
-        let strip = container(
-            row![
-                left,
-                space().width(Fill),
-                switcher,
-                space().width(Fill),
-                right
-            ]
-            .align_y(Center),
-        )
-        .width(Fill)
-        .height(36)
-        .padding([0, 14])
-        .align_y(Center)
-        .style(|t| {
-            let s = ui::Scheme::of(t);
-            container::Style::default()
-                .background(s.chrome)
-                .border(iced::Border {
-                    color: s.outline_variant,
-                    width: 0.0,
-                    radius: 0.0.into(),
-                })
-        });
-        column![
-            strip,
-            container(space()).width(Fill).height(1).style(
-                |t| container::Style::default().background(ui::Scheme::of(t).outline_variant)
-            )
-        ]
-        .into()
-    }
-
     pub(crate) fn external_change_banner(&self) -> Element<'_, Message> {
         let banner_text = crate::fl!("file-changed-banner", file = self.filename());
         let show_theirs =
@@ -248,6 +75,7 @@ impl MarkdownWindow {
                 left: 32.0,
             })
             .on_action(Message::EditAction)
+            .key_binding(typed)
             .highlight_with::<MarkdownHighlighter>(hl_settings, format_token)
             .style(|t, _| {
                 let s = ui::Scheme::of(t);
@@ -315,15 +143,10 @@ impl MarkdownWindow {
         }
     }
 
-    pub(crate) fn with_edit_sheets<'a>(
-        &'a self,
-        base: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        let Some(scope) = self.edit_sheet_id() else {
-            return base;
-        };
-        let base = ui::bound::Bound::new((), base).block_keyboard(true);
-        let sheet_card = |title: String, detail: String, actions: Element<'a, Message>| {
+    /// The question about edits in front of the page, if there is one.
+    pub(crate) fn edit_sheet(&self) -> Option<Element<'_, Message>> {
+        let scope = self.edit_sheet_id()?;
+        let sheet_card = |title: String, detail: String, actions: Element<'static, Message>| {
             let card = container(
                 column![
                     text(title)
@@ -415,7 +238,7 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return stack![base, sheet].into();
+            return Some(sheet);
         }
         if self.edit.conflict_sheet {
             let sheet = sheet_card(
@@ -435,7 +258,7 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return stack![base, sheet].into();
+            return Some(sheet);
         }
         if self.edit.pending_leave.is_some() {
             let sheet = sheet_card(
@@ -463,9 +286,9 @@ impl MarkdownWindow {
                 .align_y(Center)
                 .into(),
             );
-            return stack![base, sheet].into();
+            return Some(sheet);
         }
-        base.into()
+        self.edit.revert.as_ref().map(|r| self.revert_sheet(r))
     }
 
     pub(crate) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {
@@ -477,6 +300,16 @@ impl MarkdownWindow {
         };
         bar::modal::tips(base, tips, Message::Tips(false))
     }
+}
+
+/// What a key does in the source. One that runs a command types nothing, and
+/// goes on to run it.
+pub(super) fn typed(press: KeyPress) -> Option<Binding<Message>> {
+    use crate::shortcuts::lookup_editing;
+    let command = press.modifiers.macos_command()
+        || press.modifiers.alt() && lookup_editing(&press.key, press.modifiers).is_some();
+    Binding::from_key_press(press)
+        .filter(|binding| !command || !matches!(binding, Binding::Insert(_) | Binding::Sequence(_)))
 }
 
 /// Everyday tips, then More Tips.

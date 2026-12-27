@@ -28,9 +28,9 @@ pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mk
 /// Every file extension prev opens.
 pub const EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "avif", "heic", "heif", "bmp",
-    "ico", "tif", "tiff", "jp2", "svg", "svgz", "md", "markdown", "3fr", "arw", "cr2", "cr3",
-    "crw", "dcr", "dng", "erf", "iiq", "kdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "pef",
-    "raf", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
+    "ico", "tif", "tiff", "jp2", "svg", "svgz", "md", "markdown", "mdown", "mkd", "mkdn", "3fr",
+    "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "iiq", "kdc", "mef", "mos", "mrw", "nef",
+    "nrw", "orf", "pef", "raf", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
 
 pub fn detect_path(path: &Path) -> io::Result<Option<FileKind>> {
@@ -54,6 +54,11 @@ pub fn detect(header: &[u8], extension: Option<&str>) -> Option<FileKind> {
         }
         return Some(FileKind::Image(format));
     }
+    // Notes may quote a PDF's first line or an SVG tag near the top.
+    let markdown = extension.is_some_and(|ext| MARKDOWN_EXTENSIONS.contains(&ext));
+    if markdown && !header.starts_with(b"%PDF-") {
+        return Some(FileKind::Markdown);
+    }
     if is_pdf(header) {
         return Some(FileKind::Pdf);
     }
@@ -62,7 +67,6 @@ pub fn detect(header: &[u8], extension: Option<&str>) -> Option<FileKind> {
     }
 
     match extension {
-        Some(ext) if MARKDOWN_EXTENSIONS.contains(&ext) => Some(FileKind::Markdown),
         Some(_) if has_raw_extension => Some(FileKind::Image(ImageFormat::Raw)),
         _ => None,
     }
@@ -220,23 +224,15 @@ mod tests {
     fn extension_only_formats() {
         assert_eq!(detect(b"# Title\n", Some("md")), Some(Markdown));
         assert_eq!(detect(b"# Title\n", Some("MARKDOWN")), Some(Markdown));
-        assert_eq!(detect(b"# Title\n", Some("txt")), None);
-        assert_eq!(detect(b"", None), None);
-    }
-
-    #[test]
-    fn retired_formats_are_not_offered_or_detected() {
-        for (extension, bytes) in [
-            ("tga", &[0, 0, 2, 0][..]),
-            ("ppm", b"P6\n4 4\n255\n"),
-            ("pnm", b"P3\n1 1\n255\n"),
-            ("qoi", b"qoif\0\0\0\x01"),
-            ("hdr", b"#?RADIANCE\n"),
-            ("exr", &[0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0]),
-        ] {
-            assert!(!EXTENSIONS.contains(&extension));
-            assert_eq!(detect(bytes, Some(extension)), None);
+        for quoted in ["Starts with %PDF-1.7", "<svg width=\"10\">"] {
+            assert_eq!(detect(quoted.as_bytes(), Some("mkd")), Some(Markdown));
         }
+        assert_eq!(detect(b"%PDF-1.7\n", Some("md")), Some(Pdf));
+        assert_eq!(detect(b"# Title\n", Some("txt")), None);
+        for ext in MARKDOWN_EXTENSIONS {
+            assert!(EXTENSIONS.contains(ext), "{ext}");
+        }
+        assert_eq!(detect(b"", None), None);
     }
 
     #[test]

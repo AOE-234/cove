@@ -465,13 +465,14 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
 #[test]
 fn zoomed_out_and_fit_width_pages_keep_equal_margins_to_sidebar_and_scroll_track() {
     const TRACK: f32 = 8.0;
+    let mut h = Harness::new(WINDOW);
     for fit_width in [false, true] {
         for (screen, title_bar, height) in
             [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
         {
             for width in [860.0, 1100.0, 1512.0] {
-                let mut h = Harness::new(Size::new(width, height));
                 h.title_bar = title_bar;
+                h.resize(Size::new(width, height));
                 h.settle(vec![]);
                 for mode in [ViewMode::Continuous, ViewMode::TwoPages] {
                     h.deliver(vec![Message::Viewer(PdfMessage::SetMode(mode))]);
@@ -539,14 +540,15 @@ fn check_single_card(
 ) {
     load_card_fonts();
     let mut checked = 0;
+    let mut h = Harness::new(WINDOW);
     for width in [420.0, 560.0, 756.0, 1100.0, 1512.0] {
         for height in [320.0, 560.0, 982.0] {
             for sidebar in [false, true] {
-                let mut h = Harness::new(Size::new(width, height));
-                if sidebar {
-                    h.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
-                    h.settle(vec![]);
-                }
+                h.resize(Size::new(width, height));
+                h.deliver(vec![Message::ShowSidebar(
+                    sidebar.then_some(Sidebar::Thumbnails),
+                )]);
+                h.settle(vec![]);
                 h.drawn();
                 let canvas = h.pdf.canvas_bounds.get();
                 let case = format!("{width} × {height}, sidebar {sidebar}");
@@ -645,14 +647,15 @@ fn drop_cards_layout_targeting_and_single_card_overlays_fit_every_window_size() 
         .min_width()
     };
     let mut checked = 0;
+    let mut h = Harness::new(WINDOW);
     for width in [420.0, 480.0, 560.0, 640.0, 756.0, 900.0, 1100.0, 1512.0] {
         for height in [320.0, 400.0, 560.0, 800.0, 982.0] {
             for sidebar in [false, true] {
-                let mut h = Harness::new(Size::new(width, height));
-                if sidebar {
-                    h.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
-                    h.settle(vec![]);
-                }
+                h.resize(Size::new(width, height));
+                h.deliver(vec![Message::ShowSidebar(
+                    sidebar.then_some(Sidebar::Thumbnails),
+                )]);
+                h.settle(vec![]);
                 h.drawn();
                 let canvas = h.pdf.canvas_bounds.get();
                 let case = format!("{width} × {height}, sb={sidebar}");

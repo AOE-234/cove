@@ -22,6 +22,8 @@ use customize::{BarLayout, Customize, Item, Layout, TargetBar, place_zones};
 use doc::measure;
 use iced::widget::{button, text as label};
 
+/// Clear window under a menu as tall as the window allows.
+const MENU_EDGE: f32 = 10.;
 const POPOVER_GAP: f32 = 6.; // standard gap below reading bar anchor (matches popover.rs)
 /// Search's narrowest width, still showing the word "Search".
 const SEARCH_MIN: f32 = 90.;
@@ -80,20 +82,6 @@ const KEPT: usize = 3;
 /// spaces around it, the name and Search keeps at least this much, ink to
 /// ink, so the bar never looks crowded for it.
 const ZOOM_SPACE: f32 = 40.;
-#[cfg(test)]
-const HIDE_FIRST: [Glyph; 11] = [
-    Glyph::Split,
-    Glyph::Assistant,
-    Glyph::Share,
-    Glyph::Info,
-    Glyph::Page,
-    Glyph::Rotate,
-    Glyph::Width,
-    Glyph::Pen,
-    Glyph::Back,
-    Glyph::Forward,
-    Glyph::Sidebar,
-];
 const RIGHT: [Glyph; 8] = [
     Glyph::Assistant,
     Glyph::Width,
@@ -140,7 +128,7 @@ impl BarRoom {
 pub fn wide_bar_fits(width: f32, fullscreen: bool, name: &str) -> bool {
     let scale = BarScale::Windowed;
     let natural = name_width(name, name_size(scale)).ceil();
-    fullscreen || BarRoom::new(width, fullscreen, scale, natural, 0.).can_expand()
+    BarRoom::new(width, fullscreen, scale, natural, 0.).can_expand()
 }
 
 pub(super) type MoreTools = doc::MoreTools<MoreBar, Item>;

@@ -27,28 +27,22 @@ settings-appearance = ลักษณะที่ปรากฏ
 settings-colors = สี
 settings-windows = หน้าต่าง
 settings-default-app = แอปเริ่มต้น
-settings-default-app-label = เปิดไฟล์ด้วย prev
+settings-default-app-label = เปิดไฟล์ด้วย Cove
 settings-default-app-note-macos = macOS จะขอให้คุณยืนยันทีละประเภท: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP และ AVIF
-settings-default-app-status = { $set } จาก { $total } ประเภทไฟล์เปิดด้วย prev
+settings-default-app-status = { $set } จาก { $total } ประเภทไฟล์เปิดด้วย Cove
 settings-default-app-button = ตั้งเป็นค่าเริ่มต้น
-settings-default-app-no-bundle = เปิด prev จาก prev.app เพื่อตั้งเป็นค่าเริ่มต้น
-settings-default-app-failed = ไม่สามารถตั้ง prev เป็นค่าเริ่มต้นได้: { $error }
+settings-default-app-no-bundle = เปิด Cove จาก Cove.app เพื่อตั้งเป็นค่าเริ่มต้น
+settings-default-app-failed = ไม่สามารถตั้ง Cove เป็นค่าเริ่มต้นได้: { $error }
 settings-storage = ที่จัดเก็บ
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = เลือก
 markup-tool-area = การเลือกแบบสี่เหลี่ยม
-markup-tool-sketch = ร่างภาพ
-markup-tool-draw = วาด
-markup-tool-shapes = รูปทรง
-markup-tool-text-box = กล่องข้อความ
 markup-tool-highlight = ไฮไลท์
 markup-tool-note = โน้ต
 markup-tool-sign = ลงชื่อ
 markup-tool-redact = ปกปิดข้อมูล
-markup-apply = นำไปใช้
 markup-apply-redactions = ใช้การปกปิดข้อมูล
 markup-shape-style = ลักษณะรูปทรง
 markup-border-color = สีเส้นขอบ
@@ -56,7 +50,6 @@ markup-fill-color = สีเติม
 markup-text-style = ลักษณะข้อความ
 markup-text-bold = ตัวหนา
 markup-text-italic = ตัวเอียง
-markup-text-box-color = สีของกล่อง
 markup-delete = ลบ
 markup-undo = เลิกทำ
 markup-redo = ทำซ้ำ
@@ -129,14 +122,14 @@ signature-no-data-folder = ไม่มีโฟลเดอร์ข้อม�
 signature-removing-stopped = การลบหยุดลง
 signature-saving-stopped = การบันทึกหยุดลง
 signature-reading-stopped = การอ่านหยุดลง
-signature-not-an-image = ไฟล์นั้นไม่ใช่รูปภาพที่ prev อ่านได้
+signature-not-an-image = ไฟล์นั้นไม่ใช่รูปภาพที่ Cove อ่านได้
 signature-no-frames = รูปภาพไม่มีเฟรม
 signature-not-found = ไม่พบลายเซ็นในรูปภาพ
 
 ## Dragging
 
 drag-pages-need-document = วางหน้าได้บนเอกสารเท่านั้น
-drag-image-unsupported = prev เปิดรูปภาพนี้ไม่ได้
+drag-image-unsupported = Cove เปิดรูปภาพนี้ไม่ได้
 drag-area-failed = ไม่สามารถลากพื้นที่ได้: { $error }
 drag-pages-failed = ไม่สามารถลากหน้าได้: { $error }
 drag-start-failed = ไม่สามารถเริ่มลากได้
@@ -148,7 +141,7 @@ drag-file-image = รูปภาพ
 ## PDF window
 
 pdf-opening = กำลังเปิด…
-pdf-open-failed = prev เปิดเอกสารนี้ไม่ได้
+pdf-open-failed = Cove เปิดเอกสารนี้ไม่ได้
 pdf-no-pages = เอกสารไม่มีหน้า
 pdf-document-closed = เอกสารถูกปิดแล้ว
 pdf-keep-original-failed = ไม่สามารถเก็บเวอร์ชันต้นฉบับไว้ได้: { $error }
@@ -248,7 +241,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = ไม่สามารถลบเวอร์ชันก่อนหน้าได้: { $error }
 pages-redact-title = ใช้การปกปิดข้อมูลหรือไม่
 pages-redact-body = { $count ->
-   *[other] ข้อความ รูปภาพ และภาพวาดใต้เครื่องหมาย { $count } จุดจะถูกลบออกจากเอกสารอย่างถาวร และเครื่องหมายจะกลายเป็นกล่องสีดำ การดำเนินการนี้เลิกทำไม่ได้ และเวอร์ชันก่อนหน้าของไฟล์นี้ที่ prev เก็บไว้จะถูกลบ
+   *[other] ข้อความ รูปภาพ และภาพวาดใต้เครื่องหมาย { $count } จุดจะถูกลบออกจากเอกสารอย่างถาวร และเครื่องหมายจะกลายเป็นกล่องสีดำ การดำเนินการนี้เลิกทำไม่ได้ และเวอร์ชันก่อนหน้าของไฟล์นี้ที่ Cove เก็บไว้จะถูกลบ
 }
 pages-redact-apply = นำไปใช้
 
@@ -290,8 +283,8 @@ pages-export-stopped = การส่งออกหยุดลง
 
 app-start-open = เปิด…
 app-viewer-missing = { $kind }: ยังไม่มีตัวแสดงผลนี้
-app-cannot-open = prev เปิดไฟล์ประเภทนี้ไม่ได้
-app-cannot-read = prev อ่านไฟล์นี้ไม่ได้: { $error }
+app-cannot-open = Cove เปิดไฟล์ประเภทนี้ไม่ได้
+app-cannot-read = Cove อ่านไฟล์นี้ไม่ได้: { $error }
 app-kind-pdf = เอกสาร PDF
 app-kind-image = รูปภาพ { $format }
 app-kind-svg = ภาพวาด SVG
@@ -341,7 +334,6 @@ dialog-filter-svg = ภาพวาด SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = เลือกโฟลเดอร์ลายเซ็น
 dialog-choose-versions = เลือกโฟลเดอร์ประวัติเวอร์ชัน
-dialog-choose-bookmarks = เลือกไฟล์บุ๊กมาร์ก
 
 ## Command line
 
@@ -370,7 +362,6 @@ settings-appearance-system = ระบบ
 settings-appearance-light = สว่าง
 settings-appearance-dark = มืด
 settings-system-accent-note = สีสร้างจากสีเน้นของระบบ
-settings-system-accent-none = ระบบไม่มีสีเน้น prev จึงใช้สีที่เลือกไว้ด้านล่าง
 settings-accent-chosen-note = สีสร้างจากสีที่เลือกไว้ด้านล่าง
 settings-animations = ภาพเคลื่อนไหว
 settings-animations-note = แถบ แผง และหน้าที่เลื่อนอย่างนุ่มนวล พร้อมเมนูและกล่องโต้ตอบที่ค่อยๆ ปรากฏและจางหาย
@@ -383,14 +374,14 @@ settings-storage-versions = โฟลเดอร์ประวัติเว�
 settings-storage-bookmarks = ไฟล์บุ๊กมาร์ก
 settings-storage-apply = นำไปใช้
 settings-storage-choose = เลือก…
-settings-storage-note = ไฟล์ที่เก็บไว้ในตำแหน่งเดิมจะยังอยู่ที่นั่น ย้ายไฟล์เหล่านั้นมาหากต้องการใช้ต่อ การตั้งค่าแอป prev บันทึกไว้ใน { $file }
+settings-storage-note = ไฟล์ที่เก็บไว้ในตำแหน่งเดิมจะยังอยู่ที่นั่น ย้ายไฟล์เหล่านั้นมาหากต้องการใช้ต่อ การตั้งค่าแอป Cove บันทึกไว้ใน { $file }
 settings-save-failed = ไม่สามารถบันทึกการตั้งค่าได้: { $error }
 settings-no-location = ไม่มีตำแหน่งสำหรับการตั้งค่า: ไม่ได้ตั้งค่า HOME
-settings-full-path = ใช้พาธแบบเต็ม เช่น ~/Documents/prev
+settings-full-path = ใช้พาธแบบเต็ม เช่น ~/Documents/Cove
 settings-path-is-folder = { $path } เป็นโฟลเดอร์ ไม่ใช่ไฟล์
 settings-folder-missing = ไม่มีโฟลเดอร์ { $path } สร้างโฟลเดอร์นี้ก่อน หรือเลือกโฟลเดอร์อื่น
 settings-path-is-file = { $path } เป็นไฟล์ ไม่ใช่โฟลเดอร์
-settings-cannot-write = prev เขียนลงใน { $path } ไม่ได้: { $error }
+settings-cannot-write = Cove เขียนลงใน { $path } ไม่ได้: { $error }
 
 ## Export dialog
 
@@ -399,8 +390,6 @@ export-format = รูปแบบ
 export-quality = คุณภาพ
 export-size = ขนาด
 export-choose = ส่งออก…
-export-menu-export = ส่งออก…
-export-menu-print = พิมพ์…
 export-format-webp = WebP (ไม่สูญเสียคุณภาพ)
 export-format-unknown = รูปภาพ
 export-quality-low = ต่ำ
@@ -417,8 +406,6 @@ export-stopped = การส่งออกหยุดลง
 
 ## Image window
 
-image-marked-no-edit = รูปภาพที่มีมาร์กอัปแก้ไขไม่ได้ ส่งออกเพื่อเก็บมาร์กอัปไว้ หรือลบมาร์กอัปแล้วปิดแถบมาร์กอัป
-
 image-loading-stopped = การโหลดหยุดลง
 image-reverting-stopped = การย้อนกลับหยุดลง
 image-rendering-stopped = การแสดงผลหยุดลง
@@ -431,7 +418,6 @@ image-keep-original-failed = ไม่สามารถเก็บเวอร
 image-save-failed = ไม่สามารถบันทึก { $path } ได้: { $error }
 image-markup-start-failed = ไม่สามารถเริ่มมาร์กอัปได้: { $error }
 image-cannot-edit = ภาพเคลื่อนไหวและภาพวาด SVG แก้ไขไม่ได้
-image-cannot-mark-up = ภาพเคลื่อนไหวและภาพวาด SVG ใส่มาร์กอัปไม่ได้
 image-mark-up-wait = รอให้การแก้ไขเสร็จก่อน แล้วจึงใส่มาร์กอัป
 image-crop-needs-selection = ลากเพื่อเลือกก่อน (เครื่องมือเลือก) แล้วจึงครอบตัด
 image-size-needed = ใส่ความกว้างและความสูงเป็นพิกเซล
@@ -441,7 +427,7 @@ image-cannot-export-animation = ยังส่งออกภาพเคลื
 image-drop-pages = วางหน้าได้บนเอกสารเท่านั้น
 image-drag-failed = ไม่สามารถเริ่มลากได้
 image-picture-save-failed = ไม่สามารถบันทึกรูปภาพในโฟลเดอร์ดาวน์โหลดได้
-image-open-failed = prev เปิดรูปภาพนี้ไม่ได้
+image-open-failed = Cove เปิดรูปภาพนี้ไม่ได้
 image-opening = กำลังเปิด…
 image-name-mismatch-title = ชื่อไม่ตรงกับรูปแบบ
 image-name-mismatch = “{ $name }” จะถูกบันทึกเป็นไฟล์ { $format } แต่ชื่อลงท้ายด้วย .{ $extension } แอปอื่นอาจเปิดไฟล์นี้ไม่ได้
@@ -501,7 +487,7 @@ image-close-anyway = ปิดเลย
 ## Markdown
 
 markdown-reading-stopped = การอ่านหยุดลง
-markdown-read-failed = prev อ่านไฟล์นี้ไม่ได้
+markdown-read-failed = Cove อ่านไฟล์นี้ไม่ได้
 markdown-draw-failed = ไม่สามารถวาดเอกสารได้
 markdown-export-size = ทั้งเอกสาร { $width } × { $height } พิกเซล
 markdown-match = { $current } จาก { $total }
@@ -583,7 +569,7 @@ error-exif-malformed = ข้อมูล EXIF มีรูปแบบไม่
 error-settings-read = อ่านการตั้งค่าไม่ได้: { $detail }
 error-settings-invalid = การตั้งค่าไม่ถูกต้อง: { $detail }
 error-remove-location = ลบตำแหน่งที่ตั้งไม่ได้: { $error }
-error-location-unsupported = ลบข้อมูลตำแหน่งที่ตั้งได้จากไฟล์ JPEG, PNG, WebP และ TIFF
+error-location-unsupported = ลบข้อมูลตำแหน่งที่ตั้งได้จากไฟล์ JPEG, PNG, HEIC, WebP และ TIFF
 error-xmp-unsupported = บันทึกคำสำคัญและคำอธิบายได้เฉพาะในไฟล์ JPEG, PNG และ WebP
 
 ## Formats
@@ -591,13 +577,13 @@ error-xmp-unsupported = บันทึกคำสำคัญและคำ�
 format-camera-raw = RAW จากกล้อง
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = เกี่ยวกับ prev
+menu-about = เกี่ยวกับ Cove
 menu-settings = การตั้งค่า…
 menu-services = บริการ
-menu-hide = ซ่อน prev
+menu-hide = ซ่อน Cove
 menu-hide-others = ซ่อนแอปอื่น
 menu-show-all = แสดงทั้งหมด
-menu-quit = ออกจาก prev
+menu-quit = ออกจาก Cove
 menu-file = ไฟล์
 menu-open = เปิด…
 menu-clear-recent = ล้างเมนู
@@ -617,8 +603,6 @@ menu-find-next = ค้นหาถัดไป
 menu-find-previous = ค้นหาก่อนหน้า
 menu-view = มุมมอง
 menu-hide-sidebar = ซ่อนแถบด้านข้าง
-menu-thumbnails = ภาพย่อ
-menu-contents = สารบัญ
 menu-notes = ไฮไลท์และโน้ต
 menu-bookmarks = บุ๊กมาร์ก
 menu-zoom-in = ซูมเข้า
@@ -628,7 +612,6 @@ menu-zoom-to-fit = ซูมให้พอดี
 menu-inspector = แสดงตัวตรวจสอบ
 menu-slideshow = สไลด์โชว์
 menu-full-screen = เข้าสู่โหมดเต็มหน้าจอ
-menu-exit-full-screen = ออกจากโหมดเต็มหน้าจอ
 menu-go = ไป
 menu-next-page = หน้าถัดไป
 menu-previous-page = หน้าก่อนหน้า
@@ -652,40 +635,28 @@ menu-bring-all-to-front = นำทั้งหมดมาไว้ด้าน
 settings-tab-general = ทั่วไป
 settings-tab-agents = เอเจนต์
 settings-allow-outside-control = อนุญาตการควบคุมจากภายนอก
-settings-allow-outside-control-note = เอเจนต์ AI สามารถอ่านและแก้ไขไฟล์ของคุณใน prev ได้ผ่าน prev --mcp โดย prev จะถามก่อนทุกครั้งที่มีเอเจนต์ใหม่
+settings-allow-outside-control-note = เอเจนต์ AI สามารถอ่านและแก้ไขไฟล์ของคุณใน Cove ได้ผ่าน prev --mcp โดย Cove จะถามก่อนทุกครั้งที่มีเอเจนต์ใหม่
 # $agents is a list of agent names.
 settings-allowed-agents = อนุญาตแล้ว: { $agents }
 settings-forget-agents = ลืม
 # $agent is the agent's name.
-agent-prompt-title = อนุญาตให้ { $agent } ควบคุม prev หรือไม่
-agent-prompt-body = { $agent } ขอใช้การควบคุมจากภายนอกของ prev เพื่ออ่านและแก้ไขไฟล์ที่คุณเปิดอยู่ คุณปิดการควบคุมจากภายนอกได้ในการตั้งค่า
+agent-prompt-title = อนุญาตให้ { $agent } ควบคุม Cove หรือไม่
+agent-prompt-body = { $agent } ขอใช้การควบคุมจากภายนอกของ Cove เพื่ออ่านและแก้ไขไฟล์ที่คุณเปิดอยู่ คุณปิดการควบคุมจากภายนอกได้ในการตั้งค่า
 agent-prompt-allow = อนุญาต
 agent-prompt-deny = ไม่อนุญาต
 settings-ask-before-note = ถามก่อนเมื่อเอเจนต์จะ:
 settings-ask-reading = อ่านไฟล์
 settings-ask-viewing = เปลี่ยนมุมมองหรือหน้าต่าง
 settings-ask-marking-up = ใส่มาร์กอัปในไฟล์
-settings-ask-editing = แก้ไขไฟล์
-settings-ask-signing = ลงชื่อในไฟล์
-settings-ask-redacting = ใช้การปกปิดข้อมูล
-settings-ask-exporting = ส่งออกไฟล์
-settings-ask-printing = พิมพ์ไฟล์
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = อนุญาตให้ { $agent } อ่านไฟล์นี้หรือไม่
 agent-ask-view = อนุญาตให้ { $agent } เปลี่ยนมุมมองหรือไม่
 agent-ask-markup = อนุญาตให้ { $agent } ใส่มาร์กอัปในไฟล์นี้หรือไม่
-agent-ask-edit = อนุญาตให้ { $agent } แก้ไขไฟล์นี้หรือไม่
-agent-ask-sign = อนุญาตให้ { $agent } ลงชื่อในไฟล์นี้หรือไม่
-agent-ask-redact = อนุญาตให้ { $agent } ใช้การปกปิดข้อมูลหรือไม่
-agent-ask-export = อนุญาตให้ { $agent } ส่งออกไฟล์นี้หรือไม่
-agent-ask-print = อนุญาตให้ { $agent } พิมพ์ไฟล์นี้หรือไม่
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } ขอใช้ “{ $tool }” คุณเลือกได้ในการตั้งค่าว่าจะให้ prev ถามเรื่องใดบ้าง
-agent-ask-final = เลิกทำสิ่งนี้ไม่ได้
+agent-ask-body = { $agent } ขอใช้ “{ $tool }” คุณเลือกได้ในการตั้งค่าว่าจะให้ Cove ถามเรื่องใดบ้าง
 
 ## The assistant
 settings-tab-assistant = ผู้ช่วย
-settings-assistant-note = โมเดลที่แผงผู้ช่วยใช้งานได้ คีย์จะเก็บไว้ในพวงกุญแจของระบบ
 settings-assistant-none = ยังไม่มีโมเดล เพิ่มได้ด้านล่าง โมเดลภายในเครื่อง เช่น โมเดลของ Ollama จะทำงานอยู่บนคอมพิวเตอร์เครื่องนี้เท่านั้น ส่วนโมเดลบนคลาวด์ต้องใช้คีย์ API จากผู้ให้บริการ
 settings-assistant-in-use = กำลังใช้
 settings-assistant-use = ใช้
@@ -713,7 +684,7 @@ settings-assistant-change-key = เปลี่ยนคีย์
 settings-assistant-key-refused = { $provider } ปฏิเสธคีย์นี้ ตรวจสอบว่าคัดลอกคีย์มาครบถ้วนและมาจากบัญชีที่ถูกต้อง
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } กำลังทำงานอยู่ที่ { $address }
-settings-assistant-no-server = prev ไม่พบ { $provider } ที่ทำงานอยู่บนคอมพิวเตอร์เครื่องนี้ เริ่ม { $provider } หรือใส่ที่อยู่ด้านล่าง
+settings-assistant-no-server = Cove ไม่พบ { $provider } ที่ทำงานอยู่บนคอมพิวเตอร์เครื่องนี้ เริ่ม { $provider } หรือใส่ที่อยู่ด้านล่าง
 settings-assistant-get-server = รับ { $provider }
 settings-assistant-look-again = ค้นหาอีกครั้ง
 # Shows the address field, to use a server on another computer.
@@ -769,7 +740,7 @@ assistant-problem-rate-said = { $provider } ขอให้ส่งคำขอ
 assistant-problem-credit = { $provider } แจ้งว่าบัญชีไม่มีเครดิต บัญชีใหม่ต้องซื้อเครดิตบนเว็บไซต์ของ { $provider } ก่อนจึงจะใช้คีย์ได้ จากนั้นลองอีกครั้ง
 assistant-problem-model = { $provider } ไม่มีโมเดลชื่อ { $model } ตรวจสอบชื่อในการตั้งค่า
 assistant-problem-unavailable = { $provider } ไม่ว่างหรือมีปัญหา ลองอีกครั้งในอีกสักครู่
-assistant-problem-unreachable = prev เชื่อมต่อกับ { $provider } ไม่ได้ ตรวจสอบการเชื่อมต่อ หรือตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงานอยู่
+assistant-problem-unreachable = Cove เชื่อมต่อกับ { $provider } ไม่ได้ ตรวจสอบการเชื่อมต่อ หรือตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงานอยู่
 assistant-problem-refused = { $model } ปฏิเสธที่จะตอบ
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } ไม่ได้ตอบ: { $message }

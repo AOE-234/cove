@@ -231,8 +231,13 @@ impl PdfViewer {
         )
     }
 
-    pub(super) fn page_point(&self, page: usize, x: f32, y: f32) -> Point {
-        self.layout.to_page(page, x, y).unwrap_or_default()
+    pub(super) fn page_segment(&self, page: usize, a: Point, b: Point) -> Option<(Point, Point)> {
+        let size = self.info.page_sizes[page];
+        markup::clip_segment(
+            Rect::new(0.0, 0.0, size.width, size.height),
+            self.layout.to_page(page, a.x, a.y)?,
+            self.layout.to_page(page, b.x, b.y)?,
+        )
     }
 
     fn field_at(&self, page: usize, point: Point) -> Option<&Field> {
@@ -303,12 +308,7 @@ impl PdfViewer {
             let Some(data) = self.markup.get(&page) else {
                 continue;
             };
-            let size = self.info.page_sizes[page];
-            let Some((a, b)) = markup::clip_segment(
-                Rect::new(0.0, 0.0, size.width, size.height),
-                self.page_point(page, a.x, a.y),
-                self.page_point(page, b.x, b.y),
-            ) else {
+            let Some((a, b)) = self.page_segment(page, a, b) else {
                 continue;
             };
             hits.extend(
@@ -347,7 +347,7 @@ impl PdfViewer {
         y: f32,
     ) -> Option<(usize, Annotation, Handle, Point)> {
         let (page, draft) = self.typing_box()?;
-        let point = self.page_point(page, x, y);
+        let point = self.layout.to_page(page, x, y)?;
         let edge = markup::hit_side(self.typing_frame(&draft), point, self.points_per_pixel())?;
         Some((page, draft, edge, point))
     }
@@ -511,19 +511,18 @@ impl PdfViewer {
         if let Some((page, annotation)) = self
             .selected_annotation()
             .map(|(page, annotation)| (page, annotation.clone()))
+            && let Some(point) = self.layout.to_page(page, x, y)
+            && let Some(handle) = markup::hit_handle(&annotation, point, per_pixel)
         {
-            let point = self.page_point(page, x, y);
-            if let Some(handle) = markup::hit_handle(&annotation, point, per_pixel) {
-                if clicks >= 2 && self.open_text_at(page, &annotation, point) {
-                    return Some(Task::batch(tasks));
-                }
-                let opens = annotation.kind == Kind::FreeText && handle == Handle::Body;
-                tasks.push(self.start_move(page, annotation, handle, point));
-                if let Some(Drag::Move { opens: click, .. }) = &mut self.edit.drag {
-                    *click |= opens;
-                }
+            if clicks >= 2 && self.open_text_at(page, &annotation, point) {
                 return Some(Task::batch(tasks));
             }
+            let opens = annotation.kind == Kind::FreeText && handle == Handle::Body;
+            tasks.push(self.start_move(page, annotation, handle, point));
+            if let Some(Drag::Move { opens: click, .. }) = &mut self.edit.drag {
+                *click |= opens;
+            }
+            return Some(Task::batch(tasks));
         }
         if let Some((page, point)) = hit {
             let slop = markup::HIT_SLOP * per_pixel.max(1.0);

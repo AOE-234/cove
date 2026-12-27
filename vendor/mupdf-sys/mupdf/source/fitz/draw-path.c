@@ -687,7 +687,8 @@ do_linecap(fz_context *ctx, sctx *s, float bx, float by, fz_linecap linecap, int
 	case FZ_LINECAP_ROUND:
 	{
 		int i;
-		int n = ceilf(FZ_PI / (2.0f * FZ_SQRT2 * sqrtf(flatness / linewidth)));
+		/* Cove: as in fz_add_arc, so a huge width takes thousands of steps, not billions. */
+		int n = ceilf(FZ_PI / (2.0f * FZ_SQRT2 * sqrtf(fz_max(flatness / linewidth, FLT_EPSILON))));
 		float ox = bx - dlx;
 		float oy = by - dly;
 		for (i = 1; i < n; i++)
@@ -765,7 +766,7 @@ fz_add_line_dot(fz_context *ctx, sctx *s, float ax, float ay)
 {
 	float flatness = s->flatness;
 	float linewidth = s->linewidth;
-	int n = ceilf(FZ_PI / (FZ_SQRT2 * sqrtf(flatness / linewidth)));
+	int n = ceilf(FZ_PI / (FZ_SQRT2 * sqrtf(fz_max(flatness / linewidth, FLT_EPSILON))));
 	float ox = ax - linewidth;
 	float oy = ay;
 	int i;

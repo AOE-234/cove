@@ -1,2 +1,1 @@
-//! Display interactive elements on top of other widgets.
-pub mod menu;
+//! Empty, but iced refers to this module by name.

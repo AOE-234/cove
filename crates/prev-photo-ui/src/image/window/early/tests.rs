@@ -1,6 +1,7 @@
-use super::super::{Edit, ImageWindow, ItemState, Message, Source};
+use super::super::{Edit, ImageWindow, ItemState, Message, Source, SplitImagePane};
 use super::{Early, SCREEN};
 use crate::image::canvas::CanvasEvent;
+use crate::image::view::Fit;
 use crate::shortcuts::Action;
 use iced::futures::{StreamExt, executor::block_on};
 use iced::widget::image::Handle;
@@ -17,7 +18,8 @@ fn run(window: &mut ImageWindow, task: iced::Task<Message>) -> Vec<Message> {
         while let Some(action) = block_on(stream.next()) {
             if let iced_runtime::Action::Output(message) = action {
                 seen.push(message.clone());
-                queue.push(window.update(message));
+                let soon = std::time::Duration::from_millis(15);
+                queue.push(crate::with_autosave_delay(soon, || window.update(message)));
             }
         }
     }
@@ -612,7 +614,7 @@ fn one_read_feeds_both_decoders_and_protects_reverted_or_replaced_files() {
     let (mut window, old) = opened_early(&path);
     let first = window.display_handle().unwrap().id();
     std::fs::write(&path, &restored).unwrap();
-    let reload = window.update(Message::Reverted(Ok(())));
+    let reload = super::super::meta_tests::restored(&mut window);
     assert!(
         window.items[0].early.is_none() && window.display_handle().map(Handle::id) != Some(first)
     );
@@ -1017,7 +1019,10 @@ fn sharpened_export_keeps_paper_clean_and_increases_edge_contrast() {
     });
     pixels.save(&path).unwrap();
     let mut edits = prev_image::edit::EditStack::default();
-    assert!(edits.sharpen());
+    assert!(edits.sharpen(Some(prev_image::edit::Sharpen {
+        upscale: prev_image::edit::Upscale::One,
+        ..Default::default()
+    })));
     let frame = edits.apply(
         &prev_image::decode::decode_file(&path, ImageFormat::Png)
             .unwrap()
@@ -1033,14 +1038,151 @@ fn sharpened_export_keeps_paper_clean_and_increases_edge_contrast() {
     )
     .unwrap();
     let out = image::open(target).unwrap().into_rgba8();
-    assert!(out[(20, 8)][0] - out[(19, 8)][0] > 44);
+    let row: Vec<u8> = (16..24).map(|x| out[(x, 8)][0]).collect();
+    assert!(
+        out[(20, 8)][0] - out[(19, 8)][0] > 50,
+        "44 before, now {row:?}"
+    );
     for (x, y, p) in out.enumerate_pixels() {
-        assert!((40..=225).contains(&p[0]), "{x} {p:?}");
-        assert_eq!(p.0, [p[0], p[0] + 10, p[0] - 10, 255]);
+        // No halo beside the edge, and the tint stays.
+        assert!((36..=229).contains(&p[0]), "{x} {p:?}");
+        assert!(
+            p[1].abs_diff(p[0] + 10) <= 2 && p[2].abs_diff(p[0] - 10) <= 2,
+            "{x} {p:?}"
+        );
         if x > 28 {
-            assert_eq!(*p, pixels[(x, y)]);
+            assert!(p[0].abs_diff(pixels[(x, y)][0]) <= 5, "{x} {p:?}");
         }
     }
+}
+
+/// A picture that is out of focus, with some detail everywhere.
+fn blurry(width: u32, height: u32) -> image::RgbImage {
+    let sharp = image::RgbImage::from_fn(width, height, |x, y| {
+        let ink = (x / 6 + y / 9) % 3 == 0;
+        image::Rgb(if ink { [40, 60, 130] } else { [240, 236, 224] })
+    });
+    image::imageops::blur(&sharp, 1.4)
+}
+
+#[test]
+fn a_sharpened_photo_reaches_the_file_exactly_as_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blurry.png");
+    let before = blurry(180, 120);
+    before.save(&path).unwrap();
+    let (mut window, opening) =
+        small_screen(vec![(path.clone(), Source::Raster(ImageFormat::Png))]);
+    run(&mut window, opening);
+    let task = window.update(Message::OpenSharpen);
+    let replies = run(&mut window, task);
+    assert!(saved(&replies), "{:?}", window.notices());
+
+    // What the engine makes of the untouched original, once.
+    let mut edits = prev_image::edit::EditStack::default();
+    edits.sharpen(Some(Default::default()));
+    let source = image::DynamicImage::ImageRgb8(before.clone()).into_rgba8();
+    let wanted = edits.apply_pixels(180, 120, &source, std::time::Duration::ZERO);
+    let written = image::open(&path).unwrap().into_rgba8();
+    assert_eq!(written.dimensions(), (360, 240));
+    assert!(written.as_raw() == &wanted.pixels);
+    assert_eq!(output_size(&window), Some((360, 240)));
+
+    // Another strength starts from the original again, not from the file.
+    let strong = prev_image::edit::Sharpen {
+        strength: prev_image::edit::Strength::Strong,
+        ..Default::default()
+    };
+    let task = window.update(Message::Sharpen(
+        crate::ui::reading::sharpen::Event::Choose(strong),
+    ));
+    assert!(saved(&run(&mut window, task)), "{:?}", window.notices());
+    edits.sharpen(Some(strong));
+    let wanted = edits.apply_pixels(180, 120, &source, std::time::Duration::ZERO);
+    assert!(image::open(&path).unwrap().into_rgba8().as_raw() == &wanted.pixels);
+
+    // Restore Original Image brings the first pixels back into the file.
+    let task = window.update(Message::Edit(Edit::Sharpen(None)));
+    assert!(saved(&run(&mut window, task)), "{:?}", window.notices());
+    assert!(image::open(&path).unwrap().into_rgb8() == before);
+}
+
+/// Sharpening gives a small photo finer pixels. On the screen it stays as
+/// large and where it was, and a crop still cuts where it is framed.
+#[test]
+fn sharpening_leaves_the_photo_where_it_is_on_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blurry.png");
+    for fit in [Fit::Fit, Fit::Width, Fit::Zoom(3.)] {
+        blurry(180, 120).save(&path).unwrap();
+        let (mut window, opening) =
+            small_screen(vec![(path.clone(), Source::Raster(ImageFormat::Png))]);
+        run(&mut window, opening);
+        window.fit = fit;
+        window.split_pane = Some(SplitImagePane::new(500., 400.));
+        window.split_pane.as_mut().unwrap().fit = fit;
+        let places = |w: &ImageWindow| [w.placement().unwrap(), w.split_placement().unwrap()];
+        let before = places(&window);
+        let task = window.update(Message::OpenSharpen);
+        run(&mut window, task);
+        assert_eq!(output_size(&window), Some((360, 240)));
+        for (now, before) in places(&window).iter().zip(&before) {
+            assert_eq!(
+                (now.image, now.content),
+                (before.image, before.content),
+                "{fit:?}"
+            );
+            assert_eq!(
+                now.zoom * 2.,
+                before.zoom,
+                "a crop counts in the finer pixels"
+            );
+        }
+        let task = window.update(Message::Edit(Edit::Undo));
+        run(&mut window, task);
+        assert_eq!(places(&window), before, "{fit:?}");
+    }
+}
+
+#[test]
+fn compare_shows_the_unsharpened_photo_and_never_saves_it() {
+    use crate::ui::reading::sharpen::Event;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blurry.png");
+    blurry(180, 120).save(&path).unwrap();
+    let (mut window, opening) =
+        small_screen(vec![(path.clone(), Source::Raster(ImageFormat::Png))]);
+    run(&mut window, opening);
+    let task = window.update(Message::OpenSharpen);
+    run(&mut window, task);
+    let sharpened = std::fs::read(&path).unwrap();
+    assert!(window.original_shown().is_none());
+    let task = window.update(Message::Sharpen(Event::Before(true)));
+    // What goes to the screen to compare with.
+    let mut drawing = iced_runtime::task::into_stream(task).unwrap();
+    let shown = loop {
+        match block_on(drawing.next()).expect("the photo as it was") {
+            iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(handle, _)) => {
+                break handle_pixels(&handle);
+            }
+            iced_runtime::Action::Output(message) => {
+                assert!(!matches!(message, Message::Saved(..)));
+                let _ = window.update(message);
+            }
+            _ => {}
+        }
+    };
+    // It is the soft one: no step in it is as steep as in the sharpened one.
+    let steepest = |pixels: &[u8]| {
+        (pixels.as_chunks::<4>().0.windows(2))
+            .map(|p| p[0][0].abs_diff(p[1][0]))
+            .max()
+    };
+    let file = image::load_from_memory(&sharpened).unwrap().into_rgba8();
+    assert!(steepest(&shown) < steepest(file.as_raw()));
+    let task = window.update(Message::Sharpen(Event::Before(false)));
+    assert!(!saved(&run(&mut window, task)));
+    assert_eq!(std::fs::read(&path).unwrap(), sharpened);
 }
 
 #[test]
@@ -1189,4 +1331,51 @@ fn photo_turn_shows_the_rotated_pixels_while_the_save_is_pending() {
     let pixels = renderer.screenshot(iced::Size::new(2000, 1400), 2., iced::Color::WHITE);
     let sample = |y: usize| pixels[(y * 2000 + 1000) * 4];
     assert_eq!((sample(420), sample(980)), (30, 190));
+}
+
+#[test]
+fn compare_redraws_after_zoom_and_keeps_the_small_picture_until_then() {
+    use crate::ui::reading::sharpen::Event;
+    use iced::advanced::{image::Renderer as _, renderer::Headless};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("compare.png");
+    blurry(180, 120).save(&path).unwrap();
+    let (mut window, opening) = small_screen(vec![(path, Source::Raster(ImageFormat::Png))]);
+    run(&mut window, opening);
+    let task = window.update(Message::OpenSharpen);
+    run(&mut window, task);
+    let renderer = block_on(iced::Renderer::new(
+        crate::ui::font::TEXT,
+        iced::Pixels(14.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let deliver = |window: &mut ImageWindow, task| {
+        let mut stream = iced_runtime::task::into_stream(task).expect("image requested");
+        while let Some(action) = block_on(stream.next()) {
+            match action {
+                iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(
+                    handle,
+                    reply,
+                )) => {
+                    let _ = reply.send(renderer.load_image(&handle));
+                }
+                iced_runtime::Action::Output(message) => {
+                    let _ = window.update(message);
+                }
+                _ => {}
+            }
+        }
+    };
+    window.fit = Fit::Zoom(0.125);
+    let task = window.update(Message::Sharpen(Event::Before(true)));
+    deliver(&mut window, task);
+    let pixels = |w: &ImageWindow| handle_pixels(w.original_shown().unwrap()).len();
+    let small = pixels(&window);
+    window.fit = Fit::Zoom(3.);
+    let task = window.schedule();
+    assert_eq!(pixels(&window), small);
+    deliver(&mut window, task);
+    assert!(pixels(&window) > small);
+    assert_eq!(pixels(&window), 180 * 120 * 4);
 }

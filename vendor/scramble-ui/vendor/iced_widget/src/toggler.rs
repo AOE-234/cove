@@ -36,12 +36,13 @@ use crate::core::layout;
 use crate::core::mouse;
 use crate::core::renderer;
 use crate::core::text;
+use crate::core::time::Instant;
 use crate::core::widget;
 use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
     Background, Border, Clipboard, Color, Element, Event, Layout, Length,
-    Pixels, Rectangle, Shell, Size, Theme, Widget,
+    Pixels, Point, Rectangle, Shell, Size, Theme, Widget,
 };
 
 /// A toggler widget.
@@ -136,12 +137,6 @@ where
         }
     }
 
-    /// Sets the label of the [`Toggler`].
-    pub fn label(mut self, label: impl text::IntoFragment<'a>) -> Self {
-        self.label = Some(label.into_fragment());
-        self
-    }
-
     /// Sets the message that should be produced when a user toggles
     /// the [`Toggler`].
     ///
@@ -178,48 +173,6 @@ where
         self
     }
 
-    /// Sets the text size o the [`Toggler`].
-    pub fn text_size(mut self, text_size: impl Into<Pixels>) -> Self {
-        self.text_size = Some(text_size.into());
-        self
-    }
-
-    /// Sets the text [`text::LineHeight`] of the [`Toggler`].
-    pub fn text_line_height(
-        mut self,
-        line_height: impl Into<text::LineHeight>,
-    ) -> Self {
-        self.text_line_height = line_height.into();
-        self
-    }
-
-    /// Sets the horizontal alignment of the text of the [`Toggler`]
-    pub fn text_alignment(
-        mut self,
-        alignment: impl Into<text::Alignment>,
-    ) -> Self {
-        self.text_alignment = alignment.into();
-        self
-    }
-
-    /// Sets the [`text::Shaping`] strategy of the [`Toggler`].
-    pub fn text_shaping(mut self, shaping: text::Shaping) -> Self {
-        self.text_shaping = shaping;
-        self
-    }
-
-    /// Sets the [`text::Wrapping`] strategy of the [`Toggler`].
-    pub fn text_wrapping(mut self, wrapping: text::Wrapping) -> Self {
-        self.text_wrapping = wrapping;
-        self
-    }
-
-    /// Sets the spacing between the [`Toggler`] and the text.
-    pub fn spacing(mut self, spacing: impl Into<Pixels>) -> Self {
-        self.spacing = spacing.into().0;
-        self
-    }
-
     /// Sets the [`Renderer::Font`] of the text of the [`Toggler`]
     ///
     /// [`Renderer::Font`]: crate::core::text::Renderer
@@ -237,14 +190,6 @@ where
         self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
         self
     }
-
-    /// Sets the style class of the [`Toggler`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
-        self
-    }
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -254,11 +199,14 @@ where
     Renderer: text::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<widget::text::State<Renderer::Paragraph>>()
+        tree::Tag::of::<State<Renderer::Paragraph>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(widget::text::State::<Renderer::Paragraph>::default())
+        tree::State::new(State::<Renderer::Paragraph> {
+            label: Default::default(),
+            knob: Knob::resting(self.is_toggled),
+        })
     }
 
     fn size(&self) -> Size<Length> {
@@ -288,10 +236,10 @@ where
                 if let Some(label) = self.label.as_deref() {
                     let state = tree
                         .state
-                        .downcast_mut::<widget::text::State<Renderer::Paragraph>>();
+                        .downcast_mut::<State<Renderer::Paragraph>>();
 
                     widget::text::layout(
-                        state,
+                        &mut state.label,
                         renderer,
                         limits,
                         label,
@@ -316,7 +264,7 @@ where
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -325,6 +273,14 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let state =
+                tree.state.downcast_mut::<State<Renderer::Paragraph>>();
+            if state.knob.advance(self.is_toggled, layout.position(), *now) {
+                shell.request_redraw();
+            }
+        }
+
         let Some(on_toggle) = &self.on_toggle else {
             return;
         };
@@ -341,11 +297,7 @@ where
             _ => {}
         }
 
-        let current_status = if self.on_toggle.is_none() {
-            Status::Disabled {
-                is_toggled: self.is_toggled,
-            }
-        } else if cursor.is_over(layout.bounds()) {
+        let current_status = if cursor.is_over(layout.bounds()) {
             Status::Hovered {
                 is_toggled: self.is_toggled,
             }
@@ -397,23 +349,26 @@ where
         let mut children = layout.children();
         let toggler_layout = children.next().unwrap();
 
-        let style = theme.style(
-            &self.class,
-            self.last_status.unwrap_or(Status::Disabled {
-                is_toggled: self.is_toggled,
-            }),
-        );
+        let state = tree.state.downcast_ref::<State<Renderer::Paragraph>>();
+        let status = self.last_status.unwrap_or(Status::Disabled {
+            is_toggled: self.is_toggled,
+        });
+        let on = state.knob.shown(self.is_toggled);
+        let style = if on == 0.0 || on == 1.0 {
+            theme.style(&self.class, status)
+        } else {
+            let at = |on| theme.style(&self.class, status.with_toggled(on));
+            at(false).mix(at(true), on)
+        };
 
         if self.label.is_some() {
             let label_layout = children.next().unwrap();
-            let state: &widget::text::State<Renderer::Paragraph> =
-                tree.state.downcast_ref();
 
             crate::text::draw(
                 renderer,
                 defaults,
                 label_layout.bounds(),
-                state.raw(),
+                state.label.raw(),
                 crate::text::Style {
                     color: style.text_color,
                 },
@@ -439,14 +394,15 @@ where
             style.background,
         );
 
-        let padding = (style.padding_ratio * bounds.height).round();
+        let padding = style.padding_ratio * bounds.height;
+        // The knob rests on whole points and grows smoothly on its way there.
+        let padding = if on == 0.0 || on == 1.0 {
+            padding.round()
+        } else {
+            padding
+        };
         let toggler_foreground_bounds = Rectangle {
-            x: bounds.x
-                + if self.is_toggled {
-                    bounds.width - bounds.height + padding
-                } else {
-                    padding
-                },
+            x: bounds.x + padding + (bounds.width - bounds.height) * on,
             y: bounds.y + padding,
             width: bounds.height - (2.0 * padding),
             height: bounds.height - (2.0 * padding),
@@ -481,6 +437,94 @@ where
     }
 }
 
+struct State<Paragraph: text::Paragraph> {
+    label: widget::text::State<Paragraph>,
+    knob: Knob,
+}
+
+/// How long the knob takes across, as the pill of a segmented control.
+const ACROSS: f32 = 0.12;
+
+/// Where the knob is, from 0 (off) to 1 (on).
+struct Knob {
+    on: bool,
+    /// The switch's place. Another setting put in this one's place, as when
+    /// a tab changes, has a different one and does not glide.
+    at: Option<Point>,
+    from: f32,
+    since: Option<Instant>,
+    value: f32,
+}
+
+impl Knob {
+    fn resting(on: bool) -> Self {
+        Self {
+            on,
+            at: None,
+            from: 0.0,
+            since: None,
+            value: f32::from(on),
+        }
+    }
+
+    /// Moves on to `now`. Returns whether another frame is needed.
+    fn advance(&mut self, on: bool, at: Point, now: Instant) -> bool {
+        let same = self.at.replace(at) == Some(at);
+        if !same || !crate::scrollable::stretch::motion_allowed() {
+            *self = Self { at: self.at, ..Self::resting(on) };
+            return false;
+        }
+        if self.on != on {
+            self.on = on;
+            self.from = self.value;
+            self.since = Some(now);
+        }
+        let Some(since) = self.since else {
+            return false;
+        };
+        // The first frame already shows a 120th of a second of the move.
+        let passed = now.saturating_duration_since(since).as_secs_f32();
+        let t = ((passed + 1.0 / 120.0) / ACROSS).min(1.0);
+        self.value =
+            mix(self.from, f32::from(on), 1.0 - (1.0 - t).powi(3));
+        if t >= 1.0 {
+            self.since = None;
+        }
+        self.since.is_some()
+    }
+
+    /// What to draw: the final place unless a glide to `on` is under way.
+    fn shown(&self, on: bool) -> f32 {
+        if self.since.is_some() && self.on == on {
+            self.value
+        } else {
+            f32::from(on)
+        }
+    }
+}
+
+fn mix(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
+}
+
+fn mix_colors(from: Color, to: Color, t: f32) -> Color {
+    Color {
+        r: mix(from.r, to.r, t),
+        g: mix(from.g, to.g, t),
+        b: mix(from.b, to.b, t),
+        a: mix(from.a, to.a, t),
+    }
+}
+
+fn mix_fills(from: Background, to: Background, t: f32) -> Background {
+    match (from, to) {
+        (Background::Color(from), Background::Color(to)) => {
+            Background::Color(mix_colors(from, to, t))
+        }
+        _ => to,
+    }
+}
+
 /// The possible status of a [`Toggler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -499,6 +543,16 @@ pub enum Status {
         /// Indicates whether the [`Toggler`] is toggled.
         is_toggled: bool,
     },
+}
+
+impl Status {
+    fn with_toggled(self, is_toggled: bool) -> Self {
+        match self {
+            Status::Active { .. } => Status::Active { is_toggled },
+            Status::Hovered { .. } => Status::Hovered { is_toggled },
+            Status::Disabled { .. } => Status::Disabled { is_toggled },
+        }
+    }
 }
 
 /// The appearance of a toggler.
@@ -524,6 +578,23 @@ pub struct Style {
     pub border_radius: Option<border::Radius>,
     /// The ratio of separation between the background and the toggle in relative height.
     pub padding_ratio: f32,
+}
+
+impl Style {
+    /// Between the look of a switch that is off and `on`'s.
+    fn mix(self, on: Self, t: f32) -> Self {
+        Self {
+            background: mix_fills(self.background, on.background, t),
+            background_border_color: mix_colors(
+                self.background_border_color,
+                on.background_border_color,
+                t,
+            ),
+            foreground: mix_fills(self.foreground, on.foreground, t),
+            padding_ratio: mix(self.padding_ratio, on.padding_ratio, t),
+            ..on
+        }
+    }
 }
 
 /// The theme catalog of a [`Toggler`].

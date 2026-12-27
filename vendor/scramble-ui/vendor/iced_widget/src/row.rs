@@ -372,20 +372,6 @@ pub struct Wrapping<
 }
 
 impl<Message, Theme, Renderer> Wrapping<'_, Message, Theme, Renderer> {
-    /// Sets the vertical spacing _between_ lines.
-    pub fn vertical_spacing(mut self, amount: impl Into<Pixels>) -> Self {
-        self.vertical_spacing = Some(amount.into().0);
-        self
-    }
-
-    /// Sets the horizontal alignment of the wrapping [`Row`].
-    pub fn align_x(
-        mut self,
-        align_x: impl Into<alignment::Horizontal>,
-    ) -> Self {
-        self.align_x = align_x.into();
-        self
-    }
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>

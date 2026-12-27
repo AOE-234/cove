@@ -275,6 +275,7 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
             viewport: Rectangle::new(iced::Point::ORIGIN, Size::new(800., 600.)),
             column_right: 700.,
             margin_edge: 800.,
+            reach: 160.,
             button_count: 2,
             pointer: None,
         });

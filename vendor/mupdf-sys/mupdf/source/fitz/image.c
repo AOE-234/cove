@@ -778,12 +778,52 @@ fz_is_lossy_image(fz_context *ctx, fz_image *image)
 	return 0;
 }
 
+/* Cove: a JPEG whose header gives no height, or too much, is read from a
+ * copy with the right one. Other threads may be reading the original. */
+static fz_compressed_buffer *
+jpeg_with_height(fz_context *ctx, fz_compressed_buffer *original, int h)
+{
+	fz_compressed_buffer *patched = NULL;
+	fz_buffer *jpeg = original->buffer;
+	size_t at;
+
+	fz_var(patched);
+	fz_try(ctx)
+	{
+		for (at = 2; at + 9 < jpeg->len && jpeg->data[at] == 0xFF; at += (jpeg->data[at+2] << 8 | jpeg->data[at+3]) + 2)
+		{
+			unsigned char *d = jpeg->data + at;
+			if (d[1] < 0xC0 || (0xC3 < d[1] && d[1] < 0xC9) || 0xCB < d[1])
+				continue;
+			if ((d[5] == 0 && d[6] == 0) || ((d[5] << 8) | d[6]) > h)
+			{
+				if (!patched)
+				{
+					patched = fz_new_compressed_buffer(ctx);
+					patched->params = original->params;
+					patched->buffer = fz_new_buffer_from_copied_data(ctx, jpeg->data, jpeg->len);
+					jpeg = patched->buffer;
+				}
+				jpeg->data[at+5] = (h >> 8) & 0xFF;
+				jpeg->data[at+6] = h & 0xFF;
+			}
+		}
+	}
+	fz_catch(ctx)
+	{
+		fz_drop_compressed_buffer(ctx, patched);
+		fz_rethrow(ctx);
+	}
+	return patched ? patched : fz_keep_compressed_buffer(ctx, original);
+}
+
 static fz_pixmap *
 compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea, int w, int h, int *l2factor)
 {
 	fz_compressed_image *image = (fz_compressed_image *)image_;
 	int native_l2factor;
-	fz_stream *stm;
+	fz_compressed_buffer *buffer;
+	fz_stream *stm = NULL;
 	int indexed;
 	fz_pixmap *tile;
 	int can_sub = 0;
@@ -831,28 +871,18 @@ compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea
 	case FZ_IMAGE_PSD:
 		tile = fz_load_psd(ctx, image->buffer->buffer->data, image->buffer->buffer->len);
 		break;
-	case FZ_IMAGE_JPEG:
-		/* Scan JPEG stream and patch missing height values in header */
-		{
-			unsigned char *s = image->buffer->buffer->data;
-			unsigned char *e = s + image->buffer->buffer->len;
-			unsigned char *d;
-			for (d = s + 2; s < d && d + 9 < e && d[0] == 0xFF; d += (d[2] << 8 | d[3]) + 2)
-			{
-				if (d[1] < 0xC0 || (0xC3 < d[1] && d[1] < 0xC9) || 0xCB < d[1])
-					continue;
-				if ((d[5] == 0 && d[6] == 0) || ((d[5] << 8) | d[6]) > image->super.h)
-				{
-					d[5] = (image->super.h >> 8) & 0xFF;
-					d[6] = image->super.h & 0xFF;
-				}
-			}
-		}
-		/* fall through */
-
 	default:
 		native_l2factor = l2factor ? *l2factor : 0;
-		stm = fz_open_image_decomp_stream_from_buffer(ctx, image->buffer, l2factor);
+		if (image->buffer->params.type == FZ_IMAGE_JPEG)
+			buffer = jpeg_with_height(ctx, image->buffer, image->super.h);
+		else
+			buffer = fz_keep_compressed_buffer(ctx, image->buffer);
+		fz_try(ctx)
+			stm = fz_open_image_decomp_stream_from_buffer(ctx, buffer, l2factor);
+		fz_always(ctx)
+			fz_drop_compressed_buffer(ctx, buffer);
+		fz_catch(ctx)
+			fz_rethrow(ctx);
 		fz_try(ctx)
 		{
 			if (l2factor)

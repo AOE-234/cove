@@ -183,6 +183,11 @@ impl MarkdownWindow {
         self.edit.disk_identity.is_none() && self.error.is_none()
     }
 
+    /// The whole note as it stands, saved or not.
+    pub fn shared_text(&self) -> std::sync::Arc<String> {
+        std::sync::Arc::clone(self.edit.text())
+    }
+
     pub fn has_content(&self) -> bool {
         !self.items.is_empty()
             || ((self.edit.active || self.edit.is_dirty())
@@ -192,6 +197,9 @@ impl MarkdownWindow {
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
         if self.edit_sheet_id().is_some() {
             return Some(Task::none());
+        }
+        if self.reading.locks.zoom && action.zooms() {
+            return Some(self.update(Message::Reading(bar::controls::Control::ZoomBlocked)));
         }
         let task = match action {
             Action::ZoomIn => self.update(Message::ZoomIn),
@@ -210,21 +218,24 @@ impl MarkdownWindow {
             Action::Back => self.update(Message::Back),
             Action::Forward => self.update(Message::Forward),
             Action::EditMarkdown => self.update(Message::ToggleEdit),
+            Action::Format(format) if self.formatting() => self.update(Message::Format(format)),
+            Action::RevertTo if self.can_revert() => {
+                self.update(Message::Revert(revert::RevertMessage::Open))
+            }
             Action::Save if self.edit.active || self.edit.is_dirty() => {
                 self.update(Message::SaveEdit)
             }
-            Action::Undo | Action::Redo if self.undo_state().available(action == Action::Redo) => {
-                self.file_edits.acquire();
-                self.edit.replay(action == Action::Redo);
-                if self.search_source() {
-                    let _ = self.refresh_find(false);
+            Action::Undo | Action::Redo if self.edit.active => {
+                if !self.take_edit_access() {
+                    return Some(Task::none());
                 }
-                self.release_if_clean();
-                if self.edit.pane == edit::EditPane::Split {
-                    self.sync_preview_from_buffer()
-                } else {
-                    Task::none()
+                let redo = action == Action::Redo;
+                if !self.undo_state().available(redo) {
+                    self.release_if_clean();
+                    return None;
                 }
+                self.edit.replay(redo);
+                self.rewritten()
             }
             Action::Inspector => self.update(Message::ToggleInspector),
             Action::Rename => self.update(Message::Name(true)),
@@ -283,23 +294,26 @@ impl MarkdownWindow {
     pub(super) fn request_images(&mut self, urls: Vec<String>) -> Task<Message> {
         use iced::futures::{StreamExt, stream};
         let generation = self.edit.load;
-        let requests = urls
+        let requests: Vec<_> = urls
             .into_iter()
-            .filter_map(|url| {
-                if !self.images_requested.insert(url.clone()) {
-                    return None;
-                }
-                Some((local_target(&self.path, &url)?, url))
+            .filter(|url| {
+                local_reference(url).is_some() && self.images_requested.insert(url.clone())
             })
-            .collect::<Vec<_>>();
+            .collect();
+        let document = Arc::new(self.path.clone());
         // Keep the first pictures ready for the initial page. Later ones
         // need only a snapshot and layout until the sensor approaches.
         let jobs = stream::iter(requests.into_iter().enumerate())
-            .map(move |(i, (path, url))| async move {
-                let picture = crate::bg::spawn(move || load_image(path, i >= 2)).await;
-                Message::ImageLoaded(generation, url, picture.ok().flatten())
+            .map(move |(i, url)| {
+                let document = Arc::clone(&document);
+                crate::bg::spawn(move || {
+                    let picture =
+                        picture_path(&document, &url).and_then(|path| load_image(path, i >= 2));
+                    Message::ImageLoaded(generation, url, picture)
+                })
             })
-            .buffer_unordered(2);
+            .buffer_unordered(2)
+            .filter_map(|result| iced::futures::future::ready(result.ok()));
         Task::run(jobs, |message| message)
     }
 
@@ -309,31 +323,32 @@ impl MarkdownWindow {
         let paths: Vec<_> = self
             .images
             .iter()
-            .filter_map(|(url, picture)| {
-                Some((
-                    url.clone(),
-                    local_target(&self.path, url)?,
-                    picture.revision.clone()?,
-                ))
-            })
+            .filter_map(|(url, picture)| Some((url.clone(), picture.revision.clone()?)))
             .collect();
         if paths.is_empty() {
             return Task::none();
         }
+        let document = Arc::new(self.path.clone());
         let changes = stream::iter(paths)
-            .map(move |(url, path, revision)| async move {
+            .map(move |(url, revision)| {
+                let document = Arc::clone(&document);
                 crate::bg::spawn(move || {
-                    revision
-                        .require_at(&path)
-                        .is_err()
-                        .then(|| Message::ImageLoaded(generation, url, load_image(path, true)))
+                    let path = picture_path(&document, &url);
+                    if path
+                        .as_ref()
+                        .is_some_and(|path| revision.require_at(path).is_ok())
+                    {
+                        return None;
+                    }
+                    Some(Message::ImageLoaded(
+                        generation,
+                        url,
+                        path.and_then(|path| load_image(path, true)),
+                    ))
                 })
-                .await
-                .ok()
-                .flatten()
             })
             .buffer_unordered(2)
-            .filter_map(iced::futures::future::ready);
+            .filter_map(|result| iced::futures::future::ready(result.ok().flatten()));
         Task::run(changes, |message| message)
     }
 
@@ -366,3 +381,6 @@ impl MarkdownWindow {
             || self.export_open()
     }
 }
+
+#[cfg(test)]
+mod tests;

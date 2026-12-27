@@ -26,8 +26,12 @@ impl PdfWindow {
         let anchor = container(anchor).center_y(height);
         let menu = hidden.map(|hidden| {
             iced::widget::responsive(move |viewport| {
-                container(self.reading_menu(viewer, &hidden, expanded))
-                    .max_height((viewport.height - height - POPOVER_GAP).max(0.))
+                let menu = match self.sharpen_view(viewer) {
+                    Some(panel) => panel,
+                    None => self.reading_menu(viewer, &hidden, expanded),
+                };
+                container(menu)
+                    .max_height((viewport.height - height - POPOVER_GAP - MENU_EDGE).max(0.))
                     .into()
             })
             .width(Length::Shrink)
@@ -280,7 +284,7 @@ impl PdfWindow {
         let row = menu_row(
             icon::icon(Icon::Stacks, 15),
             crate::fl!("reading-page-tools"),
-            icon::icon(chevron, 15).style(move |theme| text::Style {
+            icon::icon(chevron, 13).style(move |theme| text::Style {
                 color: Some(if pinned {
                     bar::accent(theme)
                 } else {
@@ -322,7 +326,7 @@ impl PdfWindow {
                         Message::PageAction(PageAction::Delete) => can_delete,
                         Message::PageAction(PageAction::Paste) => self.can_paste_pages(),
                         Message::PageAction(PageAction::Crop) => self.can_crop(),
-                        Message::PageAction(PageAction::Redact) => self.can_apply_redactions(),
+                        Message::PageAction(PageAction::Redact) => self.redaction_count() > 0,
                         _ => true,
                     };
                 let separate = matches!(
@@ -361,7 +365,11 @@ impl PdfWindow {
                         PageAction::ExportFlattened => {
                             "Make markup and filled fields part of the pages in a separate PDF."
                         }
+                        PageAction::ExportClean => {
+                            "Save a separate PDF without your highlights, notes or markup."
+                        }
                     },
+                    Message::ReadingShortcut(Action::Sharpen) => bar::sharpen::HELP,
                     Message::ReadingShortcut(Action::RecognizeText) => {
                         "Find words in a scanned page so you can select and search them."
                     }
@@ -445,16 +453,16 @@ impl PdfWindow {
         let rows = match panel {
             Panel::Layout => {
                 let two = viewer.mode == ViewMode::TwoPages;
-                // A locked zoom keeps its scale, so the fits wait for Unlock.
-                let free = !self.reading.locks.zoom;
-                let fit = |icon, name: String, action: Action, on: bool, help: &'static str| {
+                // While zoom is locked these say so and offer to unlock it.
+                let target = self.bar_zoom(viewer);
+                let fit = |icon, name: String, action: Action, help: &'static str| {
                     controls::explain(
                         choice_row(
                             icon,
                             name,
                             &key(action),
-                            on,
-                            free.then_some(Message::ReadingShortcut(action)),
+                            target.selected == Some(action),
+                            Some(Message::ReadingShortcut(action)),
                         ),
                         help,
                     )
@@ -498,21 +506,18 @@ impl PdfWindow {
                         Icon::FitWidth,
                         crate::fl!("menu-fit-width"),
                         Action::FitWidth,
-                        viewer.fit == Fit::Width,
                         "Fill the available width, leaving your chosen margins.",
                     ),
                     fit(
                         Icon::FitPage,
                         crate::fl!("reading-fit-page"),
                         Action::ZoomToFit,
-                        viewer.fit == Fit::Page,
                         "Show the entire page in the available space.",
                     ),
                     fit(
                         Icon::OneToOne,
                         crate::fl!("menu-actual-size"),
                         Action::ActualSize,
-                        viewer.fit == Fit::Zoom(1.),
                         "Return this PDF to 100% zoom.",
                     ),
                     doc::divider(),

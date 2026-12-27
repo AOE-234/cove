@@ -86,7 +86,10 @@ def add_vertical_flip(font: TTFont, codepoint: int) -> None:
     glyph_set[source_name].draw(DecomposingFilterPen(TransformPen(pen, matrix), glyph_set))
     name = f"derived{codepoint:x}"
     font["glyf"][name] = pen.glyph()
-    font["hmtx"][name] = (width, 0)
+    # The left bearing has to match the outline, or the symbol is drawn aside.
+    glyph = font["glyf"][name]
+    glyph.recalcBounds(font["glyf"])
+    font["hmtx"][name] = (width, glyph.xMin)
     for table in font["cmap"].tables:
         if table.isUnicode():
             table.cmap[codepoint] = name

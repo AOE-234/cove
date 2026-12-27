@@ -6,6 +6,9 @@ use image::metadata::Orientation;
 use image::{ImageBuffer, Luma, Rgba, RgbaImage};
 
 use crate::decode::Frame;
+pub use prev_sharpen::{Settings as Sharpen, Strength, Upscale};
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CropRect {
@@ -73,6 +76,9 @@ pub enum Operation {
         height: u32,
     },
     Color(ColorAdjust),
+    /// How the picture is sharpened from here on, or `None` for not at all.
+    /// It replaces any earlier choice: see [`EditStack::sharpening`].
+    Sharpen(Option<Sharpen>),
 }
 
 impl Operation {
@@ -127,7 +133,7 @@ impl Operation {
                 (*height).max(1),
                 FilterType::Lanczos3,
             ),
-            Self::Color(_) => return None,
+            Self::Color(_) | Self::Sharpen(_) => return None,
         })
     }
 }
@@ -416,20 +422,60 @@ impl EditStack {
         }
     }
 
-    /// A menu press is a separate Undo step, even after a slider edit.
-    pub fn sharpen(&mut self) -> bool {
-        let mut color = self.current_color();
-        if color.sharpness >= 1. {
-            return false;
+    /// Choose how the picture is sharpened. Each choice is an Undo step of its
+    /// own. Returns whether anything changed.
+    pub fn sharpen(&mut self, settings: Option<Sharpen>) -> bool {
+        let changed = self.sharpening() != settings;
+        if changed {
+            self.push(Operation::Sharpen(settings));
         }
-        color.sharpness = (color.sharpness + 0.5).min(1.);
-        self.push(Operation::Color(color));
-        true
+        changed
+    }
+
+    /// How the picture is sharpened: the latest choice counts, once.
+    pub fn sharpening(&self) -> Option<Sharpen> {
+        self.sharpenings().next_back().and_then(|(_, s)| s)
+    }
+
+    fn sharpenings(&self) -> impl DoubleEndedIterator<Item = (usize, Option<Sharpen>)> {
+        (self.operations().iter().enumerate()).filter_map(|(i, op)| match op {
+            Operation::Sharpen(settings) => Some((i, *settings)),
+            _ => None,
+        })
+    }
+
+    /// Where the picture is sharpened, and how many times as fine it gets
+    /// there. It happens at the first choice, so that a later one never
+    /// sharpens a result that was sharpened already. A crop counts in the
+    /// pixels it was made on, so after one the size stays as it was.
+    pub fn sharpened_at(&self, size: (u32, u32)) -> Option<(usize, usize)> {
+        let (first, _) = self.sharpenings().next()?;
+        let fixed = (self.operations()[first..].iter())
+            .position(|op| matches!(op, Operation::Crop(_) | Operation::Resize { .. }))
+            .map_or(usize::MAX, |i| first + i);
+        let settings = self.sharpenings().take_while(|(i, _)| *i < fixed).last()?.1;
+        let (w, h) = (self.operations()[..first].iter()).fold(size, |s, op| op.output_size(s));
+        // Small pictures show their pixels. Give those finer ones.
+        let auto = if w.max(h) <= 1000 { 2 } else { 1 };
+        let scale = settings.map_or(1, |s| s.scale(w as usize, h as usize, auto));
+        Some((first, scale))
+    }
+
+    /// How many pixels sharpening made of each one across, unless a size was
+    /// chosen since. The picture should look no larger for it.
+    pub fn finer(&self, size: (u32, u32)) -> usize {
+        let resized =
+            (self.operations().iter()).rposition(|op| matches!(op, Operation::Resize { .. }));
+        self.sharpened_at(size)
+            .filter(|(at, _)| resized.is_none_or(|resized| resized < *at))
+            .map_or(1, |(_, finer)| finer)
     }
 
     /// The color adjustment in effect at the end, if the last edit is one.
+    /// Sharpening in between does not touch the color controls.
     pub fn current_color(&self) -> ColorAdjust {
-        match self.operations().last() {
+        let last = (self.operations().iter()).rfind(|op| !matches!(op, Operation::Sharpen(_)));
+        match last {
             Some(Operation::Color(adjust)) => *adjust,
             _ => ColorAdjust::default(),
         }
@@ -448,9 +494,11 @@ impl EditStack {
     }
 
     pub fn output_size(&self, size: (u32, u32)) -> (u32, u32) {
-        self.operations()
-            .iter()
-            .fold(size, |size, operation| operation.output_size(size))
+        let sharpened = self.sharpened_at(size);
+        (self.operations().iter().enumerate()).fold(size, |size, (i, operation)| match sharpened {
+            Some((at, scale)) if at == i => (size.0 * scale as u32, size.1 * scale as u32),
+            _ => operation.output_size(size),
+        })
     }
 
     pub fn apply(&self, frame: &Frame) -> Frame {
@@ -464,306 +512,129 @@ impl EditStack {
         pixels: &[u8],
         delay: std::time::Duration,
     ) -> Frame {
-        let mut operations = self
-            .operations()
-            .iter()
-            .enumerate()
-            // Consecutive color snapshots are undo points for the same
-            // controls. Apply the latest once, including previous exposure.
-            .filter(|(i, op)| {
-                !matches!(
-                    (op, self.operations().get(i + 1)),
-                    (Operation::Color(_), Some(Operation::Color(_)))
-                )
-            })
-            .map(|(_, operation)| operation)
-            .peekable();
-        let source = view(width, height, pixels);
-        // A first turn, flip, crop or resize reads the original where it is.
-        let image = match operations.peek().and_then(|first| first.moved(&source)) {
-            Some(moved) => {
-                operations.next();
-                moved
+        let kept = Sharpened::default();
+        self.apply_until(width, height, pixels, delay, &AtomicBool::new(false), &kept)
+            .expect("nothing stops it")
+    }
+
+    /// `None` if `stop` was raised first. `kept` remembers the sharpened
+    /// picture of one source between calls, for the edits that follow it.
+    pub fn apply_until(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        delay: std::time::Duration,
+        stop: &AtomicBool,
+        kept: &Sharpened,
+    ) -> Option<Frame> {
+        let sharpened = self.sharpened_at((width, height));
+        let mut steps: Vec<Operation> = Vec::new();
+        for (i, &operation) in self.operations().iter().enumerate() {
+            match operation {
+                // Consecutive color snapshots are undo points for the same
+                // controls. Apply the latest once, including previous exposure.
+                Operation::Color(_) => {
+                    let next = (self.operations()[i + 1..].iter())
+                        .find(|op| !matches!(op, Operation::Sharpen(_)));
+                    if matches!(next, Some(Operation::Color(_))) {
+                        continue;
+                    }
+                }
+                Operation::Sharpen(_) if sharpened.is_none_or(|(at, _)| at != i) => continue,
+                Operation::Sharpen(_) => {
+                    steps.push(Operation::Sharpen(self.sharpening()));
+                    continue;
+                }
+                _ => {}
             }
-            None => RgbaImage::from_raw(width, height, pixels.to_vec()).expect("checked above"),
+            steps.push(operation);
+        }
+        let sharpen = (steps.iter()).position(|op| matches!(op, Operation::Sharpen(_)));
+        let source = view(width, height, pixels);
+        let (done, mut image) = if let Some(at) = sharpen
+            && let Some(image) = kept.get(&steps[..=at])
+        {
+            (at + 1, image)
+        } else if let Some(moved) = steps.first().and_then(|first| first.moved(&source)) {
+            // A first turn, flip, crop or resize reads the original where it is.
+            (1, moved)
+        } else {
+            let copy = RgbaImage::from_raw(width, height, pixels.to_vec());
+            (0, copy.expect("checked above"))
         };
-        let image = operations.fold(image, |image, operation| operation.apply(image));
-        Frame {
+        for at in done..steps.len() {
+            image = match (steps[at], sharpened) {
+                (Operation::Sharpen(settings), Some((_, scale))) => {
+                    let image = sharpened_image(image, settings, scale, stop)?;
+                    kept.set(&steps[..=at], &image);
+                    image
+                }
+                (operation, _) => operation.apply(image),
+            };
+        }
+        Some(Frame {
             width: image.width(),
             height: image.height(),
             pixels: image.into_raw(),
             delay,
+        })
+    }
+}
+
+/// The last sharpened picture of one source, with the edits that led to it.
+/// Moving a color slider afterwards need not sharpen again.
+#[derive(Default)]
+pub struct Sharpened {
+    latest: Option<Mutex<Option<Kept>>>,
+}
+
+type Kept = (Vec<Operation>, RgbaImage);
+
+impl Sharpened {
+    pub fn remembering() -> Self {
+        Self {
+            latest: Some(Mutex::default()),
         }
     }
+
+    fn get(&self, steps: &[Operation]) -> Option<RgbaImage> {
+        let kept = self
+            .latest
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        kept.as_ref()
+            .filter(|(made_by, _)| made_by == steps)
+            .map(|(_, image)| image.clone())
+    }
+
+    fn set(&self, steps: &[Operation], image: &RgbaImage) {
+        if let Some(latest) = &self.latest {
+            *latest.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((steps.to_vec(), image.clone()));
+        }
+    }
+}
+
+fn sharpened_image(
+    image: RgbaImage,
+    settings: Option<Sharpen>,
+    scale: usize,
+    stop: &AtomicBool,
+) -> Option<RgbaImage> {
+    let (w, h) = (image.width() * scale as u32, image.height() * scale as u32);
+    let Some(settings) = settings else {
+        // Turned off after a crop: keep the size the crop was made at.
+        return Some(if scale == 1 {
+            image
+        } else {
+            imageops::resize(&image, w, h, FilterType::CatmullRom)
+        });
+    };
+    let pixels = prev_sharpen::restore_rgba(&image, image.width() as usize, scale, settings, stop)?;
+    Some(RgbaImage::from_raw(w, h, pixels).expect("whole rows"))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use image::Rgba;
-    use std::time::Duration;
-
-    /// A 3x2 image whose pixels encode their position in red and green.
-    fn sample() -> Frame {
-        let image = RgbaImage::from_fn(3, 2, |x, y| Rgba([x as u8 * 10, y as u8 * 10, 99, 255]));
-        Frame {
-            width: 3,
-            height: 2,
-            pixels: image.into_raw(),
-            delay: Duration::ZERO,
-        }
-    }
-
-    fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
-        let offset = ((y * frame.width + x) * 4) as usize;
-        frame.pixels[offset..offset + 4].try_into().unwrap()
-    }
-
-    fn apply(operations: &[Operation]) -> Frame {
-        let mut stack = EditStack::default();
-        for operation in operations {
-            stack.push(*operation);
-        }
-        stack.apply(&sample())
-    }
-
-    #[test]
-    fn rotation_and_flips_move_pixels() {
-        let rotated = apply(&[Operation::Rotate(1)]);
-        assert_eq!((rotated.width, rotated.height), (2, 3));
-        // The bottom-left pixel ends up top-left after a clockwise turn.
-        assert_eq!(pixel(&rotated, 0, 0), [0, 10, 99, 255]);
-        let flipped = apply(&[Operation::FlipHorizontal]);
-        assert_eq!(pixel(&flipped, 0, 0), [20, 0, 99, 255]);
-        let flipped = apply(&[Operation::FlipVertical]);
-        assert_eq!(pixel(&flipped, 0, 0), [0, 10, 99, 255]);
-        let round_trip = apply(&[Operation::Rotate(1), Operation::Rotate(3)]);
-        assert_eq!(round_trip, sample());
-    }
-
-    /// Photos of every shape turn as the image library turns them, whether
-    /// they fit in one square of the copy or are shared among cores.
-    #[test]
-    fn photos_stand_upright_for_every_orientation() {
-        for (width, height) in [(3, 2), (130, 65), (1300, 900)] {
-            let image = RgbaImage::from_fn(width, height, |x, y| {
-                Rgba([x as u8, (x >> 8) as u8, y as u8, (y >> 8) as u8 + 100])
-            });
-            for number in 1..=8 {
-                let orientation = Orientation::from_exif(number).unwrap();
-                let mut expected = image::DynamicImage::ImageRgba8(image.clone());
-                expected.apply_orientation(orientation);
-                assert!(
-                    upright(image.clone(), orientation) == expected.into_rgba8(),
-                    "{width}x{height}, orientation {number}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn crop_and_resize_change_size() {
-        let cropped = apply(&[Operation::Crop(CropRect {
-            x: 1,
-            y: 1,
-            width: 2,
-            height: 1,
-        })]);
-        assert_eq!((cropped.width, cropped.height), (2, 1));
-        assert_eq!(pixel(&cropped, 0, 0), [10, 10, 99, 255]);
-        let clamped = apply(&[Operation::Crop(CropRect {
-            x: 2,
-            y: 0,
-            width: 50,
-            height: 50,
-        })]);
-        assert_eq!((clamped.width, clamped.height), (1, 2));
-        let resized = apply(&[Operation::Resize {
-            width: 6,
-            height: 4,
-        }]);
-        assert_eq!((resized.width, resized.height), (6, 4));
-    }
-
-    #[test]
-    fn output_size_follows_the_operations() {
-        let mut stack = EditStack::default();
-        stack.push(Operation::Rotate(1));
-        stack.push(Operation::Crop(CropRect {
-            x: 0,
-            y: 0,
-            width: 10,
-            height: 20,
-        }));
-        stack.push(Operation::Resize {
-            width: 5,
-            height: 10,
-        });
-        assert_eq!(stack.output_size((100, 50)), (5, 10));
-        stack.undo();
-        assert_eq!(stack.output_size((100, 50)), (10, 20));
-    }
-
-    #[test]
-    fn default_color_changes_nothing() {
-        assert_eq!(apply(&[Operation::Color(ColorAdjust::default())]), sample());
-    }
-
-    #[test]
-    fn color_controls_move_in_the_right_direction() {
-        let gray = |value: u8| Frame {
-            width: 1,
-            height: 1,
-            pixels: vec![value, value, value, 255],
-            delay: Duration::ZERO,
-        };
-        let run = |adjust: ColorAdjust, frame: &Frame| {
-            let mut stack = EditStack::default();
-            stack.push(Operation::Color(adjust));
-            stack.apply(frame)
-        };
-        let brighter = run(
-            ColorAdjust {
-                exposure: 1.0,
-                ..Default::default()
-            },
-            &gray(100),
-        );
-        assert!(brighter.pixels[0] > 120, "{:?}", brighter.pixels);
-        let contrast = run(
-            ColorAdjust {
-                contrast: 0.5,
-                ..Default::default()
-            },
-            &gray(60),
-        );
-        assert!(contrast.pixels[0] < 60);
-        let levels = run(
-            ColorAdjust {
-                black: 0.2,
-                white: 0.8,
-                ..Default::default()
-            },
-            &gray(204),
-        );
-        assert_eq!(levels.pixels[0], 255, "the white point maps to white");
-        let red = Frame {
-            width: 1,
-            height: 1,
-            pixels: vec![200, 40, 40, 255],
-            delay: Duration::ZERO,
-        };
-        let desaturated = run(
-            ColorAdjust {
-                saturation: 0.0,
-                ..Default::default()
-            },
-            &red,
-        );
-        assert_eq!(desaturated.pixels[0], desaturated.pixels[1]);
-        assert_eq!(desaturated.pixels[1], desaturated.pixels[2]);
-        let warm = run(
-            ColorAdjust {
-                temperature: 1.0,
-                ..Default::default()
-            },
-            &gray(128),
-        );
-        assert!(
-            warm.pixels[0] > warm.pixels[2],
-            "warmer means more red than blue"
-        );
-        assert_eq!(warm.pixels[3], 255, "alpha is untouched");
-    }
-
-    #[test]
-    fn sharpen_is_a_distinct_undo_step_after_color_and_never_doubles_exposure() {
-        let mut stack = EditStack::default();
-        let initial = ColorAdjust {
-            exposure: 0.75,
-            sharpness: 0.25,
-            ..Default::default()
-        };
-        stack.set_color(initial);
-        let before = stack.apply(&sample());
-        assert!(stack.sharpen());
-        let expected = ColorAdjust {
-            sharpness: 0.75,
-            ..initial
-        };
-        assert_eq!(stack.current_color(), expected);
-        assert_eq!(stack.apply(&sample()), apply(&[Operation::Color(expected)]));
-        assert!(stack.undo());
-        assert_eq!(stack.apply(&sample()), before);
-        assert!(stack.redo());
-        assert_eq!(stack.current_color(), expected);
-        assert!(stack.sharpen());
-        assert_eq!(stack.current_color().sharpness, 1.);
-        assert!(!stack.sharpen());
-    }
-
-    /// A photo-like picture with soft ramps, hard edges and see-through pixels.
-    fn textured(width: u32, height: u32) -> RgbaImage {
-        RgbaImage::from_fn(width, height, |x, y| {
-            let noise = x.wrapping_mul(2_654_435_761).wrapping_add(y * 7919) >> 27;
-            let edge = if (x / 9 + y / 7) % 2 == 0 { 60 } else { 0 };
-            let alpha = if x % 41 == 0 { 128 } else { 255 };
-            Rgba([
-                (x / 5 % 150 + edge + noise) as u8,
-                (y / 3 % 150 + edge) as u8,
-                ((x + y) % 190 + noise) as u8,
-                alpha,
-            ])
-        })
-    }
-
-    #[test]
-    fn sharpening_shared_among_cores_is_the_same_picture() {
-        for (width, height) in [(1, 1), (97, 5), (64, 100), (251, 333)] {
-            let mut whole = textured(width, height);
-            sharpen_in_bands(&mut whole, 0.8, 1);
-            if width > 1 {
-                assert!(
-                    whole != textured(width, height),
-                    "{width}x{height} was sharpened"
-                );
-            }
-            for bands in [2, 3, 7, 12, 40] {
-                let mut banded = textured(width, height);
-                sharpen_in_bands(&mut banded, 0.8, bands);
-                assert!(banded == whole, "{width}x{height} in {bands} bands");
-            }
-        }
-    }
-
-    #[test]
-    fn undo_redo_and_color_sessions() {
-        let mut stack = EditStack::default();
-        stack.push(Operation::Rotate(1));
-        stack.set_color(ColorAdjust {
-            exposure: 0.5,
-            ..Default::default()
-        });
-        stack.set_color(ColorAdjust {
-            exposure: 1.0,
-            ..Default::default()
-        });
-        assert_eq!(
-            stack.operations().len(),
-            2,
-            "slider steps merge into one edit"
-        );
-        assert_eq!(stack.current_color().exposure, 1.0);
-        assert!(stack.undo());
-        assert_eq!(stack.operations(), &[Operation::Rotate(1)]);
-        assert!(stack.redo());
-        assert!(!stack.redo());
-        stack.undo();
-        stack.push(Operation::FlipHorizontal);
-        assert!(!stack.redo(), "a new edit drops the undone ones");
-        assert_eq!(
-            stack.operations(),
-            &[Operation::Rotate(1), Operation::FlipHorizontal]
-        );
-    }
-}
+mod tests;

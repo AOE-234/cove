@@ -77,18 +77,33 @@ fn is_more(m: &str) -> bool {
     m.starts_with("Overflow(Some(Markup")
 }
 
-/// The runs along the row's middle, every half point, where a click gives
-/// the same message: (first x, last x + 0.5, message).
+/// The runs along the row's middle, to the half point, where a click gives the
+/// same message: (first x, last x + 0.5, message). Equal clicks 4 pt apart count as one run.
 fn runs(app: &mut App) -> Vec<(f32, f32, String)> {
     let mut out: Vec<(f32, f32, String)> = Vec::new();
+    let mut add = |x: f32, message: Option<String>| match (message, out.last_mut()) {
+        (Some(m), Some(last)) if last.2 == m && x - last.1 <= 0.5 => last.1 = x + 0.5,
+        (Some(m), _) => out.push((x, x + 0.5, m)),
+        (None, _) => {}
+    };
     let mut x = 0.25;
+    let mut here = probe(app, x, ROW_MIDDLE);
     while x < app.size.width {
-        match (probe(app, x, ROW_MIDDLE), out.last_mut()) {
-            (Some(m), Some(last)) if last.2 == m && x - last.1 <= 0.5 => last.1 = x + 0.5,
-            (Some(m), _) => out.push((x, x + 0.5, m)),
-            (None, _) => {}
+        let next = probe(app, x + 4., ROW_MIDDLE);
+        add(x, here.clone());
+        for step in 1..8 {
+            let x = x + step as f32 * 0.5;
+            if x >= app.size.width {
+                break;
+            }
+            let message = if next == here {
+                here.clone()
+            } else {
+                probe(app, x, ROW_MIDDLE)
+            };
+            add(x, message);
         }
-        x += 0.5;
+        (x, here) = (x + 4., next);
     }
     out.into_iter()
         .filter(|(_, _, m)| is_tool(m) || is_more(m))

@@ -62,7 +62,7 @@ pub fn thumbnail(path: &Path) -> Option<Picture> {
                 }
                 bytes = xml;
             }
-            let svg = Svg::parse_isolated(&bytes).ok()?;
+            let svg = Svg::parse(&bytes).ok()?;
             let (w, h) = svg.size();
             let (w, h, _) = fitted(w, h)?;
             let dark = svg.ink().is_some_and(|ink| ink.wants_dark_backdrop());
@@ -146,7 +146,7 @@ fn markdown(text: &str) -> Option<Frame> {
         .ok()?;
     }
     page.push_str("</svg>");
-    Svg::parse_isolated(page.as_bytes())
+    Svg::parse(page.as_bytes())
         .ok()?
         .render_exact(184, 244, Some([255; 3]))
         .ok()

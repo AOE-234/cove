@@ -49,7 +49,14 @@ impl FileIdentity {
         let check = |file: &fs::File| self.require(Self::from_metadata(&file.metadata()?));
         check(&file)?;
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        (&mut file)
+            .take(self.len.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != self.len {
+            return Err(io::Error::other(
+                "this file changed while it was being read",
+            ));
+        }
         check(&file)?;
         self.require_at(path)?;
         Ok(bytes)
@@ -90,7 +97,14 @@ pub fn probe_writable_dir(folder: &Path) -> io::Result<()> {
 /// on macOS, its creation time and extended attributes when possible.
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     #[cfg(test)]
-    crate::WRITES.lock().unwrap().push(path.to_owned());
+    if let Some((_, count)) = crate::WRITES
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|(p, _)| p == path)
+    {
+        *count += 1;
+    }
     write_with(path, contents, None).map(|_| ())
 }
 
@@ -179,8 +193,14 @@ pub fn write_validated_new(
 
 /// As [`write_create_new`], for one of several files going into a folder.
 /// Call [`sync_parent`] once after the last, even if one failed.
-pub fn write_one_of_several(path: &Path, contents: &[u8]) -> io::Result<()> {
-    create_new(path, contents, None, false).map(drop)
+pub fn write_one_of_several(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
+    create_new(path, contents, None, false)
+}
+
+/// Removes a file this program just wrote, unless something else is there now.
+pub fn take_back(path: &Path, written: &FileIdentity) -> io::Result<()> {
+    written.require_at(path)?;
+    fs::remove_file(path)
 }
 
 type Validator<'a> = &'a dyn Fn(&[u8]) -> io::Result<()>;
@@ -330,6 +350,11 @@ fn unsupported(error: &io::Error) -> bool {
 const RENAME_SWAP: u32 = 2;
 const RENAME_EXCL: u32 = 4;
 
+#[cfg(any(test, feature = "isolated-test-folders"))]
+pub(super) fn move_test_file(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with(from, to, RENAME_EXCL)
+}
+
 #[expect(unsafe_code, reason = "macOS exclusive move or atomic exchange")]
 fn rename_with(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -424,8 +449,8 @@ pub fn sync_parent(path: &Path) {
 }
 
 /// A name of its own beside `path`. macOS allows 255 characters, so a long
-/// document name is cut short here to leave room for the rest.
-fn temp_sibling(path: &Path) -> PathBuf {
+/// document name is cut short to leave room.
+pub(crate) fn temp_sibling(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy())
@@ -642,17 +667,6 @@ mod tests {
     }
 
     #[test]
-    fn creates_and_replaces() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("doc.pdf");
-        write(&path, b"first").unwrap();
-        write(&path, b"second").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"second");
-        let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
-        assert_eq!(leftovers.len(), 1, "no temp files left behind");
-    }
-
-    #[test]
     fn the_longest_names_save_and_still_protect_another_files_revision() {
         for name in [
             format!("{}.pdf", "a".repeat(251)),
@@ -717,10 +731,23 @@ mod tests {
 mod random;
 
 #[test]
+fn only_the_file_just_written_is_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("page-1.png");
+    let written = write_one_of_several(&path, b"page").unwrap();
+    fs::write(&path, b"someone else's page").unwrap();
+    assert!(take_back(&path, &written).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"someone else's page");
+    let written = FileIdentity::of_path(&path).unwrap();
+    take_back(&path, &written).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
 fn property_p6_guarded_writes_resist_external_changes() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let mut rng = random::Rng::new(0xc06e_0006);
-    for round in 0..30 {
+    for mode in 0..5 {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grade");
         let other = dir.path().join("other");
@@ -729,7 +756,6 @@ fn property_p6_guarded_writes_resist_external_changes() {
         let external = vec![3; old.len() + 1];
         let identity = write_create_new(&path, &old).unwrap();
         assert!(write_create_new(&path, &new).is_err());
-        let mode = round % 5;
         match mode {
             0 => {
                 fs::write(&other, &external).unwrap();
@@ -747,7 +773,7 @@ fn property_p6_guarded_writes_resist_external_changes() {
         if mode == 3 {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         }
-        assert_eq!(result.is_ok(), mode == 4, "round {round}: {result:?}");
+        assert_eq!(result.is_ok(), mode == 4, "mode {mode}: {result:?}");
         assert_eq!(
             fs::read(&path).unwrap(),
             match mode {

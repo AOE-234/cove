@@ -33,6 +33,8 @@ pub(super) struct State {
     pub versions: Option<bar::versions::Sheet>,
     pub narrow: Cell<bool>,
     more_tools: doc::MoreTools<MoreBar, Tool>,
+    /// The Sharpen panel, while it takes the place of the open ⋯ menu.
+    pub(super) sharpen: Option<super::sharpen::Open>,
     pub filmstrip_overlay: bool,
     pub playing: Option<bool>,
     pub rename_target: Option<(usize, u64)>,
@@ -54,6 +56,7 @@ impl Default for State {
             versions: None,
             narrow: Cell::new(false),
             more_tools: Default::default(),
+            sharpen: None,
             filmstrip_overlay: false,
             playing: None,
             rename_target: None,
@@ -75,6 +78,7 @@ struct MoreBar {
     svg: bool,
     animated: bool,
     markup: bool,
+    laser: bool,
     fullscreen: bool,
 }
 
@@ -330,7 +334,10 @@ impl ImageWindow {
                     self.overflow = false;
                     return self.export();
                 }
-                if (self.edited() && self.can_edit_current()) || self.has_unsaved_pixel_edits() {
+                if (self.edited() && self.can_edit_current())
+                    || self.has_unsaved_pixel_edits()
+                    || self.has_unsaved_metadata()
+                {
                     return self.flush();
                 }
             }
@@ -477,9 +484,13 @@ impl ImageWindow {
                 let index = self.current;
                 let item = &self.items[index];
                 let load = item.load;
+                let opened = self
+                    .shown()
+                    .and_then(|shown| shown.image.revision.as_ref()?.snapshot());
                 match RenameController::submit(
                     &mut self.chrome.name,
                     &item.path,
+                    opened,
                     move |_, result| Message::ImageRenamed(index, load, result),
                 ) {
                     Ok(Some(task)) => {
@@ -690,7 +701,7 @@ impl ImageWindow {
                     } else {
                         !self.marked() && enabled
                     };
-                    (!self.reading.locks.zoom && available).then_some(Message::ContextZoom(choice))
+                    available.then_some(Message::ContextZoom(choice))
                 };
                 vec![
                     action(
@@ -816,12 +827,20 @@ impl ImageWindow {
                 ),
             ]);
             let mut transforms = rotations();
-            transforms.push(doc::menu_row(
-                Icon::Tune,
-                "Sharpen Image",
-                "",
-                (editable && self.color.sharpness < 1.).then_some(Message::Edit(Edit::Sharpen)),
+            transforms.push(action(
+                bar::sharpen::ICON,
+                bar::sharpen::NAME.into(),
+                Action::Sharpen,
+                editable.then_some(Message::OpenSharpen),
             ));
+            if self.is_sharpened() {
+                transforms.push(doc::menu_row(
+                    Icon::History,
+                    bar::sharpen::RESTORE,
+                    "",
+                    editable.then_some(Message::Edit(Edit::Sharpen(None))),
+                ));
+            }
             groups.push(transforms);
         }
         groups.push(vec![view]);
@@ -1040,6 +1059,11 @@ pub fn tips_sheet(svg: bool) -> bar::modal::TipSheet {
                         "tips-adjust-color-line"
                     )
                     .keys(&[Action::AdjustColor]),
+                    tip!(
+                        icon(crate::ui::reading::sharpen::ICON),
+                        "tips-sharpen",
+                        "tips-sharpen-line"
+                    ),
                     tip!(icon(Icon::AspectRatio), "tips-resize", "tips-resize-line"),
                     tip!(icon(Icon::History), "tips-versions", "tips-versions-line")
                         .keys(&[Action::Inspector]),

@@ -51,10 +51,9 @@ fz_read(fz_context *ctx, fz_stream *stm, unsigned char *buf, size_t len)
 	return count;
 }
 
-static unsigned char skip_buf[4096];
-
 size_t fz_skip(fz_context *ctx, fz_stream *stm, size_t len)
 {
+	unsigned char skip_buf[4096]; /* Cove: not one for all threads. */
 	size_t count, l, total = 0;
 
 	while (len)

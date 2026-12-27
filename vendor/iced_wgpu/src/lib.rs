@@ -290,13 +290,13 @@ impl Renderer {
 
         let mapped_buffer = slice.get_mapped_range();
 
-        mapped_buffer.chunks(dimensions.padded_bytes_per_row).fold(
-            vec![],
-            |mut acc, row| {
-                acc.extend(&row[..dimensions.unpadded_bytes_per_row]);
-                acc
-            },
-        )
+        let mut pixels = Vec::with_capacity(
+            dimensions.unpadded_bytes_per_row * dimensions.height as usize,
+        );
+        for row in mapped_buffer.chunks(dimensions.padded_bytes_per_row) {
+            pixels.extend_from_slice(&row[..dimensions.unpadded_bytes_per_row]);
+        }
+        pixels
     }
 
     fn prepare(

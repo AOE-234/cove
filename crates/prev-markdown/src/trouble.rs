@@ -8,6 +8,7 @@ impl MarkdownWindow {
         self.blocks.clear();
         self.images.clear();
         self.images_requested.clear();
+        self.pending_picture = None;
         self.rich.clear();
         self.rich_requested.clear();
         self.rich_batch = Arc::new(());

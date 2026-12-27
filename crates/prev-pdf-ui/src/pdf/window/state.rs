@@ -141,6 +141,7 @@ impl PdfWindow {
             viewport: geom.viewport,
             column_right: geom.column_right,
             margin_edge: geom.margin_edge,
+            reach: 160.,
             button_count: actions.len(),
             pointer: geom.pointer,
         });
@@ -212,6 +213,16 @@ impl PdfWindow {
         self.blocks_split_command(false)
     }
 
+    /// Whether a sheet, or the rename box, asks for an answer first.
+    pub(super) fn sheet_open(&self) -> bool {
+        self.unsaved_prompt
+            || self.signature_dialog.is_some()
+            || self.redact_confirm.is_some()
+            || self.revert.is_some()
+            || self.export_dialog.is_some()
+            || self.name_popover.is_some()
+    }
+
     /// A choice in the open Split View group may adjust its own panes.
     /// Every other sheet, prompt and menu still blocks the change.
     pub fn blocks_split_command(&self, from_split: bool) -> bool {
@@ -220,13 +231,8 @@ impl PdfWindow {
         }
         let customizing_or_tips = self.is_customizing() || self.tips;
         customizing_or_tips
-            || self.unsaved_prompt
-            || self.signature_dialog.is_some()
-            || self.redact_confirm.is_some()
-            || self.revert.is_some()
-            || self.export_dialog.is_some()
+            || self.sheet_open()
             || self.laser.options_open
-            || self.name_popover.is_some()
             || (self.overflow.is_some()
                 && !(from_split
                     && self.reading.open_panel()
@@ -243,11 +249,11 @@ impl PdfWindow {
         pages_ui::has_copied_pages()
     }
 
+    /// Marks saved in a reopened PDF are only counted when asked for, so until
+    /// then the command stays on and says itself when there are none.
     pub fn can_apply_redactions(&self) -> bool {
-        self.notes
-            .iter()
-            .flat_map(|(_, annotations)| annotations)
-            .any(|a| a.kind == prev_pdf::annotation::Kind::Redact)
+        self.redaction_marks > 0
+            || self.notes_current_at != self.viewer().map(PdfViewer::edits_sent)
     }
 
     pub fn can_crop(&self) -> bool {
@@ -351,10 +357,6 @@ impl PdfWindow {
 
     pub fn search_focused(&self) -> bool {
         self.search_focused
-    }
-
-    pub fn inspector_shown(&self) -> bool {
-        self.inspector.is_some()
     }
 
     /// The document, once open.
@@ -602,6 +604,7 @@ impl PdfWindow {
     pub(super) fn close_overflow(&mut self) {
         self.markup_extras.close();
         self.overflow = None;
+        self.sharpen = None;
         self.color_picker = None;
         self.close_overflow_tool();
         self.close_page_tools();
@@ -705,15 +708,6 @@ impl PdfWindow {
 
     pub fn in_slideshow(&self) -> bool {
         self.slideshow.is_some()
-    }
-
-    /// Whether a fading laser trail wants a message on every frame.
-    pub fn wants_frames(&self) -> bool {
-        self.laser.wants_frames()
-    }
-
-    pub fn prune_laser(&mut self, now: std::time::Instant) {
-        self.laser.prune(now);
     }
 
     pub fn set_device_scale(&mut self, scale: f32) -> Task<Message> {

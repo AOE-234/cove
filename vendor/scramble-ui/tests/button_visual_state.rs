@@ -203,3 +203,205 @@ fn tooltip_closes_on_press_until_the_pointer_leaves() {
     assert!(!run(&mut view, moved(inside), inside));
     assert!(run(&mut view, redraw_after(2000), inside));
 }
+
+#[test]
+fn a_key_press_that_moves_focus_or_disables_a_button_lets_go_of_it() {
+    use iced::keyboard::{self, Key, Modifiers, key};
+    use scramble_ui::button::{Kind, button};
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Then {
+        Unfocus,
+        Disable,
+        UnfocusUnderTheMouse,
+        UnfocusAfterFocusedClick,
+    }
+    struct Focus(bool);
+    impl Operation for Focus {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
+            children(self);
+        }
+        fn focusable(
+            &mut self,
+            _: Option<&iced::widget::Id>,
+            _: Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if self.0 {
+                state.focus();
+            } else {
+                state.unfocus();
+            }
+        }
+    }
+
+    let mut renderer = renderer();
+    let inside = Point::new(20., 20.);
+    for then in [
+        Then::Unfocus,
+        Then::Disable,
+        Then::UnfocusUnderTheMouse,
+        Then::UnfocusAfterFocusedClick,
+    ] {
+        let mouse = matches!(
+            then,
+            Then::UnfocusUnderTheMouse | Then::UnfocusAfterFocusedClick
+        );
+        let size = Size::new(200., 120.);
+        let face = |enabled: bool| button(Kind::Filled, "A").on_press_maybe(enabled.then_some(()));
+        let mut view = UserInterface::build(face(true), size, Default::default(), &mut renderer);
+        if then != Then::UnfocusUnderTheMouse {
+            view.operate(&renderer, &mut Focus(true));
+        }
+        let mut send = |view: &mut UserInterface<'_, (), Theme, Renderer>, event| {
+            let mut messages = Vec::new();
+            let (_, statuses) = view.update(
+                &[event],
+                Cursor::Available(inside),
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+            (statuses[0], messages.len())
+        };
+        let enter = Key::Named(key::Named::Enter);
+        let press = if mouse {
+            Event::Mouse(mouse::Event::ButtonPressed(Button::Left))
+        } else {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: enter.clone(),
+                modified_key: enter,
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: None,
+                repeat: false,
+            })
+        };
+        assert_eq!(send(&mut view, press).1, usize::from(!mouse));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(Button::Left));
+        let released = if then == Then::Disable {
+            let cache = view.into_cache();
+            let mut view = UserInterface::build(face(false), size, cache, &mut self::renderer());
+            send(&mut view, release)
+        } else {
+            view.operate(&self::renderer(), &mut Focus(false));
+            send(&mut view, release)
+        };
+        // A stuck button would swallow this release, meant for something else.
+        // A mouse press still under way is not a stuck one.
+        let wanted = if mouse {
+            (iced::event::Status::Captured, 1)
+        } else {
+            (iced::event::Status::Ignored, 0)
+        };
+        assert_eq!(released, wanted);
+    }
+}
+
+#[test]
+fn a_held_key_presses_a_button_once() {
+    use iced::keyboard::{self, Key, Modifiers, key};
+    use scramble_ui::button::{Kind, button};
+
+    struct FocusAll;
+    impl Operation for FocusAll {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
+            children(self);
+        }
+        fn focusable(
+            &mut self,
+            _: Option<&iced::widget::Id>,
+            _: Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            state.focus();
+        }
+    }
+
+    let mut renderer = renderer();
+    for named in [key::Named::Enter, key::Named::Space] {
+        let face = button(Kind::Filled, "A").on_press(());
+        let mut view = UserInterface::build(
+            face,
+            Size::new(200., 120.),
+            Default::default(),
+            &mut renderer,
+        );
+        view.operate(&renderer, &mut FocusAll);
+        let mut messages = Vec::new();
+        for repeat in [false, true, true, true] {
+            let key = Key::Named(named);
+            let (_, statuses) = view.update(
+                &[Event::Keyboard(keyboard::Event::KeyPressed {
+                    modified_key: key.clone(),
+                    key,
+                    physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                    location: keyboard::Location::Standard,
+                    modifiers: Modifiers::empty(),
+                    text: None,
+                    repeat,
+                })],
+                Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+            // Nothing behind the button may take the repeats either.
+            assert_eq!(statuses, [iced::event::Status::Captured]);
+        }
+        assert_eq!(messages.len(), 1, "{named:?}");
+    }
+}
+
+/// Frames a button asks for after the pointer comes onto it, at 120 a second.
+#[test]
+fn a_hovered_button_rests_once_its_shade_stops_changing() {
+    use scramble_ui::button::{Kind, button};
+
+    scramble_ui::motion::set_reduced(false);
+    let mut renderer = renderer();
+    let face = button(Kind::Filled, "A").on_press(());
+    let mut view = UserInterface::<(), Theme, Renderer>::build(
+        face,
+        Size::new(200., 120.),
+        Default::default(),
+        &mut renderer,
+    );
+    let start = Instant::now();
+    let mut send = |event, position| {
+        let (state, _) = view.update(
+            &[event],
+            Cursor::Available(position),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        matches!(
+            state,
+            State::Updated {
+                redraw_request: window::RedrawRequest::NextFrame,
+                ..
+            }
+        )
+    };
+    let (outside, inside) = (Point::new(190., 110.), Point::new(10., 10.));
+    send(
+        Event::Window(window::Event::RedrawRequested(start)),
+        outside,
+    );
+    assert!(send(
+        Event::Mouse(mouse::Event::CursorMoved { position: inside }),
+        inside
+    ));
+    let mut frames = 1;
+    while send(
+        Event::Window(window::Event::RedrawRequested(
+            start + Duration::from_secs_f32(frames as f32 / 120.),
+        )),
+        inside,
+    ) {
+        frames += 1;
+    }
+    assert!((10..=14).contains(&frames), "{frames} frames");
+}

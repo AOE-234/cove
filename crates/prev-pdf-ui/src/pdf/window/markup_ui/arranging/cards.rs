@@ -63,14 +63,9 @@ pub(super) fn section_heading<'a>(label: String) -> Element<'a, Message> {
 }
 
 fn in_bar_badge<'a>() -> Element<'a, Message> {
-    container(
-        text("✓")
-            .size(9.5)
-            .font(semibold())
-            .style(|theme| text::Style {
-                color: Some(bar::accent_badge(theme).1),
-            }),
-    )
+    container(crate::ui::icon(Icon::Check, 12).style(|theme| text::Style {
+        color: Some(bar::accent_badge(theme).1),
+    }))
     .center(16.0)
     .style(|theme| {
         container::Style::default()

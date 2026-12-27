@@ -207,7 +207,10 @@ func eligible(_ app: URL, _ stage: URL) -> Bool {
 }
 
 func untagged(_ app: URL) throws {
-    try require(try !run("/usr/bin/xattr", ["-r", app.path]).contains("com.apple.quarantine"))
+    let attributes = try run("/usr/bin/xattr", ["-r", app.path])
+    try require(!attributes.split(whereSeparator: \.isNewline).contains {
+        $0.components(separatedBy: ": ").last == "com.apple.quarantine"
+    })
 }
 
 struct Ticket: Codable {

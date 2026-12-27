@@ -175,12 +175,12 @@ pdf_drop_page_tree(fz_context *ctx, pdf_document *doc)
 static pdf_obj *
 pdf_lookup_page_loc_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int *skip, pdf_obj **parentp, int *indexp)
 {
-	pdf_mark_list mark_list;
+	pdf_mark_bits *marks;
 	pdf_obj *kids;
 	pdf_obj *hit = NULL;
 	int i, len;
 
-	pdf_mark_list_init(ctx, &mark_list);
+	marks = pdf_new_mark_bits(ctx, doc);
 
 	fz_try(ctx)
 	{
@@ -192,7 +192,7 @@ pdf_lookup_page_loc_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int *
 			if (len == 0)
 				fz_throw(ctx, FZ_ERROR_FORMAT, "malformed page tree");
 
-			if (pdf_mark_list_push(ctx, &mark_list, node))
+			if (pdf_mark_bits_set(ctx, marks, node))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in page tree");
 
 			for (i = 0; i < len; i++)
@@ -240,7 +240,7 @@ pdf_lookup_page_loc_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, int *
 	}
 	fz_always(ctx)
 	{
-		pdf_mark_list_free(ctx, &mark_list);
+		pdf_drop_mark_bits(ctx, marks);
 	}
 	fz_catch(ctx)
 	{
@@ -321,7 +321,7 @@ pdf_count_pages_before_kid(fz_context *ctx, pdf_document *doc, pdf_obj *parent, 
 static int
 pdf_lookup_page_number_slow(fz_context *ctx, pdf_document *doc, pdf_obj *node)
 {
-	pdf_mark_list mark_list;
+	pdf_mark_bits *marks;
 	int needle = pdf_to_num(ctx, node);
 	int total = 0;
 	int n;
@@ -333,13 +333,13 @@ pdf_lookup_page_number_slow(fz_context *ctx, pdf_document *doc, pdf_obj *node)
 		return -1;
 	}
 
-	pdf_mark_list_init(ctx, &mark_list);
+	marks = pdf_new_mark_bits(ctx, doc);
 	parent = pdf_dict_get(ctx, node, PDF_NAME(Parent));
 	fz_try(ctx)
 	{
 		while (pdf_is_dict(ctx, parent))
 		{
-			if (pdf_mark_list_push(ctx, &mark_list, parent))
+			if (pdf_mark_bits_set(ctx, marks, parent))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "cycle in page tree (parents)");
 			n = pdf_count_pages_before_kid(ctx, doc, parent, needle);
 
@@ -358,7 +358,7 @@ pdf_lookup_page_number_slow(fz_context *ctx, pdf_document *doc, pdf_obj *node)
 		}
 	}
 	fz_always(ctx)
-		pdf_mark_list_free(ctx, &mark_list);
+		pdf_drop_mark_bits(ctx, marks);
 	fz_catch(ctx)
 		fz_rethrow(ctx);
 
@@ -1641,8 +1641,9 @@ struct page_label_range {
 };
 
 static void
-pdf_lookup_page_label_imp(fz_context *ctx, pdf_obj *node, int index, struct page_label_range *range)
+pdf_lookup_page_label_imp(fz_context *ctx, pdf_obj *node, int index, struct page_label_range *range, pdf_cycle_list *cycle_up)
 {
+	pdf_cycle_list cycle;
 	pdf_obj *kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
 	pdf_obj *nums = pdf_dict_get(ctx, node, PDF_NAME(Nums));
 	int i;
@@ -1652,7 +1653,8 @@ pdf_lookup_page_label_imp(fz_context *ctx, pdf_obj *node, int index, struct page
 		for (i = 0; i < pdf_array_len(ctx, kids); ++i)
 		{
 			pdf_obj *kid = pdf_array_get(ctx, kids, i);
-			pdf_lookup_page_label_imp(ctx, kid, index, range);
+			if (!pdf_cycle(ctx, &cycle, cycle_up, kid))
+				pdf_lookup_page_label_imp(ctx, kid, index, range, &cycle);
 		}
 	}
 
@@ -1684,13 +1686,14 @@ pdf_lookup_page_label(fz_context *ctx, pdf_document *doc, int index)
 	pdf_obj *labels = pdf_dict_get(ctx, root, PDF_NAME(PageLabels));
 	pdf_obj *nums = pdf_dict_get(ctx, labels, PDF_NAME(Nums));
 	struct page_label_range range = { 0, NULL, 0, nums };
-	pdf_lookup_page_label_imp(ctx, labels, index, &range);
+	pdf_lookup_page_label_imp(ctx, labels, index, &range, NULL);
 	return range;
 }
 
 static void
-pdf_flatten_page_label_tree_imp(fz_context *ctx, pdf_obj *node, pdf_obj *new_nums)
+pdf_flatten_page_label_tree_imp(fz_context *ctx, pdf_obj *node, pdf_obj *new_nums, pdf_cycle_list *cycle_up)
 {
+	pdf_cycle_list cycle;
 	pdf_obj *kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
 	pdf_obj *nums = pdf_dict_get(ctx, node, PDF_NAME(Nums));
 	int i;
@@ -1700,7 +1703,8 @@ pdf_flatten_page_label_tree_imp(fz_context *ctx, pdf_obj *node, pdf_obj *new_num
 		for (i = 0; i < pdf_array_len(ctx, kids); ++i)
 		{
 			pdf_obj *kid = pdf_array_get(ctx, kids, i);
-			pdf_flatten_page_label_tree_imp(ctx, kid, new_nums);
+			if (!pdf_cycle(ctx, &cycle, cycle_up, kid))
+				pdf_flatten_page_label_tree_imp(ctx, kid, new_nums, &cycle);
 		}
 	}
 
@@ -1731,7 +1735,7 @@ pdf_flatten_page_label_tree(fz_context *ctx, pdf_document *doc)
 		if (!labels)
 			labels = pdf_dict_put_dict(ctx, root, PDF_NAME(PageLabels), 1);
 
-		pdf_flatten_page_label_tree_imp(ctx, labels, nums);
+		pdf_flatten_page_label_tree_imp(ctx, labels, nums, NULL);
 
 		pdf_dict_del(ctx, labels, PDF_NAME(Kids));
 		pdf_dict_del(ctx, labels, PDF_NAME(Limits));
@@ -1950,21 +1954,31 @@ static void pdf_format_alpha_page_label(char *buf, int size, int n, int alpha)
 	int reps = (n - 1) / 26 + 1;
 	if (reps > size - 1)
 		reps = size - 1;
+	if (reps < 0)
+		reps = 0;
 	memset(buf, (n - 1) % 26 + alpha, reps);
 	buf[reps] = '\0';
 }
 
 static void
-pdf_format_page_label(fz_context *ctx, int index, pdf_obj *dict, char *buf, size_t size)
+pdf_format_page_label(fz_context *ctx, int64_t index, pdf_obj *dict, char *buf, size_t size)
 {
 	pdf_obj *style = pdf_dict_get(ctx, dict, PDF_NAME(S));
 	const char *prefix = pdf_dict_get_text_string(ctx, dict, PDF_NAME(P));
 	int start = pdf_dict_get_int(ctx, dict, PDF_NAME(St));
+	int num;
 	size_t n;
 
 	// St must be >= 1; default is 1.
 	if (start < 1)
 		start = 1;
+
+	/* Cove: a start near the largest number used to wrap around, and the
+	 * letters were then written far outside buf. */
+	num = (int)fz_maxi64(1, fz_mini64(index + start, INT_MAX));
+	/* Letters and Roman numerals grow with the number. */
+	if (num > 100000 && style != NULL)
+		style = PDF_NAME(D);
 
 	// Add prefix (optional; may be empty)
 	fz_strlcpy(buf, prefix, size);
@@ -1974,15 +1988,15 @@ pdf_format_page_label(fz_context *ctx, int index, pdf_obj *dict, char *buf, size
 
 	// Append number using style (optional)
 	if (style == PDF_NAME(D))
-		fz_snprintf(buf, size, "%d", index + start);
+		fz_snprintf(buf, size, "%d", num);
 	else if (style == PDF_NAME(R))
-		pdf_format_roman_page_label(buf, (int)size, index + start, roman_uc, "M");
+		pdf_format_roman_page_label(buf, (int)size, num, roman_uc, "M");
 	else if (style == PDF_NAME(r))
-		pdf_format_roman_page_label(buf, (int)size, index + start, roman_lc, "m");
+		pdf_format_roman_page_label(buf, (int)size, num, roman_lc, "m");
 	else if (style == PDF_NAME(A))
-		pdf_format_alpha_page_label(buf, (int)size, index + start, 'A');
+		pdf_format_alpha_page_label(buf, (int)size, num, 'A');
 	else if (style == PDF_NAME(a))
-		pdf_format_alpha_page_label(buf, (int)size, index + start, 'a');
+		pdf_format_alpha_page_label(buf, (int)size, num, 'a');
 }
 
 void
@@ -1990,7 +2004,7 @@ pdf_page_label(fz_context *ctx, pdf_document *doc, int index, char *buf, size_t 
 {
 	struct page_label_range range = pdf_lookup_page_label(ctx, doc, index);
 	if (range.label)
-		pdf_format_page_label(ctx, index - range.offset, range.label, buf, size);
+		pdf_format_page_label(ctx, (int64_t)index - range.offset, range.label, buf, size);
 	else
 		fz_snprintf(buf, size, "%z", index + 1);
 }

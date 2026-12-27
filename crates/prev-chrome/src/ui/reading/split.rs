@@ -2,8 +2,8 @@
 //! a document identifier nor a keyboard or save destination.
 use super::*;
 use crate::ui::{Outside, follow::follow, resize};
-use iced::Fill;
 use iced::widget::{column, row, space, stack};
+use iced::{Event, Fill, Point, mouse};
 use prev_store::settings::SplitOrientation;
 use std::cell::Cell;
 
@@ -72,6 +72,50 @@ impl Reference {
 pub struct Bounds {
     pub first: Cell<Rectangle>,
     pub second: Cell<Rectangle>,
+    pub pointed: Pointed,
+}
+
+/// Which of two pages the reader means to zoom: the one the pointer is over,
+/// as for a pinch, or once it is up at the bar the one it last pressed or
+/// scrolled. No click has to focus a page first. Typing, tools, page commands
+/// and saving stay with the page in use.
+#[derive(Default)]
+pub struct Pointed {
+    pages: Cell<[Rectangle; 2]>,
+    over: Cell<Option<controls::Pane>>,
+    last: Cell<Option<controls::Pane>>,
+}
+
+impl Pointed {
+    pub fn page(&self) -> Option<controls::Pane> {
+        self.over.get().or(self.last.get())
+    }
+
+    /// The pages changed places, or another one is in use now.
+    pub fn forget(&self) {
+        self.over.set(None);
+        self.last.set(None);
+    }
+
+    /// `at` is `None` where something else lies over the pages.
+    pub(crate) fn note(&self, event: &Event, at: Option<Point>) {
+        let page = at.and_then(|at| {
+            let [first, second] = self.pages.get();
+            (first.contains(at).then_some(controls::Pane::First))
+                .or(second.contains(at).then_some(controls::Pane::Second))
+        });
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => self.over.set(page),
+            Event::Mouse(mouse::Event::CursorLeft) => self.over.set(None),
+            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+            | Event::Touch(iced::touch::Event::FingerPressed { .. })
+                if page.is_some() =>
+            {
+                self.last.set(page);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Bounds {
@@ -86,12 +130,15 @@ impl Bounds {
     ) -> Element<'a, M> {
         let (first, second) = side.order(primary, reference);
         panes(
-            crate::ui::probe::probe(first, &self.first),
-            crate::ui::probe::probe(second, &self.second),
+            [
+                crate::ui::probe::probe(first, &self.first),
+                crate::ui::probe::probe(second, &self.second),
+            ],
             orientation,
             ratio,
             0,
             link,
+            &self.pointed,
             resize,
         )
     }
@@ -118,6 +165,13 @@ pub struct ScrollLink {
     pub mode: prev_store::settings::LinkedScrollMode,
 }
 
+/// The toolbar hand or Command can pan without taking editing focus.
+pub fn pan_press(button: iced::mouse::Button, keys: iced::keyboard::Modifiers, hand: bool) -> bool {
+    button == iced::mouse::Button::Left
+        && !keys.control()
+        && (hand || crate::page_area::pan_command(keys))
+}
+
 pub struct Companion<'a> {
     pub link: Option<ScrollLink>,
     pub body: Element<'a, Outside>,
@@ -125,6 +179,7 @@ pub struct Companion<'a> {
     pub ratio: f32,
     pub orientation: SplitOrientation,
     pub bounds: &'a Cell<Rectangle>,
+    pub pointed: &'a Pointed,
     pub resize: Box<dyn Fn(resize::Drag) -> Outside + 'a>,
 }
 
@@ -157,12 +212,12 @@ impl<'a> Companion<'a> {
             (primary, other)
         };
         panes(
-            a,
-            b,
+            [a, b],
             self.orientation,
             self.ratio,
             panels,
             self.link,
+            self.pointed,
             move |drag| send((self.resize)(drag)),
         )
     }
@@ -172,12 +227,12 @@ impl<'a> Companion<'a> {
 /// `panels`, which says what stands around them, changes; it is 0 where the
 /// whole split does.
 pub fn panes<'a, M: Clone + 'a>(
-    a: Element<'a, M>,
-    b: Element<'a, M>,
+    [a, b]: [Element<'a, M>; 2],
     orientation: SplitOrientation,
     ratio: f32,
     panels: u8,
     link: Option<ScrollLink>,
+    pointed: &'a Pointed,
     on_resize: impl Fn(resize::Drag) -> M + 'a,
 ) -> Element<'a, M> {
     let part = (ratio.clamp(0.25, 0.75) * 1000.).round() as u16;
@@ -204,6 +259,7 @@ pub fn panes<'a, M: Clone + 'a>(
     };
     Element::new(divider::Divider {
         link,
+        pointed,
         child,
         orientation,
         panels,

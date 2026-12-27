@@ -13,13 +13,17 @@ mod diagram;
 pub mod edit;
 mod editing;
 mod find;
+mod format;
 mod inline_math;
+mod landing;
 mod links;
 mod navigation;
 mod output;
 mod pictures;
 mod position;
+mod revert;
 pub mod rich;
+mod tasks;
 mod trouble;
 mod update;
 mod view;
@@ -31,6 +35,7 @@ mod opening_tests;
 mod reader_tests;
 
 pub use pictures::Picture;
+pub use revert::RevertMessage;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -46,7 +51,7 @@ use iced::{Element, Fill, Padding, Task, Theme, padding};
 
 use prev_chrome::filetype::{self, FileKind};
 use prev_chrome::info;
-use prev_chrome::shortcuts::{self, Action};
+use prev_chrome::shortcuts::{self, Action, Format};
 use prev_chrome::ui::reading::{
     self as bar, PaperMode, document as chrome_style, laser, reading_scroll,
 };
@@ -162,6 +167,17 @@ pub enum Message {
     ToggleEdit,
     SetEditPane(edit::EditPane),
     EditAction(iced::widget::text_editor::Action),
+    EditorPlaced {
+        past: iced::widget::text_editor::Position,
+        at: iced::widget::text_editor::Position,
+    },
+    Format(Format),
+    FormatMenu(bool),
+    ToggleTask {
+        index: usize,
+        done: bool,
+    },
+    Revert(RevertMessage),
     SaveEdit,
     /// Undo or Redo chosen from the `…` menu: the same step as ⌘Z or ⇧⌘Z.
     Replay {
@@ -290,6 +306,7 @@ pub struct MarkdownWindow {
     load_generation: u64,
     content_revision: u64,
     matches: find::Index,
+    text_hashes: viewer_blocks::TextHashes,
     paper_theme: RefCell<Option<(iced::Color, Theme)>>,
     path: PathBuf,
     items: Vec<markdown::Item>,
@@ -298,6 +315,7 @@ pub struct MarkdownWindow {
     error: Option<ui::reading::folder::Trouble>,
     images: HashMap<String, Picture>,
     images_requested: std::collections::HashSet<String>,
+    pending_picture: Option<(Arc<String>, ExportChoice, prev_store::atomic::ExportTarget)>,
     rich: HashMap<rich::RichKey, rich::RichOutput>,
     rich_requested: std::collections::HashSet<rich::RichKey>,
     rich_batch: Arc<()>,
@@ -376,7 +394,7 @@ fn read_revision(path: &Path) -> std::io::Result<(String, prev_store::atomic::Fi
 
 fn read(path: PathBuf) -> oneshot::Receiver<LoadResult> {
     let (sender, receiver) = oneshot::channel();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().spawn(move || {
         let _ = sender.send(read_revision(&path).map_err(|error| error.to_string()));
     });
     receiver
@@ -388,7 +406,7 @@ fn file_signature(path: &Path) -> Option<prev_store::atomic::FileIdentity> {
 
 /// Polls the file on a thread and yields when it changes, until `watching`
 /// is cleared.
-fn watch(path: PathBuf, watching: Arc<AtomicBool>) -> mpsc::UnboundedReceiver<()> {
+fn watch(path: PathBuf, watching: Arc<AtomicBool>) -> std::io::Result<mpsc::UnboundedReceiver<()>> {
     let (sender, receiver) = mpsc::unbounded();
     std::thread::Builder::new()
         .name("prev-markdown-watch".into())
@@ -404,9 +422,8 @@ fn watch(path: PathBuf, watching: Arc<AtomicBool>) -> mpsc::UnboundedReceiver<()
                     }
                 }
             }
-        })
-        .expect("spawn markdown watcher");
-    receiver
+        })?;
+    Ok(receiver)
 }
 
 /// Image URLs anywhere in the document.
@@ -420,6 +437,14 @@ fn image_urls(items: &[markdown::Item], urls: &mut Vec<String>) {
                     let (markdown::Bullet::Point { items } | markdown::Bullet::Task { items, .. }) =
                         bullet;
                     image_urls(items, urls);
+                }
+            }
+            markdown::Item::Table { columns, rows } => {
+                for column in columns {
+                    image_urls(&column.header, urls);
+                }
+                for cell in rows.iter().flat_map(|row| row.cells()) {
+                    image_urls(cell, urls);
                 }
             }
             _ => {}
@@ -462,13 +487,18 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
+// Reject remote pictures before queuing any file work for them.
+fn local_reference(reference: &str) -> Option<&str> {
+    let path = reference.split(['?', '#']).next()?;
+    (!path.is_empty()
+        && !path.starts_with("mailto:")
+        && (!path.contains("://") || path.starts_with("file://")))
+    .then_some(path)
+}
+
 /// Resolves a link or image reference against the document's folder.
-/// Web and other scheme URLs return `None`.
 fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
-    let reference = reference.split('#').next()?;
-    if reference.is_empty() {
-        return None;
-    }
+    let reference = local_reference(reference)?;
     if let Some(raw) = reference.strip_prefix("file://") {
         let decoded = percent_decode_path(raw)?;
         let raw_path = PathBuf::from(raw);
@@ -480,9 +510,6 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
                 decoded_path
             },
         );
-    }
-    if reference.contains("://") || reference.starts_with("mailto:") {
-        return None;
     }
     let decoded = percent_decode_path(reference)?;
     let base = document.parent().unwrap_or(Path::new("."));
@@ -497,12 +524,28 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
     )
 }
 
+// Image links load automatically. Resolve both paths on the worker, including
+// symlinks and encoded parent components, before reading any picture data.
+fn picture_path(document: &Path, url: &str) -> Option<PathBuf> {
+    let folder = document.parent()?.join(".").canonicalize().ok()?;
+    let path = local_target(document, url)?.canonicalize().ok()?;
+    path.starts_with(folder).then_some(path)
+}
+
 fn load_image(path: PathBuf, defer: bool) -> Option<Picture> {
     use pictures::Source;
     let revision = file_signature(&path)?;
+    if revision.len > 128 << 20 {
+        return None;
+    }
     let source = match filetype::detect_path(&path).ok()?? {
-        FileKind::Image(format) => Source::Raster(Arc::new(std::fs::read(&path).ok()?), format),
-        FileKind::Svg => Source::Vector(prev_image::svg::Svg::parse_file(&path).ok()?, 2.),
+        FileKind::Image(format) => {
+            Source::Raster(Arc::new(revision.read_current(&path).ok()?), format)
+        }
+        FileKind::Svg => Source::Vector(
+            prev_image::svg::Svg::parse(&revision.read_current(&path).ok()?).ok()?,
+            2.,
+        ),
         _ => return None,
     };
     revision.require_at(&path).ok()?;
@@ -564,9 +607,21 @@ impl MarkdownWindow {
         self.counts
     }
 
+    fn watch_changes(&mut self) -> Task<Message> {
+        match watch(self.path.clone(), Arc::clone(&self.watching)) {
+            Ok(changes) => Task::run(changes, |()| Message::FileChanged),
+            Err(_) => {
+                self.notice.get_or_insert_with(|| {
+                    "Cove couldn’t watch this file. Reopen it to see changes from other apps."
+                        .into()
+                });
+                Task::none()
+            }
+        }
+    }
+
     pub fn open(path: PathBuf) -> (Self, Task<Message>) {
-        let watching = Arc::new(AtomicBool::new(true));
-        let window = Self {
+        let mut window = Self {
             shell: Default::default(),
             file_edits: Default::default(),
             path: path.clone(),
@@ -577,14 +632,16 @@ impl MarkdownWindow {
             load_generation: 0,
             content_revision: 0,
             matches: Default::default(),
+            text_hashes: Default::default(),
             paper_theme: RefCell::new(None),
             images_requested: Default::default(),
+            pending_picture: None,
             rich: HashMap::new(),
             rich_requested: Default::default(),
             rich_batch: Arc::new(()),
             rich_show_source: Default::default(),
             effects: Vec::new(),
-            watching: Arc::clone(&watching),
+            watching: Arc::new(AtomicBool::new(true)),
             font_size: NORMAL_SIZE,
             source: Arc::default(),
             chrome: chrome::State::default(),
@@ -622,14 +679,14 @@ impl MarkdownWindow {
             escape_handled: false,
         };
         let initial = path.clone();
-        let load = Task::perform(read(path.clone()), move |result| {
+        let load = Task::perform(read(path), move |result| {
             Message::FileLoaded(
                 0,
                 initial,
                 result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
             )
         });
-        let changes = Task::run(watch(path, watching), |()| Message::FileChanged);
+        let changes = window.watch_changes();
         (window, Task::batch([load, changes]))
     }
 
@@ -699,14 +756,6 @@ impl MarkdownWindow {
         self.laser.active && !self.edit.active
     }
 
-    pub fn laser_wants_frames(&self) -> bool {
-        !self.edit.active && self.laser.wants_frames()
-    }
-
-    pub fn prune_laser(&mut self, now: std::time::Instant) {
-        self.laser.prune(now);
-    }
-
     pub fn dismiss_selection_pill(&mut self) {
         self.chrome.pill_dismissed = true;
     }
@@ -727,6 +776,7 @@ impl MarkdownWindow {
     pub fn leave_tab(&mut self) -> Task<Message> {
         self.set_modifiers(iced::keyboard::Modifiers::empty());
         self.overflow = false;
+        self.edit.more = false;
         self.chrome.name = None;
         self.chrome.search = false;
         self.chrome.search_focused = false;
@@ -781,6 +831,21 @@ impl MarkdownWindow {
         self.edit.is_dirty() && !self.edit.discarded_for_close
     }
 
+    /// Why the file is not all this window shows, and what to do about it.
+    /// `None` when dragging the file takes everything along.
+    pub fn file_gap(&self) -> Option<String> {
+        if self.is_saving() {
+            return Some(crate::fl!("drag-saving"));
+        }
+        if self.has_unsaved_edits() {
+            let save = crate::drag::how_to_save();
+            return Some(crate::fl!("drag-markdown-unsaved", save = save));
+        }
+        let stale = |id| file_signature(&self.path).as_ref() != Some(id);
+        (self.edit.external_change || self.edit.disk_identity.as_ref().is_some_and(stale))
+            .then(|| crate::fl!("drag-changed-outside"))
+    }
+
     pub fn is_saving(&self) -> bool {
         self.edit.saving
     }
@@ -821,52 +886,6 @@ impl MarkdownWindow {
             stale: self.edit.disk_identity.is_none(),
             ..Default::default()
         }
-    }
-
-    /// Limit keyboard navigation to the save question in this document.
-    pub fn edit_sheet_id(&self) -> Option<&Id> {
-        (self.edit.confirm_show_theirs
-            || self.edit.conflict_sheet
-            || self.edit.pending_leave.is_some())
-        .then_some(&self.edit.sheet_id)
-    }
-
-    /// A conflict can cover a pending close. Dismiss only the front question.
-    pub fn cancel_edit_sheet(&self) -> Message {
-        if self.edit.confirm_show_theirs || self.edit.conflict_sheet {
-            Message::DismissConflict
-        } else {
-            Message::LeaveDecision(LeaveChoice::Cancel)
-        }
-    }
-
-    pub fn is_editing(&self) -> bool {
-        self.edit.active
-    }
-
-    pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
-        use prev_chrome::undo::{Label, UndoState};
-        if !self.edit.active || self.edit_sheet_id().is_some() || self.file_edits.another_writer() {
-            return UndoState::default();
-        }
-        UndoState {
-            undo: self.edit.undo_stack.last().map(|_| Label::Step("typing")),
-            redo: self.edit.redo_stack.last().map(|_| Label::Step("typing")),
-        }
-    }
-
-    pub fn reset_quit_discard(&mut self) {
-        self.edit.discarded_for_close = false;
-    }
-
-    /// Whether the document can close now. If not, the Save sheet asks.
-    pub fn request_close(&mut self) -> bool {
-        if !self.has_unsaved_edits() {
-            return true;
-        }
-        self.dismiss_sheets();
-        self.edit.pending_leave = Some(edit::PendingLeave::Close);
-        false
     }
 }
 

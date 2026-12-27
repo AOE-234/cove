@@ -8,7 +8,7 @@ use iced::futures::{
     future::{Either, select},
 };
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_millis(1500);
 pub const WORKERS: usize = 8;
@@ -49,6 +49,7 @@ pub async fn collect(
     };
     let work = Arc::new(Mutex::new(jobs));
     let (tx, mut rx) = mpsc::unbounded();
+    let until = Instant::now() + wait;
     for _ in 0..WORKERS.min(result.len()) {
         let work = work.clone();
         let tx = tx.clone();
@@ -60,7 +61,8 @@ pub async fn collect(
                     else {
                         break;
                     };
-                    if tx.unbounded_send((index, probe(&file))).is_err() {
+                    let kind = probe(&file);
+                    if Instant::now() >= until || tx.unbounded_send((index, kind)).is_err() {
                         break;
                     }
                 }

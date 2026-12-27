@@ -41,13 +41,25 @@ or not that purge is needed. Cargo watches the MuPDF and wrapper folders
 for native rebuilds. The Mac build script compiles the selected sources
 directly with `cc` and generates Rust bindings with `bindgen`. It no longer
 uses make, pkg-config, regex or zerocopy.
+The comic book and picture readers in `mupdf/source/cbz` are not compiled.
 
 In `mupdf/source/pdf/pdf-annot.c`, `pdf_set_annot_appearance` gives an
 annotation its own copy of an appearance (`AP`) dictionary it shares, and
 always makes a new appearance stream. Form boxes on several pages can share
 both, so a grade typed on one page used to show on the others. The whole-file
 writer drops the streams left over. `tests/pdf_editing/shared_ap.rs` in
-`prev-pdf` checks saves, exports and inserted pages.
+`prev-pdf` checks saves, exports and inserted pages. The dictionary of a
+checkbox's states inside it is copied the same way.
+
+When a redaction or a text edit removes letters, the filter in
+`pdf-op-filter.c` also removes what the page's tags say in their place
+(`ActualText`, `Alt`, `E` and `T`), in the content and in the structure tree
+above it. Upstream wrote the edited `ActualText` over `Alt`, and left both in
+place when the letters did not match. `removed` in `pdf_filter_options` counts
+what was taken out, so a picture or form inside a tag clears it too.
+`tests/pdf_editing/tagged_redaction.rs` reads the saved file's own bytes.
+`pdf_filter_xobject_instance` in `pdf-clean.c` starts its pointers at NULL,
+since a failure drops them.
 
 When upgrading, check the upstream destructor and run the existing PDF
 regression tests. `crates/prev-pdf/tests/mupdf_cache_ownership.rs` checks
@@ -72,6 +84,17 @@ images keeps the original names for its glyphs. Ordinary saves and redaction
 use their existing paths. Run `cargo test -p prev-pdf --lib sharpen` to check
 shared images, inherited resources, inline data and coordinate precision.
 
+Sharpen also replaces stencils and the images inside soft mask groups.
+`mask_group` in `pdf/interpret.h` asks the image filter to visit those groups:
+it gives each use of one its own copy, runs the same filter over it, and
+reports when it goes in and out. Without the callback groups stay untouched.
+`mupdf_deflate`, `mupdf_new_packed_image` and `mupdf_new_stencil` in
+`wrapper/image.c` hold a restored picture compressed once, so the screen and a
+saved copy read the very same samples. `mupdf_repack_image` packs those tighter
+for the file. `ImageUse` in `mupdf/src/pdf/filter.rs`
+tells pictures, stencils and mask images apart. The tests are in
+`crates/prev-pdf/src/sharpen/tests/coverage.rs`.
+
 Both raster paths in `mupdf/source/fitz/draw-glyph.c` identify Type 3 fonts
 by the prepared glyph lists they draw. The source programs go away when
 the PDF closes. The lists live as long as the font, including in detached
@@ -84,6 +107,117 @@ through `list-device.c` and the Rust device wrapper. It has no drawing
 effect. This keeps pattern artwork out of the list of replaceable images
 even when a clipped icon shares its image with a figure. Exercise both
 paths with `sharpen_with_a_clipped_pattern_keeps_the_icon_and_other_use_intact`.
+
+### Security fixes from later MuPDF versions (26 Dec 2026)
+
+These faults are in 1.27.2. Drop these changes when moving to a version of
+MuPDF that has its own.
+
+- CVE-2026-3308: a picture that claims an extreme width made the room for one
+  unpacked row far too small, and unpacking wrote past it.
+  `fitz/draw-unpack.c` measures rows in `size_t`, refuses impossible sizes in
+  `fz_unpack_stream`, and checks each sum before asking for memory.
+  `pdf/pdf-image.c` multiplies a picture's size with a check at every step,
+  and refuses an inline picture over 2 GB, which its reader cannot count.
+- CVE-2026-7233: `index_load` in `fitz/subset-cff.c` compared the end of a
+  font table with the font's length but left out where the table starts, so a
+  cut-off font was read past its end. Where upstream allows a table that ends
+  exactly where its data should start, this copy refuses it, because the last
+  offset would already be read one byte too far.
+
+Four later fixes for damaged or hostile files came on the same day. The names
+in brackets are upstream's.
+
+- Shading background (bug 709239, `bf0c4e65`): `fz_draw_fill_shade` in
+  `fitz/draw-device.c` filled the whole clip area, though a half-clear blend
+  draws into a layer only as big as the blend. All four loops now stay inside
+  `bbox`.
+- Colored letters (`616734fa`): `fitz/draw-glyph.c` kept one copy of a colored
+  Type 3 letter for every colorspace, and a group with fewer samples a pixel
+  was written past its end. The key now holds the kind of colorspace, and
+  separation and indexed ones are not kept at all. Only Type 3 letters need
+  this here; a letter with outlines is a mask and still shares one copy.
+- JPEG profiles (bug 709561, `88047647`): `fitz/load-jpeg.c` refuses a photo
+  whose color profile disagrees with its number of samples a pixel.
+- Deep nesting (`5ecaa8a0`): `pdf_cycle` in `pdf/pdf-object.c` stops after 256
+  levels, direct objects included, because each level is a call of its own.
+  `pdf_lookup_page_loc_imp` and `pdf_lookup_page_number_slow` in
+  `pdf/pdf-page.c` mark visited objects as bits, so a deep page tree still
+  opens and takes time in proportion to its depth.
+- The inline picture limit in the first item above covers the length that
+  `pdf_open_inline_stream` takes as an `int`.
+
+`crates/prev-pdf/tests/mupdf_damaged_sizes.rs` checks all of these.
+
+### Files made to hang or crash the reader (26 Dec 2026)
+
+Found by reading MuPDF 1.27.2, not from an upstream fix. Each change carries a
+`Cove:` comment.
+
+- `pdf/pdf-page.c`: a page number that starts near the largest `int` wrapped
+  around, and its letters were written far outside their buffer when the file
+  opened. Numbers are counted in `int64_t` and stop at `INT_MAX`; past 100,000
+  letters and Roman numerals become digits. A label tree that holds itself is
+  read once.
+- `pdf/pdf-appearance.c`: a squiggly line with no height, a cloudy border with
+  no size and a comb field for two billion letters each drew for ever or until
+  memory ran out. Each now has a smallest step or a largest count. A cloudy
+  side also starts afresh when a longer one before it left more than one step
+  over; without that a short side after a very long one drew almost for ever.
+- `pdf/pdf-function.c`: `interpolate_sample` works out one side, not two equal
+  ones, when a value is on a sample. The work doubled with every input.
+- `pdf/pdf-form.c`: walks up and down a form's fields end when a field is its
+  own ancestor or child. `fitz/outline.c` and `pdf/pdf-outline.c` follow
+  bookmarks 256 levels deep; the Rust wrapper keeps 128.
+- `pdf_bake_annot` in `pdf/pdf-form.c` named a mark's picture after its object
+  number. Marks written into `Annots` itself have none, so when flattened each
+  was drawn as the last one. It now takes the next free name.
+
+`crates/prev-pdf/tests/mupdf_endless.rs` checks these. The threads in
+`crates/prev-pdf/src/worker.rs` have 16 MB stacks for the levels that remain.
+
+### Pictures in notes, round line ends and shared tables (26 Dec 2026)
+
+Found by reading MuPDF 1.27.2, not from an upstream fix. Each change carries a
+`Cove:` comment and builds on the Mac and on Windows: shared values use the
+`__atomic` functions, never a lock of one system.
+
+- `html/html-parse.c`: a picture inside a text note (`/RC`) is decoded as its
+  page opens, and its bytes, not its label, chose the reader. Only JPEG, PNG
+  and GIF are read now. TIFF, PNM, BMP and the rest gave a hostile file four
+  ways to read or write outside its memory.
+- Those four sums are also right at the source, for pictures from elsewhere:
+  `fitz/load-tiff.c` (a row with its colors written out, and a tile),
+  `fitz/load-png.c` (rows and interlace passes in `size_t`, and room for a
+  fourth clear color) and `fitz/load-pnm.c` (packed dots move on once a row).
+- `fitz/draw-path.c`: a round line end takes thousands of steps at most, as
+  `fz_add_arc` does. A huge line width asked for billions.
+- `fitz/subset-ttf.c`: the search for a letter's name read one entry past the
+  table while saving superscripts.
+- `fitz/font.c`, `fitz/draw-unpack.c`, `fitz/crypt-aes.c`: another thread sees
+  a shared font or table only when it is complete. Two threads may both make
+  one; the first font is kept and the other let go.
+- `fitz/stream-read.c`: skipping ahead no longer copies into one buffer that
+  all threads share. `fitz/buffer.c`: a buffer of one byte can grow.
+
+`crates/prev-pdf/tests/mupdf_note_pictures.rs` checks these, apart from the
+table lookup, the first use of the two tables and the skipping.
+
+### Small corrections to MuPDF's own slips (26 Dec 2026)
+
+- `pdf-object.c`: looking up the last name of a sorted dictionary (over a
+  hundred entries) said it was missing, and saving wrote it twice.
+  `pdf_obj_refs` reads the count as the threads change it, and
+  `pdf_drop_array` frees an array as an array.
+- `pdf-op-run.c`: a drawn letter's outline pattern was looked up with an
+  index that belonged to the page around it.
+- `pdf-op-filter.c`: a picture that an image filter leaves alone comes back
+  kept, and is now dropped here as an inline one is. Redaction leaked every
+  picture it did not touch. The Rust filter in `vendor/mupdf/src/pdf/filter.rs`
+  keeps every unchanged picture to match; change both together. The checks
+  for a changed fill or stroke color compare the values already written.
+
+`crates/prev-pdf/tests/mupdf_upkeep.rs` checks these.
 
 ### Drawing on many threads (22 Dec 2026)
 
@@ -114,6 +248,9 @@ than on one, and Cove drew typed pages on a single thread.
   would nest the locks. Tiles then match the page drawn in one piece, which
   parts decoded on their own did not
   (`tiles_of_a_picture_match_the_page_drawn_in_one_piece`).
+- `fitz/font.c` fills a font's table of glyph numbers or glyph boxes before
+  other threads can see it. `fitz/image.c` corrects the height in a JPEG's
+  header in a copy, since other threads may be reading the original.
 
 `many_threads_draw_the_same_pixels_as_one` in `prev-pdf` compares tiles
 drawn on eight threads, while other PDFs open and close, with the same tiles
@@ -179,6 +316,9 @@ catches MuPDF allocation exceptions before returning to Rust. On upgrades,
 check that `fz_open_buffer` still retains the buffer and rerun the signed
 PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
 
+In `src/system_font.rs`, where the Mac keeps a font found by name is remembered,
+so each new PDF does not search the Mac's fonts again.
+
 In `src/system_font.rs`, `SystemFontLoader::load_cjk_font` has a macOS list.
 Without it MuPDF finds no font for Chinese, Japanese
 or Korean text whose font the PDF only names, and draws nothing. MuPDF asks
@@ -186,6 +326,12 @@ once for every such font in a PDF, so all share one copy of each file. There
 is no such list in `load_fallback_font` on purpose: what that finds is copied whole
 into the file when a styled text box is saved, about 20 MB. Run
 `cargo test -p prev-pdf --test pdf_editing asian` to check.
+
+A missing color, font name or list of letters no longer reaches Rust or MuPDF
+as a bad address. In `src/device/native.rs`, `color_slice` reads no color as an
+empty one. In `src/device.rs`, a color with fewer numbers than its colorspace is
+refused, and a mask without a backdrop color starts black, as PDF says. Run
+`cargo test -p prev-pdf --test mupdf_missing_colors` and `cargo test -p mupdf`.
 
 ## iced_graphics and iced_widget
 
@@ -294,7 +440,7 @@ codes still pass through as native Mac values.
   from the emoji panel, dictation or a service, reaches the text field as a
   commit; winit dropped it. Text that ends a composition with no key press
   no longer swallows the next key, and an accent picked while holding a
-  letter replaces that letter. Both winit copies carry this change;
+  letter replaces that letter. The patch lives in `vendor/winit`.
   `crates/prev/tests/text_insertion.rs` checks it.
 - `src/platform_impl/macos/view.rs`: a trackpad pinch is also sent as
   a Command-scroll: Command alone down, a scroll by pixels, then the keys
@@ -303,7 +449,9 @@ codes still pass through as native Mac values.
   sized so the view grows by `1 + magnification` each time, as in
   Preview, given prev's 1.1 per 3 points. It is sent only while prev
   says, through `src/platform/pinch.rs` (new), that the pointer is over
-  a page or an image, so a pinch leaves lists and sliders alone.
+  a page or an image, so a pinch leaves lists and sliders alone. After a
+  plain scroll, Command and the wheel zoom once 380 ms have passed since
+  that scroll, however steadily the wheel turns.
 - `src/window.rs`: `set_cursor` shows the standard arrow for
   `CursorIcon::Pointer`. prev shows no pointing hand on controls, and
   iced's own widgets, such as buttons, checkboxes and menus, ask for
@@ -418,6 +566,12 @@ note what they draw there: `src/lib.rs` for quads, text and images, and
 recording, they draw as before. `text::Cache::to_vec` in `iced_wgpu`
 gives cached canvas text to the recorder.
 
+`src/text.rs` in `iced_wgpu` keeps one font scaler for each renderer instead
+of making one for every group of text in every frame. When the glyph atlas is
+full, that group is left out and later groups keep their own places. Before,
+the count went wrong and drawing stopped Cove
+(`text_too_large_for_the_glyph_atlas_leaves_other_text_in_place`).
+
 ## iced_tiny_skia 0.14.1
 
 The software renderer drew a quad's shadow across the edge of its layer.
@@ -449,7 +603,9 @@ shared display budget. See src/lib.rs and src/image in iced_wgpu.
 pixels, and `src/triangle/msaa.rs` antialiases only that area. The textures
 grow in steps of 256 pixels and shrink once more than twice too large.
 `metal_keeps_ink_at_the_pointer_through_clip_and_resize` in `prev-app` checks
-that ink stays in place as the area moves and grows.
+that ink stays in place as the area moves and grows. A mesh out of sight is
+skipped together with its indices, so the next one keeps its own
+(`metal_draws_the_shape_after_one_that_is_out_of_sight`).
 
 ### Binary size in mupdf-sys (W1-A)
 

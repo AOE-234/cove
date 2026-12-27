@@ -80,7 +80,7 @@ impl PdfViewer {
             let generation = self.generation(page);
             let kept = self.overviews.pages.get(&page);
             if kept.is_none_or(|(g, _)| *g != generation) {
-                pages.push((page, generation, self.image_edits(page).to_vec()));
+                pages.push((page, generation, self.screen_edits(page).to_vec()));
             }
         }
         self.overviews.visited = visited;

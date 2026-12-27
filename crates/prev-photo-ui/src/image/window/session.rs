@@ -150,6 +150,10 @@ impl ImageWindow {
         if step != 0 {
             self.travel_dir = step.signum();
         }
+        // The last photo has gone to the Trash and the window is closing.
+        if self.order.is_empty() {
+            return Task::none();
+        }
         let position = self
             .photo_position()
             .saturating_add_signed(step)
@@ -183,6 +187,16 @@ impl ImageWindow {
     /// `position` (0 is "1 of N").
     pub fn index_at(&self, position: usize) -> Option<usize> {
         self.order.get(position).copied()
+    }
+
+    /// The file at `path` as this window read or last wrote it, if it shows it.
+    pub fn file_identity(&self, path: &Path) -> Option<prev_store::atomic::FileIdentity> {
+        self.items
+            .iter()
+            .find(|item| item.path == path)?
+            .known_revision
+            .as_ref()?
+            .snapshot()
     }
 
     /// The path of item number `index`, as `Message::Loaded` numbers items.
@@ -274,20 +288,33 @@ impl ImageWindow {
     }
 
     pub fn placement(&self) -> Option<Placement> {
+        // Like PDF and Markdown, the photo keeps clear of a Folder Bar at the bottom.
+        self.place(self.fit, self.view, self.folder.clearance())
+    }
+
+    pub(super) fn split_placement(&self) -> Option<Placement> {
+        let pane = self.split_pane.as_ref()?;
+        self.place(pane.fit, pane.view, 0.)
+    }
+
+    fn place(&self, fit: Fit, view: (f32, f32, f32, f32), bottom: f32) -> Option<Placement> {
         let item = self.items.get(self.current)?;
         let (width, height) = item
             .size
             .or_else(|| self.last_shown.as_ref().map(|(_, size)| *size))?;
-        let image = (width as f32, height as f32);
-        let viewport = (self.view.2, self.view.3);
-        // Like PDF and Markdown, the photo keeps clear of a Folder Bar at the bottom.
-        let bottom = self.folder.clearance();
         Some(view::placement(
-            image,
-            viewport,
-            self.fit,
+            (width as f32, height as f32),
+            self.finer(),
+            (view.2, view.3),
+            fit,
             self.is_svg(),
             bottom,
         ))
+    }
+
+    /// How many pixels sharpening made of each of the photo's own, across.
+    pub(super) fn finer(&self) -> f32 {
+        let editor = self.shown().and_then(|shown| shown.editor.as_ref());
+        editor.map_or(1, |e| e.stack.finer(e.source_size())) as f32
     }
 }

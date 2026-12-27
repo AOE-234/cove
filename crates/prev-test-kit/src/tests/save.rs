@@ -127,6 +127,15 @@ impl SaveDriver {
         self.drive_until(limit, &mut done)
     }
 
+    /// `run_until`, but an edit first heard about during the wait is autosaved
+    /// almost at once. One heard about before keeps the app's real pause.
+    pub fn run_until_saved(&mut self, limit: Duration, done: impl FnMut(&Self) -> bool) -> bool {
+        let usual = self.autosave.replace(Duration::from_millis(15));
+        let saved = self.run_until(limit, done);
+        self.autosave = usual;
+        saved
+    }
+
     fn drive_until(&mut self, limit: Duration, done: &mut dyn FnMut(&Self) -> bool) -> bool {
         let started = Instant::now();
         loop {
@@ -702,7 +711,7 @@ pub fn pdftk_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn pdftoppm_rgb(path: &Path) -> Option<image::RgbImage> {
+pub fn pdftoppm_rgb(path: &Path) -> image::RgbImage {
     let dir = test_folder();
     let prefix = dir.path().join("page");
     let out = std::process::Command::new("pdftoppm")
@@ -710,11 +719,11 @@ pub fn pdftoppm_rgb(path: &Path) -> Option<image::RgbImage> {
         .arg(path)
         .arg(&prefix)
         .output()
-        .ok()?;
+        .expect("Poppler's pdftoppm is needed to read the saved file back");
     assert!(
         out.status.success(),
         "pdftoppm: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    Some(image::open(prefix.with_extension("png")).unwrap().to_rgb8())
+    image::open(prefix.with_extension("png")).unwrap().to_rgb8()
 }

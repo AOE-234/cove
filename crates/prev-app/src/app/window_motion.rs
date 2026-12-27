@@ -179,7 +179,6 @@ impl Prev {
         for motion in &self.motions {
             let alpha = motion.alpha_at(now);
             let rect = motion.rect_at(now);
-            trace(format_args!("motion {:?} alpha {alpha:.3}", motion.mover));
             match motion.mover {
                 Mover::Window(id) => {
                     self.window_alphas.insert(id, alpha);
@@ -257,20 +256,4 @@ pub(super) fn next_tick(drag: Option<u64>) -> Task<Message> {
     Task::perform(futures_timer::Delay::new(wait), move |()| {
         drag.map_or(Message::MotionTick, Message::WindowDropTick)
     })
-}
-
-/// With `PREV_TRACE_DRAG` set, notes `what` and when on the error output, to
-/// check on a real window that each step lands on its frame.
-pub(super) fn trace(what: std::fmt::Arguments<'_>) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("PREV_TRACE_DRAG").is_some()) {
-        // The wall clock, so these lines and the drawing trace's read on one time line.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        eprintln!(
-            "[drag {:>10.1} ms] {what}",
-            (now.as_micros() % 100_000_000) as f64 / 1000.0
-        );
-    }
 }

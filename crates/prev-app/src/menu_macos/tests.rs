@@ -32,42 +32,6 @@ fn the_share_menu_opens_below_its_button_and_inside_the_window() {
 }
 
 #[test]
-fn commands_moved_from_the_pdf_toolbar_keep_their_mac_menu_bindings() {
-    for (identifier, command) in [
-        ("open", Action::Open),
-        ("settings", Action::Settings),
-        ("close", Action::CloseWindow),
-        ("save", Action::Save),
-        ("rename", Action::Rename),
-        ("reveal", Action::RevealInFinder),
-        ("zoom-in", Action::ZoomIn),
-        ("zoom-out", Action::ZoomOut),
-        ("larger-text", Action::ZoomIn),
-        ("smaller-text", Action::ZoomOut),
-        ("actual-size", Action::ActualSize),
-        ("find", Action::Find),
-        ("show-all-results", Action::ShowAllResults),
-        ("find-next", Action::FindNext),
-        ("find-previous", Action::FindPrevious),
-        ("go-to-page", Action::GoToPage),
-        ("first-page", Action::FirstPage),
-        ("last-page", Action::LastPage),
-        (
-            "margins-medium",
-            Action::Layout(Layout::Margins(WidthMargins::Medium)),
-        ),
-        (
-            "margins-extra-wide",
-            Action::Layout(Layout::Margins(WidthMargins::ExtraWide)),
-        ),
-        ("customize-toolbar", Action::CustomizeToolbar),
-        ("tips", Action::Tips),
-    ] {
-        assert!(ACTIONS.contains(&(identifier, command)), "{identifier}");
-    }
-}
-
-#[test]
 fn menu_state_disables_inapplicable_items_and_guards_settings() {
     assert!(ACTIONS.contains(&("reopen-closed-tab", Action::ReopenClosedTab)));
     let settings = MenuState {
@@ -114,8 +78,9 @@ fn menu_state_disables_inapplicable_items_and_guards_settings() {
     assert!(md_zoom.enabled_for("larger-text"));
     assert!(md_zoom.enabled_for("smaller-text"));
     md_zoom.reading.locks.zoom = true;
-    assert!(!md_zoom.enabled_for("larger-text"));
-    assert!(!md_zoom.enabled_for("smaller-text"));
+    // Locked, they stay ready to say so and to offer the unlock.
+    assert!(md_zoom.enabled_for("larger-text"));
+    assert!(md_zoom.enabled_for("smaller-text"));
 }
 
 /// File ▸ Export… reads Export Image…

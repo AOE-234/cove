@@ -294,7 +294,7 @@ impl PdfWindow {
                     .size(13)
                     .line_height(text::LineHeight::Absolute(iced::Pixels(18.)))
                     .shaping(text::Shaping::Advanced)
-                    .wrapping(text::Wrapping::Word)
+                    .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill)
                     .into()
             };

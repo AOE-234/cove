@@ -769,9 +769,22 @@ impl PageDisplay for MupdfPage {
     fn figure_pixels(
         &self,
         image: crate::sharpen::ImageId,
-        strength: Option<crate::sharpen::Strength>,
+        edits: &[crate::sharpen::Enhancement],
     ) -> Result<Bitmap> {
-        crate::sharpen::pixels(&self.list, self.bounds, image, strength)
+        crate::sharpen::pixels(&self.list, self.bounds, image, edits)
+    }
+    fn whole_figure(
+        &self,
+        image: Option<crate::sharpen::ImageId>,
+    ) -> Result<Vec<crate::sharpen::ImageId>> {
+        crate::sharpen::whole_figure(&self.list, image)
+    }
+    fn follow(
+        &self,
+        image: crate::sharpen::ImageId,
+        by: crate::sharpen::Follow,
+    ) -> Option<crate::sharpen::ImageId> {
+        crate::sharpen::follow(&self.list, image, by)
     }
 
     fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
@@ -1048,7 +1061,6 @@ pub(crate) fn rgb_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods, reason = "Only disposable test files")]
 mod text_order_tests {
     use super::*;
 
@@ -1139,11 +1151,7 @@ BT /F1 12 Tf 72 700 Td (1. Lowering plasma volume and pressure.) Tj ET
 BT /F1 12 Tf 72 670 Td (2. The juxtaglomerular apparatus releases renin.) Tj ET
 BT /F1 12 Tf 72 400 Td (Diagram angiotensinogen renin ACE) Tj ET
 BT /F1 8 Tf 298 704 Td (+) Tj ET";
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("overlay.pdf");
-        std::fs::write(&path, pdf_with_stream(stream)).unwrap();
-
-        let doc = MupdfEngine.open(&path).unwrap();
+        let doc = MupdfEngine.open_bytes(&pdf_with_stream(stream)).unwrap();
         let text = doc.display(0).unwrap().text().unwrap();
         let item1_line = text
             .lines
@@ -1183,11 +1191,7 @@ BT /F1 10 Tf 100 420 Td (Left box one) Tj ET
 BT /F1 10 Tf 320 414 Td (Right box one) Tj ET
 BT /F1 10 Tf 100 404 Td (Left box two) Tj ET
 BT /F1 10 Tf 320 398 Td (Right box two) Tj ET";
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("diagram.pdf");
-        std::fs::write(&path, pdf_with_stream(stream)).unwrap();
-
-        let doc = MupdfEngine.open(&path).unwrap();
+        let doc = MupdfEngine.open_bytes(&pdf_with_stream(stream)).unwrap();
         let text = doc.display(0).unwrap().text().unwrap();
 
         let glucose = text

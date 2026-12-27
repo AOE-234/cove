@@ -16,10 +16,12 @@ fn alert(title: &str, detail: &str) -> Option<Retained<NSAlert>> {
 }
 
 pub fn clear_failed(error: &std::io::Error) {
-    if let Some(alert) = alert(
-        "Cove couldn’t clear all recent files and reading places.",
-        &error.to_string(),
-    ) {
+    if !cfg!(any(test, feature = "test-support"))
+        && let Some(alert) = alert(
+            "Cove couldn’t clear all recent files and reading places.",
+            &error.to_string(),
+        )
+    {
         alert.runModal();
     }
 }

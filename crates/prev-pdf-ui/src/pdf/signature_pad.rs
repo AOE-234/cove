@@ -106,14 +106,7 @@ impl Layer {
         );
         // tiny-skia keeps premultiplied pixels; iced wants them straight.
         let mut pixels = pixmap.take();
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let alpha = pixel[3];
-            if alpha > 0 && alpha < 255 {
-                for channel in &mut pixel[..3] {
-                    *channel = ((*channel as u32 * 255 + alpha as u32 / 2) / alpha as u32) as u8;
-                }
-            }
-        }
+        prev_image::unpremultiply(&mut pixels);
         let handle = iced::widget::image::Handle::from_rgba(width, height, pixels);
         *cached = Some(Ink {
             key,
@@ -173,6 +166,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for SignaturePad<'_, Messag
             )
         };
         match event {
+            Event::Window(iced::window::Event::Unfocused)
+            | Event::Touch(touch::Event::FingerLost { .. }) => {
+                if state.current.take().is_some() {
+                    shell.request_redraw();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
                 if let Some(position) = cursor.position_over(bounds) {

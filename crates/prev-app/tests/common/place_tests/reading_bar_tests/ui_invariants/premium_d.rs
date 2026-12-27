@@ -231,7 +231,7 @@ fn ui_invariant_markdown_contents_tint_clears_the_widened_bar() {
         );
 
         app.pointer = mouse::Cursor::Available(iced::Point::new(edge - 20., y as f32 / 2. + 200.));
-        let _ = render_app_rgba(&mut app, theme.clone());
+        draw_only(&mut app, &theme);
         let (_, _, rgba) = render_app_rgba(&mut app, theme.clone());
         let tint_end = (0..(edge as u32 * 2))
             .rev()
@@ -344,48 +344,49 @@ fn ui_invariant_inspector_sits_under_the_reading_bar() {
 
     // PDF sidebar tabs (45pt equal width) and Assistant close use warm tooltips (never slate).
     ui::motion::set_reduced(true);
-    for dark in [true, false] {
-        let theme = cove(dark);
-        let mut s = fixture(1100.);
-        s.send_pdf(P::ShowSidebar(Some(pdf_window::Sidebar::Bookmarks)));
-        finish(&mut s);
+    let probe = |s: &mut App| {
         let row = (54..140)
             .step_by(2)
             .find(|&y| {
                 (0..400).step_by(8).any(|x| {
-                    fresh_click(&mut s, x as f32, y as f32)
+                    fresh_click(s, x as f32, y as f32)
                         .iter()
                         .any(|m| matches!(m, P::ShowSidebar(Some(pdf_window::Sidebar::Contents))))
                 })
             })
             .unwrap() as f32
             + 12.;
-        let tabs: Vec<iced::Point> = [
+        let tabs = [
             pdf_window::Sidebar::Thumbnails,
             pdf_window::Sidebar::Contents,
             pdf_window::Sidebar::Notes,
             pdf_window::Sidebar::Bookmarks,
         ]
-        .into_iter()
         .map(|which| {
             let (first, w, _) = probe_button_box(
-                &mut s,
+                s,
                 0..400,
                 row,
                 54..160,
                 |m| matches!(m, P::ShowSidebar(Some(t)) if *t == which),
             );
             iced::Point::new(first as f32 + w as f32 / 2., row)
-        })
-        .collect();
-        if dark {
-            let gaps: Vec<f32> = tabs.windows(2).map(|w| w[1].x - w[0].x).collect();
-            assert!(gaps.iter().all(|g| (g - gaps[0]).abs() <= 2.));
-            let (_, _, tall) = probe_button_box(&mut s, 0..400, row, 54..160, |m| {
-                matches!(m, P::ShowSidebar(Some(pdf_window::Sidebar::Contents)))
-            });
-            assert!((44..=46).contains(&tall));
-        }
+        });
+        let gaps: Vec<f32> = tabs.windows(2).map(|w| w[1].x - w[0].x).collect();
+        assert!(gaps.iter().all(|g| (g - gaps[0]).abs() <= 2.));
+        let (_, _, tall) = probe_button_box(s, 0..400, row, 54..160, |m| {
+            matches!(m, P::ShowSidebar(Some(pdf_window::Sidebar::Contents)))
+        });
+        assert!((44..=46).contains(&tall));
+        tabs
+    };
+    let mut tabs = None;
+    for dark in [true, false] {
+        let theme = cove(dark);
+        let mut s = fixture(1100.);
+        s.send_pdf(P::ShowSidebar(Some(pdf_window::Sidebar::Bookmarks)));
+        finish(&mut s);
+        let tabs = *tabs.get_or_insert_with(|| probe(&mut s));
         for (at, name) in
             tabs.into_iter()
                 .zip(["Pages", "Contents", "Highlights and Notes", "Bookmarks"])

@@ -33,7 +33,7 @@ fn page(bytes: &[u8]) -> Arc<dyn PageDisplay> {
 
 fn copy(p: &dyn PageDisplay, x: f32, y: f32) -> Bitmap {
     let id = p.image_at(Point::new(x, y)).expect("visible figure");
-    p.figure_pixels(id, None).unwrap()
+    p.figure_pixels(id, &[]).unwrap()
 }
 
 fn pixel(b: &Bitmap, x: f32, y: f32) -> [u8; 4] {
@@ -94,7 +94,7 @@ fn copy_raster_stencils_masks_clips_and_stamps() {
     for (x, ord) in [(30., 0), (150., 1)] {
         let id = p.image_at(Point::new(x, 50.)).unwrap();
         assert_eq!(id.ordinal(), ord);
-        assert!(pixel(&p.figure_pixels(id, None).unwrap(), 0.5, 0.5)[0] > 180);
+        assert!(pixel(&p.figure_pixels(id, &[]).unwrap(), 0.5, 0.5)[0] > 180);
     }
     let edits = vec![normal(p.image_at(Point::new(30., 50.)).unwrap())];
     assert!(p.sharpened(&edits).is_ok());
@@ -138,7 +138,6 @@ fn copy_raster_stencils_masks_clips_and_stamps() {
         );
     }
     assert!(ink[0] < 5 && (58..=67).contains(&ink[1]) && ink[3] >= 254);
-    assert!(!p.image_at(Point::new(22., 50.)).unwrap().can_sharpen());
     assert_eq!(pixel(&mask, 0.85, 0.5)[3], 0);
     assert_eq!(hit(&*p, 130., 50.), Some(0));
     assert!(p.image_at(Point::new(65., 50.)).is_some());
@@ -186,7 +185,6 @@ fn copy_raster_stencils_masks_clips_and_stamps() {
         assert!(src.pixels[0] < 10 && src.pixels[1] > 50, "{kind}");
         let bitmap = copy(&*p, 23., 50.);
         let ink = pixel(&bitmap, 0.15, 0.5);
-        assert!(!p.image_at(Point::new(23., 50.)).unwrap().can_sharpen());
         assert!(
             ink[0] < 5 && (58..=67).contains(&ink[1]) && ink[3] == 255,
             "{kind} {ink:?}"
@@ -269,7 +267,7 @@ fn copy_raster_stencils_masks_clips_and_stamps() {
         let Some(Figure::Image(id)) = found else {
             panic!("no picture there")
         };
-        let ink = pixel(&replay::pixels(&list, area, id, None).unwrap(), 0.5, 0.5);
+        let ink = pixel(&replay::pixels(&list, area, id, &[]).unwrap(), 0.5, 0.5);
         assert!(ink[3].abs_diff(128) <= 2, "{clipped_mask} {ink:?}");
     }
 }
@@ -377,9 +375,10 @@ fn drawn_diagrams_hit_testing_exclusions_transforms_and_arrows() {
             ),
         ],
     ));
-    assert!(
-        matches!(rot.figure_at(Point::new(50., 50.), None), Some(Figure::Image(i)) if i.can_sharpen())
-    );
+    assert!(matches!(
+        rot.figure_at(Point::new(50., 50.), None),
+        Some(Figure::Image(_))
+    ));
     let diag = rot.figure_at(Point::new(50., 145.), None).unwrap();
     assert!(matches!(diag, Figure::Diagram(_)));
     let b = diag.pixels(&*rot, &[]).unwrap();
@@ -400,43 +399,5 @@ fn drawn_diagrams_hit_testing_exclusions_transforms_and_arrows() {
         let fig = p.figure_at(Point::new(50., 50.), None);
         assert!(matches!(fig, Some(Figure::Diagram(_))), "{arrow}");
         assert_eq!(p.figure_at(Point::new(140., 50.), None), fig);
-    }
-}
-
-#[test]
-#[ignore = "run on an idle machine with the project exclusive build lock"]
-fn drawn_diagram_dense_page_click_cost() {
-    use std::time::Instant;
-    let bytes = file("", &"10 20 m 180 20 l S ".repeat(2000), "", vec![]);
-    let at = Point::new(100., 50.);
-    let mut times = [Vec::new(), Vec::new(), Vec::new()];
-    for i in 0..51 {
-        let p = page(&bytes);
-        let measure = |kind: usize| {
-            let start = Instant::now();
-            assert!(if kind == 0 {
-                p.image_at(at).is_none()
-            } else {
-                p.figure_at(at, None).is_none()
-            });
-            start.elapsed()
-        };
-        for kind in if i % 2 == 0 { [0, 1, 2] } else { [1, 2, 0] } {
-            times[kind].push(measure(kind));
-        }
-    }
-    for (name, mut samples) in [
-        "raster search",
-        "first figure search",
-        "repeat figure search",
-    ]
-    .into_iter()
-    .zip(times)
-    {
-        samples.sort();
-        eprintln!(
-            "{name}, 2000 rules, 51 samples: median {:?}, p95 {:?}",
-            samples[25], samples[48]
-        );
     }
 }

@@ -131,8 +131,8 @@ impl ShareMenu {
         if self.ivars().listed_url.borrow().as_ref() != Some(&url) {
             return;
         }
-        let photo = self.ivars().photo_copy.borrow().clone();
-        if let Some(folder) = photo {
+        let photo = self.ivars().offered.borrow().photo.clone();
+        if let Some((_, folder)) = photo {
             match target {
                 ShareTarget::Service(service) => {
                     let items = attachment(&url);
@@ -152,7 +152,8 @@ impl ShareMenu {
                     }
                 }
                 ShareTarget::App(app) => {
-                    hand_over_app(&app, &path, &url, Some(folder));
+                    keep_handed(folder);
+                    hand_over_app(&app, &path, &url);
                 }
             }
             return;
@@ -167,10 +168,8 @@ impl ShareMenu {
                 handler();
             }
             None => {
-                if let ShareTarget::Service(service) = &target
-                    && self.front_url().as_ref() == Some(&url)
-                {
-                    hand_over_service(service, &url);
+                if self.front_url().as_ref() == Some(&url) {
+                    hand_over(&target, &path, &url);
                 }
             }
         }
@@ -211,8 +210,7 @@ impl ShareMenu {
     /// while the native menu tracks, before handing a file to another app.
     pub(super) fn front_url(&self) -> Option<Retained<NSURL>> {
         let view = self.key_view()?;
-        let target = self.ivars().document.borrow();
-        file_url(front_file(view, target.as_ref())?)
+        file_url(front_file(view, self.ivars().offered.borrow().front())?)
     }
 
     /// The front window's file, to list services for: one it may share
@@ -223,8 +221,7 @@ impl ShareMenu {
 
     fn listed_front_path(&self) -> Option<PathBuf> {
         let view = self.key_view()?;
-        let target = self.ivars().document.borrow();
-        listed_file(view, target.as_ref()).map(Path::to_path_buf)
+        listed_file(view, self.ivars().offered.borrow().front()).map(Path::to_path_buf)
     }
 
     pub(super) fn key_view(&self) -> Option<usize> {
@@ -251,13 +248,12 @@ pub fn install_menu(title: &str, export: &str) {
     let delegate: Retained<ShareMenu> = {
         let this = ShareMenu::alloc(mtm).set_ivars(State {
             item: item.clone(),
-            document: RefCell::new(None),
+            offered: RefCell::default(),
             listed_url: RefCell::new(None),
             apps: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
             hidden: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
-            photo_copy: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
     };

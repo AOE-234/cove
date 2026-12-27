@@ -2,8 +2,6 @@ use crate::cache::{self, Cached};
 use crate::core::{Rectangle, Size};
 use crate::geometry::{self, Frame};
 
-pub use cache::Group;
-
 /// A simple cache that stores generated geometry to avoid recomputation.
 ///
 /// A [`Cache`] will not redraw its geometry unless the dimensions of its layer
@@ -29,18 +27,6 @@ where
     pub fn new() -> Self {
         Cache {
             raw: cache::Cache::new(),
-        }
-    }
-
-    /// Creates a new empty [`Cache`] with the given [`Group`].
-    ///
-    /// Caches within the same group may reuse internal rendering storage.
-    ///
-    /// You should generally group caches that are likely to change
-    /// together.
-    pub fn with_group(group: Group) -> Self {
-        Cache {
-            raw: crate::Cache::with_group(group),
         }
     }
 

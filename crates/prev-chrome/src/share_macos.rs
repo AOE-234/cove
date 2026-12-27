@@ -22,13 +22,15 @@
 )]
 
 mod menu;
+mod offered;
 mod services;
 
 pub use menu::*;
+use offered::{Document, Offered};
 pub use services::*;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -143,9 +145,9 @@ struct Transfer {
 
 thread_local! {
     static TRANSFERS: RefCell<Vec<Transfer>> = const { RefCell::new(Vec::new()) };
-    // A web wrapper only reveals the file in Finder. There is no callback
-    // for when the reader finishes dragging it into the web application.
-    static REVEALED: RefCell<Vec<PhotoFolder>> = const { RefCell::new(Vec::new()) };
+    // Nothing says when an app has read the photo it was given, or when the
+    // reader has dragged it from Finder into a web app.
+    static HANDED: RefCell<VecDeque<PhotoFolder>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn finish_transfer(service: &NSSharingService, items: &NSArray) {
@@ -156,15 +158,13 @@ fn finish_transfer(service: &NSSharingService, items: &NSArray) {
 
 struct State {
     item: Retained<NSMenuItem>,
-    document: RefCell<Option<(usize, PathBuf, ShareStatus)>>,
+    offered: RefCell<Offered>,
     listed_url: RefCell<Option<Retained<NSURL>>>,
     apps: RefCell<Vec<PathBuf>>,
     order: RefCell<Vec<String>>,
     hidden: RefCell<Vec<String>>,
     /// A service chosen for a file whose edits are being written first.
     pending: RefCell<Option<Pending>>,
-    /// While the button presents a rendered photo instead of its original.
-    photo_copy: RefCell<Option<PhotoFolder>>,
 }
 
 define_class!(
@@ -226,25 +226,8 @@ pub fn pending_path() -> Option<PathBuf> {
 pub fn share_pending(requested: &Path, saved: &Path) {
     let _shared = DELEGATE.with_borrow(|slot| {
         let Some(delegate) = slot else { return true };
-        let Some(pending) = delegate.ivars().pending.take() else {
-            return false;
-        };
-        if pending.path != requested {
-            return false;
-        }
-        let Some(url) = file_url(saved) else {
-            return false;
-        };
-        match pending.target {
-            ShareTarget::Service(service) => hand_over_service(&service, &url),
-            ShareTarget::App(app) => {
-                if delegate.front_url().as_ref() != Some(&url) {
-                    return false;
-                }
-                return hand_over_app(&app, saved, &url, None);
-            }
-        }
-        true
+        let pending = delegate.ivars().pending.take();
+        settle(pending, requested, saved, hand_over)
     });
     #[cfg(any(test, feature = "test-support"))]
     SETTLED.set(Some(_shared));
@@ -264,14 +247,14 @@ pub fn drop_pending() {
 /// The file to share: the reported document's, when it belongs to the key
 /// window's content view at `key_view`, exists, and its window's status
 /// permits it.
-fn front_file(key_view: usize, document: Option<&(usize, PathBuf, ShareStatus)>) -> Option<&Path> {
+fn front_file(key_view: usize, document: Option<&Document>) -> Option<&Path> {
     let (surface, path, status) = document?;
     (*surface == key_view && status.permits(path.is_file())).then_some(path.as_path())
 }
 
 /// The file to list services for: the front file, or the reported
 /// document's when its window has edits to write before it may be shared.
-fn listed_file(key_view: usize, document: Option<&(usize, PathBuf, ShareStatus)>) -> Option<&Path> {
+fn listed_file(key_view: usize, document: Option<&Document>) -> Option<&Path> {
     let (surface, path, status) = document?;
     let exists = path.is_file();
     (*surface == key_view && (status.permits(exists) || status.waits_for_save(exists)))
@@ -283,17 +266,10 @@ pub fn set_document(target: Option<(usize, &Path, ShareStatus)>) {
     DELEGATE.with_borrow(|slot| {
         let Some(delegate) = slot else { return };
         let state = delegate.ivars();
-        let mut document = state.document.borrow_mut();
-        if document
-            .as_ref()
-            .map(|(surface, path, status)| (*surface, path.as_path(), *status))
-            == target
-        {
-            return;
+        if state.offered.borrow_mut().report(target) {
+            state.listed_url.replace(None);
+            state.item.setEnabled(false);
         }
-        *document = target.map(|(surface, path, status)| (surface, path.to_owned(), status));
-        state.listed_url.replace(None);
-        state.item.setEnabled(false);
     });
 }
 
@@ -317,13 +293,10 @@ pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<te
         return;
     }
     let state = delegate.ivars();
-    let previous = state
-        .document
-        .replace(Some((surface, path.to_owned(), ShareStatus::default())));
-    let previous_copy = state.photo_copy.replace(Some(folder));
+    let copy = (surface, path.to_owned(), ShareStatus::default());
+    let previous = state.offered.borrow_mut().photo.replace((copy, folder));
     present_share_menu(surface, Some(crate::title_bar_macos::PDF_BAR_HEIGHT));
-    state.photo_copy.replace(previous_copy);
-    state.document.replace(previous);
+    state.offered.borrow_mut().photo = previous;
     state.listed_url.replace(None);
 }
 

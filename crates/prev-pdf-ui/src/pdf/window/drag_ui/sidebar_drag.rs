@@ -106,6 +106,7 @@ impl PdfWindow {
         page_count: Option<usize>,
     ) -> Task<Message> {
         let Some((x, y)) = at else {
+            self.drop_refused = None;
             self.clear_thumbnail_hover();
             self.canvas_drop_hover = None;
             self.add_drop_card_bounds.set(iced::Rectangle::default());
@@ -123,11 +124,12 @@ impl PdfWindow {
         // With split targets up, reserve only the corner above Split Left
         // for revealing Pages. An open sidebar keeps its own gap targets.
         let left_edge_min_y = self.canvas_bounds.get().y.max(54.0);
+        let adds = self.drop_refused.is_none() && self.drop_cards.is_none_or(|cards| cards.add);
         if self.sidebar != Some(super::super::Sidebar::Thumbnails)
             && (0.0..=PAGES_REVEAL_WIDTH).contains(&x)
             && y >= left_edge_min_y
             && split_left.is_none_or(|rail| y < rail.y)
-            && self.drop_cards.is_none_or(|cards| cards.add)
+            && adds
             && !(self.markup_bar && info.is_single_image)
         {
             self.drag_prev_sidebar.get_or_insert(self.sidebar);
@@ -137,7 +139,7 @@ impl PdfWindow {
             self.thumbnails_view = (0., 0.);
             self.sidebar = Some(super::super::Sidebar::Thumbnails);
         }
-        if self.drops_on_pages(x, y) && self.drop_cards.is_none_or(|cards| cards.add) {
+        if self.drops_on_pages(x, y) && adds {
             self.index_drag_rows();
             self.drop_hover = self.thumbnail_gap_for(y);
             self.canvas_drop_hover = None;
@@ -448,7 +450,10 @@ impl PdfWindow {
         icon: Option<drag::Icon>,
         allow_move: bool,
     ) -> bool {
-        let started = drag::start(data, icon, allow_move);
+        self.note_drag_started(drag::start(data, icon, allow_move))
+    }
+
+    pub(in crate::pdf::window) fn note_drag_started(&mut self, started: bool) -> bool {
         if started {
             self.drag_started = true;
         } else {

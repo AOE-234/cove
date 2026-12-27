@@ -435,33 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn token_colours_remain_legible_on_both_code_surfaces() {
-        let sample = r#"fn score(n: f32) -> f32 {
-    // Grading notes
-    println!("score");
-    n + 0.5
-}"#;
-        for dark in [false, true] {
-            let theme = if dark {
-                &iced::Theme::Dark
-            } else {
-                &iced::Theme::Light
-            };
-            let lines = Highlights::default().lines(Some("rust"), sample, dark);
-            for background in code_papers(dark) {
-                for span in lines.iter().flatten() {
-                    let color = span.color.unwrap_or_else(|| super::super::code_text(theme));
-                    assert!(
-                        contrast(color, background) >= 4.5,
-                        "dark={dark} on {background:?}: {:?}",
-                        span.text
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn colors_differ_between_themes() {
         let highlights = Highlights::default();
         let color = |dark| highlights.lines(Some("rust"), "fn main() {}", dark)[0][0].color;
@@ -541,7 +514,13 @@ mod tests {
     fn every_ink_meets_contrast_on_every_paper() {
         use Ink::*;
         for dark in [false, true] {
+            let theme = if dark {
+                &iced::Theme::Dark
+            } else {
+                &iced::Theme::Light
+            };
             for paper in code_papers(dark) {
+                assert!(contrast(super::super::code_text(theme), paper) >= 4.5);
                 for ink in [Keyword, Type, String, Number, Comment, Attribute] {
                     let color = ink.color(dark);
                     let ratio = contrast(color, paper);

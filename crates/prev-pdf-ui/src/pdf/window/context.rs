@@ -17,7 +17,12 @@ impl PdfWindow {
         doc: (f32, f32),
         height: f32,
     ) -> ((f64, f64), f64) {
-        let canvas = self.canvas_bounds.get();
+        let split = (self.split_viewer.as_deref()).is_some_and(|split| std::ptr::eq(split, viewer));
+        let canvas = if split {
+            self.split_canvas_bounds.get()
+        } else {
+            self.canvas_bounds.get()
+        };
         let raw_x = canvas.x + doc.0 - viewer.view.x;
         let raw_y = canvas.y + doc.1 - viewer.view.y;
         let (x, y) = if canvas.width > 24.0 && canvas.height > 32.0 {
@@ -49,7 +54,8 @@ impl PdfWindow {
         {
             return Task::none();
         }
-        let Some((page, point)) = viewer.layout.hit(x, y) else {
+        // Beside a page, the menu is that page's, as in Preview.
+        let Some((page, point)) = viewer.layout.hit_nearest(x, y) else {
             return Task::none();
         };
         if viewer.selection().is_none()

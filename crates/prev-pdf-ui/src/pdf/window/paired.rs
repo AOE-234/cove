@@ -16,6 +16,7 @@ impl PdfWindow {
 #[derive(Clone, Debug)]
 pub enum PaneAction {
     Activate,
+    Context { at: iced::Point, image: Option<u64> },
     Link,
     Swap,
     Resize(Drag),
@@ -29,6 +30,7 @@ pub struct Comparison<'a> {
     pub left_active: bool,
     pub ratio: f32,
     pub linked: bool,
+    pub pointed: &'a reading::split::Pointed,
     pub send: Box<dyn Fn(PaneAction) -> Outside + 'a>,
 }
 
@@ -50,7 +52,7 @@ impl<'a> Comparison<'a> {
         // Capture ordinary presses before an armed pen can mark the answer key.
         let peer = self
             .peer
-            .canvas_beside(viewer, None, Some(front), front.laser_on_page(), panels)
+            .canvas_beside(viewer, None, front.laser_on_page(), panels)
             .map(move |message| Message::Side(send(PaneAction::Peer(Box::new(message)))));
         let focus = activate.clone();
         let peer = Bound::new(self.peer.canvas_id.clone(), peer)
@@ -58,7 +60,8 @@ impl<'a> Comparison<'a> {
             .observe(move |event, cursor, bounds| {
                 (cursor.is_over(bounds)
                     && !matches!(event, Event::Mouse(mouse::Event::ButtonPressed(button))
-                        if reading::context_menu::secondary(*button, front.modifiers))
+                        if reading::context_menu::secondary(*button, front.modifiers)
+                        || reading::split::pan_press(*button, front.modifiers, front.step_tool().hand))
                     // Laser captures page presses above both canvases. Let
                     // the passive scroll bar take its own drag without focus.
                     && !front.laser_on_page()
@@ -77,12 +80,12 @@ impl<'a> Comparison<'a> {
             (secondary, primary)
         };
         reading::split::panes(
-            left,
-            right,
+            [left, right],
             self.orientation,
             self.ratio,
             panels,
             None,
+            self.pointed,
             move |drag| Message::Side(resize(PaneAction::Resize(drag))),
         )
     }
@@ -92,7 +95,7 @@ impl PdfWindow {
     pub fn comparison_canvas(&self) -> Element<'_, Message> {
         self.viewer().map_or_else(
             || container(text("Opening…")).center(Fill).into(),
-            |v| self.canvas_beside(v, None, None, false, 0),
+            |v| self.canvas_beside(v, None, false, 0),
         )
     }
 }

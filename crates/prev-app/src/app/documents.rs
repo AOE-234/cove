@@ -25,6 +25,20 @@ impl Prev {
         (images, loading)
     }
 
+    pub(super) fn place_reader<M: Send + 'static>(
+        &mut self,
+        document: Document,
+        target: Option<window::Id>,
+        loading: Task<M>,
+        wrap: fn(DocId, M) -> Message,
+    ) -> (DocId, Task<Message>) {
+        let (id, opened) = self.insert_document(Content::Document(document), target);
+        (
+            id,
+            Task::batch([opened, loading.map(move |message| wrap(id, message))]),
+        )
+    }
+
     pub fn open_images_in(
         &mut self,
         files: Vec<(PathBuf, Source)>,
@@ -37,19 +51,14 @@ impl Prev {
         {
             images.restore_reading_place(place);
         }
-        let (id, opened) = self.insert_document(
-            Content::Document(Document {
+        self.place_reader(
+            Document {
                 images: Some(Box::new(images)),
                 ..Document::new(path, Ok(None))
-            }),
+            },
             target,
-        );
-        (
-            id,
-            Task::batch([
-                opened,
-                loading.map(move |message| Message::Image(id, message)),
-            ]),
+            loading,
+            Message::Image,
         )
     }
 
@@ -94,10 +103,7 @@ impl Prev {
                 } else {
                     task
                 };
-                if started {
-                    self.drag_origin = Some(id);
-                    self.drag_whole = self.title_press.take() == Some(id);
-                }
+                self.follow_drag(id, started);
                 if closing {
                     Task::batch([
                         task,
@@ -193,36 +199,26 @@ impl Prev {
     ) -> (DocId, Task<Message>) {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (pdf, opening) = self.prepare_pdf(&path);
-            let (id, opened) = self.insert_document(
-                Content::Document(Document {
+            return self.place_reader(
+                Document {
                     pdf: Some(Box::new(pdf)),
                     ..Document::new(path, kind)
-                }),
+                },
                 target,
-            );
-            return (
-                id,
-                Task::batch([
-                    opened,
-                    opening.map(move |message| Message::Pdf(id, message)),
-                ]),
+                opening,
+                Message::Pdf,
             );
         }
         if matches!(kind, Ok(Some(FileKind::Markdown))) {
             let (document, loading) = self.prepare_markdown(&path);
-            let (id, opened) = self.insert_document(
-                Content::Document(Document {
+            return self.place_reader(
+                Document {
                     markdown: Some(Box::new(document)),
                     ..Document::new(path, kind)
-                }),
+                },
                 target,
-            );
-            return (
-                id,
-                Task::batch([
-                    opened,
-                    loading.map(move |message| Message::Markdown(id, message)),
-                ]),
+                loading,
+                Message::Markdown,
             );
         }
         self.insert_document(Content::Document(Document::new(path, kind)), target)
@@ -255,10 +251,7 @@ impl Prev {
         } else {
             task
         };
-        if started {
-            self.drag_origin = Some(id);
-            self.drag_whole = self.title_press.take() == Some(id);
-        }
+        self.follow_drag(id, started);
         let effect_tasks: Vec<_> = effects
             .into_iter()
             .map(|effect| match effect {
@@ -383,6 +376,8 @@ impl Prev {
                 if let Some((pressed, scroll)) = kept
                     && pressed == doc
                     && let Some(window) = self.windows.get_mut(&id)
+                    // Unless its page took an end of the row, and it with it.
+                    && window.page_mark(doc).is_none()
                 {
                     window.strip.scroll = scroll;
                     window.strip.follow_active = false;

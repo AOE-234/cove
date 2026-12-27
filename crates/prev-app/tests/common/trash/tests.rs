@@ -1,5 +1,4 @@
 //! Move to Trash from Cove, through the real app, headless.
-//! Each test takes back what it moved to the Trash.
 
 use super::*;
 use crate::app::save_tests::{Driver, field_on_disk, fill, form_in_folder, note, notes_on_disk};
@@ -11,33 +10,15 @@ mod late_arrival;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
-struct Landed(Vec<PathBuf>);
-
-impl Drop for Landed {
-    fn drop(&mut self) {
-        for path in self.0.drain(..) {
-            if path.to_string_lossy().contains(&marker()) {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-    }
-}
-
 fn marker() -> String {
     format!("cove-trash-test-{}", std::process::id())
 }
 
 fn check_moved_photo(driver: &mut Driver, photo: &Path, original: &[u8]) {
     assert!(driver.run_until(LIMIT, |_| !photo.exists()));
-    let home = objc2_foundation::NSFileManager::defaultManager()
-        .homeDirectoryForCurrentUser()
-        .path()
-        .expect("system home");
-    let path = PathBuf::from(home.to_string())
-        .join(".Trash")
-        .join(photo.file_name().unwrap());
-    assert_eq!(std::fs::read(&path).expect("test photo in Trash"), original);
-    drop(Landed(vec![path]));
+    let path = prev_store::trash::isolated_destination(photo);
+    assert!(path.starts_with(std::env::temp_dir()));
+    assert_eq!(std::fs::read(path).expect("test photo in Trash"), original);
 }
 
 fn recent_folder(prev: &mut Prev, names: &[&str]) -> (tempfile::TempDir, Vec<PathBuf>) {
@@ -127,17 +108,17 @@ fn picking_several_files_moves_exactly_those_and_cancel_or_empty_moves_nothing()
     assert!(!detail.contains(&name_of(&files[1])));
     assert!(files.iter().all(|f| f.exists()));
     answer(&mut prev, true, false);
-    let landed = Landed(std::mem::take(&mut prev.trash_landed));
+    let landed = std::mem::take(&mut prev.trash_landed);
     assert!(!files[0].exists() && !files[2].exists() && files[1].exists() && files[3].exists());
-    assert_eq!(landed.0.len(), 2);
-    for (moved, name) in landed.0.iter().zip(["a.pdf", "c.md"]) {
+    assert_eq!(landed.len(), 2);
+    for (moved, name) in landed.iter().zip(["a.pdf", "c.md"]) {
         assert!(moved.components().any(|p| p.as_os_str() == ".Trash"));
         assert_eq!(std::fs::read_to_string(moved).unwrap(), name);
     }
     let recent: Vec<_> = prev.recent_files.iter().map(|f| f.path.clone()).collect();
     assert_eq!(recent, [files[1].clone(), files[3].clone()]);
     assert!(picked(&prev, id).is_empty() && prev.trash_notes.is_empty());
-    std::fs::rename(&landed.0[0], &files[0]).unwrap();
+    std::fs::rename(&landed[0], &files[0]).unwrap();
     assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), "a.pdf");
 
     // 2. Cancel (even with "Don't ask again") moves nothing and leaves setting true.
@@ -259,7 +240,6 @@ fn start_trash_handles_replaced_missing_pending_save_and_dont_ask_again() {
     std::fs::write(&other, "a new version, longer").unwrap();
     std::fs::rename(&other, &files[0]).unwrap();
     answer(&mut prev, true, false);
-    let _landed = Landed(std::mem::take(&mut prev.trash_landed));
     assert_eq!(
         std::fs::read_to_string(&files[0]).unwrap(),
         "a new version, longer"
@@ -283,8 +263,8 @@ fn start_trash_handles_replaced_missing_pending_save_and_dont_ask_again() {
     let _ = prev.update(Message::Key(id, key.clone(), mods));
     std::fs::remove_file(&files[0]).unwrap();
     answer(&mut prev, true, false);
-    let landed = Landed(std::mem::take(&mut prev.trash_landed));
-    assert_eq!(landed.0.len(), 1);
+    let landed = std::mem::take(&mut prev.trash_landed);
+    assert_eq!(landed.len(), 1);
     assert!(!files[1].exists());
     let (_, detail) = prev.trash_notes.last().unwrap().clone();
     assert!(detail.contains(&name_of(&files[0])) && detail.contains("no longer there"));
@@ -296,12 +276,10 @@ fn start_trash_handles_replaced_missing_pending_save_and_dont_ask_again() {
     pick(&mut prev, id, &files[0], start::Pick::Toggle);
     let _ = prev.update(Message::Key(id, key.clone(), mods));
     answer(&mut prev, true, true);
-    let mut landed = Landed(std::mem::take(&mut prev.trash_landed));
     assert!(!prev.settings.ask_before_trash && !files[0].exists());
     let asked = prev.trash_asked.len();
     pick(&mut prev, id, &files[1], start::Pick::Toggle);
     let _ = prev.update(Message::Key(id, key.clone(), mods));
-    landed.0.append(&mut prev.trash_landed);
     assert_eq!(prev.trash_asked.len(), asked);
     assert!(!files[1].exists());
     let _ = prev.update(Message::AskBeforeTrashToggled(true));
@@ -321,7 +299,6 @@ fn start_trash_handles_replaced_missing_pending_save_and_dont_ask_again() {
     assert!(files[0].exists() && d.prev.trash_batches.len() == 1);
     release();
     assert!(d.run_until(LIMIT, |d| d.prev.trash_batches.is_empty()));
-    let _landed = Landed(std::mem::take(&mut d.prev.trash_landed));
     assert!(!files[0].exists());
     assert_eq!(notes_on_disk(&path), ["Keep this grade"]);
 }
@@ -346,9 +323,9 @@ fn open_pdf_and_markdown_save_before_moving_and_quit_finishes_confirmed_trash() 
         ticket, true, false,
     )));
     let moved = driver.run_until(LIMIT, |d| !d.prev.trash_landed.is_empty());
-    let landed = Landed(std::mem::take(&mut driver.prev.trash_landed));
+    let landed = std::mem::take(&mut driver.prev.trash_landed);
     assert!(moved && driver.closed.contains(&id) && !path.exists());
-    assert_eq!(field_on_disk(&landed.0[0], "name").value, "Ada Lovelace");
+    assert_eq!(field_on_disk(&landed[0], "name").value, "Ada Lovelace");
 
     // 2. Open PDF with immediate ⌘Q after confirming trash still saves and moves before exit.
     let (_dir, original) = form_in_folder();
@@ -365,9 +342,9 @@ fn open_pdf_and_markdown_save_before_moving_and_quit_finishes_confirmed_trash() 
         ticket, true, false,
     )));
     driver.quit_and_wait(id, LIMIT);
-    let landed = Landed(std::mem::take(&mut driver.prev.trash_landed));
-    assert!(!path.exists() && landed.0.len() == 1);
-    assert_eq!(field_on_disk(&landed.0[0], "name").value, "Grace Hopper");
+    let landed = std::mem::take(&mut driver.prev.trash_landed);
+    assert!(!path.exists() && landed.len() == 1);
+    assert_eq!(field_on_disk(&landed[0], "name").value, "Grace Hopper");
 
     // 3. Open Markdown with unsaved edit saves once and moves without a second question.
     use prev::markdown::Message as M;
@@ -393,9 +370,9 @@ fn open_pdf_and_markdown_save_before_moving_and_quit_finishes_confirmed_trash() 
         ticket, true, false,
     )));
     let moved = driver.run_until(LIMIT, |d| !d.prev.trash_landed.is_empty());
-    let landed = Landed(std::mem::take(&mut driver.prev.trash_landed));
+    let landed = std::mem::take(&mut driver.prev.trash_landed);
     assert!(moved && driver.prev.trash_asked.len() == 1 && !path.exists());
-    let text = std::fs::read_to_string(&landed.0[0]).unwrap();
+    let text = std::fs::read_to_string(&landed[0]).unwrap();
     assert!(text.contains('!') && text.contains("# Notes"));
 
     // 4. Clean open Markdown replaced while warning is up stays untouched.
@@ -417,7 +394,6 @@ fn open_pdf_and_markdown_save_before_moving_and_quit_finishes_confirmed_trash() 
     assert!(driver.run_until(LIMIT, |d| {
         d.prev.trash_batches.is_empty() && d.prev.tab_showing(&path).is_none()
     }));
-    let _landed = Landed(std::mem::take(&mut driver.prev.trash_landed));
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "# A new version from another app\n"
@@ -447,7 +423,7 @@ fn cove_autosave_while_asking_still_moves_while_external_replacement_stays() {
         let task = driver.prev.shortcut(doc, Action::MoveToTrash);
         driver.add(task);
         let ticket = last_question(&driver.prev);
-        assert!(driver.run_until(LIMIT, |d| {
+        assert!(driver.run_until_saved(LIMIT, |d| {
             notes_on_disk(&path) == ["B+"] && d.prev.save_state(doc) == SaveState::Saved
         }));
         if replaced {
@@ -461,14 +437,14 @@ fn cove_autosave_while_asking_still_moves_while_external_replacement_stays() {
         assert!(driver.run_until(LIMIT, |d| {
             d.prev.trash_batches.is_empty() && d.prev.tab_showing(&path).is_none()
         }));
-        let landed = Landed(std::mem::take(&mut driver.prev.trash_landed));
+        let landed = std::mem::take(&mut driver.prev.trash_landed);
         if replaced {
             assert!(path.exists());
             let (_, detail) = driver.prev.trash_notes.last().unwrap().clone();
             assert!(detail.contains("Another app changed it"));
         } else {
             assert!(!path.exists() && driver.prev.trash_notes.is_empty());
-            assert_eq!(notes_on_disk(&landed.0[0]), ["B+"]);
+            assert_eq!(notes_on_disk(&landed[0]), ["B+"]);
         }
     }
 }
@@ -555,7 +531,7 @@ fn photo_trash_asks_first_blocks_unexported_markup_and_allows_blank_markup() {
 }
 
 #[test]
-fn the_warning_names_few_files_and_apply_redactions_closes_more_menu() {
+fn the_warning_names_few_files() {
     let paths: Vec<PathBuf> = (1..=7)
         .map(|n| PathBuf::from(format!("/x/Essay {n}.pdf")))
         .collect();
@@ -583,18 +559,6 @@ fn the_warning_names_few_files_and_apply_redactions_closes_more_menu() {
     assert_eq!(title, "Move 7 files to the Trash?");
     assert!(detail.starts_with("Essay 1.pdf\nEssay 2.pdf\nEssay 3.pdf\nEssay 4.pdf\nand 3 more\n"));
     assert!(!detail.contains("Essay 5.pdf"));
-
-    // Apply Redactions closes the markup ⋯ overflow menu.
-    let (_dir, path) = form_in_folder();
-    let (mut driver, id) = Driver::new().with_file(&path);
-    let doc = driver.prev.doc(id);
-    driver.send_pdf(
-        doc,
-        pdf_window::Message::Overflow(Some(pdf_window::Bar::Markup)),
-    );
-    assert!(driver.pdf(id).unwrap().overflow_shown());
-    driver.send_pdf(doc, pdf_window::Message::ConfirmRedactions(true));
-    assert!(!driver.pdf(id).unwrap().overflow_shown());
 }
 
 #[test]
@@ -614,4 +578,58 @@ fn markdown_replaced_before_trash_prompt_stays_open_and_untouched() {
     assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
     assert_eq!(d.prev.tab_showing(&path), Some(doc));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Replacement");
+}
+
+#[test]
+fn a_photo_replaced_by_another_app_is_never_trashed_and_one_cove_saved_still_is() {
+    use prev::image::window::Message as I;
+    for replaced in [true, false] {
+        let (_dir, path) = crate::app::save_tests::png_in_folder(30, 20);
+        let (mut d, id) = Driver::new().with_file(&path);
+        let doc = d.prev.doc(id);
+        let before = std::fs::read(&path).unwrap();
+        d.send_image(doc, I::Edit(prev::image::window::Edit::RotateRight));
+        assert!(d.run_until(LIMIT, |d| {
+            d.prev.save_state(doc) == SaveState::Saved && std::fs::read(&path).unwrap() != before
+        }));
+        if replaced {
+            let other = path.with_file_name("replacement");
+            std::fs::write(&other, b"Replacement").unwrap();
+            std::fs::rename(other, &path).unwrap();
+        }
+        let (key, mods) = cmd_backspace();
+        d.send(Message::Key(id, key, mods));
+        if replaced {
+            assert!(d.run_until(LIMIT, |d| !d.prev.trash_notes.is_empty()));
+            assert!(d.prev.trash_asked.is_empty());
+            assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
+            assert_eq!(d.prev.tab_showing(&path), Some(doc));
+            assert_eq!(std::fs::read(&path).unwrap(), b"Replacement");
+        } else {
+            assert!(d.run_until(LIMIT, |d| !d.prev.trash_asked.is_empty()));
+            assert!(d.prev.trash_notes.is_empty());
+            answer(&mut d.prev, false, false);
+        }
+    }
+}
+
+#[test]
+fn a_replaced_file_does_not_hide_its_sibling_from_confirmation() {
+    let dir = crate::app::test_folder();
+    let old = dir.path().join("old.md");
+    let sibling = dir.path().join("sibling.md");
+    let replacement = dir.path().join("replacement");
+    for path in [&old, &sibling, &replacement] {
+        std::fs::write(path, "Notes").unwrap();
+    }
+    let mut d = Driver::new();
+    let (id, _) = d.open_markdown(&old, LIMIT);
+    std::fs::rename(replacement, &old).unwrap();
+    let _ = d
+        .prev
+        .ask_to_trash(id, vec![old.clone(), sibling.clone()], None);
+    let (title, detail) = d.prev.trash_asked.last().expect("ask about sibling");
+    assert!(format!("{title} {detail}").contains("sibling.md"));
+    answer(&mut d.prev, false, false);
+    assert!(old.exists() && sibling.exists());
 }

@@ -2,6 +2,9 @@ use super::*;
 
 impl ImageWindow {
     pub(super) fn apply_zoom(&mut self, zoom: Zoom) -> Task<Message> {
+        if self.split_pointed() {
+            return self.zoom_split(zoom);
+        }
         if self.marked() {
             if zoom == Zoom::ActualSize {
                 return self.markup_zoom_to(1.0).unwrap_or_else(Task::none);
@@ -48,10 +51,13 @@ impl ImageWindow {
         {
             return Task::none();
         }
+        if self.has_unsaved_metadata() {
+            return self.save_then_select(index);
+        }
         // Hold the outgoing sharp frame across a cold step so rapid flipping
         // never flashes blank before the new photo's first frame arrives.
         if let Some(handle) = self.display_handle()
-            && let Some(size) = self.items[self.current].size
+            && let Some((w, h)) = self.items[self.current].size
         {
             let item = &self.items[self.current];
             let resident = self
@@ -77,7 +83,8 @@ impl ImageWindow {
                 // This item's own 480px row fits the synchronous upload path.
                 item.thumbnail.as_ref().unwrap_or(handle)
             };
-            self.last_shown = Some((fallback.clone(), size));
+            let finer = self.finer() as u32;
+            self.last_shown = Some((fallback.clone(), (w / finer, h / finer)));
         }
         self.thumbnail_used
             .insert(index, crate::memory_budget::touch());
@@ -97,6 +104,8 @@ impl ImageWindow {
         }
         self.dismiss_sheets();
         self.pending_export = None;
+        // Another picture has its own format, size and backdrop.
+        self.export_choice = None;
         self.inspector = None;
         if self.panel != Some(Panel::Inspector) || self.items[index].awaiting_restore {
             self.panel = None;
@@ -153,6 +162,22 @@ impl ImageWindow {
             self.refresh_inspector(),
             frames,
         ])
+    }
+
+    /// A typed description or keywords live only in the Inspector, which goes
+    /// with the photo. Stay until they are in the file.
+    fn save_then_select(&mut self, index: usize) -> Task<Message> {
+        let task = self.update(Message::SaveMetadata);
+        // With nothing being written, it cannot be: typing stays, and so does
+        // the photo it belongs to.
+        if self.metadata_running == 0 {
+            self.notice.get_or_insert_with(|| {
+                "Cove can’t save this photo’s description or keywords. Copy or undo them before moving to another photo.".into()
+            });
+            return task;
+        }
+        self.select_after_save = Some(index);
+        task
     }
 
     pub(super) fn restart_animation(&mut self) -> Task<Message> {
@@ -237,14 +262,6 @@ impl ImageWindow {
             }
             CanvasEvent::ZoomBy { factor, anchor } => {
                 self.zoom_to(self.zoom() * factor, Some(anchor))
-            }
-            CanvasEvent::Pan { dx, dy } => {
-                self.pending_scroll_to = None;
-                self.zoom_anchor = None;
-                operation::scroll_by(
-                    self.canvas_id.clone(),
-                    scrollable::AbsoluteOffset { x: dx, y: dy },
-                )
             }
             CanvasEvent::Selection(selection) => {
                 self.selection = selection;

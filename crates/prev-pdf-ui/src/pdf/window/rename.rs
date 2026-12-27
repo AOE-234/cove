@@ -60,6 +60,10 @@ impl PdfWindow {
             && !self.save_failed
             && !self.is_typing()
             && !viewer.has_edits_in_flight()
+            && !viewer.circle_edit_owed()
+            && self.pending_note_colors == 0
+            && self.active_insert.is_none()
+            && self.pending_inserts.is_empty()
             && !viewer.figures_dirty()
             && self.save_generation == self.saved_generation
             && self.saves_running == 0
@@ -75,15 +79,16 @@ impl PdfWindow {
             && !self.rename_in_progress()
             && self.saves_running == 0
             && !viewer.has_edits_in_flight()
-            && self.save_generation > self.saved_generation
+            && (self.save_generation > self.saved_generation || viewer.figures_dirty())
     }
 
     pub fn write_owed_for_rename(&mut self) -> Task<Message> {
         if !self.needs_write_to_settle() {
             return Task::none();
         }
-        let generation = self.save_generation;
-        self.write(generation, false)
+        // An ordinary save leaves sharpened pictures out.
+        let pictures = self.viewer().is_some_and(PdfViewer::figures_dirty);
+        self.write(self.save_generation, pictures)
     }
 
     pub fn set_name_popover_error(&mut self, error: String) {

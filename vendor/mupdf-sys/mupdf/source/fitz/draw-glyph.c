@@ -40,7 +40,9 @@ typedef struct
 	int c, d;
 	unsigned short gid;
 	unsigned char e, f;
-	int aa;
+	uint8_t aa;
+	uint8_t cs; /* A colored Type 3 glyph is drawn in the page's colorspace. */
+	uint16_t pad;
 } fz_glyph_key;
 
 typedef struct fz_glyph_cache_entry
@@ -374,6 +376,8 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 	fz_recent_glyphs *recent = NULL;
 	unsigned hash, slot;
 	int is_ft_font = !!fz_font_ft_face(ctx, font);
+	/* Letters with outlines are only masks, the same for every colorspace. */
+	enum fz_colorspace_type cs = is_ft_font ? FZ_COLORSPACE_NONE : fz_colorspace_type(ctx, model);
 
 	fz_var(locked);
 	fz_var(caching);
@@ -398,6 +402,10 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 		do_cache = 0;
 	}
 
+	/* These come in too many kinds for the type to tell them apart. */
+	if (cs == FZ_COLORSPACE_SEPARATION || cs == FZ_COLORSPACE_INDEXED)
+		do_cache = 0;
+
 	cache = ctx->glyph_cache;
 
 	key.font = font;
@@ -407,6 +415,7 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 	key.c = subpix_ctm.c * 65536;
 	key.d = subpix_ctm.d * 65536;
 	key.aa = aa;
+	key.cs = cs;
 
 	hash = do_hash(&key);
 	slot = hash % RECENT_GLYPHS;

@@ -10,7 +10,7 @@ use prev_image::edit::{ColorAdjust, EditStack, Operation};
 use prev_image::encode::{self, SaveFormat};
 use prev_image::format::ImageFormat;
 use prev_pdf::annotation::{Annotation, Kind, Rgb};
-use prev_pdf::engine::{ExportOptions, Reduce};
+use prev_pdf::engine::{ExportOptions, Marks, Reduce};
 use prev_pdf::geometry::{PixelRect, Point, Rect};
 use prev_pdf::worker::{DocumentHandle, Edit, PageEdit, flatten};
 
@@ -136,7 +136,7 @@ fn typed_packet(fixtures: &Path, out: &Path) {
     export(
         &handle,
         ExportOptions {
-            flatten: true,
+            marks: Marks::Flatten,
             ..ExportOptions::default()
         },
         out,
@@ -218,7 +218,7 @@ fn scanned_packet(fixtures: &Path, out: &Path) {
     export(
         &handle,
         ExportOptions {
-            flatten: true,
+            marks: Marks::Flatten,
             ..ExportOptions::default()
         },
         out,

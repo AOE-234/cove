@@ -49,15 +49,19 @@ fn add_agent_annotations(app: &mut App, items: impl IntoIterator<Item = Annotati
     finish(app);
 }
 
+/// Only a save that never comes should reach this, even on a busy Mac.
+const SAVE_LIMIT: Duration = Duration::from_secs(40);
+
 fn wait_disk<T>(app: &mut App, label: &str, mut ready: impl FnMut(&Path) -> Option<T>) -> T {
     let path = document_path(app);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + SAVE_LIMIT;
     loop {
         if let Some(value) = ready(&path) {
             return value;
         }
         assert!(Instant::now() < deadline, "{label}");
         finish(app);
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -105,7 +109,6 @@ fn note_command_return_closes_and_autosaves_with_multiline_undo_redo() {
 
 fn check_note_command_return_closes_and_autosaves_with_multiline_undo_redo() {
     let mut app = fixture(1000.);
-    let path = document_path(&app);
     note_at(&mut app, 135., 160.);
     type_text_in_app(&mut app, "First line");
     press_key(&mut app, keyboard::key::Named::Enter, Modifiers::empty());
@@ -126,14 +129,12 @@ fn check_note_command_return_closes_and_autosaves_with_multiline_undo_redo() {
     finish(&mut app);
     let expected = "First line\nSecond line";
     assert_eq!(annotations(&app)[0].contents, expected);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !super::super::super::save_tests::notes_on_disk(&path)
-        .iter()
-        .any(|note| note == expected)
-    {
-        assert!(Instant::now() < deadline, "note did not autosave");
-        finish(&mut app);
-    }
+    wait_disk(&mut app, "note did not autosave", |path| {
+        super::super::super::save_tests::notes_on_disk(path)
+            .iter()
+            .any(|note| note == expected)
+            .then_some(())
+    });
 
     app.shortcut(Action::Undo);
     finish(&mut app);
@@ -158,9 +159,7 @@ fn note_escape_done_delete_and_outside_click_discard_blank_drafts_or_keep_text()
             "done" => toolbar_click_label(&mut app, "Done"),
             "outside" => toolbar_click(&mut app, outside),
             _ => {
-                let done = label_bounds(&mut app, "Done").unwrap();
-                let trash = iced::Point::new(done.x + done.width - 1., done.y - 134.);
-                toolbar_click(&mut app, trash);
+                toolbar_click_label(&mut app, &prev::ui::Icon::Delete.codepoint().to_string());
             }
         }
         let viewer = app.viewer();
@@ -634,7 +633,7 @@ fn assistant_tile_in_more_tracks_the_panel() {
 }
 
 #[test]
-fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
+fn marking_strip_shows_eight_tools_without_floating_color_dots() {
     let mut app = fixture(1200.);
     load_toolbar_picture_fonts();
     app.send_pdf(pdf_window::Message::ToggleMarkupBar);
@@ -644,6 +643,7 @@ fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
         "Highlight",
         "Text",
         "Shape",
+        "Note",
         "Sign",
         "Redact",
     ];

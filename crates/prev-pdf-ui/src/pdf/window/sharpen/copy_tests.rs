@@ -151,7 +151,7 @@ fn copy_ask_eviction_and_permission_restrictions_reach_appkit_cleanly() {
             w.viewer().unwrap()
         };
         let (id, menu) = PdfWindow::image_menu(viewer, 0, Point::new(x, 50.)).unwrap();
-        assert_eq!(menu.copy_only, index == 5);
+        assert!(menu.picture && !menu.sharpened, "{index}");
         let capture = ask::Capture::new(
             viewer,
             0,

@@ -4,33 +4,22 @@ use super::*;
 use prev::dnd::{DragEvent, DragPayloadInfo};
 use prev_store::settings::EdgeSplitDelay::{BriefHold, Instant as Immediate, Off};
 
-pub(super) const SURFACE: usize = 26263;
+/// This test's own window number. The process shares each number's drag state.
+pub(super) fn finder_surface() -> usize {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1_000_000);
+    thread_local! {
+        static OWN: usize = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    OWN.with(|own| *own)
+}
 
 pub(super) fn send(app: &mut App, event: DragEvent) {
-    send_on(app, SURFACE, event);
-}
-
-thread_local! {
-    static FINDER_DRAG: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Finder drag state is process-wide, so tests that fake a Finder drag run one
-/// at a time. The hold ends with the test's own thread.
-pub(super) fn hold_finder_drag() {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    FINDER_DRAG.with(|held| {
-        let mut held = held.borrow_mut();
-        if held.is_none() {
-            *held = Some(LOCK.lock().unwrap_or_else(|poison| poison.into_inner()));
-        }
-    });
+    send_on(app, finder_surface(), event);
 }
 
 /// Delivers a one-file Finder drag event, then draws so the next native
 /// callback sees the badge the view publishes.
 pub(super) fn send_on(app: &mut App, surface: usize, event: DragEvent) {
-    hold_finder_drag();
     let info = DragPayloadInfo {
         file_count: 1,
         is_single_image: false,
@@ -46,11 +35,11 @@ pub(super) fn send_on(app: &mut App, surface: usize, event: DragEvent) {
 }
 
 pub(super) fn enter(app: &mut App, at: iced::Point) {
-    app.prev.windows.get_mut(&app.id).unwrap().surface = Some(SURFACE);
+    app.prev.windows.get_mut(&app.id).unwrap().surface = Some(finder_surface());
     send(
         app,
         DragEvent::Entered {
-            surface: SURFACE,
+            surface: finder_surface(),
             accepted: true,
             x: at.x.into(),
             y: at.y.into(),
@@ -62,7 +51,7 @@ pub(super) fn hover(app: &mut App, at: iced::Point) {
     send(
         app,
         DragEvent::Moved {
-            surface: SURFACE,
+            surface: finder_surface(),
             x: at.x.into(),
             y: at.y.into(),
         },
@@ -79,7 +68,7 @@ fn drop_path(app: &mut App, at: iced::Point, path: &std::path::Path) {
     send(
         app,
         DragEvent::Dropped {
-            surface: SURFACE,
+            surface: finder_surface(),
             x: at.x.into(),
             y: at.y.into(),
             mime: prev::dnd::URI_LIST_MIME.into(),
@@ -99,10 +88,10 @@ pub(super) fn within(inner: Rectangle, outer: Rectangle) -> bool {
 
 pub(super) fn prepare(app: &mut App, size: Size) -> Rectangle {
     app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
-    app.prev.windows.get_mut(&app.id).unwrap().surface = Some(SURFACE);
+    app.prev.windows.get_mut(&app.id).unwrap().surface = Some(finder_surface());
     app.frame(TITLE_BAR, size, false);
     finish(app);
-    let _ = reading_image(app, false);
+    draw_only(app, &reading_theme(false));
     app.window().split_area(false).expect("visible canvas")
 }
 
@@ -201,7 +190,7 @@ fn ui_invariant_four_edges_match_their_hits_and_blank_releases_cancel() {
                         }
                     }
                 }
-                let badge = |at| prev::dnd::surface_badge_at(SURFACE, at);
+                let badge = |at| prev::dnd::surface_badge_at(finder_surface(), at);
                 assert!(!badge(blank));
                 hover(&mut app, blank);
                 assert!(badge(open.center()));
@@ -297,7 +286,12 @@ fn ui_invariant_lock_ink_split_feedback_and_sidebar_corner_drops() {
             .all(|g| label_bounds(&mut app, g).is_none())
     );
     paired::TEST_EDGE_TIME.set(None);
-    send(&mut app, DragEvent::Left { surface: SURFACE });
+    send(
+        &mut app,
+        DragEvent::Left {
+            surface: finder_surface(),
+        },
+    );
     let area = prepare(&mut app, Size::new(420., 320.));
     enter(&mut app, iced::Point::new(area.center_x(), area.y + 43.));
 
@@ -317,7 +311,7 @@ fn ui_invariant_lock_ink_split_feedback_and_sidebar_corner_drops() {
         app.pdf().sidebar() == Some(pdf_window::Sidebar::Thumbnails)
             && app.pdf().sidebar_drop_gap().is_some()
     );
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let shifted = app.window().document_area().unwrap();
     assert!(shifted.x > 100.);
     hover(&mut app, shifted.center());
@@ -343,7 +337,7 @@ fn ui_invariant_lock_ink_split_feedback_and_sidebar_corner_drops() {
         }));
         enter(&mut app, edges[0].bounds().center());
         assert!(prev::dnd::surface_badge_at(
-            SURFACE,
+            finder_surface(),
             iced::Point::new(50., 200.)
         ));
         assert!(
@@ -351,7 +345,12 @@ fn ui_invariant_lock_ink_split_feedback_and_sidebar_corner_drops() {
                 && app.pdf().sidebar_drop_gap().is_none()
                 && app.prev.split_rails(app.id).is_some()
         );
-        send(&mut app, DragEvent::Left { surface: SURFACE });
+        send(
+            &mut app,
+            DragEvent::Left {
+                surface: finder_surface(),
+            },
+        );
         assert_eq!(app.pdf().sidebar(), Some(pdf_window::Sidebar::Thumbnails));
     }
 }
@@ -375,7 +374,7 @@ fn split_drop_keeps_the_valid_file_beside_an_unusable_address() {
     send(
         &mut app,
         DragEvent::Dropped {
-            surface: SURFACE,
+            surface: finder_surface(),
             x: edge.x.into(),
             y: edge.y.into(),
             mime: prev::dnd::URI_LIST_MIME.into(),
@@ -416,7 +415,7 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
             send(
                 &mut app,
                 DragEvent::Dropped {
-                    surface: SURFACE,
+                    surface: finder_surface(),
                     x: pt.x.into(),
                     y: pt.y.into(),
                     mime: prev::dnd::URI_LIST_MIME.into(),
@@ -488,8 +487,14 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         app.prev.windows.get_mut(&app.id).unwrap().settings_open = settings_open;
         let at = if settings_open { open } else { strip };
         hover(&mut app, at);
-        assert_eq!(prev::dnd::surface_takes_drop(SURFACE), !settings_open);
-        assert_eq!(prev::dnd::surface_badge_at(SURFACE, at), !settings_open);
+        assert_eq!(
+            prev::dnd::surface_takes_drop(finder_surface()),
+            !settings_open
+        );
+        assert_eq!(
+            prev::dnd::surface_badge_at(finder_surface(), at),
+            !settings_open
+        );
         drop_file(&mut app, at);
         assert_eq!(app.prev.windows.len(), 1);
         if settings_open {
@@ -517,7 +522,7 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
             app.send_image(I::ToggleMarkup);
             finish(&mut app);
         }
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let card = app.window().card_bounds();
         let blank = iced::Point::new(card.x - 20., card.center_y());
         assert!(
@@ -587,14 +592,14 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         hover(&mut start_w, at);
         let task = start_w.prev.handle_surface_drag(
             DragEvent::Dropped {
-                surface: SURFACE,
+                surface: finder_surface(),
                 x: at.x.into(),
                 y: at.y.into(),
                 mime: prev::dnd::URI_LIST_MIME.into(),
                 data: prev::drag::uri_list(&path),
                 action: prev::drag::Action::Copy,
             },
-            SURFACE,
+            finder_surface(),
             DragPayloadInfo {
                 file_count: 1,
                 is_single_image: false,
@@ -722,7 +727,6 @@ fn ui_invariant_wave_b_finder_drop_and_edge_drag_settings() {
 
 #[test]
 fn finder_plural_card_and_strip_open_each_file_in_drop_order() {
-    hold_finder_drag();
     load_ui_fonts();
     let mut app = named_fixture(1120., "One.pdf");
     let owner = paired_pdfs::add(&mut app, "Two.pdf", &[(540, 790); 5]);
@@ -738,31 +742,31 @@ fn finder_plural_card_and_strip_open_each_file_in_drop_order() {
         file_count: files.len(),
         is_single_image: false,
     };
-    prev::dnd::set_surface_drag(SURFACE, info);
+    prev::dnd::set_surface_drag(finder_surface(), info);
     let task = app.prev.handle_surface_drag(
         DragEvent::Entered {
-            surface: SURFACE,
+            surface: finder_surface(),
             accepted: true,
             x: open.x.into(),
             y: open.y.into(),
         },
-        SURFACE,
+        finder_surface(),
         info,
     );
     app.absorb(task);
     app.settle(vec![]);
     assert!(label_bounds(&mut app, "Open in New Tabs").is_some());
-    assert!(prev::dnd::surface_badge_at(SURFACE, strip));
+    assert!(prev::dnd::surface_badge_at(finder_surface(), strip));
     let task = app.prev.handle_surface_drag(
         DragEvent::Dropped {
-            surface: SURFACE,
+            surface: finder_surface(),
             x: strip.x.into(),
             y: strip.y.into(),
             mime: prev::dnd::URI_LIST_MIME.into(),
             data: files.iter().flat_map(|p| prev::drag::uri_list(p)).collect(),
             action: prev::drag::Action::Copy,
         },
-        SURFACE,
+        finder_surface(),
         info,
     );
     app.absorb(task);
@@ -785,7 +789,6 @@ fn finder_plural_card_and_strip_open_each_file_in_drop_order() {
 
 #[test]
 fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
-    hold_finder_drag();
     let mut app = markdown_app(900.);
     let notes = app.doc();
     let origin = iced::Point::new(940., 140.);
@@ -799,10 +802,10 @@ fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
     let blank = local(1150., 320.);
     let card = local(1390., 470.);
     enter(&mut app, blank);
-    assert!(!prev::dnd::surface_badge_at(SURFACE, blank));
-    assert!(prev::dnd::surface_badge_at(SURFACE, card));
+    assert!(!prev::dnd::surface_badge_at(finder_surface(), blank));
+    assert!(prev::dnd::surface_badge_at(finder_surface(), card));
     hover(&mut app, card);
-    assert!(prev::dnd::surface_takes_drop(SURFACE));
+    assert!(prev::dnd::surface_takes_drop(finder_surface()));
     drop_file(&mut app, card);
     assert_eq!(app.prev.windows.len(), 1);
     assert_eq!(app.window().tabs.len(), 2);
@@ -823,7 +826,7 @@ fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
     assert_eq!(app.prev.windows.len(), 2);
     let owner = app.prev.tab_showing(&other).unwrap();
     let pdf = app.doc();
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let open = pdf_window::drop_card_bounds(app.pdf().drop_area())
         .1
         .center();
@@ -917,7 +920,7 @@ fn start_card_and_row_drag_to_tabs_split_and_pdf_cards() {
         send(
             &mut app,
             DragEvent::Dropped {
-                surface: SURFACE,
+                surface: finder_surface(),
                 x: to.x.into(),
                 y: to.y.into(),
                 mime,

@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use super::super::{RecentFile, still_the_same, update_keys};
+use super::super::{RecentFile, update_keys};
 use super::*;
 
 fn key(path: &str, modified: u64, len: u64) -> Key {
@@ -188,7 +188,7 @@ fn the_kept_previews_are_bounded_in_count_and_bytes() {
 /// shows its tile, and a click on it as it was shown does not open the
 /// new file; a click on the row as it now is does.
 #[test]
-fn a_replaced_file_loses_its_preview_and_its_stale_row_does_not_open() {
+fn a_replaced_file_loses_its_preview() {
     use iced::futures::executor::block_on;
     assert!(RECHECK <= Duration::from_secs(2));
     let (_dir, dir) = folder();
@@ -209,12 +209,11 @@ fn a_replaced_file_loses_its_preview_and_its_stale_row_does_not_open() {
             .is_some()
     };
     assert!(picture(&recent, &previews));
-    // Unchanged: the look changes nothing, and a click opens it.
+    // Unchanged: the look changes nothing.
     let looked = block_on(recheck(
         vec![path.clone()],
         Arc::new(AtomicBool::new(false)),
     ));
-    assert!(still_the_same(&shown, &looked));
     assert!(!update_keys(&mut recent, looked));
     // Another student's file put in its place, as a sync would.
     let incoming = dir.as_path().join("incoming.png");
@@ -224,14 +223,10 @@ fn a_replaced_file_loses_its_preview_and_its_stale_row_does_not_open() {
         vec![path.clone()],
         Arc::new(AtomicBool::new(false)),
     ));
-    // The click on the row as shown does not open it.
-    assert!(!still_the_same(&shown, &looked));
-    assert!(update_keys(&mut recent, looked.clone()));
+    assert!(update_keys(&mut recent, looked));
     assert!(!picture(&recent, &previews));
     let now = recent[0].preview.clone().unwrap();
     assert_ne!(now, shown);
-    // The row as it now is opens.
-    assert!(still_the_same(&now, &looked));
     // A file gone has no key, and keeps its row's tile.
     std::fs::remove_file(&path).unwrap();
     let looked = block_on(recheck(

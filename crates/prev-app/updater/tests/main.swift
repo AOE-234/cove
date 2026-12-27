@@ -91,6 +91,11 @@ rejects { _ = try prepare(false) }
 check(calls==0,"off makes zero requests")
 guard let ticket = try prepare(true) else { fatalError() }
 check(try calls==3 && inspect(next).program == Data("new".utf8).digest,"loopback signed update staged with ditto")
+let innocent = next.appendingPathComponent("com.apple.quarantine.txt")
+try Data().write(to: innocent)
+try run("/usr/bin/xattr", ["-w", "com.example.note", "sample", innocent.path])
+let benign = (try? untagged(next)) != nil
+try files.removeItem(at: innocent)
 try run("/usr/bin/xattr",["-w","com.apple.quarantine","0081;00000000;Trial;",next.path])
 rejects { try untagged(next) }
 // Preserve the tagged fixture. Install a separate clean extraction for the remaining cases.
@@ -120,6 +125,17 @@ check(try launches.isEmpty && inspect(app)==old,"off or running vetoes exchange"
 rejects { try transaction().perform(swap:{ _,_ in throw CocoaError(.fileWriteOutOfSpace) }) }
 check(try inspect(app)==old && launches==[first],"swap failure leaves old app intact and starts it")
 launches=[]
+let record = root.appendingPathComponent("launch.json")
+rejects { try transaction().perform(swap:{ _,_ in
+    try files.removeItem(at:record)
+    try files.createDirectory(at:record,withIntermediateDirectories:false)
+    throw CocoaError(.fileWriteOutOfSpace)
+}) }
+try files.removeItem(at:record)
+let restarted = launches == [first]
+launches=[]
+check(benign, "a file name cannot quarantine a clean bundle")
+check(restarted, "failed exchange relaunches even if the launch record cannot be written")
 health = { launch in
     confirmed(launch,at:stage,hash:Data(),alive:{_,_ in true},seconds:0,grace:0)
 }

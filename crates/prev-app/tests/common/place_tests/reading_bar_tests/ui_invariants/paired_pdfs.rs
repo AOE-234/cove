@@ -195,7 +195,7 @@ fn ui_invariant_svg_384_pen_in_either_split_pane() {
         app.send(Message::Strip(app.id, tabs::StripMessage::Select(svg)));
         app.shortcut(Action::Tool(ToolKey::Pen));
         finish(&mut app);
-        let _ = reading_image(&mut app, dark);
+        draw_only(&mut app, &reading_theme(dark));
         assert_eq!(app.prev.menu_state().active_tool, Some(ToolKey::Pen));
         let pane = app.window().companion_bounds.get();
         assert!(pane.width > 300. && pane.width < 700.);
@@ -203,7 +203,7 @@ fn ui_invariant_svg_384_pen_in_either_split_pane() {
         app.shortcut(Action::ZoomIn);
         app.send(Message::Strip(app.id, tabs::StripMessage::Select(pdf)));
         finish(&mut app);
-        let _ = reading_image(&mut app, dark);
+        draw_only(&mut app, &reading_theme(dark));
         assert_eq!(app.window().pair().unwrap().other(pdf), Some(svg));
         assert!(app.prev.images_mut(svg).unwrap().markup_ready_shown());
         app.send(Message::Pair(
@@ -375,7 +375,7 @@ fn paired_pdfs_papers_favorites_and_drag_routing() {
 
     // 2. Text drops only land on active pane; off-canvas page moves keep source pages intact.
     let (mut app, a, b) = paired_app(1100., "Key.pdf", "Grading.pdf", &[(540, 790); 5]);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     app.prev.windows.get_mut(&app.id).unwrap().surface = Some(20711);
     for x in [200., 550., 815.] {
         app.deliver(vec![Message::External(crate::External::Drag(
@@ -398,7 +398,7 @@ fn paired_pdfs_papers_favorites_and_drag_routing() {
         );
     }
     let (mut app, a, b) = paired_app(1100., "Key.pdf", "Grading.pdf", &[(540, 790); 5]);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     app.prev.windows.get_mut(&app.id).unwrap().surface = Some(20712);
     let page = app._dir.path().join("moving.pdf");
     numbered_packet(&page, &[(612, 792)]);
@@ -505,7 +505,7 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
         );
     }
     let before = ys(&app);
-    app.tell_pdf(PdfMessage::Pan { dx: 0., dy: 41. });
+    app.tell_pdf(PdfMessage::ScrollBy { dx: 0., dy: 41. });
     assert_eq!(ys(&app), before.map(|y| y + 41.));
     app.shortcut(Action::Reading(Vertical));
     assert!(!viewer(&app, a).locks.vertical && viewer(&app, b).locks.vertical);
@@ -537,7 +537,6 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
 #[test]
 fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
     use prev::dnd::{DragEvent, URI_LIST_MIME};
-    super::split_drops::hold_finder_drag();
 
     // 1. Split menu preserves active PDF across swap & link.
     let mut app = named_fixture(1120., "Key.pdf");
@@ -579,7 +578,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
         )));
         finish(&mut app);
         let plus = label_bounds(&mut app, "+").unwrap();
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let bounds = app.window().companion_bounds.get();
         assert!(
             app.window().choosing().unwrap().ticket.owner == owner
@@ -608,7 +607,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
             app.prev.menu_state().split_active == Some(Horizontal)
                 && label_bounds(&mut app, "+").unwrap().center_y() > app.size.height * 0.65
         );
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let ticket = app.window().choosing().unwrap().ticket;
         for d in [
             ui::resize::Drag::Started,
@@ -617,7 +616,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
         ] {
             app.deliver(vec![Message::Choose(ticket, paired::Choice::Resize(d))]);
         }
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         assert!(app.window().companion_bounds.get().height > (app.size.height - 54.) * 0.54);
         app.deliver(vec![Message::External(crate::External::Menu(
             Action::SwapSides,
@@ -653,7 +652,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
             toolbar_click_label(&mut app, "Split View");
             toolbar_click_label(&mut app, "Side by Side");
         }
-        let _ = reading_image(&mut app, full);
+        draw_only(&mut app, &reading_theme(full));
         let row = app.window().strip.bounds.get().unwrap();
         let start = iced::Point::new(row.x + row.width * 0.22, row.y + 15.);
         let target = app.window().companion_bounds.get().center();
@@ -716,7 +715,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
     ] {
         let path = dir.join(name);
         app.shortcut(Action::ToggleSplitView);
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let at = app.window().companion_bounds.get().center();
         let data = prev::drag::file_data(&path)
             .into_iter()
@@ -793,7 +792,7 @@ fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
     turn(&mut app, 0.75, -48.);
     assert!(viewer(&app, owner).view.y > start);
     app.shortcut(Action::LinkScrolling);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let bounds = app.window().companion_bounds.get();
     let before = viewer(&app, owner).view.y;
     toolbar_click(&mut app, iced::Point::new(bounds.x + 7., bounds.center_y()));
@@ -853,7 +852,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
             app.shortcut(Action::CompareTabs);
             app.shortcut(Action::LaserPointer);
         }
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let geo = inspect_geometry(&mut app);
         assert!(!geo.texts.iter().any(|(s, _)| matches!(
             s.as_str(),
@@ -883,7 +882,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         app.send(Message::Choose(ticket, paired::Choice::Again));
         finish(&mut app);
         app.shortcut(Action::LaserPointer);
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         assert!(label_bounds(&mut app, "×").is_none());
         click_split(&mut app);
         app.settle(vec![]);
@@ -906,7 +905,8 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         a_app.pointer = mouse::Cursor::Unavailable;
         let img = reading_image(a_app, false);
         assert_eq!(
-            (188..240).any(|x| (22..80).any(|y| img.get_pixel(x, y).0 == [230, 223, 213, 255])),
+            (188..240).any(|x| (22..80).any(|y| img.get_pixel(x, y).0
+                == ui::Scheme::of(&cove_theme(false)).tool_sel.into_rgba8())),
             expected.is_some()
         );
     };
@@ -956,7 +956,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         } else {
             prev::drag::Action::Move
         };
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let area = app.pdf().drop_area();
         let card = iced::Point::new(
             area.center_x(),
@@ -1131,7 +1131,7 @@ fn ui_invariant_mixed_pdf_first_control_click_opens_figure_and_plain_click_only_
         app.send(Message::Pdf(map, P::Edit(EditMessage::SetTool(Tool::Draw))));
         for control in [true, false] {
             assert_eq!(app.doc(), owner);
-            let _ = reading_image(&mut app, false);
+            draw_only(&mut app, &reading_theme(false));
             let (bounds, _, offset) = app
                 .scrollers()
                 .into_iter()
@@ -1175,7 +1175,6 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
     let mut app = named_fixture(900., "Grade.pdf");
     app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
     add(&mut app, "Second.pdf", &[(612, 792); 8]);
-    let point = iced::Point::new;
     let stroke = |app: &mut App, points: [(f32, f32); 4]| {
         move_pointer(app, points[0].into());
         app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
@@ -1186,9 +1185,18 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
         finish(app);
     };
     app.send_pdf(P::ToggleMarkupBar);
-    for (x, y) in [(252., 106.), (252., 106.), (282., 175.), (422., 269.)] {
-        toolbar_click(&mut app, point(x, y));
-    }
+    toolbar_click_label(&mut app, "Pen");
+    toolbar_click_label(&mut app, "Pen");
+    let ink = reading_image(&mut app, false);
+    let blue = color_box(
+        &ink,
+        [0, 122, 255],
+        Rectangle::new(iced::Point::ORIGIN, app.size),
+        8,
+    )
+    .expect("Blue pen swatch");
+    toolbar_click(&mut app, blue.center());
+    toolbar_click_label(&mut app, "Bold");
     press_key(&mut app, keyboard::key::Named::Escape);
     assert_eq!(app.viewer().edit.tools.pen_color, [0, 122, 255]);
     assert_eq!(app.viewer().edit.tools.pen_width, 4.);
@@ -1198,7 +1206,7 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
     );
     let count = |a: &App| a.viewer().markup.get(&0).map_or(0, |m| m.annotations.len());
     assert_eq!(count(&app), 1);
-    toolbar_click(&mut app, point(285., 106.));
+    toolbar_click_label(&mut app, "Eraser");
     stroke(
         &mut app,
         [(414., 365.), (430., 389.), (440., 421.), (460., 450.)],
@@ -1210,8 +1218,8 @@ fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
     app.shortcut(Action::Undo);
     finish(&mut app);
     assert_eq!(count(&app), 1);
-    toolbar_click(&mut app, point(487., 106.));
-    toolbar_click(&mut app, point(527., 154.));
+    toolbar_click_label(&mut app, "Shape");
+    toolbar_click_label(&mut app, "Rectangle");
     assert_eq!(app.viewer().edit.tool, Tool::Shape(Shape::Rectangle));
     let rect = [(610., 301.), (655., 334.), (700., 380.), (757., 417.)];
     // Undo's Command key is still down. Even with Shape selected, this pans.

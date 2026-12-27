@@ -42,6 +42,11 @@ impl Prev {
             }
             _ => {}
         }
+        if let Some((doc, action)) = paired::bar_zoom(&message)
+            && let Some(task) = self.zoom_beside(doc, action)
+        {
+            return task;
+        }
         match &message {
             Message::Pdf(doc, pdf_window::Message::ToggleSplitView)
             | Message::Image(doc, image_window::Message::ToggleSplitView)
@@ -644,7 +649,7 @@ impl Prev {
                 self.refresh_theme();
                 Task::none()
             }
-            Message::Frame(now) => self.on_frame(now),
+            Message::Frame => Task::none(),
             Message::SurfaceKnown(id, surface) => self.on_surface_known(id, surface),
             Message::WindowClosed(id) => self.on_window_closed(id),
             Message::TitleBarMeasured(id, height) => {
@@ -731,7 +736,15 @@ impl Prev {
             }
             Message::StorageChosen(_, Ok(None)) => Task::none(),
             Message::StorageChosen(_, Err(error)) => {
-                self.settings_error = Some(prev::fl!("app-file-dialog-failed", error = error));
+                let problem = prev::fl!("app-file-dialog-failed", error = error);
+                match &mut self.settings_error {
+                    Some(existing) if !existing.ends_with(&problem) => {
+                        existing.push('\n');
+                        existing.push_str(&problem);
+                    }
+                    None => self.settings_error = Some(problem),
+                    _ => {}
+                }
                 Task::none()
             }
             Message::AnimationsToggled(enabled) => {

@@ -2,7 +2,7 @@ use super::*;
 
 impl Prev {
     pub(super) fn submit_rename(&mut self, id: DocId) -> Task<Message> {
-        let closing = self.closing.contains_key(&id) || self.quitting;
+        let closing = self.closing.contains_key(&id) || self.quit_in_progress();
         let share_waiting = self
             .share_wait
             .as_ref()
@@ -91,7 +91,7 @@ impl Prev {
         }
         let mut tasks = Vec::new();
         for (id, target) in waiting {
-            if self.closing.contains_key(&id) || self.quitting {
+            if self.closing.contains_key(&id) || self.quit_in_progress() {
                 tasks.push(self.with_pdf(id, pdf_window::PdfWindow::close_name_popover));
                 continue;
             }

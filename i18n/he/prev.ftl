@@ -25,28 +25,22 @@ settings-appearance = מראה
 settings-colors = צבעים
 settings-windows = חלונות
 settings-default-app = אפליקציית ברירת מחדל
-settings-default-app-label = פתיחת קבצים ב-prev
+settings-default-app-label = פתיחת קבצים ב-Cove
 settings-default-app-note-macos = macOS מבקשת לאשר כל סוג: PDF,‏ PNG,‏ JPEG,‏ HEIC,‏ GIF,‏ TIFF,‏ WebP ו-AVIF.
-settings-default-app-status = { $set } מתוך { $total } סוגי קבצים נפתחים ב-prev.
+settings-default-app-status = { $set } מתוך { $total } סוגי קבצים נפתחים ב-Cove.
 settings-default-app-button = הגדרה כברירת מחדל
-settings-default-app-no-bundle = כדי להגדיר את prev כברירת מחדל, יש לפתוח אותה מ-prev.app.
-settings-default-app-failed = לא ניתן להגדיר את prev כברירת מחדל: { $error }
+settings-default-app-no-bundle = כדי להגדיר את Cove כברירת מחדל, יש לפתוח אותה מ-Cove.app.
+settings-default-app-failed = לא ניתן להגדיר את Cove כברירת מחדל: { $error }
 settings-storage = אחסון
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = בחירה
 markup-tool-area = בחירה מלבנית
-markup-tool-sketch = סקיצה
-markup-tool-draw = ציור
-markup-tool-shapes = צורות
-markup-tool-text-box = תיבת טקסט
 markup-tool-highlight = הדגשה
 markup-tool-note = פתק
 markup-tool-sign = חתימה
 markup-tool-redact = השחרה
-markup-apply = החלה
 markup-apply-redactions = החלת השחרות
 markup-shape-style = סגנון צורה
 markup-border-color = צבע מסגרת
@@ -54,7 +48,6 @@ markup-fill-color = צבע מילוי
 markup-text-style = סגנון טקסט
 markup-text-bold = מודגש
 markup-text-italic = נטוי
-markup-text-box-color = צבע התיבה
 markup-delete = מחיקה
 markup-undo = ביטול פעולה
 markup-redo = ביצוע חוזר
@@ -127,14 +120,14 @@ signature-no-data-folder = אין תיקיית נתונים: HOME לא מוגד�
 signature-removing-stopped = ההסרה הופסקה
 signature-saving-stopped = השמירה הופסקה
 signature-reading-stopped = הקריאה הופסקה
-signature-not-an-image = הקובץ אינו תמונה ש-prev יכול לקרוא
+signature-not-an-image = הקובץ אינו תמונה ש-Cove יכול לקרוא
 signature-no-frames = אין בתמונה פריימים
 signature-not-found = לא נמצאה חתימה בתמונה
 
 ## Dragging
 
 drag-pages-need-document = אפשר לשחרר עמודים רק על מסמך.
-drag-image-unsupported = prev לא יכול לפתוח את התמונה הזו.
+drag-image-unsupported = Cove לא יכול לפתוח את התמונה הזו.
 drag-area-failed = לא ניתן לגרור את האזור: { $error }
 drag-pages-failed = לא ניתן לגרור את העמודים: { $error }
 drag-start-failed = לא ניתן להתחיל בגרירה.
@@ -142,12 +135,11 @@ drag-file-pages = עמודים
 drag-file-one-page = { $name } (עמוד { $page })
 drag-file-page-range = { $name } (עמודים { $first }–{ $last })
 drag-file-image = תמונה
-}
 
 ## PDF window
 
 pdf-opening = בפתיחה…
-pdf-open-failed = prev לא יכול לפתוח את המסמך הזה
+pdf-open-failed = Cove לא יכול לפתוח את המסמך הזה
 pdf-no-pages = אין במסמך עמודים.
 pdf-document-closed = המסמך נסגר
 pdf-keep-original-failed = לא ניתן לשמור את הגרסה המקורית: { $error }
@@ -257,8 +249,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = לא ניתן למחוק גרסאות קודמות: { $error }
 pages-redact-title = להחיל את ההשחרות?
 pages-redact-body = { $count ->
-    [one] טקסט, תמונות ואיורים שמתחת לסימון יוסרו מהמסמך לצמיתות, והסימון יהפוך למלבן שחור. אי אפשר לבטל את הפעולה, והגרסאות הקודמות של הקובץ ש-prev שומר יימחקו.
-   *[other] טקסט, תמונות ואיורים שמתחת ל-{ $count } הסימונים יוסרו מהמסמך לצמיתות, והסימונים יהפכו למלבנים שחורים. אי אפשר לבטל את הפעולה, והגרסאות הקודמות של הקובץ ש-prev שומר יימחקו.
+    [one] טקסט, תמונות ואיורים שמתחת לסימון יוסרו מהמסמך לצמיתות, והסימון יהפוך למלבן שחור. אי אפשר לבטל את הפעולה, והגרסאות הקודמות של הקובץ ש-Cove שומר יימחקו.
+   *[other] טקסט, תמונות ואיורים שמתחת ל-{ $count } הסימונים יוסרו מהמסמך לצמיתות, והסימונים יהפכו למלבנים שחורים. אי אפשר לבטל את הפעולה, והגרסאות הקודמות של הקובץ ש-Cove שומר יימחקו.
 }
 pages-redact-apply = החלה
 
@@ -302,8 +294,8 @@ pages-export-stopped = הייצוא הופסק
 
 app-start-open = פתיחה…
 app-viewer-missing = { $kind }: המציג הזה עדיין לא קיים.
-app-cannot-open = prev לא יכול לפתוח קבצים מהסוג הזה.
-app-cannot-read = prev לא יכול לקרוא את הקובץ: { $error }
+app-cannot-open = Cove לא יכול לפתוח קבצים מהסוג הזה.
+app-cannot-read = Cove לא יכול לקרוא את הקובץ: { $error }
 app-kind-pdf = מסמך PDF
 app-kind-image = תמונת { $format }
 app-kind-svg = ציור SVG
@@ -353,7 +345,6 @@ dialog-filter-svg = ציורי SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = בחירת תיקיית החתימות
 dialog-choose-versions = בחירת תיקיית היסטוריית הגרסאות
-dialog-choose-bookmarks = בחירת קובץ הסימניות
 
 ## Command line
 
@@ -382,7 +373,6 @@ settings-appearance-system = מערכת
 settings-appearance-light = בהיר
 settings-appearance-dark = כהה
 settings-system-accent-note = הצבעים נבנים מצבע ההדגשה של המערכת.
-settings-system-accent-none = למערכת אין צבע הדגשה, ולכן prev משתמש בצבע שנבחר למטה.
 settings-accent-chosen-note = הצבעים נבנים מהצבע שנבחר למטה.
 settings-animations = אנימציות
 settings-animations-note = סרגלים, חלוניות ודפים שמחליקים, ותפריטים וחלונות דו-שיח שמופיעים ונעלמים בעדינות.
@@ -395,14 +385,14 @@ settings-storage-versions = תיקיית היסטוריית הגרסאות
 settings-storage-bookmarks = קובץ הסימניות
 settings-storage-apply = החלה
 settings-storage-choose = בחירה…
-settings-storage-note = קבצים שכבר נשמרו במיקום הישן נשארים שם; כדי להמשיך להשתמש בהם צריך להעביר אותם. הגדרות האפליקציה prev נשמרות ב-{ $file }.
+settings-storage-note = קבצים שכבר נשמרו במיקום הישן נשארים שם; כדי להמשיך להשתמש בהם צריך להעביר אותם. הגדרות האפליקציה Cove נשמרות ב-{ $file }.
 settings-save-failed = לא ניתן לשמור את ההגדרות: { $error }
 settings-no-location = אין מיקום להגדרות: HOME לא מוגדר
-settings-full-path = יש להשתמש בנתיב מלא, למשל ~/Documents/prev.
+settings-full-path = יש להשתמש בנתיב מלא, למשל ~/Documents/Cove.
 settings-path-is-folder = { $path } הוא תיקייה, לא קובץ.
 settings-folder-missing = התיקייה { $path } לא קיימת. אפשר ליצור אותה קודם, או לבחור תיקייה אחרת.
 settings-path-is-file = { $path } הוא קובץ, לא תיקייה.
-settings-cannot-write = prev לא יכול לכתוב ב-{ $path }: { $error }.
+settings-cannot-write = Cove לא יכול לכתוב ב-{ $path }: { $error }.
 
 ## Export dialog
 
@@ -411,8 +401,6 @@ export-format = פורמט
 export-quality = איכות
 export-size = גודל
 export-choose = ייצוא…
-export-menu-export = ייצוא…
-export-menu-print = הדפסה…
 export-format-webp = WebP (ללא אובדן)
 export-format-unknown = תמונה
 export-quality-low = נמוכה
@@ -429,8 +417,6 @@ export-stopped = הייצוא הופסק
 
 ## Image window
 
-image-marked-no-edit = אי אפשר לערוך תמונות עם סימונים. כדי לשמור את הסימונים יש לייצא את התמונה, או למחוק אותם ולסגור את סרגל הסימון.
-
 image-loading-stopped = הטעינה הופסקה
 image-reverting-stopped = השחזור הופסק
 image-rendering-stopped = העיבוד הופסק
@@ -443,7 +429,6 @@ image-keep-original-failed = לא ניתן לשמור את הגרסה המקור
 image-save-failed = לא ניתן לשמור את { $path }: { $error }
 image-markup-start-failed = לא ניתן להתחיל בסימון: { $error }
 image-cannot-edit = אי אפשר לערוך אנימציות וציורי SVG.
-image-cannot-mark-up = אי אפשר להוסיף סימונים לאנימציות ולציורי SVG.
 image-mark-up-wait = יש להמתין לסיום העריכה, ואז לסמן.
 image-crop-needs-selection = קודם צריך לגרור כדי לבחור אזור (בכלי הבחירה), ואז לחתוך.
 image-size-needed = יש להזין רוחב וגובה בפיקסלים.
@@ -453,7 +438,7 @@ image-cannot-export-animation = עדיין אי אפשר לייצא אנימצי
 image-drop-pages = אפשר לשחרר עמודים רק על מסמך.
 image-drag-failed = לא ניתן להתחיל בגרירה.
 image-picture-save-failed = לא ניתן לשמור את התמונה בתיקיית ההורדות.
-image-open-failed = prev לא יכול לפתוח את התמונה הזו
+image-open-failed = Cove לא יכול לפתוח את התמונה הזו
 image-opening = בפתיחה…
 image-name-mismatch-title = השם לא תואם לפורמט
 image-name-mismatch = "{ $name }" יישמר כקובץ { $format }, אבל השם שלו מסתיים ב-.{ $extension }. ייתכן שאפליקציות אחרות לא יפתחו אותו.
@@ -514,7 +499,7 @@ image-close-anyway = סגירה בכל זאת
 ## Markdown
 
 markdown-reading-stopped = הקריאה הופסקה
-markdown-read-failed = prev לא יכול לקרוא את הקובץ הזה
+markdown-read-failed = Cove לא יכול לקרוא את הקובץ הזה
 markdown-draw-failed = לא ניתן לצייר את המסמך
 markdown-export-size = המסמך כולו, { $width } × { $height } פיקסלים
 markdown-match = { $current } מתוך { $total }
@@ -596,7 +581,7 @@ error-exif-malformed = נתוני ה-EXIF פגומים
 error-settings-read = לא ניתן לקרוא את ההגדרות: { $detail }
 error-settings-invalid = הגדרות לא תקינות: { $detail }
 error-remove-location = לא ניתן להסיר את המיקום: { $error }
-error-location-unsupported = אפשר להסיר פרטי מיקום רק מקובצי JPEG, PNG, WebP ו-TIFF
+error-location-unsupported = אפשר להסיר פרטי מיקום רק מקובצי JPEG, PNG, HEIC, WebP ו-TIFF
 error-xmp-unsupported = אפשר לשמור מילות מפתח ותיאורים רק בקובצי JPEG, PNG ו-WebP
 
 ## Formats
@@ -604,13 +589,13 @@ error-xmp-unsupported = אפשר לשמור מילות מפתח ותיאורים
 format-camera-raw = Camera RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = אודות prev
+menu-about = אודות Cove
 menu-settings = הגדרות…
 menu-services = שירותים
-menu-hide = הסתרת prev
+menu-hide = הסתרת Cove
 menu-hide-others = הסתרת האחרים
 menu-show-all = הצגת הכול
-menu-quit = יציאה מ-prev
+menu-quit = יציאה מ-Cove
 menu-file = קובץ
 menu-open = פתיחה…
 menu-clear-recent = ניקוי התפריט
@@ -630,8 +615,6 @@ menu-find-next = חיפוש הבא
 menu-find-previous = חיפוש הקודם
 menu-view = תצוגה
 menu-hide-sidebar = הסתרת סרגל הצד
-menu-thumbnails = תמונות ממוזערות
-menu-contents = תוכן העניינים
 menu-notes = הדגשות והערות
 menu-bookmarks = סימניות
 menu-zoom-in = הגדלה
@@ -641,7 +624,6 @@ menu-zoom-to-fit = התאמה לחלון
 menu-inspector = הצגת החלונית פרטים
 menu-slideshow = מצגת
 menu-full-screen = כניסה למסך מלא
-menu-exit-full-screen = יציאה ממסך מלא
 menu-go = מעבר
 menu-next-page = העמוד הבא
 menu-previous-page = העמוד הקודם
@@ -665,40 +647,28 @@ menu-bring-all-to-front = הבאת הכול לחזית
 settings-tab-general = כללי
 settings-tab-agents = סוכנים
 settings-allow-outside-control = התרת שליטה מבחוץ
-settings-allow-outside-control-note = סוכני AI יכולים לקרוא ולשנות קבצים ב-prev, דרך prev --mcp. prev שואל לפני כל סוכן חדש.
+settings-allow-outside-control-note = סוכני AI יכולים לקרוא ולשנות קבצים ב-Cove, דרך prev --mcp. Cove שואל לפני כל סוכן חדש.
 # $agents is a list of agent names.
 settings-allowed-agents = מורשים: { $agents }
 settings-forget-agents = הסרה
 # $agent is the agent's name.
-agent-prompt-title = לאפשר ל-{ $agent } לשלוט ב-prev?
-agent-prompt-body = { $agent } מבקש להשתמש בשליטה מבחוץ של prev, כדי לקרוא את הקבצים הפתוחים ולשנות אותם. אפשר לכבות את השליטה מבחוץ בהגדרות.
+agent-prompt-title = לאפשר ל-{ $agent } לשלוט ב-Cove?
+agent-prompt-body = { $agent } מבקש להשתמש בשליטה מבחוץ של Cove, כדי לקרוא את הקבצים הפתוחים ולשנות אותם. אפשר לכבות את השליטה מבחוץ בהגדרות.
 agent-prompt-allow = אישור
 agent-prompt-deny = דחייה
 settings-ask-before-note = לשאול לפני פעולות אלה של סוכן:
 settings-ask-reading = קריאת קובץ
 settings-ask-viewing = שינוי התצוגה או חלון
 settings-ask-marking-up = הוספת סימונים לקובץ
-settings-ask-editing = עריכת קובץ
-settings-ask-signing = חתימה על קובץ
-settings-ask-redacting = החלת השחרות
-settings-ask-exporting = ייצוא קובץ
-settings-ask-printing = הדפסת קובץ
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = לאפשר ל-{ $agent } לקרוא את הקובץ הזה?
 agent-ask-view = לאפשר ל-{ $agent } לשנות את התצוגה?
 agent-ask-markup = לאפשר ל-{ $agent } להוסיף סימונים לקובץ הזה?
-agent-ask-edit = לאפשר ל-{ $agent } לערוך את הקובץ הזה?
-agent-ask-sign = לאפשר ל-{ $agent } לחתום על הקובץ הזה?
-agent-ask-redact = לאפשר ל-{ $agent } להחיל השחרות?
-agent-ask-export = לאפשר ל-{ $agent } לייצא את הקובץ הזה?
-agent-ask-print = לאפשר ל-{ $agent } להדפיס את הקובץ הזה?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } מבקש להשתמש ב-"{ $tool }". בהגדרות אפשר לבחור על מה prev שואל.
-agent-ask-final = אי אפשר לבטל את הפעולה הזו.
+agent-ask-body = { $agent } מבקש להשתמש ב-"{ $tool }". בהגדרות אפשר לבחור על מה Cove שואל.
 
 ## The assistant
 settings-tab-assistant = עוזר
-settings-assistant-note = המודלים שחלונית העוזר יכולה לדבר איתם. המפתחות נשמרים בצרור המפתחות של המערכת.
 settings-assistant-none = אין עדיין מודלים. אפשר להוסיף אחד למטה: מודל מקומי, כמו של Ollama, נשאר במחשב הזה; מודל בענן צריך מפתח API מהספק שלו.
 settings-assistant-in-use = בשימוש
 settings-assistant-use = שימוש
@@ -726,7 +696,7 @@ settings-assistant-change-key = החלפת המפתח
 settings-assistant-key-refused = { $provider } דחה את המפתח הזה. כדאי לבדוק שהוא הועתק במלואו ומהחשבון הנכון.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } פועל בכתובת { $address }.
-settings-assistant-no-server = prev לא מצא { $provider } שפועל במחשב הזה. אפשר להפעיל אותו, או לתת את הכתובת שלו למטה.
+settings-assistant-no-server = Cove לא מצא { $provider } שפועל במחשב הזה. אפשר להפעיל אותו, או לתת את הכתובת שלו למטה.
 settings-assistant-get-server = הורדת { $provider }
 settings-assistant-look-again = חיפוש חוזר
 # Shows the address field, to use a server on another computer.
@@ -782,7 +752,7 @@ assistant-problem-rate-said = { $provider } מבקש להאט: { $message }
 assistant-problem-credit = לפי { $provider }, אין בחשבון קרדיט. בחשבון חדש צריך לקנות קרדיט באתר של { $provider } לפני שהמפתח יעבוד; אחר כך אפשר לנסות שוב.
 assistant-problem-model = ל-{ $provider } אין מודל בשם { $model }. אפשר לבדוק את השם שלו בהגדרות.
 assistant-problem-unavailable = { $provider } עמוס או שיש בו תקלה. אפשר לנסות שוב בעוד רגע.
-assistant-problem-unreachable = prev לא הצליח להתחבר ל-{ $provider }. כדאי לבדוק את החיבור, או שהשרת פועל.
+assistant-problem-unreachable = Cove לא הצליח להתחבר ל-{ $provider }. כדאי לבדוק את החיבור, או שהשרת פועל.
 assistant-problem-refused = { $model } סירב לענות.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } לא ענה: { $message }

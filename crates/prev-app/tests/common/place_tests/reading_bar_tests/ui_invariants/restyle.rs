@@ -157,8 +157,26 @@ fn press_through(app: &mut App, rows: &[&[&str]], width: f32, dark: bool, scene:
 }
 
 #[test]
-fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
-    use prev_store::settings::CoveTone;
+fn ui_invariant_settings_switches_light() {
+    settings_switches(false);
+}
+
+#[test]
+fn ui_invariant_settings_switches_dark() {
+    settings_switches(true);
+}
+
+#[test]
+fn ui_invariant_export_switches_light() {
+    export_switches(false);
+}
+
+#[test]
+fn ui_invariant_export_switches_dark() {
+    export_switches(true);
+}
+
+fn settings_switches(dark: bool) {
     type Rows = &'static [&'static [&'static str]];
     let pages: [(SettingsTab, Rows); 3] = [
         (
@@ -185,85 +203,87 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
             ],
         ),
     ];
-    let quality: &[&[&str]] = &[&["Low", "Medium", "High", "Best"]];
-    for dark in [false, true] {
-        for (tab, switches) in pages {
-            let mut app = settings_over(fixture(960.), 960., tab);
-            for labels in switches {
-                // Updates can put the Edge-Drag row below the Settings footer.
-                // Scroll it into view before testing every choice and its pixels.
-                if labels[0] == "Brief Hold" {
-                    let y = label_bounds(&mut app, labels[0]).unwrap().center_y();
-                    if y > 450. {
-                        wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);
-                    }
-                }
-                if !(dark && labels[0] == "Warm Cream") {
-                    press_through(&mut app, &[labels], 472., dark, "Settings");
-                }
+    for (tab, switches) in pages {
+        let mut app = settings_over(fixture(960.), 960., tab);
+        for labels in switches {
+            // Rows fade out at the bottom of Settings, and may start below
+            // it. Scroll each clear of there before testing its pixels.
+            let y = switch_bounds(&mut app, labels[0]).unwrap().center_y();
+            if y > 450. {
+                wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);
+            }
+            if !(dark && labels[0] == "Warm Cream") {
+                press_through(&mut app, &[labels], 472., dark, "Settings");
             }
         }
-        if cfg!(feature = "mcp") {
-            let mut assist = settings_over(fixture(960.), 960., SettingsTab::Assistant);
-            press_through(&mut assist, &[&["Setup", "Agents"]], 472., dark, "Settings");
-            assert_eq!(assist.prev.settings_tab, SettingsTab::Assistant);
-        }
-
-        let mut pdf = fixture(1000.);
-        load_ui_fonts();
-        pdf.send_pdf(P::PageAction(PageAction::Export));
-        finish(&mut pdf);
-        press_through(
-            &mut pdf,
-            &[&["PDF", "PNG", "JPEG", "TIFF", "WebP"]],
-            440.,
-            dark,
-            "Export PDF",
-        );
-        toolbar_click_label(&mut pdf, "JPEG");
-        press_through(
-            &mut pdf,
-            &[&["72 dpi", "150 dpi", "300 dpi", "600 dpi"]],
-            440.,
-            dark,
-            "Export PDF",
-        );
-        press_through(&mut pdf, quality, 440., dark, "Export PDF");
-
-        let mut photo = photo_app(1000.);
-        photo.send_image(I::Export);
-        finish(&mut photo);
-        press_through(
-            &mut photo,
-            &[&["PNG", "JPEG", "WebP", "TIFF", "BMP"]],
-            440.,
-            dark,
-            "Export photo",
-        );
-        toolbar_click_label(&mut photo, "JPEG");
-        press_through(&mut photo, quality, 440., dark, "Export photo");
-
-        let mut svg = svg_app(1000.);
-        svg.send_image(I::Export);
-        finish(&mut svg);
-        for rows in [
-            &[&["PNG", "JPEG", "WebP"][..]][..],
-            &[&["@1x", "@2x", "@3x", "Custom"]],
-            &[&["Transparent", "White", "Black"]],
-        ] {
-            press_through(&mut svg, rows, 440., dark, "Export SVG");
-        }
-        toolbar_click_label(&mut svg, "JPEG");
-        press_through(&mut svg, quality, 440., dark, "Export SVG");
-
-        let filled = rgb(ui::Scheme::of(&cove(dark)).filled);
-        for app in [&mut pdf, &mut photo, &mut svg] {
-            let image = image_of(app, &cove(dark));
-            let button = label_bounds(app, "Export…").unwrap();
-            assert!(near(at(&image, button.x - 4., button.center_y()), filled));
-        }
     }
+    if cfg!(feature = "mcp") {
+        let mut assist = settings_over(fixture(960.), 960., SettingsTab::Assistant);
+        press_through(&mut assist, &[&["Setup", "Agents"]], 472., dark, "Settings");
+        assert_eq!(assist.prev.settings_tab, SettingsTab::Assistant);
+    }
+}
 
+fn export_switches(dark: bool) {
+    let quality: &[&[&str]] = &[&["Low", "Medium", "High", "Best"]];
+    let mut pdf = fixture(1000.);
+    load_ui_fonts();
+    pdf.send_pdf(P::PageAction(PageAction::Export));
+    finish(&mut pdf);
+    press_through(
+        &mut pdf,
+        &[&["PDF", "PNG", "JPEG", "TIFF", "WebP"]],
+        440.,
+        dark,
+        "Export PDF",
+    );
+    toolbar_click_label(&mut pdf, "JPEG");
+    press_through(
+        &mut pdf,
+        &[&["72 dpi", "150 dpi", "300 dpi", "600 dpi"]],
+        440.,
+        dark,
+        "Export PDF",
+    );
+    press_through(&mut pdf, quality, 440., dark, "Export PDF");
+
+    let mut photo = photo_app(1000.);
+    photo.send_image(I::Export);
+    finish(&mut photo);
+    press_through(
+        &mut photo,
+        &[&["PNG", "JPEG", "WebP", "TIFF", "BMP"]],
+        440.,
+        dark,
+        "Export photo",
+    );
+    toolbar_click_label(&mut photo, "JPEG");
+    press_through(&mut photo, quality, 440., dark, "Export photo");
+
+    let mut svg = svg_app(1000.);
+    svg.send_image(I::Export);
+    finish(&mut svg);
+    for rows in [
+        &[&["PNG", "JPEG", "WebP"][..]][..],
+        &[&["@1x", "@2x", "@3x", "Custom"]],
+        &[&["Transparent", "White", "Black"]],
+    ] {
+        press_through(&mut svg, rows, 440., dark, "Export SVG");
+    }
+    toolbar_click_label(&mut svg, "JPEG");
+    press_through(&mut svg, quality, 440., dark, "Export SVG");
+
+    let filled = rgb(ui::Scheme::of(&cove(dark)).filled);
+    for app in [&mut pdf, &mut photo, &mut svg] {
+        let image = image_of(app, &cove(dark));
+        let button = label_bounds(app, "Export…").unwrap();
+        assert!(near(at(&image, button.x - 4., button.center_y()), filled));
+    }
+}
+
+#[test]
+fn ui_invariant_dimmed_paper_tones_stay_readable_and_clickable() {
+    use prev_store::settings::CoveTone;
     // Dimmed paper tones in Dark mode remain readable (>=4.5:1 across accents) and clickable ahead of time.
     let mut app = settings_over(fixture(960.), 960., SettingsTab::Appearance);
     let max_ink = |a: &mut App, image: &::image::RgbaImage, label: &str| {

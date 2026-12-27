@@ -12,6 +12,7 @@ pub use annotation::{
     PdfRedactLineArtMethod, PdfRedactOptions, PdfRedactTextMethod,
 };
 pub use document::{Encryption, PdfDocument, PdfWriteOptions, Permission};
+pub use filter::ImageUse;
 pub use graft_map::PdfGraftMap;
 pub use object::PdfObject;
 pub use page::PdfPage;

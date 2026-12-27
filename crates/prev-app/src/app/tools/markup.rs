@@ -267,22 +267,25 @@ async fn page_text(handle: &DocumentHandle, page: usize) -> Result<TextLayout, E
     off_thread(move || display.text()).await?.map_err(failed)
 }
 
+/// Every place `text` appears, each with a box for every line it spans.
 pub async fn find(
     handle: &DocumentHandle,
     page: usize,
     text: String,
     whole_words: bool,
-) -> Result<Vec<Quad>, Error> {
+) -> Result<Vec<Vec<Quad>>, Error> {
     if whole_words {
-        return Ok(find_words(&page_text(handle, page).await?, &text));
+        let words = find_words(&page_text(handle, page).await?, &text);
+        return Ok(words.into_iter().map(|word| vec![word]).collect());
     }
     let display = display(handle, page).await?;
     let hits = off_thread(move || display.search(&text))
         .await?
         .map_err(failed)?;
-    Ok(hits.into_iter().flat_map(|hit| hit.quads).collect())
+    Ok(hits.into_iter().map(|hit| hit.quads).collect())
 }
 
+/// Compared in lower case, where one letter can be several: İ is an i and a dot.
 pub fn find_words(layout: &TextLayout, text: &str) -> Vec<Quad> {
     let wanted: Vec<char> = text.trim().chars().flat_map(char::to_lowercase).collect();
     if wanted.is_empty() {
@@ -290,20 +293,24 @@ pub fn find_words(layout: &TextLayout, text: &str) -> Vec<Quad> {
     }
     let mut found = Vec::new();
     for line in &layout.lines {
-        let chars: Vec<char> = line
+        let letters: Vec<(char, usize)> = line
             .chars
             .iter()
-            .map(|g| g.character.to_lowercase().next().unwrap_or(g.character))
+            .enumerate()
+            .flat_map(|(at, g)| g.character.to_lowercase().map(move |c| (c, at)))
             .collect();
-        let is_word = |at: usize| chars.get(at).is_some_and(|c| c.is_alphanumeric());
+        let ends = |inside: usize, beside: Option<&(char, usize)>| {
+            beside
+                .is_none_or(|&(_, at)| at != inside && !line.chars[at].character.is_alphanumeric())
+        };
         let mut start = 0;
-        while start + wanted.len() <= chars.len() {
+        while start + wanted.len() <= letters.len() {
             let end = start + wanted.len();
-            if chars[start..end] == wanted[..]
-                && !(start > 0 && is_word(start - 1))
-                && !is_word(end)
+            if letters[start..end].iter().map(|(c, _)| c).eq(&wanted)
+                && ends(letters[start].1, letters[..start].last())
+                && ends(letters[end - 1].1, letters.get(end))
             {
-                if let Some(bounds) = line.chars[start..end]
+                if let Some(bounds) = line.chars[letters[start].1..=letters[end - 1].1]
                     .iter()
                     .map(|g| g.quad.bounds())
                     .reduce(|a, b| a.union(&b))
@@ -377,27 +384,32 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Result<Task<M
     let answer = answer.clone();
     Ok(Task::perform(
         async move {
-            let (quads, contents) = match (text, given) {
+            let (found, contents) = match (text, given) {
                 (Some(text), _) => {
                     let found = find(&handle, page, text.clone(), whole_words).await?;
                     let found = match occurrence {
-                        Some(nth) => found
-                            .get(nth.wrapping_sub(1))
-                            .map(|quad| vec![*quad])
-                            .ok_or_else(|| {
+                        Some(nth) => {
+                            let times = found.len();
+                            let place = found.into_iter().nth(nth.wrapping_sub(1));
+                            vec![place.ok_or_else(|| {
                                 invalid(format!(
-                                    "\"{text}\" appears {} times on page {}.",
-                                    found.len(),
+                                    "\"{text}\" appears {times} times on page {}.",
                                     page + 1
                                 ))
-                            })?,
+                            })?]
+                        }
                         None => found,
                     };
                     (found, text)
                 }
-                (None, Some(box_rect)) => text_in(&page_text(&handle, page).await?, area(box_rect)),
+                (None, Some(box_rect)) => {
+                    let (lines, text) = text_in(&page_text(&handle, page).await?, area(box_rect));
+                    (lines.into_iter().map(|line| vec![line]).collect(), text)
+                }
                 (None, None) => unreachable!("checked above"),
             };
+            let places = found.len();
+            let quads: Vec<Quad> = found.into_iter().flatten().collect();
             if quads.is_empty() {
                 return Err(invalid(format!("No text to mark on page {}.", page + 1)));
             }
@@ -406,14 +418,13 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Result<Task<M
                 .map(Quad::bounds)
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or_default();
-            let marks = quads.len();
             let mut annotation =
                 Annotation::new(new_id(), AnnotationKind::Markup { style, quads }, rect);
             annotation.style.color = Some(color);
             annotation.contents = contents;
             annotation.subject = Some(subject.into());
             let output = Output::Json(
-                json!({ "ids": [annotation.id.clone()], "page": page + 1, "places": marks }),
+                json!({ "ids": [annotation.id.clone()], "page": page + 1, "places": places }),
             );
             Ok((vec![AgentEdit::Add { page, annotation }], output))
         },

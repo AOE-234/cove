@@ -26,6 +26,8 @@ impl MarkdownWindow {
         let paper = self.paper;
         let list = if self.results.open {
             Some(self.search_results(width))
+        } else if self.edit.active {
+            None
         } else {
             self.outline_list(width)
         };
@@ -36,6 +38,7 @@ impl MarkdownWindow {
         let page = row![
             slot(beside, Look::FROM_LEFT).settled(),
             ui::follow::follow(page, panels)
+                .from_top()
                 .backdrop(move |theme| crate::paper_style(paper, theme))
         ]
         .height(Fill);
@@ -123,7 +126,7 @@ impl MarkdownWindow {
                 move |(_, _, label, _, suppress)| -> Element<'static, Message> {
                     let label = label.clone();
                     let active = selected == Some(i);
-                    let indent = f32::from(level - 1) * 14. + 10.;
+                    let indent = f32::from(level - 1) * 14. + OUTLINE_ROW_PAD;
                     let font = if active {
                         bar::name_font()
                     } else {
@@ -145,7 +148,7 @@ impl MarkdownWindow {
                     .on_press(Message::JumpTo(i))
                     .width(Fill)
                     .height(30)
-                    .padding(iced::Padding::default().left(indent).right(1))
+                    .padding(iced::Padding::default().left(indent).right(OUTLINE_ROW_PAD))
                     .style(move |t, status| {
                         let mut style = bar::sidebar_row_style(t, status, active);
                         style.text_color = if active || level == 1 {
@@ -185,7 +188,8 @@ impl MarkdownWindow {
             let sidebar = sidebar.padding(iced::Padding::new(10.).right(gap));
             bar::frame::sidebar(sidebar, OUTLINE_WIDTH)
         } else {
-            sidebar.width(OUTLINE_WIDTH).style(bar::menu_surface).into()
+            // Its blank space is still the list, not the page under it.
+            iced::widget::opaque(sidebar.width(OUTLINE_WIDTH).style(bar::menu_surface))
         })
     }
 }

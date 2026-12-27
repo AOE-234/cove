@@ -78,17 +78,18 @@ fn ui_invariant_narrow_search_dropdown_back_forward_and_single_pdf_count() {
     }
 
     // 3. Single PDF keeps match count inline across all widths.
+    let mut app = open(Field::Pdf, 1728.);
+    app.frame(TITLE_BAR, Size::new(1728., 700.), false);
+    finish(&mut app);
+    type_word(&mut app, Field::Pdf, "glycogenesis");
     for width in [
         520., 560., 600., 640., 700., 760., 820., 900., 1000., 1100., 1200., 1220., 1240., 1260.,
         1280., 1312., 1440., 1512., 1600., 1728.,
     ] {
-        let mut app = open(Field::Pdf, width);
-        app.frame(TITLE_BAR, Size::new(width, 700.), false);
-        finish(&mut app);
-        type_word(&mut app, Field::Pdf, "glycogenesis");
         app.frame(TITLE_BAR, Size::new(width, 700.), false);
         finish(&mut app);
         let Some(b) = search_box(&mut app).filter(|b| b.y < 54.) else {
+            failures.push(format!("single PDF {width} pt: no search field in the bar"));
             continue;
         };
         let count = laid_out_labels(&mut app).into_iter().find(|(t, _)| {
@@ -225,7 +226,7 @@ fn ui_invariant_and_213_search_arrows_and_highlight_marks() {
         finish(&mut pdf);
         let b = search_box(&mut pdf).unwrap();
         let (mut prev, mut next, mut x) = (false, false, b.x);
-        while x < pdf.size.width - 4. {
+        while x < pdf.size.width - 4. && !(prev && next) {
             for m in click_at(&mut pdf, x, b.center_y()) {
                 prev |= matches!(m, P::Viewer(PdfMessage::PreviousMatch));
                 next |= matches!(m, P::Viewer(PdfMessage::NextMatch));
@@ -247,7 +248,7 @@ fn ui_invariant_and_213_search_arrows_and_highlight_marks() {
         finish(&mut md);
         let b = search_box(&mut md).unwrap();
         let (mut prev, mut next, mut x) = (false, false, b.x);
-        while x < md.size.width - 4. {
+        while x < md.size.width - 4. && !(prev && next) {
             move_pointer(&mut md, iced::Point::new(x, b.center_y()));
             for m in md.pass(&[
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),

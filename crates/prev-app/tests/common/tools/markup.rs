@@ -50,14 +50,21 @@ mod tests {
         assert_eq!(found[0].bounds(), Rect::new(0.0, 0.0, 20.0, 10.0));
         assert_eq!(found[1].bounds(), Rect::new(20.0, 20.0, 40.0, 30.0));
         assert_eq!(find_words(&layout, "heat waves").len(), 1);
-    }
 
-    #[test]
-    fn boxes_take_either_corner_first() {
-        assert_eq!(
-            area([30.0, 40.0, 10.0, 20.0]),
-            Rect::new(10.0, 20.0, 30.0, 40.0)
-        );
+        let layout = TextLayout {
+            lines: vec![line("La İzmir ve İ", 0.0)],
+        };
+        for (text, places) in [
+            ("İzmir", vec![Rect::new(15.0, 0.0, 40.0, 10.0)]),
+            ("i\u{307}zmir", vec![Rect::new(15.0, 0.0, 40.0, 10.0)]),
+            ("İ", vec![Rect::new(60.0, 0.0, 65.0, 10.0)]),
+            ("ve", vec![Rect::new(45.0, 0.0, 55.0, 10.0)]),
+            ("i", vec![]),
+            ("zmir", vec![]),
+        ] {
+            let found: Vec<_> = find_words(&layout, text).iter().map(Quad::bounds).collect();
+            assert_eq!(found, places, "{text}");
+        }
     }
 
     #[test]

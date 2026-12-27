@@ -59,7 +59,8 @@ fn photo_and_svg_bars_start_with_the_assistant_and_wide_bars_add_rotate_left() {
 }
 
 /// Rotate Left appears as the window widens, wherever the PDF
-/// bar with the same name turns wide, and always in full screen.
+/// bar with the same name turns wide, in full screen too: a pane there can
+/// be narrow.
 #[test]
 fn rotate_left_follows_the_pdf_bars_wide_arrangement() {
     use crate::pdf::window::wide_bar_fits;
@@ -71,7 +72,7 @@ fn rotate_left_follows_the_pdf_bars_wide_arrangement() {
     assert!((turns..=2000).all(|w| wide_bar_fits(w as f32, false, name)));
     let long = "a much longer student photo file name.png";
     assert!(!wide_bar_fits(turns as f32, false, long));
-    assert!(wide_bar_fits(600., true, name));
+    assert!(wide_bar_fits(1512., true, name) && !wide_bar_fits(700., true, name));
 }
 
 /// With the Laser on, it is the first tool to step into `…` as

@@ -243,13 +243,13 @@ impl PdfViewer {
         display: &Arc<dyn PageDisplay>,
         manual: bool,
     ) -> Task<PdfMessage> {
-        if self.zooming.is_some() {
-            if manual {
+        if self.zooming.is_some() || self.ocr_in_flight.len() >= 2 {
+            if manual && !self.ocr_in_flight.contains(&page) {
                 self.ocr_manual_waiting.insert(page);
             }
             return Task::none();
         }
-        if !manual && (self.ocr_attempted.contains(&page) || self.ocr_in_flight.len() >= 2) {
+        if !manual && self.ocr_attempted.contains(&page) {
             return Task::none();
         }
         if !self.ocr_in_flight.insert(page) {
@@ -318,7 +318,8 @@ impl PdfViewer {
             .get(&page)
             .is_some_and(|display| Arc::ptr_eq(display, &read_from.0));
         if !shown || self.ocr_forced_native.contains(&page) {
-            return Task::none();
+            self.ocr_attempted.remove(&page);
+            return self.schedule();
         }
         match result {
             Ok(text) => {

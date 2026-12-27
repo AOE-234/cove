@@ -243,7 +243,7 @@ impl PdfDocument {
         let outline = unsafe { ffi_try!(mupdf_load_outline(context(), self.base())) }?;
         // SAFETY: MuPDF's tree of bookmarks, or null, and ours to drop.
         unsafe {
-            let outlines = self.outlines_from(outline);
+            let outlines = self.outlines_from(outline, 0);
             fz_drop_outline(context(), outline);
             Ok(outlines)
         }
@@ -251,7 +251,10 @@ impl PdfDocument {
 
     /// `first` and the bookmarks after it. One that says little or leads
     /// nowhere never costs the others.
-    unsafe fn outlines_from(&self, first: *const fz_outline) -> Vec<Outline> {
+    unsafe fn outlines_from(&self, first: *const fz_outline, depth: usize) -> Vec<Outline> {
+        if depth >= 128 {
+            return Vec::new();
+        }
         // SAFETY: `first` starts a list that ends in null, or is null, as `down` is.
         let outlines = std::iter::successors(unsafe { first.as_ref() }, |outline| unsafe {
             outline.next.as_ref()
@@ -264,7 +267,7 @@ impl PdfDocument {
                 title: text(outline.title).map(owned).unwrap_or_default(),
                 uri: text(outline.uri).map(owned),
                 dest: text(outline.uri).and_then(|uri| LinkDestination::from_uri(self.base(), uri)),
-                down: unsafe { self.outlines_from(outline.down) },
+                down: unsafe { self.outlines_from(outline.down, depth + 1) },
             })
             .collect()
     }

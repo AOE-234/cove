@@ -668,6 +668,13 @@ pam_binary_read_header(fz_context *ctx, struct info *pnm, const unsigned char *p
 	return p;
 }
 
+/* Cove: the bytes the loop for packed bits reads. */
+static size_t
+packed_size(int w, int h, int n)
+{
+	return h * ((size_t)(w / 8) * n + (w % 8 != 0));
+}
+
 static fz_pixmap *
 pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p, const unsigned char *e, int onlymeta, const unsigned char **out)
 {
@@ -769,7 +776,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 			if (e < p || (size_t)(e - p) < size)
 				packed = 1;
 		}
-		if (packed && (e < p || (size_t)(e - p) < size / 8))
+		if (packed && (e < p || (size_t)(e - p) < packed_size(w, h, n)))
 			fz_throw(ctx, FZ_ERROR_FORMAT, "truncated packed image");
 		if (!packed && (e < p || (size_t)(e - p) < size * (pnm->maxval < 256 ? 1 : 2)))
 			fz_throw(ctx, FZ_ERROR_FORMAT, "truncated image");
@@ -777,7 +784,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 		if (pnm->maxval == 255)
 			p += size;
 		else if (bitmap && packed)
-			p += ((w + 7) / 8) * h;
+			p += packed_size(w, h, n);
 		else if (bitmap)
 			p += size;
 		else if (pnm->maxval < 255)
@@ -812,7 +819,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 				if (e < p || (size_t)(e - p) < size)
 					packed = 1;
 			}
-			if (packed && (e < p || (size_t)(e - p) < size / 8))
+			if (packed && (e < p || (size_t)(e - p) < packed_size(w, h, n)))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "truncated packed image");
 			if (!packed && (e < p || (size_t)(e - p) < size * (pnm->maxval < 256 ? 1 : 2)))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "truncated image");
@@ -822,6 +829,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 			else if (bitmap && packed)
 			{
 				for (y = 0; y < h; y++)
+				{
 					for (x = 0; x < w; x++)
 					{
 						for (k = 0; k < n; k++)
@@ -830,9 +838,10 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 							if ((x & 0x7) == 7)
 								p++;
 						}
-						if (w & 0x7)
-							p++;
 					}
+					if (w & 0x7)
+						p++;
+				}
 			}
 			else if (bitmap)
 			{

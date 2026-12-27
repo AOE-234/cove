@@ -98,6 +98,12 @@ impl Prev {
         {
             wait.path = new.clone();
         }
+        if (self.grading.as_ref()).is_some_and(|prefs| prefs.checked.contains(old)) {
+            self.change_preferences(id, |prefs| {
+                prefs.checked.remove(old);
+                prefs.checked.insert(new.clone());
+            });
+        }
         self.previews.forget(old);
         self.recent_files.retain(|entry| entry.path != old);
         if let Some(metadata) = prev::recents_macos::note_rename(old, &new) {

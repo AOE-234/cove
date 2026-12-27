@@ -4,7 +4,7 @@
 //! and scrolls independently in short windows.
 use super::{self as bar, document};
 use crate::ui::{self, Icon};
-use iced::widget::{Column, Scrollable, column, container, row, text};
+use iced::widget::{Column, column, container, row, text};
 use iced::{Center, Element, Fill, Task};
 use prev_store::settings::{LinkedScrollMode, ScrollSpeed, SplitOrientation};
 
@@ -75,7 +75,8 @@ pub mod choices {
         SplitOptions(bool),
         #[cfg(feature = "public-updates")]
         UpdateCove,
-        Blocked,
+        ZoomBlocked,
+        UnlockZoom,
     }
 }
 pub use choices::{Control, Layout, Pane, Panel, Rate};
@@ -252,7 +253,8 @@ impl Control {
             SplitOptions(_) => "Split View Options",
             #[cfg(feature = "public-updates")]
             UpdateCove => "Restart to Update",
-            Blocked => "",
+            ZoomBlocked => "Zoom is locked",
+            UnlockZoom => "Unlock Zoom",
         }
     }
 }
@@ -262,6 +264,8 @@ pub struct Reading {
     /// The app owns this split, including the empty chooser.
     pub comparison: Option<SplitOrientation>,
     pub locks: ViewLocks,
+    pub zoom_notice: bool,
+    pub viewport_hand: Option<bool>,
     pub speed: ScrollSpeed,
     pub mode: LinkedScrollMode,
     pub linked: LinkedScroll,
@@ -308,36 +312,11 @@ impl Reading {
             SplitOptions(open) => self.split_options = open,
             #[cfg(feature = "public-updates")]
             UpdateCove => {}
-            Blocked => {}
+            ZoomBlocked => self.zoom_notice = self.locks.zoom,
+            UnlockZoom => self.locks.zoom = false,
         }
+        self.zoom_notice &= self.locks.zoom;
         Task::none()
-    }
-
-    pub fn wheel_speed(self) -> f32 {
-        self.speed.multiplier() * self.linked.factor(self.pane)
-    }
-
-    pub fn reference(self) -> Self {
-        Self {
-            pane: self.pane.other(),
-            ..self
-        }
-    }
-
-    pub fn configure<'a, M: 'a>(
-        self,
-        scroll: Scrollable<'a, M>,
-        send: fn(Control) -> M,
-    ) -> Scrollable<'a, M> {
-        let scroll = scroll.wheel_speed(self.wheel_speed());
-        if !self.locks.any() {
-            return scroll;
-        }
-        scroll
-            .lock_horizontal(self.locks.horizontal)
-            .lock_vertical(self.locks.vertical)
-            .lock_zoom(self.locks.zoom)
-            .on_blocked(move || send(Blocked))
     }
 
     pub fn close_panel(&mut self) {
@@ -584,12 +563,15 @@ impl Commands {
         second: (Icon, String, crate::shortcuts::Action, Option<M>),
         edits: crate::undo::UndoState,
     ) -> Element<'a, M> {
+        let width = |name: &str, action| {
+            let key = crate::shortcuts::label(action).unwrap_or_default();
+            47. + document::measure(name, 12., ui::font::TEXT)
+                + document::measure(&key, bar::MENU_SHORTCUT_SIZE, ui::font::TEXT)
+        };
         let command =
             |(icon, name, action, message): (Icon, String, crate::shortcuts::Action, Option<M>)| {
                 let key = crate::shortcuts::label(action).unwrap_or_default();
-                let width = 50.
-                    + document::measure(&name, 12., ui::font::TEXT)
-                    + document::measure(&key, bar::MENU_SHORTCUT_SIZE, ui::font::TEXT);
+                let width = width(&name, action);
                 use crate::shortcuts::Action;
                 let help = match action {
                     Action::Undo | Action::Redo => &edits.title(action == Action::Redo),
@@ -610,16 +592,26 @@ impl Commands {
                     ),
                 )
             };
+        // Undo, Export and Tips stand above one another in every menu, so
+        // the symbols beside them line up too.
+        use crate::shortcuts::Action;
+        let widest = [
+            (crate::fl!("menu-undo"), Action::Undo),
+            (crate::fl!("menu-export"), Action::Export),
+            (crate::fl!("reading-cove-tips"), Action::Tips),
+        ]
+        .map(|(name, action)| width(&name, action))
+        .into_iter()
+        .fold(113., f32::max);
         let (left, first) = command(first);
         let (right, second) = command(second);
         if left + right > 234. {
             column![first, second].into()
         } else {
             row![
-                container(first).width(113_f32.max(left).min(234. - right)),
+                container(first).width(widest.max(left).min(234. - right)),
                 second
             ]
-            .spacing(2)
             .into()
         }
     }

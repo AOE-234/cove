@@ -25,35 +25,16 @@ pub enum Kind {
     Read,
     View,
     Markup,
-    Edit,
-    Sign,
-    Redact,
-    Export,
-    Print,
 }
 
 impl Kind {
-    pub(super) const ALL: [Kind; 8] = [
-        Kind::Read,
-        Kind::View,
-        Kind::Markup,
-        Kind::Edit,
-        Kind::Sign,
-        Kind::Redact,
-        Kind::Export,
-        Kind::Print,
-    ];
+    pub(super) const ALL: [Kind; 3] = [Kind::Read, Kind::View, Kind::Markup];
 
     pub(super) fn asks(self, ask: &settings::AskBefore) -> bool {
         match self {
             Kind::Read => ask.reading,
             Kind::View => ask.viewing,
             Kind::Markup => ask.marking_up,
-            Kind::Edit => ask.editing,
-            Kind::Sign => ask.signing,
-            Kind::Redact => ask.redacting,
-            Kind::Export => ask.exporting,
-            Kind::Print => ask.printing,
         }
     }
 
@@ -62,17 +43,7 @@ impl Kind {
             Kind::Read => &mut ask.reading,
             Kind::View => &mut ask.viewing,
             Kind::Markup => &mut ask.marking_up,
-            Kind::Edit => &mut ask.editing,
-            Kind::Sign => &mut ask.signing,
-            Kind::Redact => &mut ask.redacting,
-            Kind::Export => &mut ask.exporting,
-            Kind::Print => &mut ask.printing,
         } = asks;
-    }
-
-    #[cfg(feature = "mcp")]
-    pub(super) fn is_final(self) -> bool {
-        matches!(self, Kind::Sign | Kind::Redact | Kind::Export | Kind::Print)
     }
 }
 
@@ -290,7 +261,7 @@ pub fn specs(ask: &settings::AskBefore) -> Vec<prev_assist::ToolSpec> {
 pub fn assistant_specs(app: &Prev, id: DocId) -> Vec<prev_assist::ToolSpec> {
     let shows = read::shows(app, id);
     let several = app.windows.len() > 1;
-    specs(&settings::AskBefore::never())
+    specs(&app.settings.ask_before)
         .into_iter()
         .filter(|tool| fits(&tool.name, shows, several))
         .map(|mut tool| {
@@ -350,7 +321,7 @@ pub fn number(id: window::Id) -> u64 {
     id.to_string().parse().unwrap_or_default()
 }
 
-pub(super) fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())

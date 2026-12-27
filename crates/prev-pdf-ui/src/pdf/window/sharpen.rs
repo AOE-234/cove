@@ -2,12 +2,47 @@
 //! PDF resources and filters individual invocations on output.
 use super::*;
 use crate::pdf::context_macos::{ImageAction, ImageMenu};
+use crate::ui::reading::sharpen as panel;
 use prev_pdf::{
-    engine::Figure,
+    engine::{Figure, PageDisplay},
     geometry::Point,
-    sharpen::{Enhancement, Enhancements, Strength},
+    sharpen::{Enhancement, Enhancements, ImageId, Settings},
     worker::Ticket,
 };
+
+/// The open Sharpen panel and what it works on.
+pub(super) struct Open {
+    page: usize,
+    epoch: u64,
+    pub(super) split: bool,
+    /// One picture with every strip and mask that belongs to it, or all the
+    /// pictures of the page.
+    images: Vec<ImageId>,
+    whole_page: bool,
+    state: panel::State,
+    /// Chosen while the last choice was still being checked.
+    next: Option<Settings>,
+}
+
+/// Every scanned page, one after another. They become one change at the end.
+pub(super) struct Scans {
+    epoch: u64,
+    settings: Settings,
+    page: usize,
+    done: Enhancements,
+    failed: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum Step {
+    Panel(panel::Event),
+    WholePage,
+    AllScans,
+    StopScans,
+    Restore,
+    SaveCopy,
+    Scanned(Ticket, u64, usize, Result<Vec<Enhancement>, String>),
+}
 
 pub(super) const SHARPENED_NOTICE: &str = "Image sharpened. Press ⌘Z to undo.";
 pub(super) const RESTORED_NOTICE: &str = "Original image restored.";
@@ -23,6 +58,21 @@ pub struct ContextPage {
     point: Point,
     display: Option<crate::pdf::viewer::SharedDisplay>,
     text: Option<std::sync::Arc<prev_pdf::text::TextLayout>>,
+}
+
+/// The pictures of a page that is mostly picture, once they have been
+/// restored. Empty for a page of text.
+fn scanned(page: &dyn PageDisplay, settings: Settings) -> Result<Vec<Enhancement>, String> {
+    let images = page.whole_figure(None).map_err(|e| e.describe())?;
+    let size = page.size();
+    if images.iter().map(|i| i.area()).sum::<f32>() < 0.6 * size.width * size.height {
+        return Ok(Vec::new());
+    }
+    let edits: Vec<_> = (images.into_iter())
+        .map(|image| Enhancement { image, settings })
+        .collect();
+    page.sharpened(&edits).map_err(|e| e.describe())?;
+    Ok(edits)
 }
 
 impl PdfWindow {
@@ -140,20 +190,15 @@ impl PdfWindow {
         let figure = viewer
             .image_display(page)?
             .figure_at(point, text.map(AsRef::as_ref))?;
-        let strength = viewer
-            .image_edits(page)
-            .iter()
-            .find(|e| Figure::Image(e.image) == figure)
-            .map(|e| e.strength);
-        let multiple = viewer.enhancements.values().flatten().nth(1).is_some();
-        Some((
-            figure,
-            ImageMenu {
-                strength,
-                multiple,
-                copy_only: !matches!(figure, Figure::Image(id) if id.can_sharpen()),
-            },
-        ))
+        let Figure::Image(id) = figure else {
+            return Some((figure, ImageMenu::default()));
+        };
+        let menu = ImageMenu {
+            picture: true,
+            sharpened: viewer.image_edits(page).iter().any(|e| e.image == id),
+            multiple: viewer.enhancements.values().flatten().nth(1).is_some(),
+        };
+        Some((figure, menu))
     }
 
     pub fn split_image_context(
@@ -173,7 +218,7 @@ impl PdfWindow {
         {
             return Task::none();
         }
-        let Some((page, point)) = viewer.layout.hit(x, y) else {
+        let Some((page, point)) = viewer.layout.hit_nearest(x, y) else {
             return Task::none();
         };
         if let Some(load) = self.request_context_page(viewer, page, (x, y), point, true) {
@@ -257,78 +302,361 @@ impl PdfWindow {
         let Figure::Image(id) = figure else {
             return Task::none();
         };
-        if !id.can_sharpen() {
-            self.notice = Some("Cove can copy this image but can’t safely sharpen it.".into());
-            return Task::none();
-        }
-        if !editable {
-            self.notice =
-                Some("Cove can’t safely change images in a signed or encrypted PDF.".into());
-            return Task::none();
-        }
-        let mut changes = viewer.enhancements.clone();
         match action {
             ImageAction::CopyImage => unreachable!(),
-            ImageAction::Save => {
-                let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-                return Task::perform(
-                    crate::dialog::save_file(
-                        "Save Enhanced Copy".into(),
-                        format!("{stem} Enhanced.pdf"),
-                    ),
-                    move |target| Message::EnhancedTarget(ticket, epoch, target),
-                );
-            }
-            ImageAction::Clear => changes.clear(),
+            ImageAction::Sharpen => self.open_sharpen(page, Some(id), split),
             ImageAction::Restore => {
-                if let Some(edits) = changes.get_mut(&page) {
-                    edits.retain(|e| e.image != id);
-                    if edits.is_empty() {
-                        changes.remove(&page);
-                    }
-                }
+                let images = self.whole_figure(page, Some(id), split);
+                self.settle_images(page, &images, split, None)
             }
-            ImageAction::Sharpen | ImageAction::More => {
-                let Some(source) = self.pane_viewer(split).and_then(|v| v.image_display(page))
+            ImageAction::Clear => {
+                if !editable {
+                    return self.refuse_figures();
+                }
+                self.apply_figures(Enhancements::new(), None, RESTORED_NOTICE.into())
+            }
+            ImageAction::Save => self.save_enhanced_copy(),
+        }
+    }
+
+    fn refuse_figures(&mut self) -> Task<Message> {
+        self.notice = Some("Cove can’t safely change images in a signed or encrypted PDF.".into());
+        Task::none()
+    }
+
+    fn save_enhanced_copy(&mut self) -> Task<Message> {
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        let (ticket, epoch) = (viewer.alive.clone(), viewer.page_map());
+        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        Task::perform(
+            crate::dialog::save_file("Save Enhanced Copy".into(), format!("{stem} Enhanced.pdf")),
+            move |target| Message::EnhancedTarget(ticket, epoch, target),
+        )
+    }
+
+    /// The images that are sharpened together with `figure`, or everything
+    /// on the page. Empty if there is nothing to sharpen.
+    fn whole_figure(&self, page: usize, figure: Option<ImageId>, split: bool) -> Vec<ImageId> {
+        self.pane_viewer(split)
+            .and_then(|v| v.image_display(page))
+            .and_then(|display| display.whole_figure(figure).ok())
+            .unwrap_or_default()
+    }
+
+    /// ⋯, the menu bar and the shortcut mean the page in view.
+    pub(super) fn sharpen_page(&mut self) -> Task<Message> {
+        let page = self.viewer().map_or(0, |viewer| viewer.current);
+        self.open_sharpen(page, None, false)
+    }
+
+    /// Sharpen at once, the way that suits the picture, and offer the rest.
+    fn open_sharpen(&mut self, page: usize, figure: Option<ImageId>, split: bool) -> Task<Message> {
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        if viewer.page_change_pending() || self.image_mode || self.rename_in_progress() {
+            return Task::none();
+        }
+        if !viewer.handle.figure_access().1 {
+            return self.refuse_figures();
+        }
+        let epoch = viewer.page_map();
+        let images = self.whole_figure(page, figure, split);
+        if images.is_empty() {
+            self.notice = Some("There is no picture on this page to sharpen.".into());
+            return Task::none();
+        }
+        let close = self.update(Message::Overflow(Some(Bar::Main)));
+        self.menu = None;
+        let fresh = self.sharpening_of(page, &images).is_none();
+        self.sharpen = Some(Open {
+            page,
+            epoch,
+            split,
+            images,
+            whole_page: figure.is_none(),
+            state: panel::State::default(),
+            next: None,
+        });
+        if fresh {
+            Task::batch([close, self.choose_sharpening(Settings::default())])
+        } else {
+            close
+        }
+    }
+
+    /// The panel, if it is open and still about the page it was opened for.
+    fn open_panel(&self) -> Option<&Open> {
+        let epoch = self.viewer()?.page_map();
+        (self.sharpen.as_ref()).filter(|o| self.overflow == Some(Bar::Main) && o.epoch == epoch)
+    }
+
+    fn sharpening_of(&self, page: usize, images: &[ImageId]) -> Option<Settings> {
+        (self.viewer()?.image_edits(page).iter())
+            .find(|e| images.contains(&e.image))
+            .map(|e| e.settings)
+    }
+
+    fn choose_sharpening(&mut self, settings: Settings) -> Task<Message> {
+        let busy = self.viewer().is_some_and(|v| v.sharpening.is_some());
+        let Some(open) = &mut self.sharpen else {
+            return Task::none();
+        };
+        // Show what was chosen, not the picture as it was.
+        open.state.before = false;
+        if busy {
+            open.next = Some(settings);
+            return Task::none();
+        }
+        let (page, images, split) = (open.page, open.images.clone(), open.split);
+        self.settle_images(page, &images, split, Some(settings))
+    }
+
+    /// Sharpen these images this way, or not at all, as one change.
+    fn settle_images(
+        &mut self,
+        page: usize,
+        images: &[ImageId],
+        split: bool,
+        settings: Option<Settings>,
+    ) -> Task<Message> {
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        if !viewer.handle.figure_access().1 {
+            return self.refuse_figures();
+        }
+        let mut changes = viewer.enhancements.clone();
+        let edits = changes.entry(page).or_default();
+        edits.retain(|e| !images.contains(&e.image));
+        let Some(settings) = settings else {
+            if edits.is_empty() {
+                changes.remove(&page);
+            }
+            return self.apply_figures(changes, None, RESTORED_NOTICE.into());
+        };
+        let Some(source) = self.pane_viewer(split).and_then(|v| v.image_display(page)) else {
+            return Task::none();
+        };
+        edits.extend(images.iter().map(|&image| Enhancement { image, settings }));
+        edits.sort_by_key(|e| e.image.ordinal());
+        let requested = edits.clone();
+        let check = spawn(move || {
+            (source.sharpened(&requested).map(|_| ())).map_err(|error| error.describe())
+        });
+        self.apply_figures(changes, Some(check), SHARPENED_NOTICE.into())
+    }
+
+    pub(super) fn sharpen_step(&mut self, step: Step) -> Task<Message> {
+        let busy = self.viewer().is_none_or(PdfViewer::page_change_pending);
+        if busy && !matches!(step, Step::StopScans | Step::Panel(panel::Event::Close)) {
+            return Task::none();
+        }
+        match step {
+            Step::Panel(panel::Event::Close) => self.update(Message::Overflow(None)),
+            Step::Panel(panel::Event::Choose(settings)) => self.choose_sharpening(settings),
+            Step::Panel(panel::Event::More(more)) => {
+                if let Some(open) = &mut self.sharpen {
+                    open.state.more = more;
+                }
+                Task::none()
+            }
+            Step::Panel(panel::Event::Before(before)) => {
+                if let Some(open) = &mut self.sharpen {
+                    open.state.before = before;
+                }
+                Task::none()
+            }
+            Step::WholePage => {
+                let Some(open) = self.open_panel() else {
+                    return Task::none();
+                };
+                let (page, split) = (open.page, open.split);
+                let settings = self.sharpening_of(page, &open.images).unwrap_or_default();
+                let images = self.whole_figure(page, None, split);
+                if let Some(open) = &mut self.sharpen {
+                    (open.images, open.whole_page) = (images, true);
+                }
+                self.choose_sharpening(settings)
+            }
+            Step::Restore => {
+                let Some(open) = self.open_panel() else {
+                    return Task::none();
+                };
+                let (page, images, split) = (open.page, open.images.clone(), open.split);
+                self.settle_images(page, &images, split, None)
+            }
+            Step::SaveCopy => self.save_enhanced_copy(),
+            Step::AllScans => {
+                let settings = (self.open_panel())
+                    .and_then(|open| self.sharpening_of(open.page, &open.images))
+                    .unwrap_or_default();
+                let Some(viewer) = self.viewer() else {
+                    return Task::none();
+                };
+                self.scans = Some(Scans {
+                    epoch: viewer.page_map(),
+                    settings,
+                    page: 0,
+                    done: Enhancements::new(),
+                    failed: 0,
+                });
+                self.next_scan()
+            }
+            Step::StopScans => {
+                self.scans = None;
+                Task::none()
+            }
+            Step::Scanned(ticket, epoch, page, result) => {
+                let current =
+                    (self.viewer()).is_some_and(|v| ticket.is(&v.alive) && v.page_map() == epoch);
+                let Some(scans) =
+                    (self.scans.as_mut()).filter(|s| current && s.epoch == epoch && s.page == page)
                 else {
                     return Task::none();
                 };
-                let edits = changes.entry(page).or_default();
-                edits.retain(|e| e.image != id);
-                edits.push(Enhancement {
-                    image: id,
-                    strength: if action == ImageAction::More {
-                        Strength::Strong
-                    } else {
-                        Strength::Normal
-                    },
-                });
-                edits.sort_by_key(|e| e.image.ordinal());
-                let requested = edits.clone();
-                let before = viewer.enhancements.clone();
-                let update = self.apply_figures(changes, true);
-                let check = Task::perform(
-                    spawn(move || {
-                        source
-                            .sharpened(&requested)
-                            .map(|_| ())
-                            .map_err(|error| error.describe())
-                    }),
-                    move |result| {
-                        Message::Sharpened(
-                            ticket,
-                            epoch,
-                            before,
-                            result.unwrap_or_else(|_| {
-                                Err("The image could not be processed.".into())
-                            }),
-                        )
-                    },
-                );
-                return Task::batch([check, update]);
+                match result {
+                    Ok(edits) if edits.is_empty() => {}
+                    Ok(edits) => drop(scans.done.insert(page, edits)),
+                    Err(_) => scans.failed += 1,
+                }
+                scans.page += 1;
+                self.next_scan()
             }
         }
-        self.apply_figures(changes, false)
+    }
+
+    /// Restore the next scanned page, or apply them all once each is done.
+    /// Pages the reader has sharpened already keep their own settings.
+    fn next_scan(&mut self) -> Task<Message> {
+        let (Some(scans), State::Ready(viewer)) = (&mut self.scans, &self.state) else {
+            return Task::none();
+        };
+        if scans.epoch != viewer.page_map() {
+            self.scans = None;
+            return Task::none();
+        }
+        while viewer.enhancements.contains_key(&scans.page) {
+            scans.page += 1;
+        }
+        let (page, epoch, settings) = (scans.page, scans.epoch, scans.settings);
+        if page < viewer.page_count() {
+            let (ticket, handle) = (viewer.alive.clone(), viewer.handle.clone());
+            return Task::perform(
+                async move {
+                    let display = flatten(handle.display(page).await).map_err(|e| e.describe())?;
+                    spawn(move || scanned(&*display, settings))
+                        .await
+                        .unwrap_or_else(|_| Err("The image could not be processed.".into()))
+                },
+                move |result| Message::Sharpen(Step::Scanned(ticket, epoch, page, result)),
+            );
+        }
+        let scans = self.scans.take().expect("checked above");
+        let count = scans.done.len();
+        if count == 0 {
+            self.notice = Some("There are no other scanned pages to sharpen.".into());
+            return Task::none();
+        }
+        let mut changes = viewer.enhancements.clone();
+        for (page, edits) in scans.done {
+            changes.entry(page).or_insert(edits);
+        }
+        let pages = |n: usize| {
+            if n == 1 {
+                "1 page".into()
+            } else {
+                format!("{n} pages")
+            }
+        };
+        let failed = match scans.failed {
+            0 => String::new(),
+            n => format!(" Cove couldn’t sharpen {}.", pages(n)),
+        };
+        let notice = format!("Sharpened {}. Press ⌘Z to undo.{failed}", pages(count));
+        self.apply_figures(changes, None, notice)
+    }
+
+    /// Draw the pictures as they were while Compare asks for it, and only
+    /// while its panel is open, however that was closed.
+    pub(super) fn sync_compare(&mut self) -> Option<Task<Message>> {
+        let before = self.open_panel().is_some_and(|open| open.state.before);
+        let viewer = self.viewer_mut()?;
+        if viewer.comparing == before {
+            return None;
+        }
+        let first = viewer.compare(before).map(Message::Viewer);
+        let second = (self.split_viewer.as_mut())
+            .map_or_else(Task::none, |v| v.compare(before).map(Message::SplitViewer));
+        Some(Task::batch([first, second]))
+    }
+
+    /// The panel in the place of the ⋯ menu, if it is open.
+    pub(super) fn sharpen_view<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+    ) -> Option<Element<'a, Message>> {
+        let open = self.open_panel()?;
+        let settings = self.sharpening_of(open.page, &open.images);
+        let command = |icon, label, help, step: Option<Step>| panel::Command {
+            icon,
+            label,
+            help,
+            message: step.map(Message::Sharpen),
+        };
+        let mut commands = Vec::new();
+        if !open.whole_page {
+            commands.push(command(
+                Icon::FitPage,
+                "Sharpen Whole Page",
+                "Sharpen every picture on this page the same way.",
+                Some(Step::WholePage),
+            ));
+        }
+        let busy = match &self.scans {
+            Some(scans) => {
+                commands.push(command(
+                    Icon::Stop,
+                    "Stop Sharpening",
+                    "Leave every other page as it is.",
+                    Some(Step::StopScans),
+                ));
+                let page = (scans.page + 1).min(viewer.page_count());
+                Some(format!("Page {page} of {}…", viewer.page_count()))
+            }
+            None => {
+                if viewer.page_count() > 1 {
+                    commands.push(command(
+                        Icon::Stacks,
+                        "Sharpen All Scanned Pages",
+                        "Sharpen each page that is a scan. One Undo takes it all back.",
+                        Some(Step::AllScans),
+                    ));
+                }
+                viewer.sharpening.is_some().then(|| "Sharpening…".into())
+            }
+        };
+        commands.push(command(
+            Icon::History,
+            panel::RESTORE,
+            "Go back to the picture as it was.",
+            settings.map(|_| Step::Restore),
+        ));
+        commands.push(command(
+            Icon::FileExport,
+            "Save Enhanced Copy…",
+            "Save the sharpened pictures in a new PDF. This one stays as it is.",
+            (!viewer.enhancements.is_empty()).then_some(Step::SaveCopy),
+        ));
+        let view = panel::Panel {
+            settings: open.next.or(settings),
+            state: open.state,
+            busy,
+            commands,
+        };
+        Some(view.view(|event| Message::Sharpen(Step::Panel(event))))
     }
 
     pub(super) fn finish_sharpen(
@@ -354,37 +682,50 @@ impl PdfWindow {
             let active = viewer.edit.history.is_done(entry);
             viewer.edit.history.discard(entry);
             self.notice = Some(format!("Couldn’t sharpen this image. {error}"));
+            if let Some(open) = &mut self.sharpen {
+                open.next = None;
+            }
             if active {
                 return self.show_figures(changes);
             }
         }
-        Task::none()
+        match self.sharpen.as_mut().and_then(|open| open.next.take()) {
+            Some(settings) => self.choose_sharpening(settings),
+            None => Task::none(),
+        }
     }
 
-    fn apply_figures(&mut self, changes: Enhancements, checking: bool) -> Task<Message> {
+    /// Record the change and show it. `check` finishes the work and can still
+    /// find that it is impossible.
+    fn apply_figures(
+        &mut self,
+        changes: Enhancements,
+        check: Option<iced::futures::channel::oneshot::Receiver<Result<(), String>>>,
+        notice: String,
+    ) -> Task<Message> {
         let viewer = self.viewer_mut().unwrap();
         if viewer.enhancements == changes {
             return Task::none();
         }
+        let before = viewer.enhancements.clone();
         let entry = viewer
             .edit
             .history
             .record(crate::pdf::history::Change::Figures {
-                before: viewer.enhancements.clone(),
+                before: before.clone(),
                 after: changes.clone(),
             });
-        if checking {
+        let check = check.map_or_else(Task::none, |check| {
             viewer.checking_figure(entry);
-        }
-        self.notice = Some(
-            if checking {
-                SHARPENED_NOTICE
-            } else {
-                RESTORED_NOTICE
-            }
-            .into(),
-        );
-        self.show_figures(changes)
+            let (ticket, epoch) = (viewer.alive.clone(), viewer.page_map());
+            Task::perform(check, move |result| {
+                let result =
+                    result.unwrap_or_else(|_| Err("The image could not be processed.".into()));
+                Message::Sharpened(ticket, epoch, before, result)
+            })
+        });
+        self.notice = Some(notice);
+        Task::batch([check, self.show_figures(changes)])
     }
 
     fn show_figures(&mut self, changes: Enhancements) -> Task<Message> {
@@ -481,424 +822,7 @@ impl PdfWindow {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::tests::{all_outputs, test_output};
-    use super::*;
-    use crate::{
-        pdf::{
-            PaperMode, paper,
-            test_fixtures::{assemble_pdf, stream_object},
-            viewer::SharedDisplay,
-        },
-        saving::SaveState,
-    };
-    use iced::futures::executor::block_on;
-    use prev_pdf::geometry::PixelRect;
-    use sha2::{Digest, Sha256};
-
-    fn drain(w: &mut PdfWindow, task: Task<Message>) {
-        for message in all_outputs(task) {
-            let _ = w.update(message);
-        }
-    }
-
-    fn load_display(v: &mut PdfViewer) -> prev_pdf::geometry::Size {
-        let page = flatten(block_on(v.handle.display(0))).unwrap();
-        let size = page.size();
-        let _ = v.update(PdfMessage::DisplayReady(0, Some(SharedDisplay(page))));
-        size
-    }
-
-    fn open_pdf(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf, PdfWindow) {
-        super::super::save_tests::isolate_stores();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(name);
-        std::fs::write(&path, bytes).unwrap();
-        let (mut w, opening) = PdfWindow::open(path.clone());
-        let _ = w.update(test_output(opening));
-        load_display(w.viewer_mut().unwrap());
-        (dir, path, w)
-    }
-
-    fn reopened_screen(path: &Path) -> Vec<u8> {
-        let saved = MupdfEngine.open(path).unwrap();
-        preview_then_screen(&*saved.display(0).unwrap())
-    }
-
-    #[test]
-    fn sharpened_export_preserves_the_selected_figure_in_png() {
-        let (dir, _, mut w) = open_pdf("edge.pdf", &fixture());
-        let original = screen(w.viewer().unwrap(), PaperMode::Original);
-        let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-        let pending = w.image_action(0, id, ImageAction::Sharpen, false);
-        drain(&mut w, pending);
-        let sharp = screen(w.viewer().unwrap(), PaperMode::Original);
-        assert_ne!(original, sharp);
-        let path = dir.path().join("copy.png");
-        for message in [
-            Message::PageAction(PageAction::Export),
-            Message::Export(ExportMessage::Format(crate::pdf::export::Format::Png)),
-            Message::Export(ExportMessage::Dpi(144.)),
-            Message::Export(ExportMessage::Target(Ok(Some(path.clone())))),
-        ] {
-            let task = w.update(message);
-            drain(&mut w, task);
-        }
-        let out = ::image::open(path).unwrap().into_rgba8();
-        assert_eq!(out.dimensions(), (320, 160));
-        assert!(out.as_raw() == &sharp[160 * 80 * 4..]);
-    }
-
-    #[test]
-    fn figure_history_is_immediate_and_tracks_the_acknowledged_revision() {
-        let bytes = fixture();
-        let (dir, path, mut w) = open_pdf("draft.pdf", &bytes);
-        let stamp = prev_pdf::worker::FileStamp::of_path(&path).unwrap();
-        let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-        let pending = w.image_action(0, id, ImageAction::Sharpen, false);
-        let _ = w.shortcut(Action::Undo).unwrap();
-        drain(&mut w, pending);
-        assert_eq!(w.save_state(), SaveState::Saved);
-        for message in all_outputs(w.save_everything()) {
-            assert!(!matches!(message, Message::Saved(..)));
-            let _ = w.update(message);
-        }
-        assert_eq!(prev_pdf::worker::FileStamp::of_path(&path).unwrap(), stamp);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        let _ = w.shortcut(Action::Redo).unwrap();
-        assert!(w.share_status().waits_for_save(true));
-        let expected = screen(w.viewer().unwrap(), PaperMode::Original);
-        let task = w.save_everything();
-        drain(&mut w, task);
-        assert_eq!(w.save_state(), SaveState::Saved, "{:?}", w.notice());
-        assert!(w.share_status().permits(true));
-        assert_eq!(reopened_screen(&path), expected);
-        let _ = w.shortcut(Action::Undo).unwrap();
-        assert_eq!(w.save_state(), SaveState::Owed);
-        let _ = w.shortcut(Action::Redo).unwrap();
-        assert_eq!(w.save_state(), SaveState::Saved);
-        let _ = w.shortcut(Action::Undo).unwrap();
-        let task = w.save_everything();
-        drain(&mut w, task);
-        assert_eq!(
-            reopened_screen(&path),
-            screen(w.viewer().unwrap(), PaperMode::Original)
-        );
-        let _ = w.shortcut(Action::Redo).unwrap();
-        let other = dir.path().join("different.pdf");
-        std::fs::write(&other, b"external change").unwrap();
-        std::fs::rename(&other, &path).unwrap();
-        let task = w.save_everything();
-        drain(&mut w, task);
-        assert_eq!(w.save_state(), SaveState::Failed);
-        assert_eq!(std::fs::read(&path).unwrap(), b"external change");
-        assert_eq!(screen(w.viewer().unwrap(), PaperMode::Original), expected);
-        let recovered = flatten(block_on(w.viewer().unwrap().handle.print_copy())).unwrap();
-        assert_eq!(
-            preview_then_screen(
-                &*MupdfEngine
-                    .open_bytes(&recovered)
-                    .unwrap()
-                    .display(0)
-                    .unwrap()
-            ),
-            expected
-        );
-    }
-
-    #[test]
-    fn a_figure_edit_is_visible_in_both_tabs_and_saves_from_either_one() {
-        let (_dir, path, mut a) = open_pdf("Figure.pdf", &fixture());
-        let (mut b, _) = a.duplicate_tab().unwrap();
-        load_display(b.viewer_mut().unwrap());
-        let pixels = |tab: &PdfWindow| screen(tab.viewer().unwrap(), PaperMode::Original);
-        let sync = |a: &mut PdfWindow, b: &mut PdfWindow| {
-            let batch = [a.take_tab_changes().unwrap(), b.take_tab_changes().unwrap()];
-            let _ = a.sync_tab_changes(&batch);
-            let _ = b.sync_tab_changes(&batch);
-        };
-        let original = pixels(&a);
-        let (id, _) = PdfWindow::image_menu(b.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-        let pending = b.image_action(0, id, ImageAction::Sharpen, false);
-        sync(&mut a, &mut b);
-        let sharpened = pixels(&b);
-        assert_ne!(original, sharpened);
-        assert_eq!(pixels(&a), sharpened);
-        assert_eq!(a.save_state(), SaveState::Saving);
-        drain(&mut b, pending);
-        sync(&mut a, &mut b);
-        assert_eq!(a.save_state(), SaveState::Owed);
-        let task = a.save_everything();
-        drain(&mut a, task);
-        sync(&mut a, &mut b);
-        assert_eq!(b.save_state(), SaveState::Saved);
-        assert_eq!(reopened_screen(&path), sharpened);
-        let _ = a.shortcut(Action::Undo).unwrap();
-        sync(&mut a, &mut b);
-        assert_eq!(pixels(&b), original);
-        let task = b.save_everything();
-        drain(&mut b, task);
-        sync(&mut a, &mut b);
-        assert_eq!(a.save_state(), SaveState::Saved);
-        assert_eq!(reopened_screen(&path), original);
-    }
-
-    fn fixture() -> Vec<u8> {
-        let data: Vec<u8> = (0..64 * 32)
-            .map(|i| [248, 244, 207, 133, 86, 133, 207, 244][i % 8])
-            .collect();
-        assemble_pdf(&[
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 80] /Resources << /XObject << /I 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
-            stream_object("/Type /XObject /Subtype /Image /Width 64 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8",&data),
-            stream_object("",b"q 64 0 0 32 8 24 cm /I Do Q q 64 0 0 32 88 24 cm /I Do Q"),
-        ])
-    }
-    fn screen(v: &PdfViewer, mode: PaperMode) -> Vec<u8> {
-        let display = paper::screen_images(v.image_display(0).unwrap(), mode, v.image_edits(0));
-        preview_then_screen(&*display)
-    }
-
-    fn preview_then_screen(display: &dyn prev_pdf::engine::PageDisplay) -> Vec<u8> {
-        // Match the window's 320px preview in the reopened document.
-        // A cold 1× draw can instead use a pre-reduced image, which
-        // rounds its gray levels differently. Compare both full grids.
-        let render = |scale| {
-            display
-                .render(
-                    scale,
-                    PixelRect {
-                        x: 0,
-                        y: 0,
-                        width: (160. * scale) as u32,
-                        height: (80. * scale) as u32,
-                    },
-                )
-                .unwrap()
-                .pixels
-        };
-        let preview = render(2.);
-        let mut screen = render(1.);
-        screen.extend(preview);
-        screen
-    }
-
-    /// Exercise the window's actual view and validated-new-file paths on
-    /// soft-mask-only lettering. An optional local sample is always copied
-    /// into the test sandbox before opening.
-    #[test]
-    fn sharpen_masked_figure_on_each_paper_and_reopen_both_copies() {
-        super::super::save_tests::isolate_stores();
-        let (bytes, point) = if let Some(input) = std::env::var_os("COVE_FIGURE_PDF") {
-            let coords = std::env::var("COVE_FIGURE_POINT").unwrap();
-            let (x, y) = coords.split_once(',').unwrap();
-            (
-                std::fs::read(input).unwrap(),
-                Point::new(x.parse().unwrap(), y.parse().unwrap()),
-            )
-        } else {
-            // A click on opaque white padding selects the picture even
-            // when all of the lettering is well to the right.
-            let mask: Vec<_> = (0..144 * 32)
-                .map(|i| {
-                    if i % 144 < 96 {
-                        255
-                    } else {
-                        [0, 0, 75, 178, 65, 0, 0, 0][i % 8]
-                    }
-                })
-                .collect();
-            let gray: Vec<_> = (0..144 * 32)
-                .map(|i| if i % 144 < 96 { 255 } else { 0 })
-                .collect();
-            let data = assemble_pdf(&[
-                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 80] /Resources << /XObject << /I 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
-                stream_object("/Type /XObject /Subtype /Image /Width 144 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 6 0 R",&gray),
-                stream_object("",b"q 144 0 0 32 8 24 cm /I Do Q"),
-                stream_object("/Type /XObject /Subtype /Image /Width 144 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8",&mask),
-            ]);
-            (data, Point::new(27.5, 35.))
-        };
-        let (dir, source, mut window) = open_pdf("Sample.pdf", &bytes);
-        let v = window.viewer().unwrap();
-        let size = v.image_display(0).unwrap().size();
-        let (ticket, epoch) = (v.alive.clone(), v.page_map());
-        // Check the entire page, independent of the hit point. Bound unusually
-        // large inputs and retain only digests across the twelve renders.
-        let scale =
-            (prev_pdf::engine::zoom_to_scale(2.) * 2.).min(4608. / size.width.max(size.height));
-        let (width, height) = prev_pdf::engine::page_pixels(size, scale);
-        let area = PixelRect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        };
-        let modes = [PaperMode::Original, PaperMode::Night, PaperMode::Hearth];
-        let read = |v: &PdfViewer| {
-            modes.map(|mode| {
-                let page =
-                    paper::screen_images(v.image_display(0).unwrap(), mode, v.image_edits(0))
-                        .render(scale, area)
-                        .unwrap();
-                assert_eq!(&page.pixels[..4], &mode.page());
-                Sha256::digest(&page.pixels)
-            })
-        };
-        let original = read(v);
-        let (id, _) = PdfWindow::image_menu(v, 0, point).unwrap();
-        if std::env::var_os("COVE_FIGURE_PDF").is_none() {
-            let (gap, menu) = PdfWindow::image_menu(v, 0, Point::new(111.5, 35.)).unwrap();
-            assert_eq!(gap, id);
-            assert_eq!(
-                menu.strength, None,
-                "offer Sharpen Image in a transparent gap"
-            );
-            assert!(PdfWindow::image_menu(v, 0, Point::new(155., 35.)).is_none());
-        }
-        let mut prev = original;
-        for (name, action) in [
-            ("Crisp", ImageAction::Sharpen),
-            ("Strong", ImageAction::More),
-        ] {
-            let task = window.image_action(0, id, action, false);
-            drain(&mut window, task);
-            let live = read(window.viewer().unwrap());
-            for i in 0..3 {
-                assert_ne!(live[i], prev[i], "{name} on {:?}", modes[i]);
-            }
-            let target = dir.path().join(format!("{name}.pdf"));
-            let done = all_outputs(window.enhanced_target(
-                ticket.clone(),
-                epoch,
-                Ok(Some(target.clone())),
-            ));
-            assert!(
-                done.iter()
-                    .any(|m| matches!(m, Message::Export(ExportMessage::Done(Ok(_))))),
-                "{done:?}"
-            );
-            let saved = MupdfEngine.open(&target).unwrap().display(0).unwrap();
-            assert_eq!(
-                Sha256::digest(&saved.render(scale, area).unwrap().pixels),
-                live[0]
-            );
-            assert_eq!(std::fs::read(&source).unwrap(), bytes);
-            assert_eq!(window.save_state(), SaveState::Owed);
-            prev = live;
-        }
-        let _ = window.image_action(0, id, ImageAction::Restore, false);
-        assert_eq!(read(window.viewer().unwrap()), original);
-    }
-
-    #[test]
-    fn sharpen_view_restore_and_save_copy_leave_close_and_quit_clean() {
-        let bytes = fixture();
-        let (dir, source, mut window) = open_pdf("Chemistry.pdf", &bytes);
-        let v = window.viewer().unwrap();
-        let before = screen(v, PaperMode::Original);
-        let (a, menu) = PdfWindow::image_menu(v, 0, Point::new(28., 35.)).unwrap();
-        let (b, _) = PdfWindow::image_menu(v, 0, Point::new(108., 35.)).unwrap();
-        assert!(PdfWindow::image_menu(v, 0, Point::new(81., 35.)).is_none());
-        assert!(menu.strength.is_none());
-        let (ticket, epoch) = (v.alive.clone(), v.page_map());
-        let apply = |w: &mut PdfWindow, id, action| {
-            let edits = w.viewer().unwrap().edits_sent();
-            let task = w.image_action(0, id, action, false);
-            drain(w, task);
-            assert_eq!(w.save_state(), SaveState::Owed);
-            assert_eq!(w.viewer().unwrap().edits_sent(), edits + 1);
-            assert!(!w.viewer().unwrap().has_edits_in_flight());
-        };
-        apply(&mut window, a, ImageAction::Sharpen);
-        let v = window.viewer().unwrap();
-        assert!(window.notice().unwrap().contains("⌘Z"));
-        let after = screen(v, PaperMode::Original);
-        assert_ne!(before, after);
-        for mode in [PaperMode::Night, PaperMode::Hearth] {
-            let themed = screen(v, mode);
-            let p = |x: usize| (35 * 160 + x) * 4;
-            assert_eq!(&themed[p(10)..p(70)], &after[p(10)..p(70)]);
-        }
-        assert_eq!(std::fs::read(&source).unwrap(), bytes);
-        for path in [&source, &dir.path().join("Alias.pdf")] {
-            if path != &source {
-                std::fs::hard_link(&source, path).unwrap();
-            }
-            let task = window.enhanced_target(ticket.clone(), epoch, Ok(Some(path.clone())));
-            assert!(all_outputs(task).is_empty());
-            assert!(window.notice().unwrap().contains("new filename"));
-        }
-        let target = dir.path().join("Enhanced.pdf");
-        let done =
-            all_outputs(window.enhanced_target(ticket.clone(), epoch, Ok(Some(target.clone()))));
-        assert!(
-            done.iter()
-                .any(|m| matches!(m, Message::Export(ExportMessage::Done(Ok(_))))),
-            "{done:?}"
-        );
-        assert!(!window.has_exports_running());
-        assert!(
-            reopened_screen(&target) == after,
-            "reopened preview or full image differs"
-        );
-        assert_eq!(window.save_state(), SaveState::Owed);
-        let _ = window.toggle_split_view();
-        load_display(window.split_viewer.as_mut().unwrap());
-        assert_eq!(
-            screen(window.split_viewer.as_ref().unwrap(), PaperMode::Original),
-            after
-        );
-        apply(&mut window, a, ImageAction::More);
-        assert_eq!(
-            screen(window.split_viewer.as_ref().unwrap(), PaperMode::Original),
-            screen(window.viewer().unwrap(), PaperMode::Original)
-        );
-        assert_eq!(
-            window.viewer().unwrap().image_edits(0)[0].strength,
-            Strength::Strong
-        );
-        let _ = window.image_action(0, a, ImageAction::Restore, false);
-        assert_eq!(
-            screen(window.viewer().unwrap(), PaperMode::Original),
-            before
-        );
-        apply(&mut window, a, ImageAction::Sharpen);
-        apply(&mut window, b, ImageAction::Sharpen);
-        assert!(
-            PdfWindow::image_menu(window.viewer().unwrap(), 0, Point::new(28., 35.))
-                .unwrap()
-                .1
-                .multiple
-        );
-        let _ = window.image_action(0, a, ImageAction::Clear, false);
-        assert_eq!(
-            screen(window.viewer().unwrap(), PaperMode::Original),
-            before
-        );
-        apply(&mut window, b, ImageAction::Sharpen);
-        assert_eq!(window.notice(), Some(SHARPENED_NOTICE));
-        let _ = window.shortcut(Action::Undo);
-        assert_eq!(window.notice(), None);
-        assert_eq!(window.save_state(), SaveState::Saved);
-        let closing = all_outputs(window.save_everything());
-        assert!(
-            closing
-                .iter()
-                .any(|m| matches!(m, Message::SavedNothing(..)))
-        );
-        assert!(closing.iter().all(|m| !matches!(m, Message::Saved(..))));
-        for m in closing {
-            let _ = window.update(m);
-        }
-        assert_eq!(window.save_state(), SaveState::Saved);
-        drop(window);
-        assert_eq!(std::fs::read(source).unwrap(), bytes);
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod copy_tests;

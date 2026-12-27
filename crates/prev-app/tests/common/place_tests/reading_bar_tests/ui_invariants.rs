@@ -11,6 +11,7 @@ use prev_store::places::SavedFit;
 use prev_test_kit::rgba::{RgbaAssert, max_contrast_in_rect, pixel_diff, wcag_contrast};
 
 mod after_scrolling;
+mod alignment;
 mod arrivals;
 /// A click that wobbles on a mark opens it, never nudges it.
 mod click_wobble;
@@ -32,6 +33,7 @@ mod motion;
 mod mutations;
 mod names;
 mod next_file;
+mod note_cards;
 mod pages_after_changes;
 mod pages_sidebar;
 /// Premium pass C: reading and Start fixes from the on-screen audit.
@@ -43,12 +45,16 @@ mod search_results;
 mod selection_circles;
 mod settings_defaults;
 mod several_open;
+/// The Sharpen panel over PDFs and photos.
+mod sharpen;
 mod shortcut_settings;
 mod sideways;
 /// Warm sideways scroll bars, and Split View bars drag with the Laser.
 mod sideways_bars;
 mod split_drops;
 mod split_grow;
+/// A Split View page zooms without a click to focus it first.
+mod split_zoom;
 mod stage;
 mod standing;
 mod stay_open;
@@ -1333,25 +1339,15 @@ fn ui_invariant_markdown_pan_history_word_context_and_edit_close_safety() {
     );
 }
 
+/// The switch that stops zooming is shared by the whole process.
 #[test]
-fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
-    use prev::pdf::viewer::{PdfMessage, Zoom};
-
-    // 1. Trackpad momentum & mid-scroll Command press never zoom (PDF + Photo).
-    let mut gate = winit::platform::pinch::ScrollZoomGate::default();
-    for (touch, mom, cmd, want) in [
-        (1, 0, false, false),
-        (4, 0, true, false),
-        (8, 0, true, false),
-        (0, 1, true, false),
-        (0, 4, true, false),
-        (0, 8, true, false),
-        (1, 0, true, true),
-        (0, 0, true, true),
-    ] {
-        assert_eq!(gate.allows_command_zoom(touch, mom, cmd), want);
+fn ui_invariant_a_coasting_command_scroll_never_zooms() {
+    if !in_own_process(
+        module_path!(),
+        "ui_invariant_a_coasting_command_scroll_never_zooms",
+    ) {
+        return;
     }
-
     let check_momentum = |app: &mut App, label: &str, zoom: fn(&mut App) -> f32| {
         let before = zoom(app);
         let pt = iced::Point::new(500., 360.);
@@ -1379,6 +1375,26 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         let id = a.doc();
         a.prev.images_mut(id).unwrap().zoom()
     });
+}
+
+#[test]
+fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
+    use prev::pdf::viewer::{PdfMessage, Zoom};
+
+    // 1. Trackpad momentum & mid-scroll Command press never zoom (PDF + Photo).
+    let mut gate = winit::platform::pinch::ScrollZoomGate::default();
+    for (touch, mom, cmd, want) in [
+        (1, 0, false, false),
+        (4, 0, true, false),
+        (8, 0, true, false),
+        (0, 1, true, false),
+        (0, 4, true, false),
+        (0, 8, true, false),
+        (1, 0, true, true),
+        (0, 0, true, true),
+    ] {
+        assert_eq!(gate.allows_command_zoom(touch, mom, cmd), want);
+    }
 
     // 2. Command-scroll zoom stays centered while page fits, then locks onto the cursor despite stale CanvasView.
     let mut zpdf = fixture(1200.);
@@ -1810,78 +1826,6 @@ fn ui_invariant_every_format_keeps_54pt_bar_clear_for_traffic_lights_and_centers
     }
 }
 
-/// Render the saved outputs from the eraser workflow and a live cut on the
-/// same original before the pointer is released.
-fn eraser_audit_pages(directory: &Path, out: &Path, light: &Theme, dark: &Theme) {
-    use prev::pdf::viewer::{
-        PdfMessage,
-        editing::{EditMessage, ToolSetting},
-    };
-    use prev_store::settings::EraserMode;
-    for stage in ["before", "switch-off", "circle-on", "object-on"] {
-        let mut page = pdf_fixture_with(1000., "Reading exercise.pdf", |path| {
-            std::fs::copy(directory.join(format!("{stage}.pdf")), path).unwrap();
-        });
-        for (mode, theme) in [("light", light), ("dark", dark)] {
-            render_with_theme(
-                &mut page,
-                theme.clone(),
-                out,
-                &format!("69-eraser-{stage}-{mode}.png"),
-            );
-        }
-        if stage == "before" {
-            let doc = page.doc();
-            page.deliver(vec![
-                Message::Pdf(
-                    doc,
-                    P::Edit(EditMessage::SetTool(prev::pdf::markup::Tool::Eraser)),
-                ),
-                Message::Pdf(
-                    doc,
-                    P::Edit(EditMessage::ToolSetting(
-                        ToolSetting::EraseHighlights(true),
-                        false,
-                    )),
-                ),
-                Message::Pdf(
-                    doc,
-                    P::Edit(EditMessage::ToolSetting(
-                        ToolSetting::EraserMode(EraserMode::Circle),
-                        false,
-                    )),
-                ),
-            ]);
-            let at = |x, y| {
-                page.viewer()
-                    .layout
-                    .to_document(0, prev_pdf::geometry::Point::new(x, y))
-                    .unwrap()
-            };
-            let (x, y) = at(184., 128.);
-            let (end_x, end_y) = at(197., 142.);
-            page.deliver(vec![
-                Message::Pdf(
-                    doc,
-                    P::Viewer(PdfMessage::Press {
-                        x,
-                        y,
-                        clicks: 1,
-                        link: None,
-                    }),
-                ),
-                Message::Pdf(doc, P::Viewer(PdfMessage::Drag { x: end_x, y: end_y })),
-            ]);
-            finish(&mut page);
-            assert!(page.pdf().viewer().unwrap().circle_lift(0).is_some_and(|(_,_,after)| {
-                after.is_some_and(|mark| matches!(&mark.kind, prev_pdf::annotation::Kind::Markup {quads,..} if quads.len()==4))
-            }), "The live circle cut must reach the renderer before release");
-            render_with_theme(&mut page, light.clone(), out, "69-eraser-live-light.png");
-            render_with_theme(&mut page, dark.clone(), out, "69-eraser-live-dark.png");
-        }
-    }
-}
-
 /// A group may contain a sequence of related views of the same window.
 /// Keep its filter key and renderer together so they cannot drift apart.
 struct AuditShot(&'static str, fn(&Path));
@@ -1891,9 +1835,11 @@ const AUDIT_SHOTS: &[AuditShot] = &[
     AuditShot("pdf", audit_pdf_reading),
     AuditShot("markup", audit_pdf_markup),
     AuditShot("markdown", audit_markdown),
+    AuditShot("editing", markdown_editing::audit),
     AuditShot("photo", audit_photo_and_svg),
     AuditShot("menus", audit_menus_and_drops),
     AuditShot("revert", audit_revert_to),
+    AuditShot("sharpen", sharpen::audit),
 ];
 
 /// Deterministic temporary folder for Inspector audit shots so neither the
@@ -2041,7 +1987,8 @@ fn audit_start_and_settings(out: &Path) {
     std::fs::create_dir_all(&folder).unwrap();
     let pdf_path = folder.join("Coastal survey.pdf");
     if let Some(src) = std::env::var_os("PREV_READING_FIXTURE") {
-        let _ = std::fs::copy(src, &pdf_path);
+        std::fs::copy(&src, &pdf_path)
+            .unwrap_or_else(|e| panic!("PREV_READING_FIXTURE {src:?}: {e}"));
     } else {
         numbered_packet(&pdf_path, &[(612, 792); 4]);
     }
@@ -2205,7 +2152,8 @@ fn audit_pdf_reading(out: &Path) {
     let fixed_dir = AuditFixtureDir::open();
     let pdf_path = fixed_dir.write_with_fixed_mtime("Coastal survey.pdf", |path| {
         if let Some(src) = std::env::var_os("PREV_READING_FIXTURE") {
-            let _ = std::fs::copy(src, path);
+            std::fs::copy(&src, path)
+                .unwrap_or_else(|e| panic!("PREV_READING_FIXTURE {src:?}: {e}"));
         } else {
             numbered_packet(path, &[(612, 792); 12]);
         }
@@ -2284,9 +2232,6 @@ fn audit_pdf_markup(out: &Path) {
         P::MarkupOption(MarkupItem::Eraser, pdf_window::Menu::EraserOptions, false),
     ]);
     ctx.both(&mut pdf, "pdf-markup-eraser-circle");
-    if let Some(directory) = std::env::var_os("COVE_ERASER_AUDIT_FIXTURES") {
-        eraser_audit_pages(&PathBuf::from(directory), out, &ctx.light, &ctx.dark);
-    }
 
     pdf.send_pdf(P::Edit(EditMessage::ToolSetting(
         ToolSetting::EraserMode(EraserMode::Object),
@@ -2360,18 +2305,7 @@ fn audit_markdown(out: &Path) {
     finish(&mut md);
     ctx.both(&mut md, "markdown-reading");
 
-    // Markdown Live Edit Split (fresh buffer per theme so syntax palette matches)
-    for (dark, suffix) in [
-        (false, "markdown-edit-split-light"),
-        (true, "markdown-edit-split-dark"),
-    ] {
-        let mut edit = notes_app(1080.);
-        edit.frame(TITLE_BAR, Size::new(1080., 700.), false);
-        edit.send_markdown(M::ToggleEdit);
-        edit.send_markdown(M::SetEditPane(prev::markdown::edit::EditPane::Split));
-        finish(&mut edit);
-        ctx.one(&mut edit, cove_theme(dark), suffix);
-    }
+    markdown_editing::split(&ctx);
 
     // Offline Mermaid & LaTeX Math
     const MERMAID_MATH: &str = "# Tidal Harmonic Model\n\n\
@@ -2684,7 +2618,7 @@ fn audit_menus_and_drops(out: &Path) {
 
     // Lay out the canvas before asking it to hit-test the drag.
     let mut drop = fixture(1080.);
-    let _ = render_app_rgba(&mut drop, ctx.light.clone());
+    draw_only(&mut drop, &ctx.light);
     let doc = drop.doc();
     let _ = drop.prev.pdf_mut(doc).unwrap().drag_over_with_info(
         Some((700., 360.)),
@@ -2719,7 +2653,7 @@ fn audit_menus_and_drops(out: &Path) {
     split_drops::send(
         &mut notes,
         prev::dnd::DragEvent::Left {
-            surface: split_drops::SURFACE,
+            surface: split_drops::finder_surface(),
         },
     );
 
@@ -2731,6 +2665,17 @@ fn audit_menus_and_drops(out: &Path) {
     ] {
         app.frame(TITLE_BAR, Size::new(420., 320.), false);
         app.shortcut(Action::Export);
+        app.settle(vec![]);
+        app.pointer = mouse::Cursor::Unavailable;
+        ctx.both(&mut app, stem);
+    }
+    for (stem, size) in [
+        ("export-clean-copy", Size::new(1080., 800.)),
+        ("export-420-clean-copy", Size::new(420., 320.)),
+    ] {
+        let mut app = fixture(1080.);
+        app.frame(TITLE_BAR, size, false);
+        app.shortcut(Action::Page(pdf_window::PageAction::ExportClean));
         app.settle(vec![]);
         app.pointer = mouse::Cursor::Unavailable;
         ctx.both(&mut app, stem);
@@ -2941,7 +2886,7 @@ fn ui_invariant_laser_wheel_custom_swatch_and_overflow_hygiene() {
     let ddoc = drop_app.doc();
     drop_app.frame(TITLE_BAR, Size::new(1000., 680.), false);
     finish(&mut drop_app);
-    let _ = render_app_rgba(&mut drop_app, cove_theme(false));
+    draw_only(&mut drop_app, &cove_theme(false));
     let _ = drop_app.prev.pdf_mut(ddoc).unwrap().drag_over_with_info(
         Some((700.0, 360.0)),
         prev::dnd::DragPayloadInfo {
@@ -3030,7 +2975,7 @@ fn ui_invariant_universal_pill_button_and_popover_text_enclosure() {
     let pdoc = pdf.doc();
     pdf.frame(TITLE_BAR, Size::new(1000., 680.), false);
     finish(&mut pdf);
-    let _ = render_app_rgba(&mut pdf, cove_theme(false));
+    draw_only(&mut pdf, &cove_theme(false));
     let _ = pdf.prev.pdf_mut(pdoc).unwrap().drag_over_with_info(
         Some((700.0, 360.0)),
         prev::dnd::DragPayloadInfo {
@@ -3443,7 +3388,7 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
 }
 
 #[test]
-fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollbar() {
+fn ui_invariant_laser_dot_options_and_open_menu_targets() {
     use prev::ui::reading::open_menu::{OpenMenuEvent, OpenTarget};
     ui::motion::set_reduced(true);
     load_ui_fonts();
@@ -3867,7 +3812,7 @@ fn add_note_button(app: &mut App) -> Option<iced::Point> {
 }
 
 fn accent_pixels(app: &mut App, theme: &Theme, center: iced::Point) -> usize {
-    let (width, height, rgba) = render_app_rgba(app, theme.clone());
+    let (width, height, rgba) = render_top_rgba(app, theme.clone(), center.y + 14.);
     let accent = ui::reading::accent(theme).into_rgba8();
     let at = |v: f32, limit: u32| ((v * 2.).round().max(0.) as u32).min(limit);
     (at(center.y - 12., height)..at(center.y + 12., height))
@@ -4124,11 +4069,11 @@ fn scroll_rgb(dark: bool) -> ([u8; 3], [u8; 3]) {
 
 fn settle_scroll_rest(app: &mut App, theme: &Theme) -> (u32, u32, Vec<u8>) {
     app.pointer = mouse::Cursor::Unavailable;
-    let _ = render_app_rgba(app, theme.clone());
+    draw_only(app, theme);
     app.settle(vec![Event::Window(window::Event::RedrawRequested(
         Instant::now() + Duration::from_millis(200),
     ))]);
-    let _ = render_app_rgba(app, theme.clone());
+    draw_only(app, theme);
     render_app_rgba(app, theme.clone())
 }
 
@@ -4205,7 +4150,7 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
             );
 
             app.pointer = mouse::Cursor::Available(iced::Point::new(1080., below));
-            let _ = render_app_rgba(&mut app, theme.clone());
+            draw_only(&mut app, &theme);
             let (ww, wh, wr) = render_app_rgba(&mut app, theme.clone());
             let wide_thumb = rgba_rgb(&wr, ww, wh, wx, in_thumb);
             let wide_track = rgba_rgb(&wr, ww, wh, wx, below);
@@ -4252,7 +4197,7 @@ fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
         assert!(contrast_ratio(to_color(thumb), to_color(page)) >= 3.0);
 
         app.pointer = mouse::Cursor::Available(iced::Point::new(1094., y));
-        let _ = render_app_rgba(&mut app, theme.clone());
+        draw_only(&mut app, &theme);
         let (ww, wh, wr) = render_app_rgba(&mut app, theme.clone());
         let (paper, edge, middle) = (
             rgba_rgb(&wr, ww, wh, 1085.5, y),
@@ -4278,6 +4223,7 @@ mod diagram_selection;
 mod equal_spacing;
 mod filename_reveal;
 mod keyboard_focus;
+mod markdown_editing;
 mod markdown_hand;
 mod markup_old_centred;
 /// Narrow-bar and tab-strip layout checks.

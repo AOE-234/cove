@@ -24,28 +24,23 @@ impl PdfWindow {
         deliver: fn(&mut Self, PdfMessage) -> Task<Message>,
     ) -> Task<Message> {
         let locks = self.reading.locks;
-        let mut partial = false;
         match &mut message {
-            PdfMessage::Zoom(_) if locks.zoom => {}
-            PdfMessage::Pan { dx, dy } | PdfMessage::ScrollBy { dx, dy } => {
+            PdfMessage::Zoom(_) if locks.zoom => {
+                return self
+                    .reading
+                    .update(crate::ui::reading::controls::Control::ZoomBlocked)
+                    .map(Message::Reading);
+            }
+            PdfMessage::ScrollBy { dx, dy } => {
                 let delta = locks.filter(*dx, *dy);
-                if delta == (*dx, *dy) {
-                    return deliver(self, message);
+                if delta == (0., 0.) && delta != (*dx, *dy) {
+                    return Task::none();
                 }
                 (*dx, *dy) = delta;
-                partial = delta != (0., 0.);
             }
-            _ => return deliver(self, message),
+            _ => {}
         }
-        let notice = self
-            .reading
-            .update(crate::ui::reading::controls::Control::Blocked)
-            .map(Message::Reading);
-        if partial {
-            Task::batch([notice, deliver(self, message)])
-        } else {
-            notice
-        }
+        deliver(self, message)
     }
 
     pub(super) fn viewer_update(&mut self, message: PdfMessage) -> Task<Message> {
@@ -55,14 +50,6 @@ impl PdfWindow {
     fn viewer_update_allowed(&mut self, message: PdfMessage) -> Task<Message> {
         if let Some(task) = self.image_to_panel(&message) {
             return task;
-        }
-        if self.image_mode
-            && let PdfMessage::Pan { dx, dy } = message
-        {
-            return operation::scroll_by(
-                self.canvas_id.clone(),
-                scrollable::AbsoluteOffset { x: dx, y: dy },
-            );
         }
         // The page canvas does not see the pointer over the image window's
         // sidebar, so while an image annotation moves on an image's markup
@@ -365,14 +352,12 @@ impl PdfWindow {
                 if let Some((entry, new_of)) = reindex {
                     self.latest_note_color = std::mem::take(&mut self.latest_note_color)
                         .into_iter()
-                        .filter_map(|((page, id), ticket)| {
-                            Some(((*new_of.get(&page)?, id), ticket))
-                        })
+                        .filter_map(|((page, id), pick)| Some(((*new_of.get(&page)?, id), pick)))
                         .collect();
                     self.reorder_bookmarks(entry, &new_of);
-                } else {
-                    // A rotated or cropped page needs a fresh annotation.
-                    self.latest_note_color.clear();
+                }
+                for (_, reread) in self.latest_note_color.values_mut() {
+                    *reread = true;
                 }
                 let State::Ready(viewer) = &self.state else {
                     return Task::none();

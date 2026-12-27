@@ -114,7 +114,7 @@ fn ui_invariant_381_a_narrow_pictures_edge_line_spans_the_picture_alone() {
         });
         app.pointer = mouse::Cursor::Unavailable;
         // The bar learns where the canvas is from the frame before.
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let image = reading_image(&mut app, false);
         // The bar's last row against the row above it, beside the picture
         // and over its middle.

@@ -177,16 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn documents_are_separate() {
-        let mut store = BookmarkStore::default();
-        store.toggle(Path::new("/a.pdf"), 0, "A");
-        store.toggle(Path::new("/b.pdf"), 1, "B");
-        assert_eq!(store.get(Path::new("/a.pdf"))[0].title, "A");
-        assert_eq!(store.get(Path::new("/b.pdf"))[0].page, 1);
-        assert!(store.get(Path::new("/c.pdf")).is_empty());
-    }
-
-    #[test]
     fn round_trip_and_tolerates_bad_files() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.toml");

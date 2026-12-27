@@ -1,14 +1,12 @@
 //! M3 Expressive buttons and icon buttons: state layers, keyboard focus,
 //! and corners that spring to a new shape when pressed or selected.
 
-use std::time::Instant;
-
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::operation::Focusable;
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell, overlay};
-use iced::keyboard::{self, key};
+use iced::keyboard::{self, key::Named};
 use iced::mouse::{self, Cursor};
 use iced::{
     Background, Border, Color, Element, Event, Length, Padding, Rectangle, Shadow, Theme, Vector,
@@ -303,7 +301,6 @@ impl Look {
     }
 }
 
-/// Container, content and outline colors.
 struct Colors {
     container: Option<Color>,
     content: Color,
@@ -374,8 +371,15 @@ fn colors(scheme: &Scheme, kind: Kind, selected: Option<bool>, enabled: bool) ->
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    None,
+    Mouse,
+    Key,
+}
+
 struct State {
-    pressed: bool,
+    press: Press,
     focused: bool,
     /// Focus came from the keyboard, so the focus ring shows.
     focus_visible: bool,
@@ -387,7 +391,7 @@ struct State {
 impl State {
     fn new() -> Self {
         Self {
-            pressed: false,
+            press: Press::None,
             focused: false,
             focus_visible: false,
             corner: Spring::new(0.0, Motion::FAST_SPATIAL).precision(0.1),
@@ -412,6 +416,10 @@ impl Focusable for State {
     }
 
     fn unfocus(&mut self) {
+        // A key held down lets go with the focus. A mouse press goes on.
+        if self.press == Press::Key {
+            self.press = Press::None;
+        }
         self.focused = false;
         self.focus_visible = false;
     }
@@ -522,41 +530,45 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         let bounds = layout.bounds();
         let enabled = self.enabled();
         let state = tree.state.downcast_mut::<State>();
+        if !enabled {
+            state.press = Press::None;
+        }
         if !shell.is_event_captured() {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                     if enabled && cursor.is_over(bounds) {
-                        state.pressed = true;
+                        state.press = Press::Mouse;
                         state.focus_visible = false;
                         shell.capture_event();
                     }
                 }
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                    if state.pressed {
-                        state.pressed = false;
-                        if cursor.is_over(bounds)
-                            && let Some(message) = &self.on_press
-                        {
-                            shell.publish(message.clone());
-                        }
-                        shell.capture_event();
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    if state.press == Press::Mouse =>
+                {
+                    state.press = Press::None;
+                    if cursor.is_over(bounds)
+                        && let Some(message) = &self.on_press
+                    {
+                        shell.publish(message.clone());
                     }
+                    shell.capture_event();
                 }
                 Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(key::Named::Enter | key::Named::Space),
+                    key: keyboard::Key::Named(Named::Enter | Named::Space),
+                    repeat,
                     ..
-                }) if state.focused => {
-                    if let Some(message) = &self.on_press {
-                        state.pressed = true;
+                }) if enabled && state.focused && state.press != Press::Mouse => {
+                    if !repeat && let Some(message) = &self.on_press {
+                        state.press = Press::Key;
                         shell.publish(message.clone());
-                        shell.capture_event();
                     }
+                    shell.capture_event();
                 }
                 Event::Keyboard(keyboard::Event::KeyReleased {
-                    key: keyboard::Key::Named(key::Named::Enter | key::Named::Space),
+                    key: keyboard::Key::Named(Named::Enter | Named::Space),
                     ..
-                }) if state.focused && state.pressed => {
-                    state.pressed = false;
+                }) if state.press == Press::Key => {
+                    state.press = Press::None;
                     shell.capture_event();
                 }
                 _ => {}
@@ -565,10 +577,11 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
 
         // Aim the springs at the current state.
         let hovered = enabled && cursor.is_over(bounds);
-        let corner = self.look.corner(bounds.height, state.pressed);
+        let pressed = state.press != Press::None;
+        let corner = self.look.corner(bounds.height, pressed);
         let layer = if !enabled {
             0.0
-        } else if state.pressed {
+        } else if pressed {
             state_layer::PRESSED
         } else if state.focused && state.focus_visible {
             state_layer::FOCUSED
@@ -596,10 +609,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
 
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
-                let now: Instant = *now;
-                let mut moving = state.corner.advance(now);
-                moving |= state.layer.advance(now);
-                if moving {
+                if state.corner.advance(*now) | state.layer.advance(*now) {
                     shell.request_redraw();
                 }
             }

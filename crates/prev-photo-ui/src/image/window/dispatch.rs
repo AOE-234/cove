@@ -315,24 +315,7 @@ impl ImageWindow {
             | Message::SplitCanvas(CanvasEvent::ZoomBy { .. })
                 if self.reading.locks.zoom =>
             {
-                self.reading_control(crate::ui::reading::controls::Control::Blocked)
-            }
-            Message::Canvas(CanvasEvent::Pan { dx, dy })
-            | Message::SplitCanvas(CanvasEvent::Pan { dx, dy })
-                if self.reading.locks.filter(dx, dy) != (dx, dy) =>
-            {
-                let (dx, dy) = self.reading.locks.filter(dx, dy);
-                let notice = self.reading_control(crate::ui::reading::controls::Control::Blocked);
-                if (dx, dy) == (0., 0.) {
-                    return notice;
-                }
-                let event = CanvasEvent::Pan { dx, dy };
-                let pan = if matches!(message, Message::SplitCanvas(_)) {
-                    self.split_canvas_event(event)
-                } else {
-                    self.canvas_event(event)
-                };
-                Task::batch([notice, pan])
+                self.reading_control(reading::controls::Control::ZoomBlocked)
             }
             Message::Canvas(event) => self.canvas_event(event),
             Message::Select(index) => self.select(index),
@@ -345,24 +328,24 @@ impl ImageWindow {
                 self.load_next()
             }
             Message::ContextZoom(zoom) => self.apply_zoom(zoom),
-            Message::ZoomIn | Message::ZoomOut | Message::FitToWindow | Message::ActualSize => {
+            Message::ZoomIn
+            | Message::ZoomOut
+            | Message::FitToWindow
+            | Message::FitWidth
+            | Message::ActualSize => {
                 self.chrome.context = None;
                 self.apply_zoom(match message {
                     Message::ZoomIn => Zoom::In,
                     Message::ZoomOut => Zoom::Out,
                     Message::ActualSize => Zoom::ActualSize,
+                    Message::FitWidth => Zoom::FitWidth,
                     _ => Zoom::FitPage,
                 })
-            }
-            Message::FitWidth if self.marked() => {
-                self.chrome.context = None;
-                self.apply_zoom(Zoom::FitWidth)
             }
             Message::ZoomTo(zoom) if self.marked() => {
                 self.markup_zoom_to(zoom).unwrap_or_else(Task::none)
             }
             Message::ZoomTo(zoom) => self.zoom_to(zoom, None),
-            Message::FitWidth => self.refit(Fit::Width, None),
             Message::ToggleMarkup => {
                 self.chrome.context = None;
                 self.cancel_crop();
@@ -379,7 +362,9 @@ impl ImageWindow {
                 })
                 .unwrap_or_else(|| self.edit(if redo { Edit::Redo } else { Edit::Undo }))
             }
-            Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
+            Message::MarkupMade(index, load, scale, result) => {
+                self.markup_made(index, load, scale, result)
+            }
             Message::MarkupSlow(index) => self.markup_is_slow(index),
             Message::MarkupShown(index) => self.show_markup(index),
             Message::Markup(index, message) => self.markup_message(index, message),
@@ -403,7 +388,13 @@ impl ImageWindow {
                             .map(|(index, _, _)| index)
                             .or_else(|| self.unwritable_edits());
                         match first {
-                            Some(index) => Task::batch([self.select(index), self.export()]),
+                            Some(index) => {
+                                let select = self.select(index);
+                                if self.current != index {
+                                    return select;
+                                }
+                                Task::batch([select, self.export()])
+                            }
                             None => Task::none(),
                         }
                     }
@@ -419,25 +410,12 @@ impl ImageWindow {
                 Task::none()
             }
             Message::DragTitle => {
-                if self.chrome.name.is_none()
-                    && let Some(item) = self.items.get(self.current)
-                    && item.path.exists()
-                {
-                    if !self.item_matches_clean_disk_file(self.current) {
-                        self.notice = Some(
-                            "Finish saving edits or wait for this photo to load before dragging its file."
-                                .into(),
-                        );
-                    } else {
-                        let icon = item
-                            .thumbnail
-                            .as_ref()
-                            .and_then(crate::drag::icon_from_handle);
-                        if crate::drag::start(crate::drag::file_data(&item.path), icon, false) {
-                            self.drag_started = true;
-                        } else {
-                            self.notice = Some(crate::fl!("image-drag-failed"));
-                        }
+                if self.chrome.name.is_none() && self.current_path().exists() {
+                    let gap = self.file_gap();
+                    self.start_file_drag(self.current, gap.is_none());
+                    if gap == Some(Gap::Saving) {
+                        // Written at once, not when the autosave comes round.
+                        return self.flush();
                     }
                 }
                 Task::none()
@@ -554,7 +532,18 @@ impl ImageWindow {
             }
             Message::AutosaveDue(index, generation) => self.autosave(index, generation),
             Message::Saved(index, generation, result) => self.on_saved(index, generation, result),
+            Message::FullStopped(index, load, generation) => {
+                if self.items.get(index).is_none_or(|item| item.load != load) {
+                    return Task::none();
+                }
+                self.full_ended(index, generation)
+            }
             Message::TogglePanel(panel) => self.on_toggle_panel(panel),
+            Message::OpenSharpen => self.open_sharpen(),
+            Message::Sharpen(event) => self.sharpen_event(event),
+            Message::OriginalDrawn(target, side, picture) => {
+                self.original_drawn(target, side, picture)
+            }
             Message::StartCrop
             | Message::TogglePlayback
             | Message::ApplyCrop
@@ -667,7 +656,10 @@ impl ImageWindow {
             Message::MetadataSaved(load, result) => {
                 self.metadata_running = self.metadata_running.saturating_sub(1);
                 if let Some(i) = &mut self.inspector
-                    && self.items[i.index].load == load
+                    && self
+                        .items
+                        .get(i.index)
+                        .is_some_and(|item| item.load == load)
                     && let Some((description, keywords)) = i.saving.take()
                 {
                     i.save_failed = result.is_err();
@@ -683,6 +675,7 @@ impl ImageWindow {
                         }
                     }
                 }
+                let next = self.select_after_save.take();
                 match result {
                     Ok(()) => {
                         if let Some(index) = self.items.iter().position(|item| item.load == load) {
@@ -690,6 +683,9 @@ impl ImageWindow {
                             if let Some(file) = self.shared_files.get_mut(&index) {
                                 file.publish(());
                             }
+                        }
+                        if let Some(next) = next {
+                            return self.select(next);
                         }
                     }
                     Err(error) => {
@@ -721,23 +717,12 @@ impl ImageWindow {
             Message::VersionRestored(index, load, result) => {
                 self.on_version_restored(index, load, result)
             }
-            Message::Reverted(result) => {
-                if let Err(error) = result {
-                    self.notice = Some(error);
-                    return Task::none();
-                }
-                // Reload from disk and start editing afresh.
-                self.items[self.current].state = ItemState::Waiting;
-                self.items[self.current].reloading_after_revert = true;
-                self.items[self.current].early = None;
-                self.selection = None;
-                Task::batch([self.load_next(), self.refresh_inspector()])
-            }
             Message::ToggleOverflow => {
                 self.reading.close_panel();
                 self.chrome.name = None;
                 self.chrome.context = None;
                 self.chrome.clear_more_tools();
+                self.chrome.sharpen = None;
                 self.overflow = !self.overflow;
                 self.open_menu.close();
                 Task::none()
@@ -755,6 +740,7 @@ impl ImageWindow {
             }
             Message::CloseOverflow => {
                 self.chrome.clear_more_tools();
+                self.chrome.sharpen = None;
                 self.overflow = false;
                 self.open_menu.close();
                 Task::none()

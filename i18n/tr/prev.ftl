@@ -28,23 +28,18 @@ settings-appearance = Görünüm
 settings-colors = Renkler
 settings-windows = Pencereler
 settings-default-app = Varsayılan uygulama
-settings-default-app-label = Dosyaları prev ile aç
+settings-default-app-label = Dosyaları Cove ile aç
 settings-default-app-note-macos = macOS her tür için onay ister: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP ve AVIF.
-settings-default-app-status = { $total } dosya türünden { $set } tanesi prev ile açılıyor.
+settings-default-app-status = { $total } dosya türünden { $set } tanesi Cove ile açılıyor.
 settings-default-app-button = Varsayılan yap
-settings-default-app-no-bundle = prev'i varsayılan yapmak için prev.app'ten açın.
-settings-default-app-failed = prev varsayılan yapılamadı: { $error }
+settings-default-app-no-bundle = Cove'i varsayılan yapmak için Cove.app'ten açın.
+settings-default-app-failed = Cove varsayılan yapılamadı: { $error }
 settings-storage = Depolama
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Seç
 markup-tool-area = Dikdörtgen seçim
-markup-tool-sketch = Karalama
-markup-tool-draw = Çiz
-markup-tool-shapes = Şekiller
-markup-tool-text-box = Metin kutusu
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = Vurgula
 markup-tool-note = Not
@@ -52,8 +47,6 @@ markup-tool-note = Not
 markup-tool-sign = İmzala
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = Karart
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = Uygula
 markup-apply-redactions = Karartmaları uygula
 markup-shape-style = Şekil stili
 markup-border-color = Kenarlık rengi
@@ -61,7 +54,6 @@ markup-fill-color = Dolgu rengi
 markup-text-style = Metin stili
 markup-text-bold = Kalın
 markup-text-italic = İtalik
-markup-text-box-color = Kutu rengi
 markup-delete = Sil
 markup-undo = Geri al
 markup-redo = Yinele
@@ -155,14 +147,14 @@ signature-no-data-folder = veri klasörü yok: HOME ayarlanmamış
 signature-removing-stopped = kaldırma durdu
 signature-saving-stopped = kaydetme durdu
 signature-reading-stopped = okuma durdu
-signature-not-an-image = bu dosya prev'in okuyabileceği bir resim değil
+signature-not-an-image = bu dosya Cove'in okuyabileceği bir resim değil
 signature-no-frames = resimde hiç kare yok
 signature-not-found = resimde imza bulunamadı
 
 ## Dragging
 
 drag-pages-need-document = Sayfalar bir belgenin üzerine bırakılabilir.
-drag-image-unsupported = prev bu resmi açamıyor.
+drag-image-unsupported = Cove bu resmi açamıyor.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = Alan sürüklenemedi: { $error }
 drag-pages-failed = Sayfalar sürüklenemedi: { $error }
@@ -176,14 +168,11 @@ drag-file-page-range = { $name } (sayfa { $first }–{ $last })
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = Resim
-# Asked when PDF files are dropped on a document's page. $name is a
-# file name; $count is 2 or more.
-}
 
 ## PDF window
 
 pdf-opening = Açılıyor…
-pdf-open-failed = prev bu belgeyi açamıyor
+pdf-open-failed = Cove bu belgeyi açamıyor
 pdf-no-pages = Belgede hiç sayfa yok.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = belge kapandı
@@ -308,8 +297,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Önceki sürümler silinemedi: { $error }
 pages-redact-title = Karartmalar uygulansın mı?
 pages-redact-body = { $count ->
-    [one] İşaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaret siyah bir kutuya dönüşür. Bu işlem geri alınamaz ve prev'in sakladığı bu dosyanın önceki sürümleri silinir.
-   *[other] { $count } işaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaretler siyah kutulara dönüşür. Bu işlem geri alınamaz ve prev'in sakladığı bu dosyanın önceki sürümleri silinir.
+    [one] İşaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaret siyah bir kutuya dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
+   *[other] { $count } işaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaretler siyah kutulara dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
 }
 # Button that applies redactions.
 pages-redact-apply = Uygula
@@ -362,8 +351,8 @@ pages-export-stopped = dışa aktarma durdu
 app-start-open = Aç…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: bu görüntüleyici henüz hazır değil.
-app-cannot-open = prev bu tür dosyaları açamıyor.
-app-cannot-read = prev bu dosyayı okuyamıyor: { $error }
+app-cannot-open = Cove bu tür dosyaları açamıyor.
+app-cannot-read = Cove bu dosyayı okuyamıyor: { $error }
 app-kind-pdf = PDF belgesi
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format } resmi
@@ -418,7 +407,6 @@ dialog-filter-svg = SVG çizimleri
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = İmzalar klasörünü seçin
 dialog-choose-versions = Sürüm geçmişi klasörünü seçin
-dialog-choose-bookmarks = Yer işaretleri dosyasını seçin
 
 ## Command line
 
@@ -453,7 +441,6 @@ settings-appearance-system = Sistem
 settings-appearance-light = Açık
 settings-appearance-dark = Koyu
 settings-system-accent-note = Renkler sistemin vurgu renginden oluşturulur.
-settings-system-accent-none = Sistemin vurgu rengi yok, bu yüzden prev aşağıda seçilen rengi kullanıyor.
 settings-accent-chosen-note = Renkler aşağıda seçilen renkten oluşturulur.
 settings-animations = Animasyonlar
 settings-animations-note = Kayan çubuklar, paneller ve sayfalar ile yumuşakça belirip kaybolan menüler ve iletişim kutuları.
@@ -467,14 +454,14 @@ settings-storage-bookmarks = Yer işaretleri dosyası
 settings-storage-apply = Uygula
 settings-storage-choose = Seç…
 # $file is where the settings file is.
-settings-storage-note = Eski bir konumda saklanan dosyalar orada kalır; kullanmaya devam etmek için onları yeni konuma taşıyın. prev uygulama ayarları { $file } dosyasına kaydedilir.
+settings-storage-note = Eski bir konumda saklanan dosyalar orada kalır; kullanmaya devam etmek için onları yeni konuma taşıyın. Cove uygulama ayarları { $file } dosyasına kaydedilir.
 settings-save-failed = Ayarlar kaydedilemedi: { $error }
 settings-no-location = Ayarlar için konum yok: HOME ayarlanmamış
-settings-full-path = ~/Documents/prev gibi tam bir yol kullanın.
+settings-full-path = ~/Documents/Cove gibi tam bir yol kullanın.
 settings-path-is-folder = { $path } bir klasör, dosya değil.
 settings-folder-missing = { $path } adlı bir klasör yok. Önce oluşturun ya da bir klasör seçin.
 settings-path-is-file = { $path } bir dosya, klasör değil.
-settings-cannot-write = prev, { $path } konumuna yazamıyor: { $error }.
+settings-cannot-write = Cove, { $path } konumuna yazamıyor: { $error }.
 
 ## Export dialog
 
@@ -486,8 +473,6 @@ export-quality = Kalite
 export-size = Boyut
 # Button that goes on to choose where to save the export.
 export-choose = Dışa Aktar…
-export-menu-export = Dışa Aktar…
-export-menu-print = Yazdır…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (kayıpsız)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -513,9 +498,6 @@ export-stopped = dışa aktarma durdu
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = İşaretleme içeren resimler düzenlenemez. İşaretlemeyi korumak için dışa aktarın ya da işaretlemeyi silip işaretleme çubuğunu kapatın.
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = yükleme durdu
 image-reverting-stopped = geri döndürme durdu
@@ -529,7 +511,6 @@ image-keep-original-failed = Orijinal sürüm saklanamadı: { $error }
 image-save-failed = { $path } kaydedilemedi: { $error }
 image-markup-start-failed = İşaretleme başlatılamadı: { $error }
 image-cannot-edit = Animasyonlar ve SVG çizimleri düzenlenemez.
-image-cannot-mark-up = Animasyonlar ve SVG çizimleri işaretlenemez.
 image-mark-up-wait = Düzenlemenin bitmesini bekleyin, sonra işaretleyin.
 image-crop-needs-selection = Önce bir seçim sürükleyin (Seç aracı), sonra kırpın.
 image-size-needed = Piksel cinsinden bir genişlik ve yükseklik girin.
@@ -540,7 +521,7 @@ image-cannot-export-animation = Animasyonlar henüz dışa aktarılamıyor.
 image-drop-pages = Sayfalar bir belgenin üzerine bırakılabilir.
 image-drag-failed = Sürükleme başlatılamadı.
 image-picture-save-failed = Resim, İndirilenler klasörünüze kaydedilemedi.
-image-open-failed = prev bu resmi açamıyor
+image-open-failed = Cove bu resmi açamıyor
 image-opening = Açılıyor…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = Ad, biçimle eşleşmiyor
@@ -619,7 +600,7 @@ image-close-anyway = Yine de Kapat
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = okuma durdu
-markdown-read-failed = prev bu dosyayı okuyamıyor
+markdown-read-failed = Cove bu dosyayı okuyamıyor
 markdown-draw-failed = Belge çizilemedi
 # Under the export's size choices.
 markdown-export-size = Belgenin tamamı, { $width } × { $height } piksel
@@ -720,7 +701,7 @@ error-exif-malformed = EXIF verileri hatalı biçimlendirilmiş
 error-settings-read = ayarlar okunamıyor: { $detail }
 error-settings-invalid = geçersiz ayarlar: { $detail }
 error-remove-location = konum kaldırılamadı: { $error }
-error-location-unsupported = konum bilgisi JPEG, PNG, WebP ve TIFF dosyalarından kaldırılabilir
+error-location-unsupported = konum bilgisi JPEG, PNG, HEIC, WebP ve TIFF dosyalarından kaldırılabilir
 error-xmp-unsupported = anahtar sözcükler ve açıklamalar yalnızca JPEG, PNG ve WebP dosyalarına kaydedilebilir
 
 ## Formats
@@ -729,13 +710,13 @@ error-xmp-unsupported = anahtar sözcükler ve açıklamalar yalnızca JPEG, PNG
 format-camera-raw = Kamera RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = prev Hakkında
+menu-about = Cove Hakkında
 menu-settings = Ayarlar…
 menu-services = Hizmetler
-menu-hide = prev'i Gizle
+menu-hide = Cove'i Gizle
 menu-hide-others = Diğerlerini Gizle
 menu-show-all = Tümünü Göster
-menu-quit = prev'den Çık
+menu-quit = Cove'den Çık
 menu-file = Dosya
 menu-open = Aç…
 menu-clear-recent = Menüyü Boşalt
@@ -755,8 +736,6 @@ menu-find-next = Sonrakini Bul
 menu-find-previous = Öncekini Bul
 menu-view = Görüntü
 menu-hide-sidebar = Kenar Çubuğunu Gizle
-menu-thumbnails = Küçük Resimler
-menu-contents = İçindekiler
 menu-notes = Vurgular ve Notlar
 menu-bookmarks = Yer İşaretleri
 menu-zoom-in = Yakınlaştır
@@ -766,7 +745,6 @@ menu-zoom-to-fit = Sığacak Şekilde Yakınlaştır
 menu-inspector = Denetçiyi Göster
 menu-slideshow = Slayt Gösterisi
 menu-full-screen = Tam Ekrana Geç
-menu-exit-full-screen = Tam Ekrandan Çık
 menu-go = Git
 menu-next-page = Sonraki Sayfa
 menu-previous-page = Önceki Sayfa
@@ -790,40 +768,28 @@ menu-bring-all-to-front = Tümünü Öne Getir
 settings-tab-general = Genel
 settings-tab-agents = Ajanlar
 settings-allow-outside-control = Dışarıdan denetime izin ver
-settings-allow-outside-control-note = Yapay zekâ ajanları, prev --mcp aracılığıyla prev'deki dosyalarınızı okuyup değiştirebilir. prev her yeni ajandan önce sorar.
+settings-allow-outside-control-note = Yapay zekâ ajanları, prev --mcp aracılığıyla Cove'deki dosyalarınızı okuyup değiştirebilir. Cove her yeni ajandan önce sorar.
 # $agents is a list of agent names.
 settings-allowed-agents = İzin verilenler: { $agents }
 settings-forget-agents = Unut
 # $agent is the agent's name.
-agent-prompt-title = { $agent } prev'i denetleyebilsin mi?
-agent-prompt-body = { $agent }, açık dosyalarınızı okuyup değiştirmek için prev'in dışarıdan denetimini kullanmak istiyor. Dışarıdan denetimi Ayarlar'dan kapatabilirsiniz.
+agent-prompt-title = { $agent } Cove'i denetleyebilsin mi?
+agent-prompt-body = { $agent }, açık dosyalarınızı okuyup değiştirmek için Cove'in dışarıdan denetimini kullanmak istiyor. Dışarıdan denetimi Ayarlar'dan kapatabilirsiniz.
 agent-prompt-allow = İzin ver
 agent-prompt-deny = İzin verme
 settings-ask-before-note = Bir ajan şunları yapmadan önce sor:
 settings-ask-reading = Dosya okuma
 settings-ask-viewing = Görünümü veya bir pencereyi değiştirme
 settings-ask-marking-up = Dosyaya işaretleme ekleme
-settings-ask-editing = Dosya düzenleme
-settings-ask-signing = Dosya imzalama
-settings-ask-redacting = Karartmaları uygulama
-settings-ask-exporting = Dosyayı dışa aktarma
-settings-ask-printing = Dosyayı yazdırma
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent } bu dosyayı okuyabilsin mi?
 agent-ask-view = { $agent } görünümü değiştirebilsin mi?
 agent-ask-markup = { $agent } bu dosyaya işaretleme ekleyebilsin mi?
-agent-ask-edit = { $agent } bu dosyayı düzenleyebilsin mi?
-agent-ask-sign = { $agent } bu dosyayı imzalayabilsin mi?
-agent-ask-redact = { $agent } karartmaları uygulayabilsin mi?
-agent-ask-export = { $agent } bu dosyayı dışa aktarabilsin mi?
-agent-ask-print = { $agent } bu dosyayı yazdırabilsin mi?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent }, “{ $tool }” aracını kullanmak istiyor. prev'in neleri soracağını Ayarlar'dan seçebilirsiniz.
-agent-ask-final = Bu işlem geri alınamaz.
+agent-ask-body = { $agent }, “{ $tool }” aracını kullanmak istiyor. Cove'in neleri soracağını Ayarlar'dan seçebilirsiniz.
 
 ## The assistant
 settings-tab-assistant = Asistan
-settings-assistant-note = Asistan panelinin konuşabildiği modeller. Anahtarlar sistemin kimlik bilgisi deposunda saklanır.
 settings-assistant-none = Henüz model yok. Aşağıdan bir tane ekleyin: Ollama'nınki gibi yerel bir model bu bilgisayarda kalır; bulut modeli ise sağlayıcısından alınan bir API anahtarı gerektirir.
 settings-assistant-in-use = Kullanımda
 settings-assistant-use = Kullan
@@ -851,7 +817,7 @@ settings-assistant-change-key = Anahtarı değiştir
 settings-assistant-key-refused = { $provider } bu anahtarı reddetti. Anahtarın eksiksiz ve doğru hesaptan kopyalandığını kontrol edin.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } şu adreste çalışıyor: { $address }
-settings-assistant-no-server = prev bu bilgisayarda çalışan bir { $provider } bulamadı. Başlatın ya da adresini aşağıya girin.
+settings-assistant-no-server = Cove bu bilgisayarda çalışan bir { $provider } bulamadı. Başlatın ya da adresini aşağıya girin.
 settings-assistant-get-server = { $provider } indir
 settings-assistant-look-again = Yeniden ara
 # Shows the address field, to use a server on another computer.
@@ -907,7 +873,7 @@ assistant-problem-rate-said = { $provider } yavaşlamanızı istiyor: { $message
 assistant-problem-credit = { $provider } hesapta kredi olmadığını bildiriyor. Yeni bir hesabın anahtarının çalışması için önce { $provider } sitesinden kredi satın alınması gerekir; ardından yeniden deneyin.
 assistant-problem-model = { $provider } üzerinde { $model } adında bir model yok. Adını Ayarlar'dan kontrol edin.
 assistant-problem-unavailable = { $provider } meşgul ya da sorun yaşıyor. Birazdan yeniden deneyin.
-assistant-problem-unreachable = prev, { $provider } hizmetine ulaşamadı. Bağlantınızı ya da sunucunun çalışıp çalışmadığını kontrol edin.
+assistant-problem-unreachable = Cove, { $provider } hizmetine ulaşamadı. Bağlantınızı ya da sunucunun çalışıp çalışmadığını kontrol edin.
 assistant-problem-refused = { $model } yanıt vermeyi reddetti.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } yanıt vermedi: { $message }

@@ -6,10 +6,12 @@
 //! when the pointer is over something a pinch zooms, and only then is the
 //! scroll sent.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static ZOOMS: AtomicBool = AtomicBool::new(false);
+/// The pointer position `ZOOMS` was last said of, as the bits of its x and y.
+static ZOOMS_AT: AtomicU64 = AtomicU64::new(0);
 static WHEEL_ZOOM_ALLOWED: AtomicBool = AtomicBool::new(true);
 static PINCH_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -18,12 +20,23 @@ static PINCH_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// coasting with `NSEventPhase::None`) will not hijack into Command-scroll zoom.
 const PLAIN_SCROLL_COOLDOWN: Duration = Duration::from_millis(380);
 
-/// Sets whether the pointer is over something a pinch zooms.
-pub fn set_zooms(zooms: bool) {
-    ZOOMS.store(zooms, Ordering::Relaxed);
+/// Says whether the pointer, moved to `at` in its window, is over something a
+/// pinch zooms. Two pages side by side each hear the same move: the one the
+/// pointer is not over cannot take back what the other just said of it.
+pub fn set_zooms_at([x, y]: [f32; 2], zooms: bool) {
+    let at = u64::from(x.to_bits()) << 32 | u64::from(y.to_bits());
+    let moved = ZOOMS_AT.swap(at, Ordering::Relaxed) != at;
+    if zooms || moved {
+        ZOOMS.store(zooms, Ordering::Relaxed);
+    }
 }
 
-pub(crate) fn zooms() -> bool {
+/// The pointer left the window, or its last position no longer counts.
+pub fn clear_zooms() {
+    ZOOMS.store(false, Ordering::Relaxed);
+}
+
+pub fn zooms() -> bool {
     ZOOMS.load(Ordering::Relaxed)
 }
 
@@ -57,7 +70,7 @@ pub fn pinch_active() -> bool {
 /// into zoom.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScrollZoomGate {
-    started_without_command: bool,
+    command_stroke: bool,
     plain_stream_active: bool,
     last_plain_event: Option<Instant>,
 }
@@ -87,23 +100,20 @@ impl ScrollZoomGate {
         const BEGAN: usize = 1;
         const ENDED: usize = 8;
         const CANCELLED: usize = 16;
-        const MAY_BEGIN: usize = 32;
 
         // Trackpad momentum deceleration must NEVER zoom. Keep extending the
         // cooldown timestamp so late-arriving coast ticks also stay blocked.
         if momentum_phase != 0 {
             self.last_plain_event = Some(now);
             self.plain_stream_active = true;
-            if (momentum_phase & (ENDED | CANCELLED)) != 0 {
-                self.started_without_command = false;
-            }
+            self.command_stroke = false;
             return false;
         }
 
         // Phase-less scroll events (discrete mouse wheels, smooth-scroll mice,
         // or synthetic inertia from tools like Mac Mouse Fix / Logi Options+).
         if touch_phase == 0 {
-            self.started_without_command = false;
+            self.command_stroke = false;
             if !command_held {
                 self.plain_stream_active = true;
                 self.last_plain_event = Some(now);
@@ -114,9 +124,8 @@ impl ScrollZoomGate {
                     .last_plain_event
                     .is_some_and(|t| now.saturating_duration_since(t) < PLAIN_SCROLL_COOLDOWN)
             {
-                // Still coasting from a plain scroll; keep extending while
-                // events continue arriving within the cooldown window.
-                self.last_plain_event = Some(now);
+                // Still coasting from a plain scroll. A wheel turned with
+                // Command held never extends the wait, or it would not end.
                 return false;
             }
             self.plain_stream_active = false;
@@ -124,23 +133,23 @@ impl ScrollZoomGate {
         }
 
         // Active trackpad touch gesture.
-        if (touch_phase & (MAY_BEGIN | BEGAN)) != 0 {
-            self.started_without_command = !command_held;
+        if (touch_phase & BEGAN) != 0 {
+            self.command_stroke = command_held;
             if command_held {
                 // Deliberate new two-finger gesture begun WITH Command held.
                 self.plain_stream_active = false;
             }
         }
         if !command_held {
-            self.started_without_command = true;
+            self.command_stroke = false;
             self.plain_stream_active = true;
             self.last_plain_event = Some(now);
-        } else if self.started_without_command {
+        } else if !self.command_stroke {
             self.last_plain_event = Some(now);
         }
-        let allowed = !self.started_without_command;
+        let allowed = self.command_stroke;
         if (touch_phase & (ENDED | CANCELLED)) != 0 {
-            self.started_without_command = false;
+            self.command_stroke = false;
         }
         allowed
     }
@@ -150,6 +159,19 @@ impl ScrollZoomGate {
 mod tests {
     use super::{PLAIN_SCROLL_COOLDOWN, ScrollZoomGate};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_steadily_turned_wheel_zooms_soon_after_a_scroll() {
+        let mut gate = ScrollZoomGate::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert!(!gate.allows_command_zoom_at(0, 0, false, at(0)));
+        let zooms: Vec<bool> = (1..=10)
+            .map(|turn| gate.allows_command_zoom_at(0, 0, true, at(turn * 100)))
+            .collect();
+        assert_eq!(zooms[..3], [false; 3]);
+        assert_eq!(zooms[3..], [true; 7]);
+    }
 
     #[test]
     fn momentum_after_scroll_never_zooms_when_command_pressed() {

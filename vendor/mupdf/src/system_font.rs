@@ -1,9 +1,10 @@
 //! The fonts of the Mac, for PDFs that name one without carrying it.
 
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::mem::ManuallyDrop;
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use font_kit::family_name::FamilyName;
 use font_kit::handle::Handle;
@@ -20,9 +21,9 @@ pub(crate) unsafe extern "C" fn load_system_font(
     italic: c_int,
     needs_exact_metrics: c_int,
 ) -> *mut fz_font {
-    // SAFETY: MuPDF passes a C string.
-    let name = unsafe { CStr::from_ptr(name) };
-    found(|| by_name(name, bold != 0, italic != 0, needs_exact_metrics != 0))
+    // SAFETY: MuPDF passes a C string, or null.
+    let name = unsafe { font_name(name) };
+    found(|| by_name(name?, bold != 0, italic != 0, needs_exact_metrics != 0))
 }
 
 pub(crate) unsafe extern "C" fn load_system_cjk_font(
@@ -31,9 +32,17 @@ pub(crate) unsafe extern "C" fn load_system_cjk_font(
     ordering: c_int,
     serif: c_int,
 ) -> *mut fz_font {
-    // SAFETY: MuPDF passes a C string.
-    let name = unsafe { CStr::from_ptr(name) };
-    found(|| by_name(name, false, false, false).or_else(|| east_asian(ordering, serif != 0)))
+    // SAFETY: MuPDF passes a C string, or null.
+    let name = unsafe { font_name(name) };
+    found(|| {
+        name.and_then(|name| by_name(name, false, false, false))
+            .or_else(|| east_asian(ordering, serif != 0))
+    })
+}
+
+unsafe fn font_name<'a>(name: *const c_char) -> Option<&'a CStr> {
+    // SAFETY: checked for null here, and otherwise the caller's to promise.
+    (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) })
 }
 
 /// Hands MuPDF the font, or null. A panic must not reach its C code, which
@@ -46,9 +55,39 @@ fn found(find: impl FnOnce() -> Option<Font> + std::panic::UnwindSafe) -> *mut f
 }
 
 fn by_name(name: &CStr, bold: bool, italic: bool, needs_exact_metrics: bool) -> Option<Font> {
-    let mut name = name.to_str().ok().filter(|name| !name.is_empty())?;
+    let name = name.to_str().ok().filter(|name| !name.is_empty())?;
+    let handle = matching(name, bold, italic)?;
+    let (Handle::Path { font_index, .. } | Handle::Memory { font_index, .. }) = handle;
+    let loaded = handle.load().ok()?;
+    let family = CString::new(loaded.family_name()).ok()?;
+    let data = loaded.copy_font_data()?;
+    let font = Font::from_bytes(&family, font_index as i32, &data).ok()?;
+    let exact = (!bold || font.is_bold()) && (!italic || font.is_italic());
+    (exact || !needs_exact_metrics).then_some(font)
+}
+
+/// Where the Mac keeps the font it has for `name`. MuPDF asks again for every
+/// PDF, and searching the Mac's fonts is slow, so what was found is kept. A
+/// font that was missing is looked for each time, as it may be added.
+fn matching(name: &str, bold: bool, italic: bool) -> Option<Handle> {
+    type Wanted = (String, bool, bool);
+    static FOUND: Mutex<BTreeMap<Wanted, Handle>> = Mutex::new(BTreeMap::new());
+    let known = || FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    let wanted = (name.to_owned(), bold, italic);
+    if let Some(handle) = known().get(&wanted) {
+        // A font removed since is searched for again.
+        if !matches!(handle, Handle::Path { path, .. } if !path.exists()) {
+            return Some(handle.clone());
+        }
+    }
+    let handle = search(name, bold, italic)?;
+    known().insert(wanted, handle.clone());
+    Some(handle)
+}
+
+fn search(mut name: &str, bold: bool, italic: bool) -> Option<Handle> {
     let source = SystemSource::new();
-    let handle = source
+    source
         .select_by_postscript_name(name)
         .or_else(|_| {
             for suffix in ["MT", "PS", "IdentityH"] {
@@ -63,14 +102,7 @@ fn by_name(name: &CStr, bold: bool, italic: bool, needs_exact_metrics: bool) -> 
             }
             source.select_best_match(&[FamilyName::Title(name.to_owned())], &looks)
         })
-        .ok()?;
-    let (Handle::Path { font_index, .. } | Handle::Memory { font_index, .. }) = handle;
-    let loaded = handle.load().ok()?;
-    let family = CString::new(loaded.family_name()).ok()?;
-    let data = loaded.copy_font_data()?;
-    let font = Font::from_bytes(&family, font_index as i32, &data).ok()?;
-    let exact = (!bold || font.is_bold()) && (!italic || font.is_italic());
-    (exact || !needs_exact_metrics).then_some(font)
+        .ok()
 }
 
 /// Songti and Heiti do not load here. Hiragino Sans GB has the simplified and
@@ -103,4 +135,20 @@ fn east_asian(ordering: c_int, serif: bool) -> Option<Font> {
         })
         .as_ref()?;
     Font::from_static(name, *index as i32, data).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_without_a_name_is_none_unless_its_writing_is_known() {
+        let font =
+            |ordering| unsafe { load_system_cjk_font(ptr::null_mut(), ptr::null(), ordering, 0) };
+        assert!(unsafe { load_system_font(ptr::null_mut(), ptr::null(), 0, 0, 0) }.is_null());
+        assert!(font(-1).is_null());
+        let japanese = font(FZ_ADOBE_JAPAN as c_int);
+        assert!(!japanese.is_null());
+        unsafe { fz_drop_font(crate::context(), japanese) };
+    }
 }

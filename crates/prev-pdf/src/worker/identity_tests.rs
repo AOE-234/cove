@@ -4,7 +4,7 @@ use crate::annotation::{Annotation, Kind, new_id};
 use crate::mupdf_engine::MupdfEngine;
 use futures::executor::block_on;
 
-fn sample_pdf() -> Vec<u8> {
+pub(super) fn sample_pdf() -> Vec<u8> {
     let mut doc = crate::PictureDocument::new();
     let bitmap = Bitmap {
         width: 8,
@@ -122,6 +122,22 @@ fn rename_stopped_latches_writes_stopped_on_worker() {
         }))))
         .unwrap();
     assert_eq!(stopped, RenameMove::Stopped("swap detected".into()));
+
+    // A rejected edit does not invent a grade that needs recovery.
+    assert!(flatten(block_on(handle.pages(PageEdit::Remove(vec![0])))).is_err());
+    assert_eq!(
+        flatten(block_on(
+            handle.save(Box::new(|_| Err("unexpected write".into())))
+        )),
+        Ok(())
+    );
+    assert!(flatten(block_on(handle.edit(0, Edit::Remove("missing".into())))).is_err());
+    assert_eq!(
+        flatten(block_on(
+            handle.save(Box::new(|_| Err("unexpected write".into())))
+        )),
+        Ok(())
+    );
 
     // A later edit and save must refuse with WritesStopped(Failed) without calling Writer.
     let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(10.0, 10.0, 40.0, 40.0));

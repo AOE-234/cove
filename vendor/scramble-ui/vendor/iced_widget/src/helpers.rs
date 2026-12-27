@@ -6,8 +6,6 @@ use crate::core;
 use crate::core::theme;
 use crate::core::widget::operation;
 use crate::core::{Element, Length, Size, Widget};
-use crate::overlay;
-use crate::pick_list::{self, PickList};
 use crate::scrollable::{self, Scrollable};
 use crate::slider::{self, Slider};
 use crate::text::{self, Text};
@@ -16,10 +14,8 @@ use crate::text_input::{self, TextInput};
 use crate::toggler::{self, Toggler};
 use crate::tooltip::{self, Tooltip};
 use crate::{
-    Column, MouseArea, Pin, Responsive, Row, Sensor, Space, Stack, Themer,
+    Column, MouseArea, Pin, Responsive, Row, Sensor, Space, Themer,
 };
-
-use std::borrow::Borrow;
 
 pub use crate::table::table;
 
@@ -223,18 +219,6 @@ where
     Renderer: core::Renderer,
 {
     Row::with_children(children)
-}
-
-/// Creates a new [`Stack`] with the given children.
-///
-/// [`Stack`]: crate::Stack
-pub fn stack<'a, Message, Theme, Renderer>(
-    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
-) -> Stack<'a, Message, Theme, Renderer>
-where
-    Renderer: core::Renderer,
-{
-    Stack::with_children(children)
 }
 
 /// Wraps the given widget and captures any mouse button presses inside the bounds of
@@ -846,86 +830,6 @@ where
     Theme: slider::Catalog + 'a,
 {
     Slider::new(range, value, on_change)
-}
-
-/// Creates a new [`PickList`].
-///
-/// Pick lists display a dropdown list of selectable options.
-///
-/// # Example
-/// ```no_run
-/// # mod iced { pub mod widget { pub use iced_widget::*; } pub use iced_widget::Renderer; pub use iced_widget::core::*; }
-/// # pub type Element<'a, Message> = iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_widget::Renderer>;
-/// #
-/// use iced::widget::pick_list;
-///
-/// struct State {
-///    favorite: Option<Fruit>,
-/// }
-///
-/// #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// enum Fruit {
-///     Apple,
-///     Orange,
-///     Strawberry,
-///     Tomato,
-/// }
-///
-/// #[derive(Debug, Clone)]
-/// enum Message {
-///     FruitSelected(Fruit),
-/// }
-///
-/// fn view(state: &State) -> Element<'_, Message> {
-///     let fruits = [
-///         Fruit::Apple,
-///         Fruit::Orange,
-///         Fruit::Strawberry,
-///         Fruit::Tomato,
-///     ];
-///
-///     pick_list(
-///         fruits,
-///         state.favorite,
-///         Message::FruitSelected,
-///     )
-///     .placeholder("Select your favorite fruit...")
-///     .into()
-/// }
-///
-/// fn update(state: &mut State, message: Message) {
-///     match message {
-///         Message::FruitSelected(fruit) => {
-///             state.favorite = Some(fruit);
-///         }
-///     }
-/// }
-///
-/// impl std::fmt::Display for Fruit {
-///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-///         f.write_str(match self {
-///             Self::Apple => "Apple",
-///             Self::Orange => "Orange",
-///             Self::Strawberry => "Strawberry",
-///             Self::Tomato => "Tomato",
-///         })
-///     }
-/// }
-/// ```
-pub fn pick_list<'a, T, L, V, Message, Theme, Renderer>(
-    options: L,
-    selected: Option<V>,
-    on_selected: impl Fn(T) -> Message + 'a,
-) -> PickList<'a, T, L, V, Message, Theme, Renderer>
-where
-    T: ToString + PartialEq + Clone + 'a,
-    L: Borrow<[T]> + 'a,
-    V: Borrow<T> + 'a,
-    Message: Clone,
-    Theme: pick_list::Catalog + overlay::menu::Catalog,
-    Renderer: core::text::Renderer,
-{
-    PickList::new(options, selected, on_selected)
 }
 
 /// Creates some empty [`Space`] with no size.

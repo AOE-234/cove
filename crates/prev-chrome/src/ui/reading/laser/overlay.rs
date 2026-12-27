@@ -130,10 +130,14 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         };
         // The PDF and image canvases normally arm native pinch zoom on hover.
         // They do not see a move consumed here, so retain that routing.
-        if page_gesture && matches!(event, Mouse(mouse::Event::CursorMoved { .. })) {
-            winit::platform::pinch::set_zooms(self.pinch_zoom && cursor.is_over(bounds));
+        if page_gesture && let Mouse(mouse::Event::CursorMoved { position }) = event {
+            let zooms = self.pinch_zoom && cursor.is_over(bounds);
+            winit::platform::pinch::set_zooms_at((*position).into(), zooms);
         }
         if page_gesture {
+            if let Some(split) = &self.split {
+                split.pointed.note(event, cursor.position());
+            }
             shell.capture_event();
         }
         if self.paused {

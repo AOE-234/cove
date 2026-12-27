@@ -5,6 +5,36 @@ use prev_store::versions::{Version, VersionStore};
 use ui::reading::versions::{self, Sheet};
 
 impl PdfWindow {
+    /// Drops the lists and open menus that belong to the document shown.
+    pub(super) fn forget_shown_document(&mut self) {
+        self.viewer_generation += 1;
+        self.outline_loaded = false;
+        self.notes_current_at = None;
+        self.notes.clear();
+        self.redaction_marks = 0;
+        self.clear_redact_confirm();
+        self.editing_bookmark = None;
+        self.context = None;
+        self.note_color_strip = None;
+        self.note_custom_picker = None;
+    }
+
+    /// The version put back asks for its password, as the file did when opened.
+    pub(super) fn lock_reverted(&mut self, handle: DocumentHandle) {
+        self.last_known_stamp = handle.last_stamp();
+        self.forget_shown_document();
+        if self.split_viewer.take().is_some() && !self.pairing.paired {
+            self.reading.linked = Default::default();
+            self.reading.pane = Default::default();
+        }
+        self.split_drag_start = None;
+        self.state = State::Locked {
+            handle,
+            password: String::new(),
+            wrong: false,
+        };
+    }
+
     pub fn can_revert(&self) -> bool {
         !self.image_mode
             && matches!(self.state, State::Ready(_))
@@ -105,6 +135,8 @@ impl PdfWindow {
             return Task::none();
         }
         let Some(stamp) = self.last_known_stamp else {
+            self.revert = None;
+            self.notice = Some(crate::fl!("image-reverting-stopped"));
             return Task::none();
         };
         self.revert = Some(Sheet::Reverting);

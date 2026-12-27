@@ -95,6 +95,9 @@ fn rewrite(source: &exif::Exif, encoded: Option<&[u8]>) -> Option<Vec<u8>> {
     let others = source.fields().filter(|field| match field.tag {
         // Maker notes can contain a second, camera-specific preview.
         Tag::MakerNote | Tag(Context::Tiff, XMP) => false,
+        // A resize can outgrow a camera's SHORT field. The new image header
+        // gives the actual dimensions, just as for HEIC.
+        Tag::PixelXDimension | Tag::PixelYDimension => false,
         Tag(Context::Tiff, 34675) => match &field.value {
             Value::Byte(p) | Value::Undefined(p, _) => p.get(16..20) == Some(b"RGB "),
             _ => false,
@@ -364,4 +367,18 @@ mod tests {
         assert!(saved.windows(12).any(|s| s == b"ExposureTime"));
         assert!(image::load_from_memory(&saved).is_ok());
     }
+}
+
+#[test]
+fn edited_exif_does_not_describe_the_old_pixel_dimensions() {
+    let old = Field {
+        tag: Tag::PixelXDimension,
+        ifd_num: In::PRIMARY,
+        value: Value::Short(vec![640]),
+    };
+    let original = write(None, std::iter::once(&old), true).unwrap();
+    let new = Reader::new()
+        .read_raw(edited_exif(&original).unwrap())
+        .unwrap();
+    assert!(new.get_field(Tag::PixelXDimension, In::PRIMARY).is_none());
 }

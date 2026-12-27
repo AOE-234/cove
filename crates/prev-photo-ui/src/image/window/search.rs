@@ -230,7 +230,11 @@ impl ImageWindow {
             return Task::none();
         };
         let b = hit.bounds();
-        self.show_centered(Some((zoom, ((b.x0 + b.x1) * 0.5, (b.y0 + b.y1) * 0.5))))
+        let middle = ((b.x0 + b.x1) * 0.5, (b.y0 + b.y1) * 0.5);
+        if self.fit == Fit::Width {
+            return self.center_photo(middle);
+        }
+        self.show_centered(Some((zoom, middle)))
     }
 
     pub(super) fn search_status(&self) -> Option<String> {

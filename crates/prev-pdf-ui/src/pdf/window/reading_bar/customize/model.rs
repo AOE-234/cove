@@ -170,14 +170,6 @@ impl<const WIDE: bool> BarLayout<WIDE> {
         !WIDE || !matches!(item, Item::OnePage | Item::TwoPages)
     }
 
-    #[cfg(test)]
-    pub(in crate::pdf::window::reading_bar) fn tray(&self) -> Vec<Item> {
-        Item::ALL
-            .into_iter()
-            .filter(|&item| Self::accepts(item) && self.location(item).is_none())
-            .collect()
-    }
-
     fn parse(left: &[String], middle: &[String], right: &[String]) -> Self {
         let mut seen = Vec::new();
         let mut parse = |keys: &[String]| {

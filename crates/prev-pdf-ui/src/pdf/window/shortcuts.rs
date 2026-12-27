@@ -76,7 +76,7 @@ impl PdfWindow {
                 _ => return Some(Task::none()),
             }
         }
-        if self.customizing.is_some() {
+        if self.is_customizing() {
             if action == Action::Escape {
                 if self.markup_customizing.take().is_none()
                     && let Some(state) = &mut self.customizing
@@ -113,6 +113,25 @@ impl PdfWindow {
                 _ if is_window_action(action) => None,
                 _ => Some(Task::none()),
             };
+        }
+        let edit = matches!(
+            action,
+            Action::Undo
+                | Action::Redo
+                | Action::Paste
+                | Action::Page(_)
+                | Action::InsertPagesFromFile
+                | Action::InsertBlankPage
+                | Action::RotateLeft
+                | Action::RotateRight
+                | Action::Crop
+        );
+        let naming = self.page_input.is_some() || self.editing_note_folder.is_some();
+        if naming && (edit || matches!(action, Action::ToggleBookmark | Action::Sharpen)) {
+            return Some(Task::none());
+        }
+        if self.sheet_open() && action != Action::Escape && (edit || self.name_popover.is_none()) {
+            return (!is_window_action(action)).then(Task::none);
         }
         self.dispatch_shortcut(action)
     }
@@ -163,7 +182,8 @@ impl PdfWindow {
                 let page = viewer.current;
                 self.viewer_update(PdfMessage::RecognizePageText(page))
             }
-            Action::Save => self.save_everything(),
+            Action::Sharpen if self.slideshow.is_none() => self.sharpen_page(),
+            Action::Save => self.save_or_export(),
             Action::Rename => self.update(Message::ToggleNamePopover),
             Action::RevealInFinder => self.update(Message::RevealInFinder),
             Action::RevertTo => self.update(Message::Revert(RevertMessage::Open)),
@@ -189,11 +209,11 @@ impl PdfWindow {
             Action::ShowAllResults if self.slideshow.is_none() => self.show_results(),
             Action::FindNext => self.viewer_update(PdfMessage::NextMatch),
             Action::FindPrevious => self.viewer_update(PdfMessage::PreviousMatch),
-            Action::ZoomIn => self.viewer_update(PdfMessage::Zoom(Zoom::In)),
-            Action::ZoomOut => self.viewer_update(PdfMessage::Zoom(Zoom::Out)),
-            Action::ActualSize => self.viewer_update(PdfMessage::Zoom(Zoom::ActualSize)),
-            Action::ZoomToFit => self.viewer_update(PdfMessage::Zoom(Zoom::FitPage)),
-            Action::FitWidth => self.viewer_update(PdfMessage::Zoom(Zoom::FitWidth)),
+            Action::ZoomIn => self.zoom_pointed(Zoom::In),
+            Action::ZoomOut => self.zoom_pointed(Zoom::Out),
+            Action::ActualSize => self.zoom_pointed(Zoom::ActualSize),
+            Action::ZoomToFit => self.zoom_pointed(Zoom::FitPage),
+            Action::FitWidth => self.zoom_pointed(Zoom::FitWidth),
             Action::HideSidebar => self.update(Message::ShowSidebar(None)),
             Action::Thumbnails => self.update(Message::ShowSidebar(Some(Sidebar::Thumbnails))),
             Action::Contents => self.update(Message::ShowSidebar(Some(Sidebar::Contents))),
@@ -224,7 +244,7 @@ impl PdfWindow {
                 point: None,
             }),
             Action::LastPage => {
-                let last = viewer.page_count() - 1;
+                let last = viewer.page_count().saturating_sub(1);
                 self.viewer_update(PdfMessage::GoTo {
                     page: last,
                     point: None,
@@ -273,8 +293,8 @@ impl PdfWindow {
         if self.export_dialog.take().is_some() {
             return Some(Task::none());
         }
-        if std::mem::take(&mut self.unsaved_prompt) {
-            return Some(Task::none());
+        if self.unsaved_prompt {
+            return Some(self.unsaved_choice(UnsavedChoice::Cancel));
         }
         if self.name_popover.is_some() {
             return Some(self.update(Message::CloseNamePopover));
@@ -359,15 +379,9 @@ impl PdfWindow {
             && self.editing_bookmark.is_none()
             && self.editing_note_folder.is_none()
             && !self.is_typing_pdf_edit()
-            && self.signature_dialog.is_none()
-            && self.export_dialog.is_none()
-            && self.redact_confirm.is_none()
-            && self.revert.is_none()
-            && !self.unsaved_prompt
+            && !self.sheet_open()
             && self.slideshow.is_none()
-            && self.name_popover.is_none()
-            && self.customizing.is_none()
-            && self.markup_customizing.is_none()
+            && !self.is_customizing()
             && !self.tips
             && self
                 .viewer()
@@ -590,17 +604,12 @@ impl PdfWindow {
     pub(super) fn menu_or_sheet_open(&self) -> bool {
         self.is_customizing()
             || self.tips
-            || self.name_popover.is_some()
+            || self.sheet_open()
             || self.search_dropdown_shown()
             || self.editing_bookmark.is_some()
             || self.search_focused
             || self.page_input.is_some()
             || self.editing_note_folder.is_some()
-            || self.signature_dialog.is_some()
-            || self.export_dialog.is_some()
-            || self.redact_confirm.is_some()
-            || self.revert.is_some()
-            || self.unsaved_prompt
             || self.color_picker.is_some()
             || self.note_custom_picker.is_some()
             || self.menu.is_some()

@@ -27,28 +27,22 @@ settings-appearance = Megjelenés
 settings-colors = Színek
 settings-windows = Ablakok
 settings-default-app = Alapértelmezett alkalmazás
-settings-default-app-label = A fájlokat a prev nyissa meg
+settings-default-app-label = A fájlokat a Cove nyissa meg
 settings-default-app-note-macos = A macOS minden típushoz megerősítést kér: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP és AVIF.
-settings-default-app-status = { $total } fájltípusból { $set } nyílik meg a prevvel.
+settings-default-app-status = { $total } fájltípusból { $set } nyílik meg a Cove-val.
 settings-default-app-button = Beállítás alapértelmezettként
-settings-default-app-no-bundle = Ahhoz, hogy a prev alapértelmezett legyen, a prev.app-ból indítsa el.
-settings-default-app-failed = Nem sikerült a prevet alapértelmezetté tenni: { $error }
+settings-default-app-no-bundle = Ahhoz, hogy a Cove alapértelmezett legyen, a Cove.app-ból indítsa el.
+settings-default-app-failed = Nem sikerült a Cove-ot alapértelmezetté tenni: { $error }
 settings-storage = Tárolás
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Kijelölés
 markup-tool-area = Téglalap alakú kijelölés
-markup-tool-sketch = Vázlat
-markup-tool-draw = Rajzolás
-markup-tool-shapes = Alakzatok
-markup-tool-text-box = Szövegdoboz
 markup-tool-highlight = Kiemelés
 markup-tool-note = Jegyzet
 markup-tool-sign = Aláírás
 markup-tool-redact = Kitakarás
-markup-apply = Alkalmaz
 markup-apply-redactions = Kitakarások alkalmazása
 markup-shape-style = Alakzatstílus
 markup-border-color = Szegély színe
@@ -56,7 +50,6 @@ markup-fill-color = Kitöltés színe
 markup-text-style = Szövegstílus
 markup-text-bold = Félkövér
 markup-text-italic = Dőlt
-markup-text-box-color = A doboz színe
 markup-delete = Törlés
 markup-undo = Visszavonás
 markup-redo = Ismétlés
@@ -129,14 +122,14 @@ signature-no-data-folder = nincs adatmappa: a HOME nincs beállítva
 signature-removing-stopped = az eltávolítás leállt
 signature-saving-stopped = a mentés leállt
 signature-reading-stopped = az olvasás leállt
-signature-not-an-image = a fájl nem olyan kép, amelyet a prev be tud olvasni
+signature-not-an-image = a fájl nem olyan kép, amelyet a Cove be tud olvasni
 signature-no-frames = a képnek nincsenek képkockái
 signature-not-found = a képen nem található aláírás
 
 ## Dragging
 
 drag-pages-need-document = Oldalakat csak dokumentumra lehet ejteni.
-drag-image-unsupported = A prev nem tudja megnyitni ezt a képet.
+drag-image-unsupported = A Cove nem tudja megnyitni ezt a képet.
 drag-area-failed = Nem sikerült áthúzni a területet: { $error }
 drag-pages-failed = Nem sikerült áthúzni az oldalakat: { $error }
 drag-start-failed = Nem sikerült elkezdeni a húzást.
@@ -144,12 +137,11 @@ drag-file-pages = Oldalak
 drag-file-one-page = { $name } ({ $page }. oldal)
 drag-file-page-range = { $name } ({ $first }–{ $last }. oldal)
 drag-file-image = Kép
-}
 
 ## PDF window
 
 pdf-opening = Megnyitás…
-pdf-open-failed = A prev nem tudja megnyitni ezt a dokumentumot
+pdf-open-failed = A Cove nem tudja megnyitni ezt a dokumentumot
 pdf-no-pages = A dokumentumnak nincsenek oldalai.
 pdf-document-closed = a dokumentum bezárult
 pdf-keep-original-failed = nem sikerült megtartani az eredeti változatot: { $error }
@@ -255,8 +247,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Nem sikerült törölni a korábbi változatokat: { $error }
 pages-redact-title = Alkalmazza a kitakarásokat?
 pages-redact-body = { $count ->
-    [one] A kitakarás alatti szöveg, képek és rajzok véglegesen törlődnek a dokumentumból, a kitakarás pedig fekete téglalappá válik. Ez nem vonható vissza, és a fájl prev által megőrzött korábbi változatai is törlődnek.
-   *[other] A kitakarások alatti szöveg, képek és rajzok ({ $count } helyen) véglegesen törlődnek a dokumentumból, a kitakarások pedig fekete téglalapokká válnak. Ez nem vonható vissza, és a fájl prev által megőrzött korábbi változatai is törlődnek.
+    [one] A kitakarás alatti szöveg, képek és rajzok véglegesen törlődnek a dokumentumból, a kitakarás pedig fekete téglalappá válik. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
+   *[other] A kitakarások alatti szöveg, képek és rajzok ({ $count } helyen) véglegesen törlődnek a dokumentumból, a kitakarások pedig fekete téglalapokká válnak. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
 }
 pages-redact-apply = Alkalmaz
 
@@ -299,8 +291,8 @@ pages-export-stopped = az exportálás leállt
 
 app-start-open = Megnyitás…
 app-viewer-missing = { $kind }: ez a megjelenítő még nem készült el.
-app-cannot-open = A prev nem tudja megnyitni ezt a fájltípust.
-app-cannot-read = A prev nem tudja beolvasni ezt a fájlt: { $error }
+app-cannot-open = A Cove nem tudja megnyitni ezt a fájltípust.
+app-cannot-read = A Cove nem tudja beolvasni ezt a fájlt: { $error }
 app-kind-pdf = PDF-dokumentum
 app-kind-image = { $format }-kép
 app-kind-svg = SVG-rajz
@@ -350,7 +342,6 @@ dialog-filter-svg = SVG-rajzok
 dialog-filter-markdown = Markdown-fájlok
 dialog-choose-signatures = Válassza ki az aláírások mappáját
 dialog-choose-versions = Válassza ki a verzióelőzmények mappáját
-dialog-choose-bookmarks = Válassza ki a könyvjelzőfájlt
 
 ## Command line
 
@@ -379,7 +370,6 @@ settings-appearance-system = Rendszer
 settings-appearance-light = Világos
 settings-appearance-dark = Sötét
 settings-system-accent-note = A színek a rendszer kiemelőszínéből készülnek.
-settings-system-accent-none = A rendszernek nincs kiemelőszíne, ezért a prev az alább kiválasztott színt használja.
 settings-accent-chosen-note = A színek az alább kiválasztott színből készülnek.
 settings-animations = Animációk
 settings-animations-note = Becsúszó sávok és panelek, sikló oldalak, valamint lágyan áttűnő menük és párbeszédpanelek.
@@ -392,14 +382,14 @@ settings-storage-versions = Verzióelőzmények mappája
 settings-storage-bookmarks = Könyvjelzőfájl
 settings-storage-apply = Alkalmaz
 settings-storage-choose = Tallózás…
-settings-storage-note = A régi helyen tárolt fájlok ott maradnak; helyezze át őket, ha továbbra is használni szeretné őket. A prev alkalmazás beállításainak helye: { $file }.
+settings-storage-note = A régi helyen tárolt fájlok ott maradnak; helyezze át őket, ha továbbra is használni szeretné őket. A Cove alkalmazás beállításainak helye: { $file }.
 settings-save-failed = Nem sikerült menteni a beállításokat: { $error }
 settings-no-location = Nincs hely a beállítások számára: a HOME nincs beállítva
-settings-full-path = Teljes elérési utat adjon meg, például ~/Documents/prev.
+settings-full-path = Teljes elérési utat adjon meg, például ~/Documents/Cove.
 settings-path-is-folder = Ez mappa, nem fájl: { $path }
 settings-folder-missing = Nincs ilyen mappa: { $path }. Előbb hozza létre, vagy válasszon egy másikat.
 settings-path-is-file = Ez fájl, nem mappa: { $path }
-settings-cannot-write = A prev nem tud írni ide: { $path } – { $error }.
+settings-cannot-write = A Cove nem tud írni ide: { $path } – { $error }.
 
 ## Export dialog
 
@@ -408,8 +398,6 @@ export-format = Formátum
 export-quality = Minőség
 export-size = Méret
 export-choose = Exportálás…
-export-menu-export = Exportálás…
-export-menu-print = Nyomtatás…
 export-format-webp = WebP (veszteségmentes)
 export-format-unknown = kép
 export-quality-low = Alacsony
@@ -426,8 +414,6 @@ export-stopped = az exportálás leállt
 
 ## Image window
 
-image-marked-no-edit = A jelöléseket tartalmazó képek nem szerkeszthetők. A jelölések megtartásához exportálja a képet, vagy törölje a jelöléseket, és zárja be a Jelölés eszközsort.
-
 image-loading-stopped = a betöltés leállt
 image-reverting-stopped = a visszaállítás leállt
 image-rendering-stopped = a megjelenítés leállt
@@ -440,7 +426,6 @@ image-keep-original-failed = Nem sikerült megtartani az eredeti változatot: { 
 image-save-failed = Nem sikerült menteni a fájlt ({ $path }): { $error }
 image-markup-start-failed = Nem sikerült elindítani a jelölést: { $error }
 image-cannot-edit = Animációk és SVG-rajzok nem szerkeszthetők.
-image-cannot-mark-up = Animációkra és SVG-rajzokra nem lehet jelölést tenni.
 image-mark-up-wait = Várja meg, amíg a szerkesztés befejeződik, majd jelöljön.
 image-crop-needs-selection = Előbb húzzon ki egy kijelölést (Kijelölés eszköz), aztán vágja körül.
 image-size-needed = Adja meg a szélességet és a magasságot képpontban.
@@ -450,7 +435,7 @@ image-cannot-export-animation = Animációk még nem exportálhatók.
 image-drop-pages = Oldalakat csak dokumentumra lehet ejteni.
 image-drag-failed = Nem sikerült elkezdeni a húzást.
 image-picture-save-failed = Nem sikerült menteni a képet a Letöltések mappába.
-image-open-failed = A prev nem tudja megnyitni ezt a képet
+image-open-failed = A Cove nem tudja megnyitni ezt a képet
 image-opening = Megnyitás…
 image-name-mismatch-title = A név nem egyezik a formátummal
 image-name-mismatch = A fájl („{ $name }”) { $format } formátumban lesz mentve, de a neve .{ $extension } végződésű. Előfordulhat, hogy más alkalmazások nem tudják megnyitni.
@@ -511,7 +496,7 @@ image-close-anyway = Bezárás mindenképp
 ## Markdown
 
 markdown-reading-stopped = az olvasás leállt
-markdown-read-failed = A prev nem tudja beolvasni ezt a fájlt
+markdown-read-failed = A Cove nem tudja beolvasni ezt a fájlt
 markdown-draw-failed = Nem sikerült megjeleníteni a dokumentumot
 markdown-export-size = A teljes dokumentum, { $width } × { $height } képpont
 markdown-match = { $current } / { $total }
@@ -593,7 +578,7 @@ error-exif-malformed = az EXIF-adatok hibásak
 error-settings-read = a beállítások nem olvashatók: { $detail }
 error-settings-invalid = érvénytelen beállítások: { $detail }
 error-remove-location = nem sikerült eltávolítani a helyadatokat: { $error }
-error-location-unsupported = helyadatok JPEG-, PNG-, WebP- és TIFF-fájlokból távolíthatók el
+error-location-unsupported = helyadatok JPEG-, PNG-, HEIC-, WebP- és TIFF-fájlokból távolíthatók el
 error-xmp-unsupported = kulcsszavak és leírások csak JPEG-, PNG- és WebP-fájlokba menthetők
 
 ## Formats
@@ -601,13 +586,13 @@ error-xmp-unsupported = kulcsszavak és leírások csak JPEG-, PNG- és WebP-fá
 format-camera-raw = Nyers RAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = A prev névjegye
+menu-about = A Cove névjegye
 menu-settings = Beállítások…
 menu-services = Szolgáltatások
-menu-hide = prev elrejtése
+menu-hide = Cove elrejtése
 menu-hide-others = Többi elrejtése
 menu-show-all = Az összes megjelenítése
-menu-quit = Kilépés a prevből
+menu-quit = Kilépés a Cove-ból
 menu-file = Fájl
 menu-open = Megnyitás…
 menu-clear-recent = Menü törlése
@@ -627,8 +612,6 @@ menu-find-next = Következő keresése
 menu-find-previous = Előző keresése
 menu-view = Nézet
 menu-hide-sidebar = Oldalsáv elrejtése
-menu-thumbnails = Miniatűrök
-menu-contents = Tartalomjegyzék
 menu-notes = Kiemelések és jegyzetek
 menu-bookmarks = Könyvjelzők
 menu-zoom-in = Nagyítás
@@ -638,7 +621,6 @@ menu-zoom-to-fit = Méretezés az ablakhoz
 menu-inspector = Felügyelő megjelenítése
 menu-slideshow = Diavetítés
 menu-full-screen = Teljes képernyő
-menu-exit-full-screen = Kilépés a teljes képernyőből
 menu-go = Ugrás
 menu-next-page = Következő oldal
 menu-previous-page = Előző oldal
@@ -662,40 +644,28 @@ menu-bring-all-to-front = Az összes előtérbe hozása
 settings-tab-general = Általános
 settings-tab-agents = Ügynökök
 settings-allow-outside-control = Külső vezérlés engedélyezése
-settings-allow-outside-control-note = Az MI-ügynökök a prev --mcp segítségével olvashatják és módosíthatják a prevben lévő fájljait. A prev minden új ügynök előtt rákérdez.
+settings-allow-outside-control-note = Az MI-ügynökök a prev --mcp segítségével olvashatják és módosíthatják a prevben lévő fájljait. A Cove minden új ügynök előtt rákérdez.
 # $agents is a list of agent names.
 settings-allowed-agents = Engedélyezve: { $agents }
 settings-forget-agents = Elfelejtés
 # $agent is the agent's name.
-agent-prompt-title = Engedélyezi, hogy { $agent } vezérelje a prevet?
-agent-prompt-body = { $agent } szeretné használni a prev külső vezérlését, hogy olvassa és módosítsa a megnyitott fájljait. A külső vezérlést a Beállításokban kapcsolhatja ki.
+agent-prompt-title = Engedélyezi, hogy { $agent } vezérelje a Cove-ot?
+agent-prompt-body = { $agent } szeretné használni a Cove külső vezérlését, hogy olvassa és módosítsa a megnyitott fájljait. A külső vezérlést a Beállításokban kapcsolhatja ki.
 agent-prompt-allow = Engedélyezés
 agent-prompt-deny = Tiltás
 settings-ask-before-note = Rákérdezés az ügynök alábbi műveletei előtt:
 settings-ask-reading = Fájl olvasása
 settings-ask-viewing = A nézet vagy egy ablak módosítása
 settings-ask-marking-up = Fájl jelölése
-settings-ask-editing = Fájl szerkesztése
-settings-ask-signing = Fájl aláírása
-settings-ask-redacting = Kitakarások alkalmazása
-settings-ask-exporting = Fájl exportálása
-settings-ask-printing = Fájl nyomtatása
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Engedélyezi, hogy { $agent } beolvassa ezt a fájlt?
 agent-ask-view = Engedélyezi, hogy { $agent } módosítsa a nézetet?
 agent-ask-markup = Engedélyezi, hogy { $agent } jelöléseket tegyen erre a fájlra?
-agent-ask-edit = Engedélyezi, hogy { $agent } szerkessze ezt a fájlt?
-agent-ask-sign = Engedélyezi, hogy { $agent } aláírja ezt a fájlt?
-agent-ask-redact = Engedélyezi, hogy { $agent } kitakarásokat alkalmazzon?
-agent-ask-export = Engedélyezi, hogy { $agent } exportálja ezt a fájlt?
-agent-ask-print = Engedélyezi, hogy { $agent } kinyomtassa ezt a fájlt?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } szeretné használni ezt: „{ $tool }”. A Beállításokban választhatja ki, mire kérdez rá a prev.
-agent-ask-final = Ez nem vonható vissza.
+agent-ask-body = { $agent } szeretné használni ezt: „{ $tool }”. A Beállításokban választhatja ki, mire kérdez rá a Cove.
 
 ## The assistant
 settings-tab-assistant = Asszisztens
-settings-assistant-note = Azok a modellek, amelyekkel az asszisztenspanel beszélgethet. A kulcsokat a rendszer kulcstartója őrzi.
 settings-assistant-none = Még nincs modell. Adjon hozzá egyet lent: a helyi modell, például egy Ollama-modell, ezen a számítógépen marad; a felhőalapú modellhez API-kulcs kell a szolgáltatójától.
 settings-assistant-in-use = Használatban
 settings-assistant-use = Használat
@@ -723,7 +693,7 @@ settings-assistant-change-key = Kulcs módosítása
 settings-assistant-key-refused = { $provider } elutasította ezt a kulcsot. Ellenőrizze, hogy teljes egészében és a megfelelő fiókból másolta-e ki.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } fut ezen a címen: { $address }.
-settings-assistant-no-server = A prev nem talált futó { $provider }-kiszolgálót ezen a számítógépen. Indítsa el, vagy adja meg lent a címét.
+settings-assistant-no-server = A Cove nem talált futó { $provider }-kiszolgálót ezen a számítógépen. Indítsa el, vagy adja meg lent a címét.
 settings-assistant-get-server = { $provider } letöltése
 settings-assistant-look-again = Keresés újra
 # Shows the address field, to use a server on another computer.
@@ -779,7 +749,7 @@ assistant-problem-rate-said = { $provider } lassítást kér: { $message }
 assistant-problem-credit = { $provider } szerint a fióknak nincs kreditje. Új fiók esetén előbb kreditet kell vásárolni a szolgáltató webhelyén ({ $provider }), csak utána működik a kulcs; ezután próbálja újra.
 assistant-problem-model = { $provider } nem ismer { $model } nevű modellt. Ellenőrizze a nevét a Beállításokban.
 assistant-problem-unavailable = { $provider } túlterhelt, vagy problémái vannak. Próbálja újra egy kis idő múlva.
-assistant-problem-unreachable = A prev nem tudott kapcsolódni a szolgáltatóhoz: { $provider }. Ellenőrizze a kapcsolatot, vagy hogy fut-e a kiszolgáló.
+assistant-problem-unreachable = A Cove nem tudott kapcsolódni a szolgáltatóhoz: { $provider }. Ellenőrizze a kapcsolatot, vagy hogy fut-e a kiszolgáló.
 assistant-problem-refused = { $model } nem volt hajlandó válaszolni.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } nem válaszolt: { $message }

@@ -3,8 +3,7 @@
 //! while the button is down moves the press and the release apart. Each
 //! case acts on Q3's grade, saves, and reads the file back with qpdf
 //! outside Cove: what a stretched gesture saves must equal what the same
-//! gesture saves at rest. Set RECHECK_OUT to a folder to keep the copies
-//! for readback.py.
+//! gesture saves at rest.
 
 use super::motion::Stage;
 use super::stretch_324::{content, picture, shift};
@@ -128,12 +127,9 @@ fn stretch(stage: &mut Stage, pull: Pull) {
     }
 }
 
-/// Presses at `at`, holds for 100 ms or drags, and releases. Returns how
-/// far Q3 is drawn from its resting place at the press and just before
-/// the release.
-fn gesture(stage: &mut Stage, at: iced::Point, act: Act, k: usize) -> (f32, f32, f32) {
-    let rest_y = |stage: &mut Stage| drawn(&picture(stage), k).map_or(f32::NAN, |p| p.y);
-    let at_press = rest_y(stage);
+/// Presses at `at`, holds for 100 ms or drags, and releases. Returns where
+/// question `k` is drawn just before the release.
+fn gesture(stage: &mut Stage, at: iced::Point, act: Act, k: usize) -> f32 {
     stage.app.pointer = mouse::Cursor::Available(at);
     stage.frame(vec![
         Event::Mouse(mouse::Event::CursorMoved { position: at }),
@@ -153,11 +149,11 @@ fn gesture(stage: &mut Stage, at: iced::Point, act: Act, k: usize) -> (f32, f32,
             position: p,
         })]);
     }
-    let before_release = rest_y(stage);
+    let before_release = drawn(&picture(stage), k).map_or(f32::NAN, |p| p.y);
     stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(
         mouse::Button::Left,
     ))]);
-    (at_press, before_release, rest_y(stage))
+    before_release
 }
 
 fn save(mut app: App) -> App {
@@ -260,9 +256,6 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
     }
     let path = app._dir.path().join("Graded.pdf");
     let original = annots(&path);
-    if let Ok(out) = std::env::var("RECHECK_OUT") {
-        std::fs::copy(&path, std::path::Path::new(&out).join("original.pdf")).unwrap();
-    }
     app.send_pdf(P::Edit(EditMessage::SetTool(tool)));
     if tool == Tool::Eraser {
         //  protects text boxes by default; this test checks stretched-page eraser hit-testing on Grade 3.
@@ -288,8 +281,7 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
         Tool::Highlight(_) => -75.,
         _ => 165.,
     };
-    let (pressed, released, after) =
-        gesture(&mut stage, iced::Point::new(seen.x + dx, seen.y), act, 3);
+    let released = gesture(&mut stage, iced::Point::new(seen.x + dx, seen.y), act, 3);
     for _ in 0..120 {
         stage.frame(vec![]);
     }
@@ -307,20 +299,15 @@ fn run(slug: &str, tool: Tool, pull: Pull, act: Act) -> Run {
         ]);
     }
     let _app = save(stage.app);
-    if let Ok(out) = std::env::var("RECHECK_OUT") {
-        let out = std::path::PathBuf::from(out);
-        std::fs::copy(&path, out.join(format!("{slug}.pdf"))).unwrap();
-    }
     let run = Run {
         changes: changes(&original, &annots(&path)),
-        at_press: pressed - rest.y,
-        held_still: (released - pressed).abs() <= 0.5,
+        at_press: seen.y - rest.y,
+        held_still: (released - seen.y).abs() <= 0.5,
     };
     println!(
-        "RECHECK {slug}: page shifted {:.1} pt at press, {:.1} just before release, {:.1} after; {:?}",
-        pressed - rest.y,
+        "RECHECK {slug}: page shifted {:.1} pt at press, {:.1} just before release; {:?}",
+        run.at_press,
         released - rest.y,
-        after - rest.y,
         run.changes
     );
     run
@@ -443,14 +430,14 @@ fn recheck_324_form_field_held_click_during_every_stretch() {
                 seen.y - rest.y
             );
         }
-        let (pressed, released, _) = gesture(
+        let released = gesture(
             &mut stage,
             iced::Point::new(seen.x + 165., seen.y),
             Act::Click(false),
             3,
         );
         assert!(
-            (released - pressed).abs() <= 0.5,
+            (released - seen.y).abs() <= 0.5,
             "{pull:?}: the page moved while the button was down"
         );
         let opened = stage

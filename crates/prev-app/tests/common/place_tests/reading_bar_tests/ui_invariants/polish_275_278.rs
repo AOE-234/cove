@@ -4,44 +4,13 @@
 //! app's real view.
 
 use super::hover_until_tip;
-use super::split_drops::{prepare, send_on};
+use super::split_drops::{enter, finder_surface, hover, prepare, send as send_drag};
 use super::*;
 use prev::dnd::{DragEvent, DragPayloadInfo};
 use prev_store::settings::StartView;
 use prev_test_kit::reading::cove_theme as cove;
 
-/// Dedicated drag surface so no other test's drag shares acceptance state.
-const SURFACE: usize = 27_802;
-
 const LONG: &str = "Waterways_and_Wetlands_Lab_Review_Three_Deliverables_Weather_Charts_Comments_and_Final_Evaluation_Section_2_Revised.pdf";
-
-fn send_drag(app: &mut App, event: DragEvent) {
-    send_on(app, SURFACE, event);
-}
-
-fn enter(app: &mut App, at: iced::Point) {
-    app.prev.windows.get_mut(&app.id).unwrap().surface = Some(SURFACE);
-    send_drag(
-        app,
-        DragEvent::Entered {
-            surface: SURFACE,
-            accepted: true,
-            x: at.x.into(),
-            y: at.y.into(),
-        },
-    );
-}
-
-fn hover(app: &mut App, at: iced::Point) {
-    send_drag(
-        app,
-        DragEvent::Moved {
-            surface: SURFACE,
-            x: at.x.into(),
-            y: at.y.into(),
-        },
-    );
-}
 
 fn start_with_cards(view: StartView) -> App {
     let mut start = start_app(960., false);
@@ -252,16 +221,16 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
     let center = iced::Rectangle::new(iced::Point::ORIGIN, start.size).center();
     enter(&mut start, center);
     assert!(
-        prev::dnd::surface_takes_drop(SURFACE),
+        prev::dnd::surface_takes_drop(finder_surface()),
         "inside Start's ring"
     );
     for (at, what) in [
         (iced::Point::new(5., 300.), "outside Start's ring"),
         (iced::Point::new(480., 20.), "over Start's top bar"),
     ] {
-        assert!(!prev::dnd::surface_badge_at(SURFACE, at), "{what}");
+        assert!(!prev::dnd::surface_badge_at(finder_surface(), at), "{what}");
         hover(&mut start, at);
-        assert!(!prev::dnd::surface_takes_drop(SURFACE), "{what}");
+        assert!(!prev::dnd::surface_takes_drop(finder_surface()), "{what}");
     }
 
     for (format, mut app) in [
@@ -270,13 +239,13 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
         ("SVG", svg_app(1100.)),
     ] {
         prepare(&mut app, Size::new(900., 700.));
-        app.prev.windows.get_mut(&app.id).unwrap().surface = Some(SURFACE);
+        app.prev.windows.get_mut(&app.id).unwrap().surface = Some(finder_surface());
         app.prev.settings.edge_split_delay = prev_store::settings::EdgeSplitDelay::Instant;
         let card = app.window().card_bounds();
         enter(&mut app, card.center());
         // AppKit needs the answer before the queued Moved reaches the app.
         let blank = iced::Point::new(210., 180.);
-        let badge = |at| prev::dnd::surface_badge_at(SURFACE, at);
+        let badge = |at| prev::dnd::surface_badge_at(finder_surface(), at);
         assert!(!badge(blank), "{format}: jumped off the card");
         hover(&mut app, blank);
         let target = if format == "Markdown" {
@@ -290,25 +259,30 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
         );
         hover(&mut app, card.center());
         assert!(
-            prev::dnd::surface_takes_drop(SURFACE),
+            prev::dnd::surface_takes_drop(finder_surface()),
             "{format}: on Open in New Tab"
         );
         hover(&mut app, iced::Point::new(card.center_x(), 24.));
         assert!(
-            !prev::dnd::surface_takes_drop(SURFACE),
+            !prev::dnd::surface_takes_drop(finder_surface()),
             "{format}: over the top bar"
         );
         let edges = app.window().split_targets(false).expect("split spots");
         assert!(badge(edges[0].bounds().center()), "{format}: instant split");
         hover(&mut app, edges[0].bounds().center());
         assert!(
-            prev::dnd::surface_takes_drop(SURFACE),
+            prev::dnd::surface_takes_drop(finder_surface()),
             "{format}: on a split spot that is up"
         );
-        send_drag(&mut app, DragEvent::Left { surface: SURFACE });
+        send_drag(
+            &mut app,
+            DragEvent::Left {
+                surface: finder_surface(),
+            },
+        );
         assert!(!badge(card.center()), "{format}: drag ended");
         assert!(
-            !prev::dnd::surface_takes_drop(SURFACE),
+            !prev::dnd::surface_takes_drop(finder_surface()),
             "{format}: gone with the drag"
         );
     }
@@ -316,8 +290,7 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
 
 #[test]
 fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
-    super::split_drops::hold_finder_drag();
-    const VIEW: usize = 27_503;
+    let view = finder_surface();
     let blank = iced::Point::new(210., 180.);
     for (kind, mut app) in [
         ("Markdown", markdown_app(900.)),
@@ -325,9 +298,9 @@ fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
         ("PDF", fixture(900.)),
         ("Start", start_app(900., false)),
     ] {
-        app.prev.windows.get_mut(&app.id).unwrap().surface = Some(VIEW);
+        app.prev.windows.get_mut(&app.id).unwrap().surface = Some(view);
         app.frame(TITLE_BAR, Size::new(900., 700.), false);
-        let _ = reading_image(&mut app, false);
+        draw_only(&mut app, &reading_theme(false));
         let (from, to) = match kind {
             "Start" => (iced::Point::new(5., 300.), blank),
             "PDF" => (
@@ -338,9 +311,9 @@ fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
             ),
             _ => (blank, iced::Point::new(450., 330.)),
         };
-        let badge = |at| prev::dnd::surface_badge_at(VIEW, at);
+        let badge = |at| prev::dnd::surface_badge_at(view, at);
         prev::dnd::set_surface_drag(
-            VIEW,
+            view,
             DragPayloadInfo {
                 file_count: 1,
                 is_single_image: false,
@@ -356,7 +329,7 @@ fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
         send(
             &mut app,
             DragEvent::Entered {
-                surface: VIEW,
+                surface: view,
                 accepted: true,
                 x: from.x.into(),
                 y: from.y.into(),
@@ -368,20 +341,20 @@ fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
             send(
                 &mut app,
                 DragEvent::Moved {
-                    surface: VIEW,
+                    surface: view,
                     x: at.x.into(),
                     y: at.y.into(),
                 },
             );
             assert_eq!(
                 before,
-                prev::dnd::surface_takes_drop(VIEW),
+                prev::dnd::surface_takes_drop(view),
                 "{kind}: move {i}"
             );
         }
         assert!(badge(to) && !badge(from), "{kind}: jump off");
-        send(&mut app, DragEvent::Left { surface: VIEW });
+        send(&mut app, DragEvent::Left { surface: view });
         assert!(!badge(to), "{kind}: exited");
-        prev::dnd::clear_file_badge(VIEW);
+        prev::dnd::clear_file_badge(view);
     }
 }

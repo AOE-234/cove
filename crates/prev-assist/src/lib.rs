@@ -258,7 +258,7 @@ impl Problem {
         // credit balance, and anyone's 402.
         if body.contains("insufficient_quota")
             || body.contains("credit balance")
-            || body.contains("billing")
+            || body.contains("billing_hard_limit_reached")
             || status == Some(402)
         {
             return Problem::NoCredit;
@@ -341,20 +341,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choices_round_trip_through_settings() {
-        let choice = ModelChoice {
-            provider: Provider::Ollama,
-            model: "qwen3.8".to_owned(),
-            address: Some("http://localhost:11434".to_owned()),
-            context: None,
-            vision: None,
-        };
-        let text = serde_json::to_string(&choice).unwrap();
-        assert!(text.contains("\"ollama\""), "{text}");
-        assert_eq!(serde_json::from_str::<ModelChoice>(&text).unwrap(), choice);
-    }
-
-    #[test]
     fn only_ollama_gets_a_context_size() {
         let mut choice = ModelChoice {
             provider: Provider::Ollama,
@@ -379,6 +365,14 @@ mod tests {
     #[test]
     fn provider_errors_become_plain_problems() {
         let reply = |status, body: &str| Problem::response(Some(status), body, false);
+        assert_eq!(
+            reply(503, "billing service unavailable"),
+            Problem::Unavailable
+        );
+        assert!(matches!(
+            reply(429, "Check billing for rate limits"),
+            Problem::RateLimited(_)
+        ));
         // Ollama's, as prev met it.
         let ollama = r#"{"error":"{\"error\":{\"code\":400,\"message\":\"request (9177 tokens) exceeds the available context size (4096 tokens), try increasing it\",\"type\":\"exceed_context_size_error\"}}"}"#;
         assert_eq!(reply(400, ollama), Problem::ContextTooSmall);

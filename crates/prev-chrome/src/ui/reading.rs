@@ -28,6 +28,7 @@ mod palette;
 pub mod pill;
 pub mod popover;
 pub mod shade;
+pub mod sharpen;
 pub mod switch;
 pub mod symbols_macos;
 mod tile;
@@ -249,10 +250,20 @@ pub fn file_reveal<'a, M: 'a>(
 pub fn recent_reveal<'a, M: 'a>(
     control: impl Into<Element<'a, M>>,
     name: String,
-    location: String,
-    missing: bool,
+    path: &std::path::Path,
     placement: FilePlacement,
 ) -> Element<'a, M> {
+    let path = path.to_owned();
+    // Built only once it shows, so a list of files asks the disk about the
+    // one pointed at and no other.
+    let card = iced::widget::responsive(move |_| recent_card(name.clone(), &path))
+        .width(iced::Shrink)
+        .height(iced::Shrink);
+    popover::file_card(control, card, placement)
+}
+
+fn recent_card<'a, M: 'a>(name: String, path: &std::path::Path) -> Element<'a, M> {
+    let (location, missing) = open_menu::recent_detail(path);
     let quiet = |line: String, glyph: crate::ui::Icon| {
         iced::widget::row![
             container(
@@ -291,11 +302,11 @@ pub fn recent_reveal<'a, M: 'a>(
             crate::ui::Icon::Warning,
         ));
     }
-    let card = container(lines)
+    container(lines)
         .max_width(FILE_CARD_WIDTH)
         .padding([7, 10])
-        .style(crate::ui::style::tooltip);
-    popover::file_card(control, card, placement)
+        .style(crate::ui::style::tooltip)
+        .into()
 }
 
 pub use crate::title_bar_macos::BUTTONS_END as NATIVE_BUTTON_ROOM;
@@ -407,6 +418,10 @@ pub enum Arrangement {
     },
 }
 
+pub fn arranged_tool_id(glyph: Glyph) -> iced::widget::Id {
+    iced::widget::Id::from(format!("arranged-{glyph:?}"))
+}
+
 pub fn arranged_glyph<'a, M: Clone + 'a>(
     glyph: Glyph,
     width: f32,
@@ -420,6 +435,10 @@ pub fn arranged_glyph<'a, M: Clone + 'a>(
         .padding(iced::Padding::default().right(tail))
         .center_x(Length::Fill)
         .center_y(height);
+    let icon = match arrangement {
+        Arrangement::Tool { .. } => icon.id(arranged_tool_id(glyph)),
+        Arrangement::Fixed => icon,
+    };
     let face = if let Arrangement::Tool {
         selected,
         dragging,

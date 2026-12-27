@@ -21,8 +21,12 @@ fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
         let anchor = label_bounds(&mut app, "Page Tools").unwrap();
         move_pointer(&mut app, anchor.center());
         let first = label_bounds(&mut app, &prev::fl!("menu-rotate-left")).unwrap();
+        // The narrow bar's row sits lower, and the window ends less than two
+        // rows too soon for the menu to start beside it.
+        let above = anchor.center_y() - first.center_y();
+        let most = if width < 500. { 56. } else { 14. };
         assert!(
-            first.x + first.width < anchor.x && (first.center_y() - anchor.center_y()).abs() < 14.,
+            first.x + first.width < anchor.x && (-14. ..most).contains(&above),
             "Page Tools must open left beside its row at {width}"
         );
         let item = label_bounds(&mut app, &insert).unwrap();

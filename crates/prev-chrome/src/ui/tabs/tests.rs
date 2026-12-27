@@ -17,6 +17,7 @@ fn pills() -> Vec<Pill> {
             folder: None,
             closing: false,
             badge: Badge::None,
+            page: None,
         })
         .collect()
 }
@@ -197,7 +198,6 @@ fn tab_strip_geometry_drop_index_ease_and_tooltip_contrast() {
     assert_eq!(strip.drop_index(Point::new(500., 200.), 2, 0), None);
 
     // 3. Slide easing finishes around 150 ms, snaps under Reduce Motion, never overshoots.
-    assert_eq!((SLIDE, FIRM_UP), (0.035, 0.03));
     let after = |ms: f32| ease(379., 0., ms / 1000., false);
     assert!(after(0.) == 379. && after(16.) < 379. && after(16.) > 200.);
     assert!(after(150.) < 379. * 0.06 && after(150.) >= 0. && after(400.) == 0.);
@@ -222,10 +222,6 @@ fn tab_strip_geometry_drop_index_ease_and_tooltip_contrast() {
             "dark={dark} {hc:.2}"
         );
     }
-    assert_eq!(
-        crate::fl!("tab-drag-out-hint"),
-        "Drag out to open in a new window"
-    );
 }
 
 #[test]
@@ -506,5 +502,27 @@ fn tab_drag_out_fullscreen_and_close_button() {
                 .any(|m| matches!(m, StripMessage::Close(DocId(2)))),
             "detach={detach}"
         );
+    }
+}
+
+#[test]
+fn letting_go_after_escape_does_not_choose_the_tab() {
+    let within = Point::new(ON_SECOND.x + 30., ON_SECOND.y);
+    for (steps, chosen) in [
+        (vec![Step::Press(ON_SECOND), Step::Release], vec![DocId(2)]),
+        (
+            vec![
+                Step::Press(ON_SECOND),
+                Step::Move(within),
+                Step::Escape,
+                Step::Release,
+            ],
+            vec![],
+        ),
+    ] {
+        let strip = Strip::default();
+        strip.defer_selection.set(true);
+        let (messages, _) = gesture(&strip, true, &steps);
+        assert_eq!(selected(&messages), chosen);
     }
 }

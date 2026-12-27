@@ -170,7 +170,7 @@ impl PdfWindow {
                             .font(font)
                             .size(size)
                             .wrapping(wrapping)
-                            .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
+                            .line_height(text::LineHeight::Relative(LINE_HEIGHT))
                             .padding(iced::Padding {
                                 top: 0.,
                                 right: field_end,
@@ -242,6 +242,8 @@ impl PdfWindow {
         let width = field.rect.width() * scale;
         let height = field.rect.height() * scale;
         let pad = field.padding * scale;
+        let paper = viewer.paper_color().into();
+        let ink = live_text::ink(Rgb::BLACK, viewer.paper_mode());
         let border = |theme: &Theme| iced::Border {
             color: Scheme::of(theme).primary,
             width: 2.0,
@@ -259,8 +261,8 @@ impl PdfWindow {
                 .on_action(|action| Message::Edit(EditMessage::FieldAction(action)))
                 .font(face.font)
                 .size(size)
-                .line_height(iced::widget::text::LineHeight::Relative(1.116))
-                .wrapping(iced::widget::text::Wrapping::Word)
+                .line_height(text::LineHeight::Relative(1.116))
+                .wrapping(text::Wrapping::Word)
                 .width(width)
                 .height(height)
                 .padding(iced::Padding {
@@ -270,9 +272,9 @@ impl PdfWindow {
                     right: pad,
                 })
                 .style(move |theme: &Theme, _| text_editor::Style {
-                    background: Color::WHITE.into(),
+                    background: paper,
                     border: border(theme),
-                    value: Color::BLACK,
+                    value: ink,
                     ..note_editor_style(theme, text_editor::Status::Active)
                 });
             return Some(placed(input.into(), origin));
@@ -291,9 +293,9 @@ impl PdfWindow {
                 ..
             }
         ) {
-            container(text(label).font(face.font).size(size).color(Color::BLACK))
+            container(text(label).font(face.font).size(size).color(ink))
                 .style(move |theme| iced::widget::container::Style {
-                    background: Some(Color::WHITE.into()),
+                    background: Some(paper),
                     border: border(theme),
                     ..Default::default()
                 })
@@ -311,17 +313,17 @@ impl PdfWindow {
                 .secure(matches!(field.kind, FieldKind::Text { password: true, .. }))
                 .font(face.font)
                 .size(size)
-                .line_height(iced::widget::text::LineHeight::Relative(1.))
+                .line_height(text::LineHeight::Relative(1.))
                 .padding([top, pad])
                 .width(width)
                 .style(move |theme: &Theme, _| {
                     let scheme = Scheme::of(theme);
                     iced::widget::text_input::Style {
-                        background: Color::WHITE.into(),
+                        background: paper,
                         border: border(theme),
                         icon: scheme.on_surface_variant,
                         placeholder: scheme.outline,
-                        value: Color::BLACK,
+                        value: ink,
                         selection: crate::ui::faded(scheme.primary, 0.3),
                     }
                 })

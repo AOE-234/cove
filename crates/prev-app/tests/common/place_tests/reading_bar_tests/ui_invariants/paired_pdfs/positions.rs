@@ -116,7 +116,7 @@ fn split_position_stays_on_page_seven_across_drop_tab_and_same_file_flows() {
     app.shortcut(Action::SplitOrientation(Vertical));
     stays(&mut app, owner, place, "open side by side");
     prepare_link(&mut app);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let at = app.window().companion_bounds.get().center();
     let path = app._dir.path().join("Answers.pdf");
     numbered_packet(&path, &[(545, 665); 8]);
@@ -212,7 +212,7 @@ fn ui_invariant_walkthrough_companion_and_same_pdf_at_page_seven() {
     let place = go_to_seven(&mut app, false);
     app.shortcut(Action::SplitOrientation(Vertical));
     stays(&mut app, owner, place, "before drop");
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let at = app.window().companion_bounds.get().center();
     let task = app
         .prev

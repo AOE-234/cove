@@ -41,7 +41,7 @@ impl<T: Send + Sync + 'static> Latest<T> {
         if self.running.is_some() {
             return Ok(Task::none());
         }
-        let Some((path, next)) = self.next.take() else {
+        let Some((path, next)) = self.next.clone() else {
             return Ok(Task::none());
         };
         let previous = self.saved.clone();
@@ -54,6 +54,7 @@ impl<T: Send + Sync + 'static> Latest<T> {
                 let _ = done.send(());
                 result.map(|()| next)
             })?;
+        self.next = None;
         let id = job.thread().id();
         self.running = Some(job);
         Ok(Task::perform(ready, move |_| {
@@ -73,13 +74,14 @@ impl<T: Send + Sync + 'static> Latest<T> {
     }
     pub(super) fn drain(&mut self) -> io::Result<()> {
         let earlier = self.finish(None);
-        if self.next.is_none() {
+        let Some((path, next)) = self.next.take() else {
             return earlier;
-        }
+        };
         // The waiting snapshot also holds whatever an earlier write failed
         // to save, so only its own outcome counts.
-        let _ = self.start()?;
-        self.finish(None)
+        (self.write)(&path, &self.saved, &next)?;
+        self.saved = next;
+        Ok(())
     }
 }
 
@@ -171,10 +173,13 @@ impl Prev {
                         .on_press(Message::StorageApply(storage)),
                 ));
             }
-            entry = entry.push(component::beside_field(
-                ui::button(ButtonKind::Tonal, prev::fl!("settings-storage-choose"))
-                    .on_press(Message::StorageChoose(storage)),
-            ));
+            let choose = ui::button(ButtonKind::Tonal, prev::fl!("settings-storage-choose"))
+                .on_press(Message::StorageChoose(storage));
+            entry = entry.push(if typing {
+                component::beside_field(choose)
+            } else {
+                choose.into()
+            });
             rows = rows.push(entry);
             if let Some(problem) = &self.storage_errors[storage.index()] {
                 rows = rows.push(ui::aligned(
@@ -339,11 +344,6 @@ impl Prev {
                 tools::Kind::Read => prev::fl!("settings-ask-reading"),
                 tools::Kind::View => prev::fl!("settings-ask-viewing"),
                 tools::Kind::Markup => prev::fl!("settings-ask-marking-up"),
-                tools::Kind::Edit => prev::fl!("settings-ask-editing"),
-                tools::Kind::Sign => prev::fl!("settings-ask-signing"),
-                tools::Kind::Redact => prev::fl!("settings-ask-redacting"),
-                tools::Kind::Export => prev::fl!("settings-ask-exporting"),
-                tools::Kind::Print => prev::fl!("settings-ask-printing"),
             };
             rows = rows.push(
                 row![
@@ -599,4 +599,19 @@ impl Prev {
         self.drain_settings();
         self.drain_folder();
     }
+}
+
+#[test]
+fn drain_writes_the_latest_preferences_on_the_calling_thread() {
+    let here = std::thread::current().id();
+    let mut latest = Latest::new(Arc::new((here, 0)), |_, saved, next| {
+        if *saved != (std::thread::current().id(), 0) || next.1 != 2 {
+            return Err(io::Error::other("unexpected thread or snapshot"));
+        }
+        Ok(())
+    });
+    latest.queue("prefs".into(), Arc::new((here, 1)));
+    latest.queue("prefs".into(), Arc::new((here, 2)));
+    latest.drain().unwrap();
+    assert_eq!(latest.saved.1, 2);
 }

@@ -15,6 +15,14 @@ pub use tests::*;
 
 /// Common vocabulary for the five headless app test binaries.
 pub mod prelude {
+    pub struct OnDrop(pub fn());
+
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+
     pub use std::path::{Path, PathBuf};
 
     pub use iced::keyboard::{self, Key, Modifiers};

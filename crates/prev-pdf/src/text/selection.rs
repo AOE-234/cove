@@ -337,14 +337,16 @@ impl TextLayout {
         }
     }
 
-    /// The word under `point`, for double-click.
+    /// The word under `point`, for double-click. "Don't" is one word.
     pub fn select_word(&self, point: Point) -> Option<Selection> {
         let caret = self.caret_at(point)?;
         let chars = &self.lines[caret.line].chars;
-        let is_word = |index: usize| {
-            chars
-                .get(index)
-                .is_some_and(|char| char.character.is_alphanumeric())
+        let letter = |i: usize| chars.get(i).is_some_and(|c| c.character.is_alphanumeric());
+        let is_word = |i: usize| {
+            letter(i)
+                || chars.get(i).is_some_and(|c| "'’".contains(c.character))
+                    && i.checked_sub(1).is_some_and(letter)
+                    && letter(i + 1)
         };
         let anchor = if is_word(caret.offset) {
             caret.offset
@@ -354,24 +356,10 @@ impl TextLayout {
         if !is_word(anchor) {
             return None;
         }
-        let start = (0..=anchor)
-            .rev()
-            .take_while(|index| is_word(*index))
-            .last()?;
-        let end = (anchor..chars.len())
-            .take_while(|index| is_word(*index))
-            .last()?
-            + 1;
-        Some(Selection::range(
-            Caret {
-                line: caret.line,
-                offset: start,
-            },
-            Caret {
-                line: caret.line,
-                offset: end,
-            },
-        ))
+        let start = (0..=anchor).rev().take_while(|i| is_word(*i)).last()?;
+        let end = (anchor..).take_while(|i| is_word(*i)).last()? + 1;
+        let at = |offset| Caret { offset, ..caret };
+        Some(Selection::range(at(start), at(end)))
     }
 
     /// The word right under `point`, with its first character's quad,
@@ -544,3 +532,6 @@ impl TextLayout {
         text
     }
 }
+
+#[cfg(test)]
+mod word_tests;

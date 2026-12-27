@@ -1,5 +1,5 @@
 use super::*;
-use stream::invalid;
+use stream::{Cut, invalid};
 
 fn inline_png(encoded: &str) -> Value {
     json!({"inlineData":{"mimeType":"image/png","data":encoded}})
@@ -101,6 +101,11 @@ pub(super) fn read(v: &Value, r: &mut Reply, emit: &dyn Fn(Event)) -> Result<(),
         .into_iter()
         .flatten()
     {
+        // Words come a few at a time. Only what Gemini signed goes back as it was.
+        if p["thought"] != true && p["thoughtSignature"].is_null() && p["text"].is_string() {
+            r.push(&p["text"], false, emit);
+            continue;
+        }
         if let Some(s) = p["text"].as_str().filter(|s| !s.is_empty()) {
             emit(if p["thought"] == true {
                 Event::Reasoning(s.into())
@@ -125,7 +130,10 @@ pub(super) fn read(v: &Value, r: &mut Reply, emit: &dyn Fn(Event)) -> Result<(),
                 return Err(Problem::Refused);
             }
             "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" => return Err(invalid()),
-            _ => r.done = true,
+            _ => {
+                r.cut = (reason == "MAX_TOKENS").then_some(Cut::Length);
+                r.done = true;
+            }
         }
     }
     Ok(())

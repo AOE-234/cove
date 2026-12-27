@@ -81,14 +81,6 @@ impl WindowCards {
         tabs: 0,
     };
 
-    pub(super) fn files(count: usize) -> Self {
-        Self {
-            blocked: None,
-            add: true,
-            tabs: count,
-        }
-    }
-
     /// Open all the tabs without offering insertion.
     pub fn opens(tabs: usize) -> Self {
         Self {

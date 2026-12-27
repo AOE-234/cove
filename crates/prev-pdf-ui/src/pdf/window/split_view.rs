@@ -106,12 +106,54 @@ impl PdfWindow {
         if self.split_viewer.is_some() {
             self.carry_place();
             self.split_viewer = None;
+            // Its picture is no longer on screen.
+            if self.sharpen.as_ref().is_some_and(|open| open.split) {
+                self.close_overflow();
+            }
             self.reading.linked = Default::default();
             self.reading.pane = Default::default();
             self.split_drag_start = None;
             return Task::none();
         }
         self.open_split_view(self.split_orientation)
+    }
+
+    fn pointed_reference(&self) -> Option<&PdfViewer> {
+        self.split_viewer
+            .as_deref()
+            .filter(|_| self.split_controls.pointed.page() == Some(self.reading.pane.other()))
+    }
+
+    pub fn zoom_state(&self, viewer: &PdfViewer) -> ui::reading::shell::ZoomState {
+        let viewer = self.pointed_reference().unwrap_or(viewer);
+        ui::reading::shell::ZoomState {
+            locked: self.reading.locks.zoom,
+            selected: match viewer.fit {
+                Fit::Width => Some(Action::FitWidth),
+                Fit::Page => Some(Action::ZoomToFit),
+                Fit::Zoom(1.) => Some(Action::ActualSize),
+                _ => None,
+            },
+            percent: (viewer.layout.zoom * 100.).round() as u32,
+            text_size: None,
+        }
+    }
+
+    pub(super) fn bar_zoom(&self, viewer: &PdfViewer) -> ui::reading::shell::ZoomState {
+        self.peer_zoom
+            .get()
+            .unwrap_or_else(|| self.zoom_state(viewer))
+    }
+
+    /// Zooms the page the reader points at, either view of a split document.
+    pub(super) fn zoom_pointed(&mut self, zoom: Zoom) -> Task<Message> {
+        let second = self.pointed_reference().is_some();
+        let zoom = PdfMessage::Zoom(zoom);
+        if second {
+            self.split_viewer_update(zoom)
+        } else {
+            self.viewer_update(zoom)
+        }
     }
 
     pub(super) fn split_viewer_update(&mut self, message: PdfMessage) -> Task<Message> {

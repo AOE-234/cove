@@ -77,6 +77,8 @@ impl MarkdownWindow {
             ),
             column_right: col_right,
             margin_edge: viewport_width,
+            // One column: its margin never lies across other text.
+            reach: f32::INFINITY,
             button_count: actions.len(),
             pointer,
         });
@@ -159,8 +161,7 @@ impl MarkdownWindow {
                     Message::ContextDrill,
                     || {
                         let resize = |size| {
-                            (!self.reading.locks.zoom && self.font_size != size)
-                                .then_some(Message::ContextTextSize(size))
+                            (self.font_size != size).then_some(Message::ContextTextSize(size))
                         };
                         vec![
                             action(

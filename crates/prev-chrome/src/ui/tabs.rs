@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::ui::{self, reading as bar};
+use bar::controls::Pane;
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::{Tree, tree};
@@ -22,6 +23,7 @@ use iced::{
     Background, Border, Color, Element, Event, Fill, Length, Pixels, Point, Rectangle, Shadow,
     Size, Theme, Vector, border, keyboard, mouse,
 };
+use prev_store::settings::SplitOrientation;
 
 /// An open document, wherever it is shown. Never reused during a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
@@ -476,7 +478,8 @@ impl<'a> Row<'a> {
                 ui::font::TEXT
             };
             let width = geometry.pill - 48.0;
-            let shown = strip.label(pill, width, font);
+            let mark = pill.page.map(page_mark);
+            let shown = strip.label(pill, width - if mark.is_some() { MARK } else { 0. }, font);
             let shortened = shown != pill.name;
             // A tab the row's edge cuts through shows its faded
             // shape without its name, so no name shows cut off mid-word;
@@ -484,12 +487,15 @@ impl<'a> Row<'a> {
             let place = geometry.pill(index, Point::ORIGIN);
             let cut = mode == Mode::Plain
                 && (place.x < INSET - 0.5 || place.x + place.width > INSET + geometry.area + 0.5);
+            let name = label(if cut { String::new() } else { shown })
+                .font(font)
+                .size(12)
+                .shaping(text::Shaping::Advanced)
+                .wrapping(text::Wrapping::None);
             let name = container(
-                label(if cut { String::new() } else { shown })
-                    .font(font)
-                    .size(12)
-                    .shaping(text::Shaping::Advanced)
-                    .wrapping(text::Wrapping::None),
+                iced::widget::row![mark.filter(|_| !cut), name]
+                    .spacing(MARK - MARK_SIZE.width)
+                    .align_y(iced::Center),
             )
             .center_x(width)
             .center_y(PILL_HEIGHT)
@@ -748,6 +754,37 @@ impl<'a> Row<'a> {
     }
 }
 
+const MARK_SIZE: Size = Size::new(13.0, 10.0);
+/// A page's mark and the gap before its name.
+const MARK: f32 = 18.0;
+
+/// A small picture of the window with the tab's page filled in.
+fn page_mark<'a>((orientation, side): (SplitOrientation, Pane)) -> Element<'a, StripMessage> {
+    let (width, height) = match orientation {
+        SplitOrientation::Vertical => (4.5, 6.0),
+        SplitOrientation::Horizontal => (9.0, 3.0),
+    };
+    let page = container(space())
+        .width(width)
+        .height(height)
+        .style(|theme| container::Style::default().background(bar::ink(theme)));
+    let end = match side {
+        Pane::First => iced::Alignment::Start,
+        Pane::Second => iced::Alignment::End,
+    };
+    container(page)
+        .width(MARK_SIZE.width)
+        .height(MARK_SIZE.height)
+        .padding(2)
+        .align_x(end)
+        .align_y(end)
+        .style(|theme| container::Style {
+            border: border::rounded(2.5).width(1).color(bar::ink(theme)),
+            ..Default::default()
+        })
+        .into()
+}
+
 fn symbol<'a>(failed: bool) -> Element<'a, StripMessage> {
     let size = if failed { 12.0 } else { PLUS };
     container(bar::tab_symbol(failed))
@@ -795,13 +832,7 @@ fn plus_recents_menu<'a>(
                 StripMessage::OpenRecent(doc, path.clone()),
             ));
         }
-        items = items.push(
-            container(space())
-                .width(Fill)
-                .height(1)
-                .padding([4, 0])
-                .style(|theme| container::Style::default().background(bar::hairline(theme))),
-        );
+        items = items.push(container(bar::rule()).padding([4, 0]));
     }
 
     let finder_label = "Open from Finder…";

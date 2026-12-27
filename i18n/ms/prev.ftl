@@ -28,28 +28,22 @@ settings-appearance = Penampilan
 settings-colors = Warna
 settings-windows = Tetingkap
 settings-default-app = Apl lalai
-settings-default-app-label = Buka fail dengan prev
+settings-default-app-label = Buka fail dengan Cove
 settings-default-app-note-macos = macOS meminta anda mengesahkan setiap jenis: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP dan AVIF.
-settings-default-app-status = { $set } daripada { $total } jenis fail dibuka dengan prev.
+settings-default-app-status = { $set } daripada { $total } jenis fail dibuka dengan Cove.
 settings-default-app-button = Jadikan Lalai
-settings-default-app-no-bundle = Buka prev daripada prev.app untuk menjadikannya lalai.
-settings-default-app-failed = Tidak dapat menjadikan prev lalai: { $error }
+settings-default-app-no-bundle = Buka Cove daripada Cove.app untuk menjadikannya lalai.
+settings-default-app-failed = Tidak dapat menjadikan Cove lalai: { $error }
 settings-storage = Storan
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Pilih
 markup-tool-area = Pilihan segi empat
-markup-tool-sketch = Lakar
-markup-tool-draw = Lukis
-markup-tool-shapes = Bentuk
-markup-tool-text-box = Kotak teks
 markup-tool-highlight = Serlah
 markup-tool-note = Nota
 markup-tool-sign = Tandatangani
 markup-tool-redact = Hitamkan
-markup-apply = Guna
 markup-apply-redactions = Gunakan penghitaman
 markup-shape-style = Gaya bentuk
 markup-border-color = Warna sempadan
@@ -57,7 +51,6 @@ markup-fill-color = Warna isian
 markup-text-style = Gaya teks
 markup-text-bold = Tebal
 markup-text-italic = Condong
-markup-text-box-color = Warna kotak
 markup-delete = Padam
 markup-undo = Buat asal
 markup-redo = Buat semula
@@ -130,14 +123,14 @@ signature-no-data-folder = tiada folder data: HOME tidak ditetapkan
 signature-removing-stopped = pengalihan keluar terhenti
 signature-saving-stopped = penyimpanan terhenti
 signature-reading-stopped = pembacaan terhenti
-signature-not-an-image = fail itu bukan imej yang boleh dibaca oleh prev
+signature-not-an-image = fail itu bukan imej yang boleh dibaca oleh Cove
 signature-no-frames = imej tidak mempunyai bingkai
 signature-not-found = tiada tandatangan ditemui dalam imej
 
 ## Dragging
 
 drag-pages-need-document = Halaman hanya boleh dilepaskan pada dokumen.
-drag-image-unsupported = prev tidak dapat membuka imej ini.
+drag-image-unsupported = Cove tidak dapat membuka imej ini.
 drag-area-failed = Tidak dapat menyeret kawasan: { $error }
 drag-pages-failed = Tidak dapat menyeret halaman: { $error }
 drag-start-failed = Tidak dapat mula menyeret.
@@ -149,7 +142,7 @@ drag-file-image = Imej
 ## PDF window
 
 pdf-opening = Membuka…
-pdf-open-failed = prev tidak dapat membuka dokumen ini
+pdf-open-failed = Cove tidak dapat membuka dokumen ini
 pdf-no-pages = Dokumen ini tiada halaman.
 pdf-document-closed = dokumen telah ditutup
 pdf-keep-original-failed = tidak dapat mengekalkan versi asal: { $error }
@@ -249,7 +242,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Tidak dapat memadam versi terdahulu: { $error }
 pages-redact-title = Gunakan penghitaman?
 pages-redact-body = { $count ->
-   *[other] Teks, imej dan lukisan di bawah { $count } tanda penghitaman akan dialih keluar daripada dokumen secara kekal, dan tanda itu menjadi kotak hitam. Tindakan ini tidak boleh dibuat asal, dan versi terdahulu fail ini yang disimpan oleh prev akan dipadam.
+   *[other] Teks, imej dan lukisan di bawah { $count } tanda penghitaman akan dialih keluar daripada dokumen secara kekal, dan tanda itu menjadi kotak hitam. Tindakan ini tidak boleh dibuat asal, dan versi terdahulu fail ini yang disimpan oleh Cove akan dipadam.
 }
 pages-redact-apply = Guna
 
@@ -291,8 +284,8 @@ pages-export-stopped = pengeksportan terhenti
 
 app-start-open = Buka…
 app-viewer-missing = { $kind }: pemapar ini belum dibina.
-app-cannot-open = prev tidak dapat membuka jenis fail ini.
-app-cannot-read = prev tidak dapat membaca fail ini: { $error }
+app-cannot-open = Cove tidak dapat membuka jenis fail ini.
+app-cannot-read = Cove tidak dapat membaca fail ini: { $error }
 app-kind-pdf = Dokumen PDF
 app-kind-image = Imej { $format }
 app-kind-svg = Lukisan SVG
@@ -342,7 +335,6 @@ dialog-filter-svg = Lukisan SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Pilih folder tandatangan
 dialog-choose-versions = Pilih folder sejarah versi
-dialog-choose-bookmarks = Pilih fail penanda buku
 
 ## Command line
 
@@ -371,7 +363,6 @@ settings-appearance-system = Sistem
 settings-appearance-light = Cerah
 settings-appearance-dark = Gelap
 settings-system-accent-note = Warna dibina daripada warna aksen sistem.
-settings-system-accent-none = Sistem tiada warna aksen, jadi prev menggunakan warna yang dipilih di bawah.
 settings-accent-chosen-note = Warna dibina daripada warna yang dipilih di bawah.
 settings-animations = Animasi
 settings-animations-note = Bar, panel dan halaman yang menggelongsor, serta menu dan dialog yang memudar dengan lembut.
@@ -384,14 +375,14 @@ settings-storage-versions = Folder sejarah versi
 settings-storage-bookmarks = Fail penanda buku
 settings-storage-apply = Guna
 settings-storage-choose = Pilih…
-settings-storage-note = Fail yang sudah disimpan di tempat lama kekal di sana; alihkannya untuk terus menggunakannya. Tetapan apl prev disimpan dalam { $file }.
+settings-storage-note = Fail yang sudah disimpan di tempat lama kekal di sana; alihkannya untuk terus menggunakannya. Tetapan apl Cove disimpan dalam { $file }.
 settings-save-failed = Tidak dapat menyimpan tetapan: { $error }
 settings-no-location = Tiada lokasi tetapan: HOME tidak ditetapkan
-settings-full-path = Gunakan laluan penuh, contohnya ~/Documents/prev.
+settings-full-path = Gunakan laluan penuh, contohnya ~/Documents/Cove.
 settings-path-is-folder = { $path } ialah folder, bukan fail.
 settings-folder-missing = Folder { $path } tidak wujud. Ciptanya dahulu, atau pilih folder lain.
 settings-path-is-file = { $path } ialah fail, bukan folder.
-settings-cannot-write = prev tidak dapat menulis dalam { $path }: { $error }.
+settings-cannot-write = Cove tidak dapat menulis dalam { $path }: { $error }.
 
 ## Export dialog
 
@@ -400,8 +391,6 @@ export-format = Format fail
 export-quality = Kualiti
 export-size = Saiz
 export-choose = Eksport…
-export-menu-export = Eksport…
-export-menu-print = Cetak…
 export-format-webp = WebP (tanpa kehilangan kualiti)
 export-format-unknown = imej
 export-quality-low = Rendah
@@ -418,8 +407,6 @@ export-stopped = pengeksportan terhenti
 
 ## Image window
 
-image-marked-no-edit = Imej yang mempunyai penandaan tidak boleh diedit. Eksport untuk mengekalkan penandaan, atau padamkan penandaan dan tutup bar penandaan.
-
 image-loading-stopped = pemuatan terhenti
 image-reverting-stopped = pengembalian terhenti
 image-rendering-stopped = pemaparan terhenti
@@ -432,7 +419,6 @@ image-keep-original-failed = Tidak dapat mengekalkan versi asal: { $error }
 image-save-failed = Tidak dapat menyimpan { $path }: { $error }
 image-markup-start-failed = Tidak dapat memulakan penandaan: { $error }
 image-cannot-edit = Animasi dan lukisan SVG tidak boleh diedit.
-image-cannot-mark-up = Animasi dan lukisan SVG tidak boleh diberi penandaan.
 image-mark-up-wait = Tunggu sehingga pengeditan selesai, kemudian buat penandaan.
 image-crop-needs-selection = Seret pilihan dahulu (alat Pilih), kemudian kerat.
 image-size-needed = Masukkan lebar dan tinggi dalam piksel.
@@ -442,7 +428,7 @@ image-cannot-export-animation = Animasi belum boleh dieksport.
 image-drop-pages = Halaman hanya boleh dilepaskan pada dokumen.
 image-drag-failed = Tidak dapat mula menyeret.
 image-picture-save-failed = Tidak dapat menyimpan imej dalam folder Muat Turun anda.
-image-open-failed = prev tidak dapat membuka imej ini
+image-open-failed = Cove tidak dapat membuka imej ini
 image-opening = Membuka…
 image-name-mismatch-title = Nama tidak sepadan dengan format
 image-name-mismatch = “{ $name }” akan disimpan sebagai fail { $format }, tetapi namanya berakhir dengan .{ $extension }. Apl lain mungkin tidak dapat membukanya.
@@ -502,7 +488,7 @@ image-close-anyway = Tutup Juga
 ## Markdown
 
 markdown-reading-stopped = pembacaan terhenti
-markdown-read-failed = prev tidak dapat membaca fail ini
+markdown-read-failed = Cove tidak dapat membaca fail ini
 markdown-draw-failed = Tidak dapat melukis dokumen
 markdown-export-size = Keseluruhan dokumen, { $width } × { $height } piksel
 markdown-match = { $current } daripada { $total }
@@ -584,7 +570,7 @@ error-exif-malformed = data EXIF cacat
 error-settings-read = tidak dapat membaca tetapan: { $detail }
 error-settings-invalid = tetapan tidak sah: { $detail }
 error-remove-location = tidak dapat mengalih keluar lokasi: { $error }
-error-location-unsupported = maklumat lokasi boleh dialih keluar daripada fail JPEG, PNG, WebP dan TIFF
+error-location-unsupported = maklumat lokasi boleh dialih keluar daripada fail JPEG, PNG, HEIC, WebP dan TIFF
 error-xmp-unsupported = kata kunci dan keterangan hanya boleh disimpan dalam fail JPEG, PNG dan WebP
 
 ## Formats
@@ -592,13 +578,13 @@ error-xmp-unsupported = kata kunci dan keterangan hanya boleh disimpan dalam fai
 format-camera-raw = RAW Kamera
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Perihal prev
+menu-about = Perihal Cove
 menu-settings = Tetapan…
 menu-services = Perkhidmatan
-menu-hide = Sembunyikan prev
+menu-hide = Sembunyikan Cove
 menu-hide-others = Sembunyikan Yang Lain
 menu-show-all = Tunjukkan Semua
-menu-quit = Keluar prev
+menu-quit = Keluar Cove
 menu-file = Fail
 menu-open = Buka…
 menu-clear-recent = Kosongkan Menu
@@ -618,8 +604,6 @@ menu-find-next = Cari Seterusnya
 menu-find-previous = Cari Sebelumnya
 menu-view = Paparan
 menu-hide-sidebar = Sembunyikan Bar Sisi
-menu-thumbnails = Lakaran Kecil
-menu-contents = Isi Kandungan
 menu-notes = Serlahan dan Nota
 menu-bookmarks = Penanda Buku
 menu-zoom-in = Zum Masuk
@@ -629,7 +613,6 @@ menu-zoom-to-fit = Zum untuk Muat
 menu-inspector = Tunjukkan Pemeriksa
 menu-slideshow = Tayangan Slaid
 menu-full-screen = Masuk Skrin Penuh
-menu-exit-full-screen = Keluar Skrin Penuh
 menu-go = Pergi
 menu-next-page = Halaman Seterusnya
 menu-previous-page = Halaman Sebelumnya
@@ -653,40 +636,28 @@ menu-bring-all-to-front = Bawa Semua ke Hadapan
 settings-tab-general = Umum
 settings-tab-agents = Ejen
 settings-allow-outside-control = Benarkan kawalan luar
-settings-allow-outside-control-note = Ejen AI boleh membaca dan mengubah fail anda dalam prev melalui prev --mcp. prev akan bertanya sebelum setiap ejen baharu.
+settings-allow-outside-control-note = Ejen AI boleh membaca dan mengubah fail anda dalam Cove melalui prev --mcp. Cove akan bertanya sebelum setiap ejen baharu.
 # $agents is a list of agent names.
 settings-allowed-agents = Dibenarkan: { $agents }
 settings-forget-agents = Lupakan
 # $agent is the agent's name.
-agent-prompt-title = Benarkan { $agent } mengawal prev?
-agent-prompt-body = { $agent } meminta untuk menggunakan kawalan luar prev, untuk membaca dan mengubah fail anda yang terbuka. Anda boleh mematikan kawalan luar dalam Tetapan.
+agent-prompt-title = Benarkan { $agent } mengawal Cove?
+agent-prompt-body = { $agent } meminta untuk menggunakan kawalan luar Cove, untuk membaca dan mengubah fail anda yang terbuka. Anda boleh mematikan kawalan luar dalam Tetapan.
 agent-prompt-allow = Benarkan
 agent-prompt-deny = Jangan benarkan
 settings-ask-before-note = Tanya dahulu sebelum ejen:
 settings-ask-reading = Membaca fail
 settings-ask-viewing = Menukar paparan atau tetingkap
 settings-ask-marking-up = Membuat penandaan pada fail
-settings-ask-editing = Mengedit fail
-settings-ask-signing = Menandatangani fail
-settings-ask-redacting = Menggunakan penghitaman
-settings-ask-exporting = Mengeksport fail
-settings-ask-printing = Mencetak fail
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Benarkan { $agent } membaca fail ini?
 agent-ask-view = Benarkan { $agent } menukar paparan?
 agent-ask-markup = Benarkan { $agent } membuat penandaan pada fail ini?
-agent-ask-edit = Benarkan { $agent } mengedit fail ini?
-agent-ask-sign = Benarkan { $agent } menandatangani fail ini?
-agent-ask-redact = Benarkan { $agent } menggunakan penghitaman?
-agent-ask-export = Benarkan { $agent } mengeksport fail ini?
-agent-ask-print = Benarkan { $agent } mencetak fail ini?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } meminta untuk menggunakan “{ $tool }”. Tetapan menentukan perkara yang ditanya oleh prev.
-agent-ask-final = Ini tidak boleh dibuat asal.
+agent-ask-body = { $agent } meminta untuk menggunakan “{ $tool }”. Tetapan menentukan perkara yang ditanya oleh Cove.
 
 ## The assistant
 settings-tab-assistant = Pembantu
-settings-assistant-note = Model yang boleh dihubungi oleh panel pembantu. Kunci disimpan dalam storan kelayakan sistem.
 settings-assistant-none = Belum ada model. Tambah satu di bawah: model setempat, seperti model Ollama, kekal pada komputer ini; model awan memerlukan kunci API daripada penyedianya.
 settings-assistant-in-use = Sedang digunakan
 settings-assistant-use = Guna
@@ -714,7 +685,7 @@ settings-assistant-change-key = Tukar kunci
 settings-assistant-key-refused = { $provider } menolak kunci ini. Pastikan kunci disalin sepenuhnya, daripada akaun yang betul.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } sedang berjalan di { $address }.
-settings-assistant-no-server = prev tidak menemui { $provider } yang berjalan pada komputer ini. Mulakannya, atau berikan alamatnya di bawah.
+settings-assistant-no-server = Cove tidak menemui { $provider } yang berjalan pada komputer ini. Mulakannya, atau berikan alamatnya di bawah.
 settings-assistant-get-server = Dapatkan { $provider }
 settings-assistant-look-again = Cari semula
 # Shows the address field, to use a server on another computer.
@@ -770,7 +741,7 @@ assistant-problem-rate-said = { $provider } meminta anda memperlahankan perminta
 assistant-problem-credit = { $provider } menyatakan akaun ini tiada kredit. Akaun baharu perlu membeli kredit di laman web { $provider } sebelum kuncinya berfungsi; kemudian cuba lagi.
 assistant-problem-model = { $provider } tiada model bernama { $model }. Semak namanya dalam Tetapan.
 assistant-problem-unavailable = { $provider } sedang sibuk atau menghadapi masalah. Cuba lagi sebentar nanti.
-assistant-problem-unreachable = prev tidak dapat menghubungi { $provider }. Semak sambungan anda, atau pastikan pelayan sedang berjalan.
+assistant-problem-unreachable = Cove tidak dapat menghubungi { $provider }. Semak sambungan anda, atau pastikan pelayan sedang berjalan.
 assistant-problem-refused = { $model } enggan menjawab.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } tidak menjawab: { $message }

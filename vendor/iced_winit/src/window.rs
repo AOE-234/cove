@@ -367,7 +367,7 @@ where
         };
 
         let spans = match &preedit.selection {
-            Some(selection) => {
+            Some(selection) if preedit.content.get(selection.clone()).is_some() => {
                 vec![
                     text::Span::new(&preedit.content[..selection.start]),
                     text::Span::new(if selection.start == selection.end {

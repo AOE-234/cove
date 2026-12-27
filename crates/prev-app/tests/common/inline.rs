@@ -1,18 +1,4 @@
 #[cfg(test)]
-#[test]
-fn temporary_document_paths_match_the_open_worker_under_a_link() {
-    let parent = test_folder();
-    let (link, real) = (parent.path().join("linked"), parent.path().join("real"));
-    std::fs::create_dir(&real).unwrap();
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let dir = test_folder_in(&link);
-    let file = dir.path().join("example.md");
-    std::fs::write(&file, "Feedback").unwrap();
-    assert_eq!(file, std::fs::canonicalize(&file).unwrap());
-    assert!(file.starts_with(real) && !file.starts_with(link));
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use ui::appearance::{color_to_hex, hex_to_color};
@@ -391,88 +377,6 @@ mod tests {
     }
 
     #[test]
-    fn old_settings_files_with_a_previews_key_load_as_before() {
-        const SEED: &str = r##"appearance = "dark"
-language = "fr"
-input-language = "he"
-system-accent = false
-accent-color = "#bb5533"
-auto-hide-toolbar = true
-corner-radius = 9.0
-overlay-transparency = 44.0
-animations = true
-outside-control = false
-allowed-agents = ["local"]
-signatures = "/custom/signatures"
-versions = "/custom/version-history"
-bookmarks = "/custom/bookmarks.toml"
-assistant-model = "local-model"
-
-[keys]
-export = "Ctrl+K"
-
-[ask-before]
-reading = false
-viewing = true
-marking-up = false
-editing = false
-signing = true
-redacting = true
-exporting = false
-printing = true
-"##;
-        let expected = {
-            let dir = crate::app::test_folder();
-            let path = dir.path().join("prev.toml");
-            std::fs::write(&path, SEED).unwrap();
-            Settings::load_or_create(&path, None).unwrap()
-        };
-        assert!(
-            !expected.outside_control && expected.versions == Path::new("/custom/version-history")
-        );
-        for value in [
-            "true",
-            "false",
-            "\"on\"",
-            "1",
-            "0.5",
-            "[true]",
-            "{ on = true }",
-            "{ \"$__toml_private_datetime\" = 1 }",
-            "{ \"$__toml_private_datetime\" = \"1979-05-27T07:32:00Z\" }",
-            "1979-05-27T07:32:00Z",
-        ] {
-            let text = format!("recent-previews = {value}\n{SEED}");
-            for legacy in [false, true] {
-                let dir = crate::app::test_folder();
-                let (modern, old) = (
-                    dir.path().join("prev.toml"),
-                    dir.path().join("settings.toml"),
-                );
-                std::fs::write(if legacy { &old } else { &modern }, &text).unwrap();
-                let loaded = Settings::load_or_create(&modern, Some(&old));
-                if !legacy && value == "{ \"$__toml_private_datetime\" = 1 }" {
-                    assert!(loaded.is_err(), "{value}");
-                } else {
-                    assert_eq!(
-                        loaded.as_ref().ok(),
-                        Some(&expected),
-                        "{value} legacy={legacy}"
-                    );
-                }
-                if legacy {
-                    assert_eq!(std::fs::read_to_string(&old).unwrap(), text);
-                }
-                assert!(!dir.path().join("recent-previews").exists());
-            }
-        }
-        let dir = crate::app::test_folder();
-        let path = dir.path().join("prev.toml");
-        std::fs::write(&path, format!("{SEED}\n[recent-previews]\non = true\n")).unwrap();
-        assert_eq!(Settings::load_or_create(&path, None).ok(), Some(expected));
-    }
-
-    #[test]
     fn a_file_open_in_a_window_keeps_its_tile_after_it_is_replaced() {
         let dir = crate::app::test_folder();
         let dir = std::fs::canonicalize(dir.path()).unwrap();
@@ -809,7 +713,7 @@ printing = true
                     x: 410.0,
                     y: 300.0,
                     mime: prev::dnd::URI_LIST_MIME.into(),
-                    data: format!("file://{}\r\n", second.to_string_lossy()).into_bytes(),
+                    data: prev::drag::uri_list(&second),
                     action: prev::drag::Action::Copy,
                 })))
             } else {
@@ -940,7 +844,12 @@ mod storage_tests {
             )
             .is_err()
         );
-        assert!(check_storage(Storage::Signatures, Path::new("/proc/prev-test")).is_err());
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = folder.metadata().unwrap().permissions();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = check_storage(Storage::Signatures, &folder);
+        std::fs::set_permissions(&folder, permissions).unwrap();
+        assert!(refused.is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     }
 }

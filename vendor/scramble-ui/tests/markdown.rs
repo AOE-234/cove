@@ -128,3 +128,89 @@ fn a_reply_that_arrives_in_parts_reads_as_the_whole_does() {
         assert_eq!(shown(reply.items()), whole, "{size} at a time");
     }
 }
+
+#[test]
+fn a_negative_power_or_index_is_raised_or_lowered() {
+    for (source, wanted) in [
+        ("$x^{-1}$", "x⁻¹"),
+        ("$10^{-6}$", "10⁻⁶"),
+        ("$x^{n-1}$", "xⁿ⁻¹"),
+        ("$a_{1-0}$", "a₁₋₀"),
+        ("$x-1$", "x−1"),
+    ] {
+        let items: Vec<_> = parse(source).collect();
+        assert_eq!(shown(&items), wanted, "{source}");
+    }
+}
+
+/// The backgrounds behind code words are kept between frames. They have to
+/// follow the words when the text is laid out again.
+#[test]
+fn code_backgrounds_follow_their_words_to_a_new_width_and_a_new_text() {
+    use iced::advanced::renderer::Headless;
+    use iced::widget::{rich_text, span};
+    use iced::{Color, Element, Font, Pixels, Renderer, Size, Theme, mouse::Cursor};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    let mut renderer: Renderer = iced::futures::executor::block_on(Renderer::new(
+        Font::DEFAULT,
+        Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut shown = |cache: Cache, words: [&'static str; 4], width: f32| {
+        let [a, code, b, struck] = words;
+        let text: Element<'_, (), Theme, Renderer> = rich_text([
+            span::<(), _>(a),
+            span(code).background(Color::BLACK),
+            span(b),
+            span(struck).strikethrough(true).underline(true),
+        ])
+        .width(width)
+        .into();
+        let mut ui = UserInterface::build(text, Size::new(300., 200.), cache, &mut renderer);
+        ui.draw(
+            &mut renderer,
+            &Theme::Light,
+            &Default::default(),
+            Cursor::Unavailable,
+        );
+        let picture = renderer.screenshot(Size::new(300, 200), 1.0, Color::WHITE);
+        (ui.into_cache(), picture)
+    };
+    let first = ["Read ", "the code here", " and then ", "forget it"];
+    let second = ["Then read all of ", "this", " but ", "never that"];
+    let mut kept = Cache::default();
+    let mut pictures = Vec::new();
+    for (words, width) in [(first, 280.), (first, 90.), (second, 90.), (second, 280.)] {
+        let (cache, picture) = shown(kept, words, width);
+        kept = cache;
+        assert!(picture == shown(Cache::default(), words, width).1);
+        assert!(!pictures.contains(&picture));
+        pictures.push(picture);
+    }
+}
+
+#[test]
+fn streaming_keeps_literal_bars() {
+    for text in ["a ||", "x |\n", "```sh\necho hello |"] {
+        assert_eq!(
+            shown(Content::parse(text).items()),
+            shown(&parse(text).collect::<Vec<_>>())
+        );
+    }
+}
+
+/// Every level is one more call, so the depth is limited. This goes only a
+/// little past the limit: far enough to show it, and safe without one.
+#[test]
+fn math_nested_past_any_real_formula_is_shown_as_written() {
+    let nested = |depth: usize| format!("{}x{}", r"\sqrt{".repeat(depth), "}".repeat(depth));
+    for (depth, converted) in [(1, true), (4, true), (40, false)] {
+        let source = nested(depth);
+        let items: Vec<_> = parse(&format!("Size ${source}$ here")).collect();
+        let text = shown(&items);
+        assert_eq!(text.contains('√'), converted, "{depth}: {text}");
+        assert_eq!(text.contains(&source), !converted, "{depth}: {text}");
+    }
+}

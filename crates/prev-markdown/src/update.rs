@@ -5,7 +5,7 @@ const SAME_FILE_COPY_ERROR: &str =
     "Choose a different filename so the other program’s copy is not overwritten.";
 
 impl MarkdownWindow {
-    fn reload_from_disk(&mut self) -> Task<Message> {
+    pub(super) fn reload_from_disk(&mut self) -> Task<Message> {
         self.load_generation += 1;
         let generation = self.load_generation;
         let expected_path = self.path.clone();
@@ -243,56 +243,14 @@ impl MarkdownWindow {
                 }
                 self.execute_jump_history(is_back, index)
             }
-            Message::ToggleEdit => {
-                self.edit.typing = None;
-                self.chrome.context = None;
-                if self.edit.active {
-                    self.edit.active = false;
-                    self.release_if_clean();
-                    return Task::batch([self.sync_preview_from_buffer(), self.refresh_find(true)]);
-                }
-                if !self.take_edit_access() {
-                    return Task::none();
-                }
-                self.release_if_clean();
-                self.edit.editor_mut();
-                self.edit.active = true;
-                self.laser.deactivate();
-                self.chrome.pan_mode = false;
-                Task::batch([
-                    operation::focus(self.edit.editor_id.clone()),
-                    self.refresh_find(true),
-                ])
-            }
-            Message::SetEditPane(pane) => {
-                self.edit.pane = pane;
-                if pane != edit::EditPane::Source {
-                    return Task::batch([self.sync_preview_from_buffer(), self.refresh_find(true)]);
-                }
-                Task::batch([
-                    operation::focus(self.edit.editor_id.clone()),
-                    self.refresh_find(true),
-                ])
-            }
-            // A queued editor event from the previous view can arrive
-            // after the question has appeared, just like a menu shortcut.
-            Message::EditAction(_) if self.edit_sheet_id().is_some() => Task::none(),
-            Message::EditAction(action) => {
-                if action.is_edit() && !self.take_edit_access() {
-                    return Task::none();
-                }
-                let changed = self.edit.perform(action);
-                if changed && self.search_source() {
-                    let _ = self.refresh_find(false);
-                }
-                if changed {
-                    self.release_if_clean();
-                }
-                if changed && self.edit.pane == edit::EditPane::Split {
-                    return self.sync_preview_from_buffer();
-                }
-                Task::none()
-            }
+            Message::ToggleEdit
+            | Message::SetEditPane(_)
+            | Message::EditAction(_)
+            | Message::EditorPlaced { .. }
+            | Message::Format(_)
+            | Message::FormatMenu(_)
+            | Message::ToggleTask { .. } => self.update_editing(message),
+            Message::Revert(message) => self.revert_update(message),
             Message::Replay { redo } => self
                 .shortcut(if redo { Action::Redo } else { Action::Undo })
                 .unwrap_or_else(Task::none),
@@ -342,26 +300,32 @@ impl MarkdownWindow {
                         .publish((saved_text.clone(), identity.clone()));
                 }
                 self.edit.saved(saved_text, identity);
+                self.edit.kept = true;
                 self.release_if_clean();
                 self.edit.external_change = false;
                 self.edit.last_save_failed = false;
                 self.edit.conflict_sheet = false;
                 self.edit.confirm_show_theirs = false;
-                let preview = self.sync_preview_from_buffer();
-                if self.edit.finish_leave_after_save {
-                    if self.edit.is_dirty() {
+                let preview =
+                    Task::batch([self.sync_preview_from_buffer(), self.saved_to_revert()]);
+                if self.edit.is_dirty() {
+                    if self.edit.finish_leave_after_save {
                         return Task::batch([preview, self.start_save()]);
                     }
-                    self.edit.finish_leave_after_save = false;
-                    if let Some(leave) = self.edit.pending_leave.take() {
-                        let next = self.perform_pending_leave(leave);
-                        return Task::batch([preview, next]);
-                    }
+                    return preview;
+                }
+                self.edit.finish_leave_after_save = false;
+                // Everything is in the file, also when this save began before
+                // the question whether to save was asked.
+                if let Some(leave) = self.edit.pending_leave.take() {
+                    let next = self.perform_pending_leave(leave);
+                    return Task::batch([preview, next]);
                 }
                 preview
             }
             Message::SaveFinished(edit::SaveOutcome::ExternalConflict) => {
                 self.edit.saving = false;
+                self.edit.revert = None;
                 self.edit.finish_leave_after_save = false;
                 self.edit.external_change = true;
                 self.edit.last_save_failed = true;
@@ -370,6 +334,7 @@ impl MarkdownWindow {
             }
             Message::SaveFinished(edit::SaveOutcome::Failed(error)) => {
                 self.edit.saving = false;
+                self.edit.revert = None;
                 self.edit.finish_leave_after_save = false;
                 self.edit.last_save_failed = true;
                 self.edit.save_failed_notice = Some(error.clone());
@@ -512,6 +477,9 @@ impl MarkdownWindow {
                 self.chrome.context = None;
                 self.set_font(step_size(self.font_size, false))
             }
+            Message::ToggleFullWidth if self.reading.locks.zoom => self.update(Message::Reading(
+                crate::ui::reading::controls::Control::ZoomBlocked,
+            )),
             Message::ToggleFullWidth => {
                 let anchor = self.geometry.anchor();
                 self.full_width = !self.full_width;
@@ -758,18 +726,8 @@ impl MarkdownWindow {
             }
             Message::DragTitle => {
                 if self.chrome.name.is_none() && self.path.exists() {
-                    let disk_mismatch = self
-                        .edit
-                        .disk_identity
-                        .as_ref()
-                        .is_some_and(|id| file_signature(&self.path).as_ref() != Some(id));
-                    if self.has_unsaved_edits()
-                        || self.is_saving()
-                        || self.save_failed()
-                        || disk_mismatch
-                    {
-                        self.notice = Some("Save your edits before dragging this file.".into());
-                    } else if crate::drag::start(crate::drag::file_data(&self.path), None, false) {
+                    let whole = self.file_gap().is_none();
+                    if crate::drag::start_file(&self.path, None, whole) {
                         self.drag_started = true;
                     } else {
                         self.notice = Some(crate::fl!("drag-start-failed"));

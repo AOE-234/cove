@@ -321,16 +321,21 @@ pub(super) fn input_mods(
     modifiers_from_flags(flags)
 }
 
-#[test]
-fn inactive_hover_follows_live_command_in_both_directions() {
-    let cmd = NSEventModifierFlags::NSEventModifierFlagCommand;
-    let none = NSEventModifierFlags(0);
-    for kind in [NSEventType::MouseMoved, NSEventType::MouseEntered] {
-        assert!(input_mods(kind, none, || Some(cmd)).state().super_key());
-        assert!(!input_mods(kind, cmd, || Some(none)).state().super_key());
-        assert!(input_mods(kind, cmd, || None).state().super_key());
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn inactive_hover_follows_live_command_in_both_directions() {
+        let cmd = NSEventModifierFlags::NSEventModifierFlagCommand;
+        let none = NSEventModifierFlags(0);
+        for kind in [NSEventType::MouseMoved, NSEventType::MouseEntered] {
+            assert!(input_mods(kind, none, || Some(cmd)).state().super_key());
+            assert!(!input_mods(kind, cmd, || Some(none)).state().super_key());
+            assert!(input_mods(kind, cmd, || None).state().super_key());
+        }
+        assert!(input_mods(NSEventType::LeftMouseDragged, cmd, || Some(none)).state().super_key());
     }
-    assert!(input_mods(NSEventType::LeftMouseDragged, cmd, || Some(none)).state().super_key());
 }
 
 pub(super) fn modifiers_from_flags(flags: NSEventModifierFlags) -> Modifiers {

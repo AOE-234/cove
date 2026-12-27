@@ -44,10 +44,7 @@ pub(super) fn list_row<'a>(
             |p: Palette| p.hint
         }));
     let tail: Element<'_, Message> = if returns {
-        row![date, keycap("↩".into(), true)]
-            .spacing(8)
-            .align_y(Center)
-            .into()
+        row![date, return_key()].spacing(8).align_y(Center).into()
     } else {
         date.into()
     };

@@ -246,8 +246,8 @@ fn source_to_pdf_bytes(
                     Ok(Some((pdf, 1)))
                 }
                 FileKind::Svg => {
-                    let svg = prev_image::svg::Svg::parse_isolated(&bytes)
-                        .map_err(|e| failed(e.to_string()))?;
+                    let svg =
+                        prev_image::svg::Svg::parse(&bytes).map_err(|e| failed(e.to_string()))?;
                     let (w, h) = svg.size();
                     let scale = (2048.0 / w.max(h).max(1.0)).clamp(1.0, 4.0);
                     let frame = svg.render(scale).map_err(|e| failed(e.to_string()))?;

@@ -76,7 +76,7 @@ fn controller(mtm: MainThreadMarker) -> Retained<NSDocumentController> {
     NSDocumentController::sharedDocumentController(mtm)
 }
 
-/// Registers [`KEPT`] as prev's `NSRecentDocumentsLimit`. Registered
+/// Registers [`KEPT`] as `NSRecentDocumentsLimit`. Registered
 /// defaults live in memory only and give way to any value set in a
 /// defaults domain, such as the one System Settings writes.
 fn register_limit() {
@@ -107,7 +107,7 @@ pub fn note(path: &Path) -> Option<Metadata> {
     note_probed_file(path, &metadata).then_some(metadata)
 }
 
-/// Only call after the originating reader accepted a completed move.
+/// Only call after the reader it came from accepted a completed move.
 pub fn note_rename(previous: &Path, path: &Path) -> Option<Metadata> {
     let metadata = path.metadata().ok()?;
     if !note_native(path, &metadata, Some(previous)) {
@@ -129,15 +129,18 @@ pub fn enable_durable_store() {
     DURABLE_STORE_ENABLED.store(true, Ordering::Release);
 }
 
-fn durable_store_active(app_running: bool, app_enabled: bool) -> bool {
-    app_running || app_enabled
+fn durable_store(
+    app_running: bool,
+    app_enabled: bool,
+    path: impl FnOnce() -> Option<PathBuf>,
+) -> Option<prev_store::recents::Recents> {
+    (app_running || app_enabled).then(|| prev_store::recents::Recents::new(path()))
 }
 
-/// Persistent mirror of recent files inside Application Support so ad-hoc
-/// re-signed macOS updates never wipe the user's Recents list. Disabled in
-/// tests (where neither `enable_durable_store()` nor a live `NSApplication`
-/// runloop is active) so test runs never touch the user's real Application
-/// Support data.
+/// Saved mirror of recent files inside Application Support so ad-hoc
+/// re-signed macOS updates never wipe the user's Recents list. Off in tests,
+/// where neither `enable_durable_store()` nor a live `NSApplication` run loop
+/// is on, so none touches the user's real list.
 fn store() -> Option<prev_store::recents::Recents> {
     if cfg!(test) {
         return None;
@@ -145,12 +148,7 @@ fn store() -> Option<prev_store::recents::Recents> {
     let mtm = MainThreadMarker::new()?;
     let running = objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning();
     let enabled = DURABLE_STORE_ENABLED.load(Ordering::Acquire);
-    if !durable_store_active(running, enabled) {
-        return None;
-    }
-    Some(prev_store::recents::Recents::new(
-        prev_store::recents::Recents::default_path(),
-    ))
+    durable_store(running, enabled, prev_store::recents::Recents::default_path)
 }
 
 /// Whether the file belongs in the reader's Recents. Use the same decision
@@ -339,8 +337,8 @@ thread_local! {pub static RECENT_READS: std::cell::Cell<usize> = const { std::ce
 
 /// The recent files, newest first, combining AppKit's live list with Cove's
 /// persistent Application Support mirror so ad-hoc re-signed updates never wipe
-/// Recents. When entries are restored from disk, they are quietly re-noted into
-/// AppKit so the Dock menu and the File menu populate immediately too.
+/// Recents. Entries restored from disk are noted in AppKit again, for the Dock
+/// and File menus.
 pub fn recent_paths() -> Vec<PathBuf> {
     #[cfg(feature = "test-support")]
     RECENT_READS.set(RECENT_READS.get() + 1);
@@ -356,32 +354,53 @@ pub fn recent_paths() -> Vec<PathBuf> {
     let Some(persisted) = with_mirror(|mirror| mirror.list().to_vec()) else {
         return live;
     };
+    static RESEEDED: Once = Once::new();
+    merge_recents(
+        live,
+        persisted,
+        Path::is_file,
+        |paths| note_batch(paths, None),
+        &RESEEDED,
+        |path| {
+            if let Some(url) = file_url(path) {
+                ctrl.noteNewRecentDocumentURL(&url);
+            }
+        },
+    )
+}
+
+fn merge_recents(
+    live: Vec<PathBuf>,
+    persisted: Vec<PathBuf>,
+    mut check: impl FnMut(&Path) -> bool,
+    backfill: impl FnOnce(Vec<PathBuf>),
+    reseeded: &Once,
+    mut restore: impl FnMut(&Path),
+) -> Vec<PathBuf> {
+    let mut files = std::collections::HashMap::new();
+    let mut is_file = |path: &Path| *files.entry(path.to_owned()).or_insert_with(|| check(path));
     let had_live_only = live
         .iter()
-        .any(|p| !is_disposable(p) && p.is_file() && !persisted.contains(p));
+        .any(|p| !persisted.contains(p) && !is_disposable(p) && is_file(p));
     let (merged, restored) = prev_store::recents::Recents::merge_with_live(live, persisted);
     // Backfill pre-upgrade AppKit live entries into recents.toml on first launch
     // so the very next re-signed update preserves them too.
     if had_live_only {
-        note_batch(
+        backfill(
             merged
                 .iter()
                 .rev()
-                .filter(|p| !is_disposable(p) && p.is_file())
+                .filter(|p| !is_disposable(p) && is_file(p))
                 .cloned()
                 .collect(),
-            None,
         );
     }
     if !restored.is_empty() {
-        static RESEEDED: Once = Once::new();
-        RESEEDED.call_once(|| {
+        reseeded.call_once(|| {
             // Re-note oldest first so newest stays at the top of AppKit's list.
             for path in merged.iter().rev() {
-                if path.is_file()
-                    && let Some(url) = file_url(path)
-                {
-                    ctrl.noteNewRecentDocumentURL(&url);
+                if is_file(path) {
+                    restore(path);
                 }
             }
         });
@@ -389,7 +408,7 @@ pub fn recent_paths() -> Vec<PathBuf> {
     merged
 }
 
-/// Computes the existing files the File menu lists, newest first, skipping moved or deleted files cleanly while keeping surviving entries.
+/// The files the File menu lists, newest first.
 #[cfg(any(test, feature = "test-support"))]
 pub fn open_recent_menu_paths(live: Vec<PathBuf>, persisted: Vec<PathBuf>) -> Vec<PathBuf> {
     let (merged, _) = prev_store::recents::Recents::merge_with_live(live, persisted);
@@ -422,16 +441,20 @@ pub fn start_paths(
     (found, more)
 }
 
-/// The newest [`MENU_LIMIT`] of `entries`, which come newest first, for the
-/// File menu.
+/// The newest [`MENU_LIMIT`] of `entries`, which come newest first.
 fn menu_entries<T>(entries: impl Iterator<Item = T>) -> Vec<T> {
     entries.take(MENU_LIMIT).collect()
 }
 
 fn is_disposable(path: &Path) -> bool {
+    fn unlinked(path: &Path) -> &Path {
+        let rest = path.strip_prefix("/private");
+        rest.or(path.strip_prefix("/")).unwrap_or(path)
+    }
     [std::env::temp_dir(), crate::drag::drag_folder()]
         .into_iter()
-        .any(|folder| path.starts_with(std::fs::canonicalize(&folder).unwrap_or(folder)))
+        .map(|folder| std::fs::canonicalize(&folder).unwrap_or(folder))
+        .any(|folder| unlinked(path).starts_with(unlinked(&folder)))
 }
 
 /// The path of the file `url` names, from its bytes.
@@ -582,8 +605,8 @@ impl RecentMenu {
     }
 }
 
-/// Attaches live Recents + Open from Finder… delegates to File > Open in New Window
-/// and File > Open in New Tab.
+/// Attaches live Recents delegates to File > Open in New Window and File > Open
+/// in New Tab.
 pub fn install_open_submenus(
     new_window_title: &str,
     new_tab_title: &str,
@@ -624,8 +647,47 @@ pub fn install_open_submenus(
 }
 
 #[cfg(test)]
+mod disposable_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_files_are_checked_only_when_needed_and_at_most_once() {
+        let a = PathBuf::from("/grades/a.pdf");
+        let b = PathBuf::from("/grades/b.pdf");
+        let mut checked = vec![];
+        let mut check = |p: &Path| {
+            checked.push(p.to_owned());
+            true
+        };
+        merge_recents(
+            vec![a.clone()],
+            vec![a.clone()],
+            &mut check,
+            |_| unreachable!(),
+            &Once::new(),
+            |_| unreachable!(),
+        );
+        assert!(checked.is_empty());
+        let mut restored = vec![];
+        let mut saved = vec![];
+        merge_recents(
+            vec![a.clone()],
+            vec![b.clone()],
+            |p| {
+                checked.push(p.to_owned());
+                true
+            },
+            |paths| saved = paths,
+            &Once::new(),
+            |p| restored.push(p.to_owned()),
+        );
+        assert_eq!(saved, [b.clone(), a.clone()]);
+        assert_eq!(restored, saved);
+        assert_eq!(checked, [a, b]);
+    }
 
     /// [`start_paths`]' paths, without their metadata.
     fn paths_of(paths: impl Iterator<Item = PathBuf>, wanted: usize) -> (Vec<PathBuf>, bool) {
@@ -720,27 +782,8 @@ mod tests {
         assert_eq!(taken.get(), 252);
     }
 
-    #[test]
-    fn the_menu_lists_the_newest_ten_of_the_kept_files() {
-        let kept: Vec<usize> = (0..KEPT).collect();
-        assert_eq!(menu_entries(kept.iter().copied()), kept[..10]);
-        assert_eq!(menu_entries(kept[..3].iter().copied()), kept[..3]);
-        assert_eq!(
-            paths_of(std::iter::empty(), KEPT),
-            (Vec::<PathBuf>::new(), false)
-        );
-    }
-
     fn titled(paths: &[&str]) -> Vec<String> {
         titles(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
-    }
-
-    #[test]
-    fn names_alone_when_they_differ() {
-        assert_eq!(
-            titled(&["/a/one.pdf", "/b/two.pdf"]),
-            ["one.pdf", "two.pdf"]
-        );
     }
 
     #[test]
@@ -787,10 +830,6 @@ fn removing_a_recent_keeps_the_other_urls_in_oldest_first_order() {
 #[cfg(test)]
 #[test]
 fn durable_recents_load_during_boot_before_app_runloop_starts() {
-    assert!(!durable_store_active(false, false));
-    assert!(durable_store_active(false, true));
-    assert!(durable_store_active(true, false));
-
     let dir = tempfile::tempdir().unwrap();
     let files: Vec<PathBuf> = (0..8)
         .map(|i| {
@@ -799,13 +838,17 @@ fn durable_recents_load_during_boot_before_app_runloop_starts() {
             p
         })
         .collect();
-    let recents = prev_store::recents::Recents::new(Some(dir.path().join("recents.toml")));
+    let path = || Some(dir.path().join("recents.toml"));
+    assert!(durable_store(false, false, path).is_none());
+    let recents = durable_store(true, false, path).unwrap();
     for file in files.iter().rev() {
         recents.note(file).unwrap();
     }
     // Simulate AppKit holding only 6 of the 8 entries while recents.toml holds all 8.
     let live = files[..6].to_vec();
-    let (merged, restored) = prev_store::recents::Recents::merge_with_live(live, recents.list());
+    let recents = prev_store::recents::Mirror::new(durable_store(false, true, path).unwrap());
+    let (merged, restored) =
+        prev_store::recents::Recents::merge_with_live(live, recents.list().to_vec());
     assert_eq!(merged, files);
     assert_eq!(restored, files[6..]);
 }

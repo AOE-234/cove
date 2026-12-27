@@ -19,9 +19,20 @@ pub enum LaserMode {
     MarkupBar,
 }
 
+/// What the shared bar shows for a zoom command. Editing and lock
+/// controls still belong to the active reader.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoomState {
+    pub locked: bool,
+    pub selected: Option<crate::shortcuts::Action>,
+    pub percent: u32,
+    pub text_size: Option<u8>,
+}
+
 pub struct ReaderShell<Overflow = bool> {
     pub folder: super::folder::Folder,
     pub reading: Reading,
+    pub peer_zoom: std::cell::Cell<Option<ZoomState>>,
     pub laser: laser::LaserState,
     pub open_menu: OpenMenuState,
     pub recent_files: Vec<(String, PathBuf)>,
@@ -36,9 +47,8 @@ pub struct ReaderShell<Overflow = bool> {
     pub split_ratio: f32,
     pub split_drag_start: Option<f32>,
     pub split_controls: split::Bounds,
-    // The laser yields the pointer over either pane's scroll bars.
+    // The laser yields the pointer over the page's scroll bars.
     pub main_bars: laser::NotedBars,
-    pub split_bars: laser::NotedBars,
 }
 
 /// Preserve the readers' public field access and inherent methods. In
@@ -101,6 +111,7 @@ impl<O: Default> Default for ReaderShell<O> {
         Self {
             folder: Default::default(),
             reading: Reading::default(),
+            peer_zoom: Default::default(),
             laser: laser::LaserState::default(),
             open_menu: OpenMenuState::default(),
             recent_files: Vec::new(),
@@ -115,7 +126,6 @@ impl<O: Default> Default for ReaderShell<O> {
             split_drag_start: None,
             split_controls: split::Bounds::default(),
             main_bars: Default::default(),
-            split_bars: Default::default(),
         }
     }
 }
@@ -152,7 +162,10 @@ impl<O> ReaderShell<O> {
             || self.overflow.is_open()
             || self.tips
             || extra_overlay;
-        crate::ui::component::with_tooltips_suppressed(suppressed, build)
+        let covered = self.laser.options_open || self.overflow.is_open();
+        super::reading_scroll::with_page_bar_covered(covered, || {
+            crate::ui::component::with_tooltips_suppressed(suppressed, build)
+        })
     }
 
     pub fn set_laser_prefs(
@@ -225,6 +238,7 @@ impl<O> ReaderShell<O> {
             self.split_orientation,
         )?;
         self.split_drag_start = None;
+        self.split_controls.pointed.forget();
         Some(orientation)
     }
 
@@ -322,5 +336,34 @@ impl ReaderShell {
             &self.laser,
             split,
         )
+    }
+}
+
+impl Reading {
+    pub fn wheel_speed(self) -> f32 {
+        self.speed.multiplier() * self.linked.factor(self.pane)
+    }
+
+    pub fn reference(mut self) -> Self {
+        self.pane = self.pane.other();
+        self
+    }
+
+    pub fn configure<'a, M: 'a>(
+        self,
+        scroll: iced::widget::Scrollable<'a, M>,
+        send: fn(Control) -> M,
+    ) -> iced::widget::Scrollable<'a, M> {
+        let scroll = scroll
+            .wheel_speed(self.wheel_speed())
+            .viewport_hand(self.viewport_hand);
+        if !self.locks.any() {
+            return scroll;
+        }
+        scroll
+            .lock_horizontal(self.locks.horizontal)
+            .lock_vertical(self.locks.vertical)
+            .lock_zoom(self.locks.zoom)
+            .on_blocked(move || send(Control::ZoomBlocked))
     }
 }

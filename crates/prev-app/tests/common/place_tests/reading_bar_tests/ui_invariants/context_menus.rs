@@ -225,7 +225,7 @@ fn on_second_page() -> (App, iced::Point) {
 
 fn review_in_the_lower_half() -> (App, iced::Point) {
     let (mut app, _) = on_second_page();
-    app.tell_pdf(PdfMessage::Pan { dx: 0., dy: -440. });
+    app.tell_pdf(PdfMessage::ScrollBy { dx: 0., dy: -440. });
     finish(&mut app);
     app.settle(vec![]);
     let review = page_point(&mut app, 1, 100., 66.);
@@ -373,7 +373,15 @@ fn ui_invariant_pdf_right_click_selection_word_page_dismiss_target_lock_and_boun
             "escape" => dispatch_real_escape(&mut app),
             "outside" => {
                 let p = reading_point(&mut app, 120., 300.);
-                toolbar_click(&mut app, p);
+                move_pointer(&mut app, p);
+                let left = mouse::Button::Left;
+                let sent = app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(left))]);
+                assert!(
+                    !format!("{sent:?}").contains("Press {"),
+                    "the page took the click too: {sent:?}"
+                );
+                app.deliver(sent);
+                app.mouse(mouse::Event::ButtonReleased(left));
             }
             _ => {
                 let msgs = app.pass(&[Event::Window(window::Event::Unfocused)]);
@@ -558,6 +566,7 @@ fn ui_invariant_pdf_right_click_cursor_readability_sidebar_toolbar_and_fade() {
 
 #[test]
 fn ui_invariant_pdf_text_menu_page_targeting_and_upward_ordering() {
+    let _file = prev_test_kit::bookmark_file_lock();
     load_ui_fonts();
 
     // 1. Page-2 word menu acts on page 2 (bookmark, note position, rotation) and preserves hit spot.
@@ -1025,7 +1034,10 @@ fn ui_invariant_pdf_note_menus_swatches_folders_window_menus_diagrams_and_tiles(
     let before = app.viewer().edits_sent();
     toolbar_click(
         &mut app,
-        iced::Point::new(heading.x + 42., heading.y + heading.height + 19.),
+        iced::Point::new(
+            heading.center_x(),
+            (heading.y + heading.height + delete.y) / 2.,
+        ),
     );
     finish(&mut app);
     app.settle(vec![]);
@@ -1097,7 +1109,7 @@ fn ui_invariant_pdf_note_menus_swatches_folders_window_menus_diagrams_and_tiles(
 
     let mut tabs = super::tab_drag_out::two_tabs(1100.);
     let theme = tabs.prev.theme.clone();
-    let _ = render_app_rgba(&mut tabs, theme);
+    draw_only(&mut tabs, &theme);
     let second = super::tab_drag_out::tab_name_at(&tabs, 1);
     right_click(&mut tabs, second);
     assert!(
@@ -1601,10 +1613,15 @@ fn ui_invariant_right_click_page_targeting_repeats_one_shots_and_photo_markup_zo
     hover_row(&mut app, "Recognize Text on This Page");
     app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let msgs = app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-    assert!(
-        msgs.iter()
-            .any(|m| matches!(m, Message::Pdf(_, P::ContextPick(_))))
-    );
+    assert!(msgs.iter().any(|m| matches!(
+        m,
+        Message::Pdf(
+            _,
+            P::ContextPick(prev::pdf::MenuPick::Page(
+                prev::pdf::ContextCommand::RecognizeText
+            ))
+        )
+    )));
     assert!(
         shown(&mut app, "Rotate Right")
             && shown(&mut app, PAGE_TOOLS)
@@ -1693,26 +1710,16 @@ fn ui_invariant_310_switching_submenus_paints_only_the_new_commands() {
 }
 
 #[test]
-fn ui_invariant_310_diagonal_aim_keeps_the_menu_pointer_off_the_document() {
-    // Ordinary pointer speeds land a sample in the menu's padding rim.
-    for steps in [10, 12, 20] {
-        let (mut app, [_, view]) = sibling_rows(900., false);
-        move_pointer(&mut app, view);
-        let print = label_bounds(&mut app, "Print").unwrap().center();
-        for i in 1..=steps {
-            move_pointer(&mut app, view + (print - view) * (i as f32 / steps as f32));
-            assert_submenu(&mut app, "Zoom In");
-        }
-    }
-}
-
-#[test]
 fn ui_invariant_310_returning_diagonally_keeps_the_same_submenu() {
     for upward in [false, true] {
-        for steps in [5, 10, 20] {
+        for steps in [5, 10, 12, 20] {
             let (mut app, [_, view]) = sibling_rows(900., upward);
             move_pointer(&mut app, view);
-            let print = hover_row(&mut app, "Print").center();
+            let print = label_bounds(&mut app, "Print").unwrap().center();
+            for i in 1..=steps {
+                move_pointer(&mut app, view + (print - view) * (i as f32 / steps as f32));
+                assert_submenu(&mut app, "Zoom In");
+            }
             for i in 1..=steps {
                 move_pointer(&mut app, print + (view - print) * (i as f32 / steps as f32));
                 assert_submenu(&mut app, "Zoom In");

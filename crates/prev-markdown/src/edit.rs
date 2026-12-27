@@ -12,13 +12,27 @@ use iced::widget::text_editor;
 use iced::{Font, Theme};
 use prev_store::atomic::{self, FileIdentity};
 
+use crate::shortcuts;
 use crate::ui::Scheme;
+
+mod changes;
+use changes::Snapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditPane {
     Source,
     Split,
     Preview,
+}
+
+/// What the formatting bar found at the caret, until the words or the
+/// selection change.
+#[derive(Default)]
+struct Lit {
+    text: Arc<String>,
+    at: Option<(text_editor::Cursor, Option<String>)>,
+    selected: Range<usize>,
+    formats: Vec<(shortcuts::Format, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,13 +113,7 @@ impl Buffer {
         };
         Self { editor, text }
     }
-
-    fn snapshot(&self) -> Snapshot {
-        (Arc::clone(&self.text), self.editor.cursor())
-    }
 }
-
-type Snapshot = (Arc<String>, text_editor::Cursor);
 
 /// New lines end as the file's do. The editor ends its own with a line feed
 /// alone and the clipboard with a carriage return as well, so a file would
@@ -161,9 +169,14 @@ pub struct EditState {
     /// succeeds while it still shows.
     pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
-    pub(super) undo_stack: Vec<Snapshot>,
-    pub(super) redo_stack: Vec<Snapshot>,
+    lit: std::cell::RefCell<Lit>,
+    undo_stack: Vec<Snapshot>,
+    redo_stack: Vec<Snapshot>,
     pub(super) typing: Option<Instant>,
+    pub(super) landed: Option<(usize, usize)>,
+    pub(super) more: bool,
+    pub(super) kept: bool,
+    pub(super) revert: Option<crate::revert::Reverting>,
 }
 
 impl Default for EditState {
@@ -186,9 +199,14 @@ impl Default for EditState {
             discarded_for_close: false,
             last_save_failed: false,
             save_failed_notice: None,
+            lit: Default::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             typing: None,
+            landed: None,
+            more: false,
+            kept: false,
+            revert: None,
         }
     }
 }
@@ -208,8 +226,32 @@ impl EditState {
         self.saving = false;
         self.last_save_failed = false;
         self.typing = None;
+        self.landed = None;
+        self.kept = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
+    }
+
+    /// Whether the words at the caret, or all those selected, have `format`.
+    pub(super) fn has_format(&self, format: shortcuts::Format) -> bool {
+        let text = self.text();
+        // The caret alone does not tell a double click from a triple one.
+        let at = (self.content.as_ref()).map(|b| (b.editor.cursor(), b.editor.selection()));
+        let mut lit = self.lit.borrow_mut();
+        if !Arc::ptr_eq(&lit.text, text) || lit.at != at {
+            *lit = Lit {
+                text: Arc::clone(text),
+                at,
+                selected: self.selected(),
+                formats: Vec::new(),
+            };
+        }
+        if let Some((_, on)) = lit.formats.iter().find(|(known, _)| *known == format) {
+            return *on;
+        }
+        let on = crate::format::active(text, &lit.selected, format);
+        lit.formats.push((format, on));
+        on
     }
 
     fn buffer(&mut self) -> &mut Buffer {
@@ -218,7 +260,7 @@ impl EditState {
     }
 
     /// For the cursor and selection only. Words change in `perform` and
-    /// `replay`, which keep the shared copy of them in step.
+    /// `put`, which keep the shared copy of them in step.
     pub(super) fn editor_mut(&mut self) -> &mut text_editor::Content {
         &mut self.buffer().editor
     }
@@ -256,44 +298,23 @@ impl EditState {
         let insert = matches!(action, Action::Edit(Edit::Insert(_)));
         let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
         let buffer = self.buffer();
-        let before = buffer.snapshot();
+        let before = buffer.snapshot("typing");
         buffer.editor.perform(ended_alike(&buffer.editor, action));
         if !edit {
             return false;
         }
         let text = buffer.editor.text();
-        if text == *before.0 {
+        if text == *buffer.text {
             return false;
         }
         buffer.text = Arc::new(text);
         // The space ends the preceding word. Movement, paste and deletion break a run.
         if !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
-            self.undo_stack.push(before);
-            if self.undo_stack.len() > 200 {
-                self.undo_stack.remove(0);
-            }
+            self.remember(before);
         }
         self.typing = word.then_some(now);
-        self.redo_stack.clear();
-        self.last_save_failed = false;
-        self.discarded_for_close = false;
+        self.changed();
         true
-    }
-
-    pub(super) fn replay(&mut self, redo: bool) {
-        self.typing = None;
-        let now = self.buffer().snapshot();
-        let (from, to) = if redo {
-            (&mut self.redo_stack, &mut self.undo_stack)
-        } else {
-            (&mut self.undo_stack, &mut self.redo_stack)
-        };
-        if let Some((text, cursor)) = from.pop() {
-            to.push(now);
-            let mut buffer = Buffer::holding(&text);
-            buffer.editor.move_to(cursor);
-            self.content = Some(buffer);
-        }
     }
 }
 

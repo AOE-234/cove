@@ -196,6 +196,11 @@ fn caps<'a, M: 'a>(keys: &[Vec<String>]) -> Row<'a, M> {
                 .style(|t| text::Style {
                     color: Some(bar::title(t)),
                 });
+            let cap_text = container(cap_text).padding(if cap.is_ascii() {
+                Padding::ZERO
+            } else {
+                bar::centred_ink(cap, 12., face)
+            });
             // One key is a square cap; a named key such as Space grows.
             let cap_box = if cap.chars().count() == 1 {
                 container(cap_text).center_x(22)

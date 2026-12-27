@@ -108,29 +108,45 @@ const char *pdf_field_type_string(fz_context *ctx, pdf_obj *obj)
 	}
 }
 
+/* Cove: more levels than any form has. pdf_cycle stops at the same number. */
+#define MAX_FIELD_DEPTH 256
+
 /* Find the point in a field hierarchy where all descendants
  * share the same name */
 static pdf_obj *find_head_of_field_group(fz_context *ctx, pdf_obj *obj)
 {
-	if (obj == NULL || pdf_dict_get(ctx, obj, PDF_NAME(T)))
-		return obj;
-	else
-		return find_head_of_field_group(ctx, pdf_dict_get(ctx, obj, PDF_NAME(Parent)));
+	/* Cove: a field that is its own ancestor has no head. */
+	int depth;
+	for (depth = 0; obj != NULL && depth < MAX_FIELD_DEPTH; depth++)
+	{
+		if (pdf_dict_get(ctx, obj, PDF_NAME(T)))
+			return obj;
+		obj = pdf_dict_get(ctx, obj, PDF_NAME(Parent));
+	}
+	return NULL;
 }
 
-static void pdf_field_mark_dirty(fz_context *ctx, pdf_obj *field)
+static void mark_field_dirty(fz_context *ctx, pdf_obj *field, pdf_cycle_list *cycle_up)
 {
 	pdf_document *doc = pdf_get_bound_document(ctx, field);
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
+	if (pdf_cycle(ctx, &cycle, cycle_up, field))
+		return;
 	if (kids)
 	{
 		int i, n = pdf_array_len(ctx, kids);
 		for (i = 0; i < n; i++)
-			pdf_field_mark_dirty(ctx, pdf_array_get(ctx, kids, i));
+			mark_field_dirty(ctx, pdf_array_get(ctx, kids, i), &cycle);
 	}
 	pdf_dirty_obj(ctx, field);
 	if (doc)
 		doc->resynth_required = 1;
+}
+
+static void pdf_field_mark_dirty(fz_context *ctx, pdf_obj *field)
+{
+	mark_field_dirty(ctx, field, NULL);
 }
 
 static void update_field_value(fz_context *ctx, pdf_document *doc, pdf_obj *obj, const char *text)
@@ -287,9 +303,13 @@ static void reset_form_field(fz_context *ctx, pdf_document *doc, pdf_obj *field)
 	}
 }
 
-void pdf_field_reset(fz_context *ctx, pdf_document *doc, pdf_obj *field)
+static void reset_field(fz_context *ctx, pdf_document *doc, pdf_obj *field, pdf_cycle_list *cycle_up)
 {
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
+
+	if (pdf_cycle(ctx, &cycle, cycle_up, field))
+		return;
 
 	reset_form_field(ctx, doc, field);
 
@@ -298,14 +318,23 @@ void pdf_field_reset(fz_context *ctx, pdf_document *doc, pdf_obj *field)
 		int i, n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			pdf_field_reset(ctx, doc, pdf_array_get(ctx, kids, i));
+			reset_field(ctx, doc, pdf_array_get(ctx, kids, i), &cycle);
 	}
 }
 
-static void add_field_hierarchy_to_array(fz_context *ctx, pdf_obj *array, pdf_obj *field, pdf_obj *fields, int exclude)
+void pdf_field_reset(fz_context *ctx, pdf_document *doc, pdf_obj *field)
+{
+	reset_field(ctx, doc, field, NULL);
+}
+
+static void add_field_hierarchy_to_array(fz_context *ctx, pdf_obj *array, pdf_obj *field, pdf_obj *fields, int exclude, pdf_cycle_list *cycle_up)
 {
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
 	int i, n;
+
+	if (pdf_cycle(ctx, &cycle, cycle_up, field))
+		return;
 
 	if (fields)
 	{
@@ -338,7 +367,7 @@ static void add_field_hierarchy_to_array(fz_context *ctx, pdf_obj *array, pdf_ob
 		n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			add_field_hierarchy_to_array(ctx, array, pdf_array_get(ctx, kids, i), fields, exclude);
+			add_field_hierarchy_to_array(ctx, array, pdf_array_get(ctx, kids, i), fields, exclude, &cycle);
 	}
 }
 
@@ -367,7 +396,7 @@ static pdf_obj *specified_fields(fz_context *ctx, pdf_document *doc, pdf_obj *fi
 				if (pdf_is_string(ctx, field))
 					field = pdf_lookup_field(ctx, form, pdf_to_str_buf(ctx, field));
 				if (field)
-					add_field_hierarchy_to_array(ctx, result, field, fields, exclude);
+					add_field_hierarchy_to_array(ctx, result, field, fields, exclude, NULL);
 			}
 		}
 		else
@@ -376,7 +405,7 @@ static pdf_obj *specified_fields(fz_context *ctx, pdf_document *doc, pdf_obj *fi
 			for (i = 0; i < n; i++)
 			{
 				pdf_obj *field = pdf_array_get(ctx, form, i);
-				add_field_hierarchy_to_array(ctx, result, field, fields, exclude);
+				add_field_hierarchy_to_array(ctx, result, field, fields, exclude, NULL);
 			}
 		}
 	}
@@ -450,9 +479,13 @@ static void set_check(fz_context *ctx, pdf_document *doc, pdf_obj *chk, pdf_obj 
 
 /* Set the values of all fields in a group defined by a node
  * in the hierarchy */
-static void set_check_grp(fz_context *ctx, pdf_document *doc, pdf_obj *grp, pdf_obj *val)
+static void set_check_grp(fz_context *ctx, pdf_document *doc, pdf_obj *grp, pdf_obj *val, pdf_cycle_list *cycle_up)
 {
 	pdf_obj *kids = pdf_dict_get(ctx, grp, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
+
+	if (pdf_cycle(ctx, &cycle, cycle_up, grp))
+		return;
 
 	if (kids == NULL)
 	{
@@ -463,7 +496,7 @@ static void set_check_grp(fz_context *ctx, pdf_document *doc, pdf_obj *grp, pdf_
 		int i, n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			set_check_grp(ctx, doc, pdf_array_get(ctx, kids, i), val);
+			set_check_grp(ctx, doc, pdf_array_get(ctx, kids, i), val, &cycle);
 	}
 }
 
@@ -565,7 +598,7 @@ static void toggle_check_box(fz_context *ctx, pdf_annot *annot)
 		}
 
 		pdf_dict_put(ctx, grp, PDF_NAME(V), val);
-		set_check_grp(ctx, doc, grp, val);
+		set_check_grp(ctx, doc, grp, val, NULL);
 		doc->recalculate = 1;
 		end_annot_op(ctx, annot);
 	}
@@ -705,16 +738,20 @@ static int set_validated_field_value(fz_context *ctx, pdf_document *doc, pdf_obj
 	return 1;
 }
 
-static void update_checkbox_selector(fz_context *ctx, pdf_document *doc, pdf_obj *field, const char *val)
+static void update_checkbox_selector(fz_context *ctx, pdf_document *doc, pdf_obj *field, const char *val, pdf_cycle_list *cycle_up)
 {
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
+
+	if (pdf_cycle(ctx, &cycle, cycle_up, field))
+		return;
 
 	if (kids)
 	{
 		int i, n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			update_checkbox_selector(ctx, doc, pdf_array_get(ctx, kids, i), val);
+			update_checkbox_selector(ctx, doc, pdf_array_get(ctx, kids, i), val, &cycle);
 	}
 	else
 	{
@@ -731,7 +768,7 @@ static void update_checkbox_selector(fz_context *ctx, pdf_document *doc, pdf_obj
 
 static int set_checkbox_value(fz_context *ctx, pdf_document *doc, pdf_obj *field, const char *val)
 {
-	update_checkbox_selector(ctx, doc, field, val);
+	update_checkbox_selector(ctx, doc, field, val, NULL);
 	update_field_value(ctx, doc, field, val);
 	return 1;
 }
@@ -814,11 +851,12 @@ int pdf_field_display(fz_context *ctx, pdf_obj *field)
 {
 	pdf_obj *kids;
 	int f, res = Display_Visible;
+	int depth = 0;
 
 	/* Base response on first of children. Not ideal,
 	 * but not clear how to handle children with
 	 * differing values */
-	while ((kids = pdf_dict_get(ctx, field, PDF_NAME(Kids))) != NULL)
+	while ((kids = pdf_dict_get(ctx, field, PDF_NAME(Kids))) != NULL && depth++ < MAX_FIELD_DEPTH)
 		field = pdf_array_get(ctx, kids, 0);
 
 	f = pdf_dict_get_int(ctx, field, PDF_NAME(F));
@@ -922,9 +960,13 @@ const char *pdf_field_label(fz_context *ctx, pdf_obj *field)
 	return "Unnamed";
 }
 
-void pdf_field_set_display(fz_context *ctx, pdf_obj *field, int d)
+static void set_field_display(fz_context *ctx, pdf_obj *field, int d, pdf_cycle_list *cycle_up)
 {
 	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	pdf_cycle_list cycle;
+
+	if (pdf_cycle(ctx, &cycle, cycle_up, field))
+		return;
 
 	if (!kids)
 	{
@@ -953,8 +995,13 @@ void pdf_field_set_display(fz_context *ctx, pdf_obj *field, int d)
 		int i, n = pdf_array_len(ctx, kids);
 
 		for (i = 0; i < n; i++)
-			pdf_field_set_display(ctx, pdf_array_get(ctx, kids, i), d);
+			set_field_display(ctx, pdf_array_get(ctx, kids, i), d, &cycle);
 	}
+}
+
+void pdf_field_set_display(fz_context *ctx, pdf_obj *field, int d)
+{
+	set_field_display(ctx, field, d, NULL);
 }
 
 void pdf_field_set_fill_color(fz_context *ctx, pdf_obj *field, pdf_obj *col)
@@ -2397,7 +2444,12 @@ static void pdf_bake_annot(fz_context *ctx, fz_buffer *buf, pdf_document *doc, p
 	ap = get_annot_ap(ctx, annot);
 	if (ap)
 	{
-		fz_snprintf(name, sizeof name, "Annot%d", pdf_to_num(ctx, annot));
+		/* Cove: a mark written into Annots itself has no number, and the page
+		 * may already use the name. */
+		int n = pdf_to_num(ctx, annot);
+		do
+			fz_snprintf(name, sizeof name, "Annot%d", n++);
+		while (pdf_dict_gets(ctx, res_xobj, name) != NULL);
 		pdf_dict_puts(ctx, res_xobj, name, ap);
 		pdf_dict_put(ctx, ap, PDF_NAME(Type), PDF_NAME(XObject));
 		pdf_dict_put(ctx, ap, PDF_NAME(Subtype), PDF_NAME(Form));

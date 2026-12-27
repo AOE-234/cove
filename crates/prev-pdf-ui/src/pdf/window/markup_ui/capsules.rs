@@ -73,7 +73,7 @@ fn color_choices(
     window: &PdfWindow,
     item: Item,
     viewer: &PdfViewer,
-) -> Option<(Vec<(&'static str, Rgb)>, Rgb)> {
+) -> Option<(Vec<(String, Rgb)>, Rgb)> {
     let tools = &viewer.edit;
     let selected = viewer
         .selected_annotation()
@@ -89,13 +89,9 @@ fn color_choices(
         swatches
             .iter()
             .enumerate()
-            .map(|(index, &(default_color, name))| {
-                (
-                    name,
-                    window
-                        .color_prefs
-                        .resolved(palette_id, index, default_color),
-                )
+            .map(|(index, &(default, name))| {
+                let color = window.color_prefs.resolved(palette_id, index, default);
+                (palette::swatch_name(color, default, name), color)
             })
             .collect::<Vec<_>>()
     };
@@ -727,3 +723,6 @@ fn setting_sample_row(
     }
     row
 }
+
+#[cfg(test)]
+mod color_name_tests;

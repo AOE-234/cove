@@ -154,8 +154,7 @@ impl NoteKeep {
     pub(super) fn new(
         note: &prev_pdf::annotation::Annotation,
         mapping: &Mapping,
-        size: Size,
-        preview: bool,
+        preview: Option<Rectangle>,
     ) -> Self {
         let frame = markup::frame(note);
         let corner = mapping.point(prev_pdf::geometry::Point::new(frame.x0, frame.y0));
@@ -166,10 +165,6 @@ impl NoteKeep {
                 frame.height() * mapping.scale + 2.0 * NOTE_KEEP,
             ),
         );
-        let preview = preview
-            .then(|| note_preview(note, mapping, size))
-            .flatten()
-            .map(|(_, rect)| rect);
         let column = preview.map_or(pin, |rect| {
             let top = pin.y.min(rect.y);
             let bottom = (pin.y + pin.height).max(rect.y + rect.height);
@@ -186,39 +181,54 @@ impl NoteKeep {
     }
 }
 
-/// A hovered note's preview: its text, cut to 120 characters, and the box it
-/// shows in, 14 pt above its pin or, without room there, below it, in a
-/// drawing `size` over the pages. `None` for a note without text.
+/// A hovered note's preview: its text, cut to 120 characters and six lines,
+/// and the box it shows in, 14 pt above its pin or, without room there, below
+/// it, in a drawing `size` over the pages. The box is as large as the words
+/// are when drawn, never a guess. `None` for a note without text.
 pub(super) fn note_preview(
     note: &prev_pdf::annotation::Annotation,
     mapping: &Mapping,
     size: Size,
-) -> Option<(String, Rectangle)> {
+) -> Option<(iced::advanced::text::Text, Rectangle)> {
+    use iced::advanced::graphics::text::Paragraph;
+    use iced::advanced::text::{self, Paragraph as _};
     let raw = note.contents.trim();
     if raw.is_empty() {
         return None;
     }
-    let snippet: String = if raw.chars().count() > 120 {
-        format!("{}…", raw.chars().take(120).collect::<String>())
-    } else {
-        raw.to_owned()
+    let cut = (raw.char_indices().nth(120).into_iter())
+        .chain(raw.char_indices().filter(|(_, c)| *c == '\n').nth(5))
+        .map(|(at, _)| at)
+        .min();
+    let snippet = cut.map_or(raw.to_owned(), |at| format!("{}…", raw[..at].trim_end()));
+    let widest = 240.0_f32.min((size.width - 16.0).max(80.0)) - 2. * PREVIEW_PAD.x;
+    let mut text = text::Text {
+        content: snippet,
+        bounds: Size::new(widest, f32::INFINITY),
+        size: iced::Pixels(11.5),
+        line_height: text::LineHeight::Absolute(iced::Pixels(15.0)),
+        font: crate::ui::font::TEXT,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: text::Wrapping::WordOrGlyph,
     };
-    let pin_center = mapping.point(markup::frame(note).center());
-    let max_w = 240.0_f32.min((size.width - 16.0).max(80.0));
-    let char_w = 6.3_f32;
-    let est_w = (snippet.chars().count() as f32 * char_w + 16.0).min(max_w);
-    let lines = ((snippet.chars().count() as f32 * char_w) / (est_w - 16.0).max(40.0))
-        .ceil()
-        .clamp(1.0, 4.0);
-    let pill_h = lines * 15.0 + 12.0;
-    let pill_x = (pin_center.x - est_w * 0.5).clamp(8.0, (size.width - est_w - 8.0).max(8.0));
-    let pill_y = if pin_center.y - pill_h - 14.0 >= 8.0 {
-        pin_center.y - pill_h - 14.0
+    let words = Paragraph::with_text(text.as_ref()).min_bounds();
+    text.bounds = Size::new(words.width.ceil(), words.height);
+    let width = text.bounds.width + 2. * PREVIEW_PAD.x;
+    let height = words.height + 2. * PREVIEW_PAD.y;
+    let pin = mapping.point(markup::frame(note).center());
+    let x = (pin.x - width * 0.5).clamp(8.0, (size.width - width - 8.0).max(8.0));
+    let y = if pin.y - height - 14.0 >= 8.0 {
+        pin.y - height - 14.0
     } else {
-        (pin_center.y + 14.0).min((size.height - pill_h - 8.0).max(8.0))
+        (pin.y + 14.0).min((size.height - height - 8.0).max(8.0))
     };
     Some((
-        snippet,
-        Rectangle::new(iced::Point::new(pill_x, pill_y), Size::new(est_w, pill_h)),
+        text,
+        Rectangle::new(iced::Point::new(x, y), Size::new(width, height)),
     ))
 }
+
+/// The room around the words in a note's preview.
+pub(super) const PREVIEW_PAD: iced::Vector = iced::Vector::new(8., 6.);

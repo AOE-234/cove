@@ -1,8 +1,6 @@
 #![allow(clippy::await_holding_refcell_ref, clippy::type_complexity)]
 pub(crate) mod helpers;
 
-mod cache;
-
 use crate::core::Element;
 use crate::core::layout::{self, Layout};
 use crate::core::mouse;

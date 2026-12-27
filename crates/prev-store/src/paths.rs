@@ -69,7 +69,7 @@ const TEST_ROOT_PREFIX: &str = "prev-test-folders-";
 /// `$TMPDIR/prev-test-folders-<process>`. The first time it is needed, the
 /// folders of earlier test processes that have ended are removed, so test
 /// runs do not pile up in the temporary folder.
-fn test_root() -> &'static Path {
+pub(super) fn test_root() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
         let temp = env::temp_dir();
@@ -102,15 +102,19 @@ fn remove_ended_test_roots(temp: &Path) {
 
 /// Whether process `process` still runs. When that cannot be told, it is
 /// taken to be running, so its folder is kept.
+#[expect(
+    unsafe_code,
+    reason = "Darwin kill with signal zero only checks existence"
+)]
 fn process_is_running(process: u32) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", &process.to_string()])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()
-        .is_none_or(|status| status.success())
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    let Some(pid) = i32::try_from(process).ok().filter(|&pid| pid > 0) else {
+        return false;
+    };
+    // SAFETY: a positive pid cannot select a group. Only ESRCH means gone.
+    unsafe { kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() != Some(3) }
 }
 
 /// `path` for this build: unchanged in the app; in a test build, moved from
@@ -265,6 +269,27 @@ fn real_folders_of(app: &str) -> Vec<PathBuf> {
 pub use data_dir as config_dir;
 pub use data_dir as state_dir;
 
+#[cfg(any(test, feature = "isolated-test-folders"))]
+thread_local! {
+    static FOLDER_CHOICES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps this thread's Folder Bar choices in `dir`, so that tests running side
+/// by side do not share them. App builds have no such switch.
+#[cfg(any(test, feature = "isolated-test-folders"))]
+pub fn keep_folder_choices_in(dir: Option<PathBuf>) {
+    FOLDER_CHOICES.set(dir);
+}
+
+/// The Folder Bar's choices and checkmarks.
+pub fn folder_choices_file() -> Option<PathBuf> {
+    #[cfg(any(test, feature = "isolated-test-folders"))]
+    let own = FOLDER_CHOICES.with_borrow(Clone::clone);
+    #[cfg(not(any(test, feature = "isolated-test-folders")))]
+    let own = None;
+    Some(own.or_else(state_dir)?.join("folder-grading.json"))
+}
+
 /// `~/Library/Application Support/prev/prev.toml`.
 pub fn config_file() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join(format!("{APP_DIR}.toml")))
@@ -353,6 +378,9 @@ mod real_folder_tests {
     #[test]
     fn folders_of_ended_test_processes_are_removed() {
         let temp = tempfile::tempdir().unwrap();
+        assert!(process_is_running(std::process::id()));
+        assert!(!process_is_running(0));
+        assert!(!process_is_running(4_000_000_000));
         // No process has this number: the highest macOS hands out is 99,998.
         let ended = temp.path().join(format!("{TEST_ROOT_PREFIX}4000000000"));
         let running = temp

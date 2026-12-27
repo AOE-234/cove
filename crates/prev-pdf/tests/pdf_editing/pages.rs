@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use futures::executor::block_on;
 use prev_pdf::annotation::{Annotation, FieldKind, Kind, Rgb, new_id};
-use prev_pdf::engine::{Bitmap, Engine, ExportOptions, LinkTarget, Reduce};
+use prev_pdf::engine::{Bitmap, Engine, ExportOptions, LinkTarget, Marks, Reduce};
 use prev_pdf::geometry::{PixelRect, Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::pages;
@@ -560,7 +560,7 @@ fn a_text_box_over_the_edge_of_its_page_keeps_its_words_there() {
         for flat in [false, true] {
             let copy = dir.path().join(format!("copy-{flat}.pdf"));
             let options = ExportOptions {
-                flatten: flat,
+                marks: if flat { Marks::Flatten } else { Marks::Keep },
                 ..Default::default()
             };
             export_handle(&handle, options, &copy);
@@ -743,7 +743,7 @@ fn a_pdf_that_names_missing_objects_exports_and_joins() {
     save_handle(&joined, &joined_path);
     for flatten in [false, true] {
         let options = ExportOptions {
-            flatten,
+            marks: if flatten { Marks::Flatten } else { Marks::Keep },
             ..Default::default()
         };
         export_handle(&handle, options, &copy);
@@ -890,7 +890,7 @@ fn exports_encrypt_reduce_flatten_and_lift() {
     export_handle(
         &handle,
         ExportOptions {
-            flatten: true,
+            marks: Marks::Flatten,
             ..Default::default()
         },
         &flat_path,

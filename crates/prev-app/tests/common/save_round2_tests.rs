@@ -103,6 +103,17 @@ fn saved(driver: &Driver, id: window::Id) -> bool {
     driver.pdf(id).unwrap().save_state() == SaveState::Saved
 }
 
+/// Longer than any test here, so only what a test sends can start a save.
+const NO_AUTOSAVE: u64 = 600_000;
+
+/// Waits until the window has heard back about every edit.
+fn edits_heard(driver: &mut Driver, id: window::Id) {
+    assert!(driver.run_until(AMPLE, |d| {
+        let pdf = d.pdf(id).unwrap();
+        pdf.edits() > 0 && !pdf.viewer().unwrap().has_edits_in_flight()
+    }));
+}
+
 /// Failed Close, Autosave, or Share writes are never retried automatically once
 /// the folder becomes writable again.
 #[test]
@@ -111,10 +122,10 @@ fn a_failed_write_is_never_tried_again() {
     for trigger in triggers {
         let (_dir, path) = form_fixture_in_folder();
         let before = std::fs::read(&path).unwrap();
-        let (mut driver, id) = Driver::timed(350).with_file(&path);
+        let (mut driver, id) = Driver::timed(NO_AUTOSAVE).with_file(&path);
         driver.send(Message::WindowFocused(id));
         driver.edit(id, note("Before failure"));
-        driver.run_for(Duration::from_millis(180));
+        edits_heard(&mut driver, id);
         let guard = ReadOnlyFolder::lock_parent(&path);
         match trigger {
             "close" => {
@@ -151,6 +162,10 @@ fn a_failed_write_is_never_tried_again() {
             _ => unreachable!(),
         }
         drop(guard);
+        // The edit's own autosave comes due with the folder writable again.
+        let generation = driver.pdf(id).unwrap().edits();
+        let doc = driver.prev.doc(id);
+        driver.send_pdf(doc, pdf_window::Message::AutosaveDue(generation));
         driver.run_for(Duration::from_millis(600));
         assert!(driver.prev.windows.contains_key(&id));
         assert_eq!(page_count(&path, None), Some(1), "{trigger}");
@@ -164,9 +179,9 @@ fn a_failed_write_is_never_tried_again() {
 fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
     let (dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
-    let (mut driver, id) = Driver::timed(350).with_file(&path);
+    let (mut driver, id) = Driver::timed(NO_AUTOSAVE).with_file(&path);
     driver.edit(id, note("Before failure"));
-    driver.run_for(Duration::from_millis(180));
+    edits_heard(&mut driver, id);
     let guard = ReadOnlyFolder::lock_parent(&path);
     driver.send(Message::CloseRequested(id));
     assert!(driver.run_until(AMPLE, |d| {
@@ -175,6 +190,10 @@ fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
     drop(guard);
     driver.unsaved_choice(driver.prev.doc(id), pdf_window::UnsavedChoice::Cancel);
     driver.edit(id, note("Later grade"));
+    edits_heard(&mut driver, id);
+    let generation = driver.pdf(id).unwrap().edits();
+    let doc = driver.prev.doc(id);
+    driver.send_pdf(doc, pdf_window::Message::AutosaveDue(generation));
     driver.run_for(Duration::from_millis(500));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let copy = dir.path().join("copy.pdf");
@@ -882,7 +901,8 @@ fn finder_locked_pdf_photo_and_markdown_report_plain_messages_and_protect_origin
     std::os::unix::fs::symlink(path.parent().unwrap(), &alias).unwrap();
     let before = std::fs::read(&path).unwrap();
     driver.export(id, &password_choices("copy"), &alias.join("original.pdf"));
-    driver.run_for(Duration::from_millis(150));
+    assert!(driver.run_until(AMPLE, |d| !d.pdf(id).unwrap().has_exports_running()));
+    driver.run_for(Duration::from_millis(50));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!MupdfEngine.open(&path).unwrap().needs_password());
 

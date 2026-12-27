@@ -84,11 +84,9 @@ fn check(app: &mut App, scene: &str) {
         title.y >= min_title_y && title.height > 0.0,
         "{scene}: the dialog's title at {title:?} overlaps or slices the 54 pt top bar (need y >= {min_title_y})"
     );
-    // Exercise both themes at each size.
-    for dark in [false, true] {
-        let theme = cove_theme(dark);
-        drop(render_app_rgba(app, theme));
-    }
+    // Neither theme may fail to draw; painting is the same work in both.
+    drop(render_app_rgba(app, cove_theme(false)));
+    draw_only(app, &cove_theme(true));
 }
 
 #[test]
@@ -157,7 +155,7 @@ fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
             pdf.deliver(vec![
                 Message::Pdf(
                     doc,
-                    pdf_window::Message::Export(pdf_window::ExportMessage::Flatten(true)),
+                    pdf_window::Message::Export(pdf_window::ExportMessage::Clean(true)),
                 ),
                 Message::Pdf(
                     doc,
@@ -171,10 +169,8 @@ fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
             "Export {width}x{height}{}",
             if expanded { " expanded" } else { "" }
         );
-        for dark in [false, true] {
-            let theme = cove_theme(dark);
-            drop(render_app_rgba(&mut pdf, theme));
-        }
+        drop(render_app_rgba(&mut pdf, cove_theme(false)));
+        draw_only(&mut pdf, &cove_theme(true));
 
         let geo = inspect_geometry(&mut pdf);
         let (_, title, _) = geo
@@ -248,9 +244,8 @@ fn ui_invariant_380_picture_and_markdown_export_options_fit_the_smallest_window(
         app.frame(TITLE_BAR, Size::new(width, height), false);
         app.shortcut(Action::Export);
         app.settle(vec![]);
-        for dark in [false, true] {
-            drop(render_app_rgba(&mut app, cove_theme(dark)));
-        }
+        drop(render_app_rgba(&mut app, cove_theme(false)));
+        draw_only(&mut app, &cove_theme(true));
         let geo = inspect_geometry(&mut app);
         let title = geo
             .texts

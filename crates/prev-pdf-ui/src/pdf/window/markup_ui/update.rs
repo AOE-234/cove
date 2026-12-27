@@ -200,7 +200,8 @@ impl PdfWindow {
                 if let Some((open_palette, picker)) = self.color_picker.as_mut()
                     && *open_palette == palette
                 {
-                    if picker.replace_mode {
+                    // The custom color beside the row is no slot to replace.
+                    if picker.replace_mode && index != usize::MAX {
                         let picked = picker.rgb();
                         let hex = crate::ui::color_picker::format_hex(picked);
                         self.color_prefs
@@ -309,16 +310,7 @@ impl PdfWindow {
                         self.expanded_notes.insert(key);
                     }
                 } else if self.modifiers.shift() {
-                    let ordered: Vec<(usize, String)> = self
-                        .notes
-                        .iter()
-                        .flat_map(|(p, notes)| {
-                            notes
-                                .iter()
-                                .filter(|a| Self::note_in_sidebar(a))
-                                .map(move |n| (*p, n.id.clone()))
-                        })
-                        .collect();
+                    let ordered = self.shown_notes();
                     let target_idx = ordered.iter().position(|entry| entry == &key);
                     let anchor_idx = ordered
                         .iter()
@@ -371,55 +363,7 @@ impl PdfWindow {
                 color,
                 ticket,
                 annotation,
-            } => {
-                self.pending_note_colors = self.pending_note_colors.saturating_sub(1);
-                // Only outstanding picks are kept. The page follows reorders
-                // and a later pick replaces the earlier ticket.
-                let target = self
-                    .latest_note_color
-                    .iter()
-                    .find_map(|((page, name), &latest)| {
-                        (ticket == latest && *name == id).then_some(*page)
-                    });
-                let mut tasks = Vec::new();
-                if let Some(page) = target {
-                    self.latest_note_color.remove(&(page, id.clone()));
-                }
-                if let Some(page) = target.filter(|&page| self.can_edit_page_note(page)) {
-                    if self
-                        .viewer()
-                        .and_then(|v| v.annotation(page, &id))
-                        .is_some()
-                    {
-                        tasks.push(self.viewer_update(PdfMessage::Editing(
-                            EditMessage::SetNoteColor { page, id, color },
-                        )));
-                    } else if let Some(annotation) = annotation
-                        && annotation.id == id
-                    {
-                        let task = self.viewer_mut().unwrap().set_note_color_loaded(
-                            page,
-                            *annotation,
-                            color,
-                        );
-                        tasks.push(self.viewer_task(task));
-                    }
-                }
-                if self.pending_note_colors == 0 {
-                    if std::mem::take(&mut self.pending_save_after_note_colors) {
-                        tasks.push(self.save_everything());
-                    }
-                    for (export, target) in
-                        std::mem::take(&mut self.pending_exports_after_note_colors)
-                    {
-                        tasks.push(self.run_export_with(export, target));
-                    }
-                    if std::mem::take(&mut self.pending_print_after_note_colors) {
-                        tasks.push(self.print());
-                    }
-                }
-                Task::batch(tasks)
-            }
+            } => self.note_color_ready(id, color, ticket, annotation),
             Message::OpenNoteCustomColor(page, id, initial) => {
                 self.note_color_strip = Some((page, id.clone()));
                 self.note_custom_picker = Some((

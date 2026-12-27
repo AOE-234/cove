@@ -34,9 +34,26 @@ impl TextSpan<'_> {
 
     /// Where each letter stands.
     pub fn origins(&self) -> impl Iterator<Item = Point> + '_ {
-        // SAFETY: a span has `len` items.
-        unsafe { slice::from_raw_parts(self.span.items, self.span.len as usize) }
-            .iter()
-            .map(|item| Point::new(item.x, item.y))
+        let items = if self.span.items.is_null() || self.span.len <= 0 {
+            &[]
+        } else {
+            // SAFETY: a span has `len` items.
+            unsafe { slice::from_raw_parts(self.span.items, self.span.len as usize) }
+        };
+        items.iter().map(|item| Point::new(item.x, item.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_span_without_letters_has_no_origins() {
+        // SAFETY: plain C data, for which all zeros is an empty span.
+        let mut span: fz_text_span = unsafe { std::mem::zeroed() };
+        assert_eq!(TextSpan { span: &span }.origins().count(), 0);
+        span.len = -1;
+        assert_eq!(TextSpan { span: &span }.origins().count(), 0);
     }
 }

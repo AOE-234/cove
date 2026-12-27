@@ -1,8 +1,31 @@
 use super::*;
 
+thread_local! {
+    /// The drag under way carries a file that lacks something its window
+    /// shows. Cove can take the open document itself; no other app may take
+    /// the file. AppKit asks on the main thread, where drags start.
+    static COVE_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_cove_only(only: bool) {
+    COVE_ONLY.set(only);
+}
+
+#[cfg(feature = "test-support")]
+pub fn is_cove_only() -> bool {
+    COVE_ONLY.get()
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    /// While set, drags start here instead of on the screen.
+    pub static TEST_DRAGS: RefCell<Option<Vec<Drag>>> = const { RefCell::new(None) };
+}
+
 pub(super) fn source_mask(
     context: NSDraggingContext,
     allow_move: bool,
+    cove_only: bool,
     move_held: impl FnOnce() -> bool,
 ) -> NSDragOperation {
     if context == NSDraggingContext::WithinApplication {
@@ -11,6 +34,8 @@ pub(super) fn source_mask(
         } else {
             NSDragOperation::Copy | NSDragOperation::Generic
         }
+    } else if cove_only {
+        NSDragOperation::None
     } else {
         NSDragOperation::Copy
     }
@@ -27,15 +52,16 @@ define_class!(
     unsafe impl NSObjectProtocol for DragSource {}
 
     unsafe impl NSDraggingSource for DragSource {
-        /// Always copy to Finder and other apps. Shift and Command may
-        /// request a move within this app when the drag allows it.
+        /// Copy to Finder and other apps, if they may take it at all. Shift
+        /// and Command may request a move within this app when the drag
+        /// allows it.
         #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
         fn mask(
             &self,
             _session: &NSDraggingSession,
             context: NSDraggingContext,
         ) -> NSDragOperation {
-            source_mask(context, *self.ivars(), move_held)
+            source_mask(context, *self.ivars(), COVE_ONLY.get(), move_held)
         }
 
         /// What prev offers decides alone: AppKit would otherwise narrow
@@ -379,6 +405,13 @@ fn start_event(mtm: MainThreadMarker) -> Option<(Retained<NSEvent>, Retained<NSW
 /// Starts `drag` from the window the pointer button is held on. AppKit
 /// runs it after this returns and reports its end to the source.
 pub fn start_drag(drag: Drag) -> bool {
+    set_cove_only(drag.cove_only);
+    #[cfg(feature = "test-support")]
+    if TEST_DRAGS
+        .with_borrow_mut(|drags| drags.as_mut().map(|all| all.push(drag.clone())).is_some())
+    {
+        return true;
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };

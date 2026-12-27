@@ -9,8 +9,8 @@ pub(super) struct Tile {
     pub height: f32,
     pub radius: f32,
     pub outset: Option<iced::Padding>,
-    /// A file name's plate: drawn around the heading's ink with equal
-    /// paddings (see [`super::PLATE_X`]) instead of around its box.
+    /// A file name's plate: drawn around the heading's ink (see
+    /// [`super::PLATE_X`]) instead of around its box.
     pub ink: Option<super::HeadingInk>,
     pub heading: Option<std::rc::Rc<std::cell::Cell<TileState>>>,
     pub tail: f32,
@@ -121,7 +121,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
                     x: bounds.x + ink.name.0 - super::PLATE_X,
                     y: bounds.y + ink.cap_top - super::PLATE_Y,
                     width: ink.name.1 - ink.name.0 + 2. * super::PLATE_X + super::CHEVRON_SPACE,
-                    height: ink.name_baseline - ink.cap_top + 2. * super::PLATE_Y,
+                    height: ink.name_baseline - ink.cap_top + super::PLATE_Y + super::PLATE_BOTTOM,
                 }
             } else {
                 self.outset.map_or_else(
@@ -249,8 +249,8 @@ pub(super) fn heading_pointer<M>(
         ) -> Option<iced::widget::canvas::Action<M>> {
             let previous = *state;
             let bounds = Rectangle {
-                width: self.1.name.1 + super::CHEVRON_SPACE,
-                height: self.1.name_baseline + super::PLATE_Y,
+                width: self.1.name.1 + super::CHEVRON_SPACE + super::PLATE_X,
+                height: self.1.name_baseline + super::PLATE_BOTTOM,
                 ..bounds
             };
             // A tooltip overlay can hide the cursor from the heading

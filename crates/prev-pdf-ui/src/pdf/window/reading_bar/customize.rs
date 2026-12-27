@@ -13,6 +13,12 @@ use iced::keyboard::key::Named;
 use iced::{Point, Rectangle, Size, Vector};
 use prev_store::settings::{FullScreenBar, MarkupBar, MarkupItem, ReadingBar, ReadingTool};
 
+pub(super) fn reading_items(target: TargetBar) -> impl Iterator<Item = Item> {
+    Item::ALL.into_iter().filter(move |i| {
+        target == TargetBar::Window || !matches!(i, Item::OnePage | Item::TwoPages)
+    })
+}
+
 pub(crate) const HIDE_ORDER: [Item; 21] = [
     Item::Split,
     Item::Laser,

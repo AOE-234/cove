@@ -64,7 +64,10 @@ pub fn set_scale_factor(scale: f32) {
 /// fraction would have its text hop a pixel against its shapes, most
 /// visibly as a spring settles.
 pub fn snap(offset: f32) -> f32 {
-    let scale = f32::from_bits(SCALE.load(Ordering::Relaxed));
+    snap_at(offset, f32::from_bits(SCALE.load(Ordering::Relaxed)))
+}
+
+fn snap_at(offset: f32, scale: f32) -> f32 {
     (offset * scale).round() / scale
 }
 
@@ -117,8 +120,11 @@ impl Spring {
         self.last = None;
     }
 
+    /// Whether it could swing no further than a hair from its target, from
+    /// where it is and how fast it goes.
     pub fn is_settled(&self) -> bool {
-        (self.value - self.target).abs() < self.precision && self.velocity.abs() < self.precision
+        let swing = self.velocity / self.motion.stiffness.sqrt();
+        (self.value - self.target).hypot(swing) < self.precision
     }
 
     /// Advances to `now`. Returns whether the spring still moves.
@@ -172,7 +178,7 @@ pub struct Glide {
 
 /// One frame at 120 Hz. The frame that starts a move already shows this
 /// much of it, so an answer is on screen at once.
-const FIRST_FRAME: f32 = 1.0 / 120.0;
+pub const FIRST_FRAME: f32 = 1.0 / 120.0;
 
 impl Glide {
     /// Panels, and the page that moves with them.
@@ -281,10 +287,11 @@ mod tests {
 
     #[test]
     fn offsets_snap_to_whole_physical_pixels() {
-        assert_eq!(snap(0.3), 0.0);
-        assert_eq!(snap(-0.3), 0.0);
-        assert_eq!(snap(-0.7), -1.0);
-        assert_eq!(snap(12.6), 13.0);
+        assert_eq!(snap_at(0.3, 1.0), 0.0);
+        assert_eq!(snap_at(0.3, 2.0), 0.5);
+        assert_eq!(snap_at(-0.3, 1.0), 0.0);
+        assert_eq!(snap_at(-0.7, 1.0), -1.0);
+        assert_eq!(snap_at(12.6, 1.0), 13.0);
     }
 
     #[test]

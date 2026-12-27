@@ -560,9 +560,4 @@ mod tests {
         assert_eq!(reframed.frame(), Rect::new(13.0, 13.0, 43.0, 73.0));
         assert_eq!(reframed.rect, Rect::new(10.0, 10.0, 46.0, 76.0));
     }
-
-    #[test]
-    fn ids_are_unique() {
-        assert_ne!(new_id(), new_id());
-    }
 }

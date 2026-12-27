@@ -52,7 +52,7 @@ pub(super) struct Spacing {
 
 /// Preserve the minimum Search field and all visible controls. The title
 /// grows to its natural width before Search and the spaces grow together.
-fn spacing_with_search<const WIDE: bool>(
+pub(super) fn spacing_with_search<const WIDE: bool>(
     width: f32,
     natural: f32,
     scale: BarScale,
@@ -215,49 +215,6 @@ impl OrdinaryBar {
     }
 }
 
-#[cfg(test)]
-pub(super) fn fit_layout(
-    width: f32,
-    name: &str,
-    natural: f32,
-    scale: BarScale,
-    layout: &FullLayout,
-    keep: &[Item],
-) -> Option<OrdinaryBar> {
-    let room = BarRoom::new(width, true, scale, natural, 0.);
-    if !room.can_expand() {
-        return None;
-    }
-    OrdinaryBar::expanded(room, layout, keep, None, |title| {
-        let size = name_size(scale);
-        let right = if natural > title && !name.is_empty() {
-            name_width(&fit_text(name, size, title), size).min(title)
-        } else {
-            title
-        };
-        (0., right)
-    })
-}
-
-/// Compatibility helper for layout tests exercising standard full-screen spacing.
-#[cfg(test)]
-pub(super) fn spacing(
-    width: f32,
-    natural: f32,
-    scale: BarScale,
-    laser_active: bool,
-) -> Option<Spacing> {
-    let mut layout = FullLayout::standard();
-    let fit =
-        |layout: &FullLayout| spacing_with_search(width, natural, scale, layout, &[], SEARCH_CAP);
-    let standard = fit(&layout);
-    if !laser_active {
-        return standard;
-    }
-    insert_right_before_mark_up(&mut layout, Item::Laser);
-    fit(&layout).or(standard)
-}
-
 /// Where an active, unpinned Laser appears: on the right just before Mark up,
 /// as in the ordinary window.
 pub(super) fn insert_right_before_mark_up<const WIDE: bool>(
@@ -292,7 +249,7 @@ impl PdfWindow {
         let choices = |icons: [Glyph; 2]| {
             let width = choice_width(icons, scale);
             let row = iced::widget::Row::with_children(icons.into_iter().map(|g| {
-                let active = Self::reading_active(viewer, g);
+                let active = self.reading_active(viewer, g);
                 if inert {
                     bar::inert_boxed_glyph(g, active, width, scale)
                 } else {

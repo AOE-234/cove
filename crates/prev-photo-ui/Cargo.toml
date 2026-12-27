@@ -14,7 +14,6 @@ workspace = true
 prev-chrome.workspace = true
 iced.workspace = true
 iced_runtime = "0.14"
-i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
 prev-image.workspace = true

@@ -103,7 +103,6 @@ fn main() {
             "mupdf/source/pdf",
             "mupdf/source/html",
             "mupdf/source/reflow",
-            "mupdf/source/cbz",
             "mupdf/generated/resources/fonts/urw",
             "wrapper",
         ]),

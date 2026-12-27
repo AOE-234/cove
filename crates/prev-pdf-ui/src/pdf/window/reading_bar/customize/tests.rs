@@ -1,6 +1,19 @@
 use super::*;
 use Item::*;
 
+impl<const WIDE: bool> BarLayout<WIDE> {
+    fn unused_reading_items(&self) -> Vec<Item> {
+        let target = if WIDE {
+            TargetBar::FullScreen
+        } else {
+            TargetBar::Window
+        };
+        reading_items(target)
+            .filter(|&item| self.location(item).is_none())
+            .collect()
+    }
+}
+
 fn sized(layout: &Layout, width: f32) -> Geometry {
     let scale = BarScale::Windowed;
     let fit = OrdinaryBar::fit(width, false, scale, 144., 73., layout);
@@ -77,7 +90,7 @@ pub(in crate::pdf::window::reading_bar) fn custom_layouts() -> [Layout; 4] {
                 .right
                 .iter()
                 .copied()
-                .chain(standard.tray())
+                .chain(standard.unused_reading_items())
                 .collect(),
         },
         Layout {
@@ -110,7 +123,7 @@ fn standard_layout_drag_reorder_cross_zone_and_removal() {
         RIGHT[..7]
     );
     assert_eq!(
-        layout.tray(),
+        layout.unused_reading_items(),
         [
             Bookmark, AddNote, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages, Split,
             Laser
@@ -135,10 +148,13 @@ fn standard_layout_drag_reorder_cross_zone_and_removal() {
 
     // Dragging out restores canonical tray order.
     let without_share = drag(&layout, Share, Point::new(700., 500.), &g).unwrap();
-    assert_eq!(without_share.tray()[..2], [Share, Bookmark]);
+    assert_eq!(without_share.unused_reading_items()[..2], [Share, Bookmark]);
     let g2 = sized(&without_share, 889.);
     let without_both = drag(&without_share, Sidebar, Point::new(600., 130.), &g2).unwrap();
-    assert_eq!(without_both.tray()[..3], [Sidebar, Share, Bookmark]);
+    assert_eq!(
+        without_both.unused_reading_items()[..3],
+        [Sidebar, Share, Bookmark]
+    );
 
     // Within-zone reorder, cross-zone move, and own-gap noop.
     for (item, zone, insertion, final_idx) in [
@@ -262,7 +278,7 @@ fn reach_padding_clicks_escape_keyboard_reset_and_settings_parsing() {
     let restored = s.key(&Key::Named(Named::ArrowRight), &moved).unwrap();
     assert_eq!(restored, layout);
     let removed = s.key(&Key::Named(Named::Backspace), &restored).unwrap();
-    assert!(removed.tray()[0] == Assistant && s.selected == Some(FitWidth));
+    assert!(removed.unused_reading_items()[0] == Assistant && s.selected == Some(FitWidth));
     s.selected = Some(Sidebar);
     assert!(s.key(&Key::Named(Named::ArrowLeft), &removed).is_none());
 
@@ -278,7 +294,7 @@ fn reach_padding_clicks_escape_keyboard_reset_and_settings_parsing() {
     }));
     assert!(loaded.left == [Share] && loaded.right.is_empty());
     assert_eq!(
-        Layout::from_settings(Some(&ReadingBar::default())).tray(),
+        Layout::from_settings(Some(&ReadingBar::default())).unused_reading_items(),
         Item::ALL
     );
 }
@@ -376,7 +392,7 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
     assert!(
         standard.is_standard()
             && standard.to_settings().is_none()
-            && standard.tray() == [Split, Laser]
+            && standard.unused_reading_items() == [Split, Laser]
     );
     let loaded = FullLayout::from_settings(Some(&FullScreenBar {
         left: vec!["sidebar".into(), "one-page".into(), "bogus".into()],
@@ -386,7 +402,10 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
     assert!(
         loaded.left == [Sidebar] && loaded.middle == [AddNote] && loaded.right == [Laser, MarkUp]
     );
-    assert!(!loaded.tray().contains(&OnePage) && !loaded.tray().contains(&TwoPages));
+    assert!(
+        !loaded.unused_reading_items().contains(&OnePage)
+            && !loaded.unused_reading_items().contains(&TwoPages)
+    );
     let mut s = Customizing {
         target: TargetBar::FullScreen,
         selected: Some(ZoomOut),
@@ -407,7 +426,7 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
     assert!(
         s.key(&Key::Named(Named::Backspace), &right_m)
             .unwrap()
-            .tray()
+            .unused_reading_items()
             .contains(&Redo)
     );
     let first_wide = (1000..1450)
@@ -417,10 +436,17 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
     let mut crowded = standard.clone();
     crowded.right.push(Laser);
     assert!(
-        !fullscreen::fit_layout(first_wide, "", 100., BarScale::Windowed, &crowded, &[])
-            .unwrap()
-            .hidden
-            .is_empty()
+        !super::super::layout_tests::fit_layout(
+            first_wide,
+            "",
+            100.,
+            BarScale::Windowed,
+            &crowded,
+            &[]
+        )
+        .unwrap()
+        .hidden
+        .is_empty()
     );
 
     // 4. Every Customize Toolbar tile label uses Title Case.

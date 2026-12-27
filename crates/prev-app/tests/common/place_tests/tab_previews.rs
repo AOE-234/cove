@@ -79,7 +79,7 @@ fn strip_wheel_scrolls_horizontally_and_press_selects_without_a_release() {
         &names.iter().map(String::as_str).collect::<Vec<_>>(),
     )[0];
     assert_eq!(app.doc(), b);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let bounds = app.window().strip.bounds.get().unwrap();
     app.pointer = mouse::Cursor::Available(iced::Point::new(191.0, bounds.y + 16.0));
     app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {

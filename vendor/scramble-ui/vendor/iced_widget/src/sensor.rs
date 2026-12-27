@@ -157,6 +157,7 @@ where
             let size = bounds.size();
             if self.key != state.last_key {
                 state.has_popped_in = false;
+                state.last_size = None;
                 state.last_key = self.key.clone();
             }
 

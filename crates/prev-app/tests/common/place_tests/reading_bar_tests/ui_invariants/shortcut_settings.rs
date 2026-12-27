@@ -87,24 +87,11 @@ fn ui_invariant_shortcut_settings_layout_filter_and_recording() {
 
 #[test]
 fn ui_invariant_shortcuts_live_across_open_documents() {
-    // Process-wide shortcut map: run this mutating case in its own child process.
-    const CHILD: &str = "COVE_TEST_SHORTCUT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .env(CHILD, "1")
-            .args([
-                "--exact",
-                std::thread::current().name().unwrap(),
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            out.status.success() && stdout.contains("1 passed"),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    // The shortcuts are shared by the whole process.
+    if !in_own_process(
+        module_path!(),
+        "ui_invariant_shortcuts_live_across_open_documents",
+    ) {
         return;
     }
     let mut app = fixture(980.);
@@ -238,7 +225,7 @@ fn ui_invariant_shortcuts_live_across_open_documents() {
 
     for action in [Action::Find, Action::Rename, Action::Export] {
         let mut reading = fixture(980.);
-        let _ = shortcuts::configure(&app.prev.settings.keys);
+        assert!(shortcuts::configure(&app.prev.settings.keys).is_empty());
         reading.shortcut(action);
         reading.settle(vec![]);
         assert!(reading.prev.blocks_shortcut_input(reading.id), "{action:?}");

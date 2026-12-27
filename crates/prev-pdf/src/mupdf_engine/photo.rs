@@ -99,8 +99,12 @@ impl Background {
 mod tests {
     use super::*;
 
+    // Both exercises count or evict tiles from the same process-wide budget.
+    static PHOTO_TILES: Mutex<()> = Mutex::new(());
+
     #[test]
     fn alternating_photos_reuse_their_own_screen_tiles() {
+        let _tiles = PHOTO_TILES.lock().unwrap();
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = Arc::new(AtomicUsize::new(0));
         let open = |red| {
@@ -144,6 +148,7 @@ mod tests {
     /// Copy, Export) keeps the photo's own numbers, in either order.
     #[test]
     fn only_screen_draws_of_a_photo_use_display_colours() {
+        let _tiles = PHOTO_TILES.lock().unwrap();
         let own = [204u8, 102, 51, 255].repeat(40 * 30);
         let size = crate::geometry::Size::new(40., 30.);
         let file = tempfile::NamedTempFile::new().unwrap();

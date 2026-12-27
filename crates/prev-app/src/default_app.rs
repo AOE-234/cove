@@ -124,7 +124,8 @@ mod launch_services {
     /// Asks for this prev as the default for the types prev under its old
     /// bundle identifier opened, once that app is gone. macOS asks the user
     /// to confirm each, so this asks only once: a marker in prev's state
-    /// folder keeps a user who said no from being asked again.
+    /// folder keeps a user who said no from being asked again. It names the
+    /// types macOS refused to change, which are tried again next time.
     pub async fn move_old_defaults() {
         let Some(bundle) = bundle() else {
             return;
@@ -141,18 +142,40 @@ mod launch_services {
         else {
             return;
         };
-        if marker.exists() || installed(&old) {
-            return;
+        if !installed(&old) {
+            move_types(&marker, &old, handler, |identifier| {
+                set_handler(identifier, &bundle)
+            });
         }
-        for identifier in TYPES {
-            if handler(identifier).is_some_and(|name| name.eq_ignore_ascii_case(&old)) {
-                set_handler(identifier, &bundle);
-            }
-        }
+    }
+
+    pub(super) fn move_types(
+        marker: &std::path::Path,
+        old: &str,
+        handler: impl Fn(&str) -> Option<String>,
+        mut set: impl FnMut(&str) -> i32,
+    ) {
+        let refused = match std::fs::read_to_string(marker) {
+            Ok(refused) if refused.is_empty() => return,
+            Ok(refused) => Some(refused),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return,
+        };
+        let refused: Vec<&str> = TYPES
+            .iter()
+            .copied()
+            .filter(|&identifier| {
+                refused
+                    .as_ref()
+                    .is_none_or(|refused| refused.lines().any(|line| line == identifier))
+                    && handler(identifier).is_some_and(|name| name.eq_ignore_ascii_case(old))
+                    && set(identifier) != 0
+            })
+            .collect();
         if let Some(parent) = marker.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = prev_store::atomic::write(&marker, b"");
+        let _ = prev_store::atomic::write(marker, refused.join("\n").as_bytes());
     }
 
     /// The bundle identifier of the default app for a content type.
@@ -201,6 +224,39 @@ mod launch_services {
             let count = CFArrayGetCount(urls);
             CFRelease(urls);
             count > 0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::launch_services::move_types;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_refused_type_is_tried_again_and_a_later_choice_is_kept() {
+        const OLD: &str = "run.prev";
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("moved");
+        let mut pdf_app = OLD;
+        for (refusal, chosen, wanted) in [
+            (-54, OLD, &["com.adobe.pdf", "public.png"][..]),
+            (-54, OLD, &["com.adobe.pdf"]),
+            (0, "com.apple.Preview", &[]),
+            (0, OLD, &[]),
+        ] {
+            pdf_app = if chosen == OLD { pdf_app } else { chosen };
+            let asked = RefCell::new(Vec::new());
+            let owner = |kind: &str| match kind {
+                "com.adobe.pdf" => Some(pdf_app.to_owned()),
+                "public.png" => Some("RUN.prev".to_owned()),
+                _ => Some("com.apple.Preview".to_owned()),
+            };
+            move_types(&marker, OLD, owner, |kind| {
+                asked.borrow_mut().push(kind.to_owned());
+                if kind == "com.adobe.pdf" { refusal } else { 0 }
+            });
+            assert_eq!(asked.into_inner(), wanted);
         }
     }
 }

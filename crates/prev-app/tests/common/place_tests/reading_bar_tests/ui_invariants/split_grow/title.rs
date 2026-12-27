@@ -103,7 +103,7 @@ fn ui_invariant_title_opens_another_view_on_the_chosen_side() {
             app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
             app.frame(TITLE_BAR, MEDIUM, fullscreen);
             finish(&mut app);
-            let _ = reading_image(&mut app, false);
+            draw_only(&mut app, &reading_theme(false));
             let area = app.window().split_area(image).unwrap();
             assert!(format != "Pages" || area.x > 100.);
             assert!(!fullscreen || !app.prev.can_move_tab(owner));
@@ -125,6 +125,7 @@ fn ui_invariant_title_opens_another_view_on_the_chosen_side() {
                 title(&mut app, surface);
             }
             let start = Instant::now();
+            let _clock = OnDrop(|| paired::TEST_EDGE_TIME.set(None));
             paired::TEST_EDGE_TIME.set(Some(start));
             let delay = if index % 2 == 0 { Immediate } else { BriefHold };
             app.prev.settings.edge_split_delay = delay;
@@ -157,7 +158,6 @@ fn ui_invariant_title_opens_another_view_on_the_chosen_side() {
                     && app.window().comparison_state.is_none()
             );
             assert_eq!(std::fs::read(path).unwrap(), before);
-            paired::TEST_EDGE_TIME.set(None);
         }
     }
 }
@@ -170,7 +170,7 @@ fn ui_invariant_vacant_pane_cancel_and_page_drags() {
     let mut app = fixture(865.);
     prepare(&mut app, MEDIUM);
     app.shortcut(Action::ToggleSplitView);
-    let _ = reading_image(&mut app, false);
+    draw_only(&mut app, &reading_theme(false));
     let at = app.window().companion_bounds.get().center();
     assert!(app.window().vacant_at(at).is_some());
     let path = title(&mut app, 27902);

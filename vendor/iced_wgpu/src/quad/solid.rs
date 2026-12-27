@@ -19,7 +19,6 @@ pub struct Solid {
 #[derive(Debug)]
 pub struct Layer {
     instances: Buffer<Solid>,
-    instance_count: usize,
 }
 
 impl Layer {
@@ -31,10 +30,7 @@ impl Layer {
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         );
 
-        Self {
-            instances,
-            instance_count: 0,
-        }
+        Self { instances }
     }
 
     pub fn prepare(
@@ -46,8 +42,6 @@ impl Layer {
     ) {
         let _ = self.instances.resize(device, instances.len());
         let _ = self.instances.write(device, encoder, belt, 0, instances);
-
-        self.instance_count = instances.len();
     }
 }
 

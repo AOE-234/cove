@@ -83,7 +83,11 @@ pub fn sheet() -> TipSheet {
                     tip!(icon(Icon::AutoStories), "tips-look-up", "tips-look-up-line")
                         .caps(&["⌃", "⌘", "D"]),
                     tip!(icon(Icon::Link), "tips-peek", "tips-peek-line"),
-                    tip!(icon(Icon::Tune), "tips-sharpen", "tips-sharpen-line"),
+                    tip!(
+                        icon(crate::ui::reading::sharpen::ICON),
+                        "tips-sharpen",
+                        "tips-sharpen-line"
+                    ),
                     tip!(icon(Icon::Draft), "tips-paper", "tips-paper-line"),
                     tip!(icon(Icon::LockOpen), "tips-locks", "tips-locks-line"),
                     tip!(glyph(Glyph::Hand), "tips-pan", "tips-pan-line")

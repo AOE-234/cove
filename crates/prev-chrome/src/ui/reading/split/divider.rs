@@ -19,6 +19,7 @@ const PAD: f32 = 6.;
 
 pub(super) struct Divider<'a, M> {
     pub link: Option<super::ScrollLink>,
+    pub pointed: &'a super::Pointed,
     pub child: Element<'a, M>,
     pub orientation: SplitOrientation,
     pub panels: u8,
@@ -56,7 +57,6 @@ struct State {
     expansion: [Motion; 2],
     handle: Motion,
     outside: bool,
-    unfocused: bool,
     hover: Option<Hit>,
     grab: Option<Grab>,
     pages: [Option<(Id, SplitPage)>; 2],
@@ -139,6 +139,8 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
         tree::Tag::of::<State>()
     }
     fn state(&self) -> tree::State {
+        // A split just opened has had neither page pointed at.
+        self.pointed.forget();
         tree::State::new(State::default())
     }
     fn size(&self) -> Size<Length> {
@@ -157,21 +159,32 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
     ) {
         use mouse::Event as Mouse;
         let axis = self.axis(layout);
+        let mut places = layout.children().map(|place| place.bounds());
+        if let (Some(first), Some(second)) = (places.next(), places.nth(1)) {
+            self.pointed.pages.set([first, second]);
+        }
+        let previous = self.pointed.page();
+        self.pointed.note(event, cursor.position());
+        if self.pointed.page() != previous {
+            shell.invalidate_widgets();
+        }
         let child = self.child.as_widget_mut();
         let t = &mut tree.children[0];
         let state = tree.state.downcast_mut::<State>();
         (state.moving).update(self.panels.into(), axis.strip.into(), event, shell);
         match event {
-            Event::Window(window::Event::Unfocused) => state.unfocused = true,
-            Event::Window(window::Event::Focused) => state.unfocused = false,
-            Event::Mouse(Mouse::CursorLeft) => state.outside = true,
-            Event::Mouse(
+            Event::Window(window::Event::Unfocused) | Event::Mouse(Mouse::CursorLeft) => {
+                state.outside = true
+            }
+            Event::Window(window::Event::Focused)
+            | Event::Mouse(
                 Mouse::CursorEntered | Mouse::CursorMoved { .. } | Mouse::ButtonPressed(_),
             ) => state.outside = false,
             _ => {}
         }
-        let away = state.outside || state.unfocused;
-        let pointer = cursor.position_over(layout.bounds()).filter(|_| !away);
+        let pointer = cursor
+            .position_over(layout.bounds())
+            .filter(|_| !state.outside);
         let hit = pointer.and_then(|p| axis.hit(p));
         if state.hover != hit {
             state.hover = hit;
@@ -209,7 +222,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
             Some(Grab::Scroll { pane, .. }) => Some(Hit::Rail(*pane)),
             None => hit.or_else(|| near.map(|p| Hit::Rail(usize::from(axis.across(p) > 0.)))),
         };
-        let direct = away || cancel || crate::ui::motion::reduced();
+        let direct = state.outside || cancel || crate::ui::motion::reduced();
         state
             .visibility
             .tick(now, engaged.is_some(), direct, release, shell);
@@ -254,36 +267,31 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
         if press
             && let Some(hit) = hit
             && let Some(p) = cursor.position()
+            && state.grab.is_none()
         {
-            shell.capture_event();
-            if state.grab.is_some() {
-                return;
-            }
             match hit {
                 Hit::Resize => {
                     state.grab = Some(Grab::Resize(if axis.vertical { p.x } else { p.y }));
                     shell.publish((self.resize)(resize::Drag::Started));
                 }
                 Hit::Rail(pane) => {
-                    let Some((id, page)) = &state.pages[pane] else {
-                        return;
-                    };
-                    let Some(thumb) = axis.thumb(*page) else {
-                        return;
-                    };
-                    let at = axis.along(p) - thumb.start;
-                    let offset = if (0. ..=thumb.size).contains(&at) {
-                        at
-                    } else {
-                        thumb.size / 2.
-                    };
-                    static NEXT: AtomicU64 = AtomicU64::new(1);
-                    state.grab = Some(Grab::Scroll {
-                        pane,
-                        id: id.clone(),
-                        gesture: NEXT.fetch_add(1, Ordering::Relaxed),
-                        offset,
-                    });
+                    if let Some((id, page)) = &state.pages[pane]
+                        && let Some(thumb) = axis.thumb(*page)
+                    {
+                        let at = axis.along(p) - thumb.start;
+                        let offset = if (0. ..=thumb.size).contains(&at) {
+                            at
+                        } else {
+                            thumb.size / 2.
+                        };
+                        static NEXT: AtomicU64 = AtomicU64::new(1);
+                        state.grab = Some(Grab::Scroll {
+                            pane,
+                            id: id.clone(),
+                            gesture: NEXT.fetch_add(1, Ordering::Relaxed),
+                            offset,
+                        });
+                    }
                 }
             }
         }

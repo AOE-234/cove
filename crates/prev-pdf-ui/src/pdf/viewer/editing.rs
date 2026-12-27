@@ -211,7 +211,8 @@ pub(in crate::pdf) struct OpenText {
     active_steps: usize,
     undo: Vec<text_field::BoxSnapshot>,
     redo: Vec<text_field::BoxSnapshot>,
-    typing: Option<std::time::Instant>,
+    /// When the last letter was typed, and whether in the title.
+    typing: Option<(std::time::Instant, bool)>,
     /// Whether the box was made taller than its words, and keeps its height.
     /// Any other is as tall as they are.
     tall: bool,

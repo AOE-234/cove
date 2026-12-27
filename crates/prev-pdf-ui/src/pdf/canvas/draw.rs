@@ -510,6 +510,7 @@ impl<Message> PageCanvas<'_, Message> {
             });
         if overlays {
             let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
+            let mut note_words = None;
             for &(page, _, _) in &pages {
                 if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
                     && let Some(mapping) = mapping_for(page)
@@ -712,13 +713,21 @@ impl<Message> PageCanvas<'_, Message> {
                     Tool::Select | Tool::Note => {
                         let state = tree.state.downcast_ref::<State>();
                         let at = iced::Point::new(position.x - viewport.x, position.y - viewport.y);
-                        let previews = open_note.is_none();
+                        // Laid out once a frame, for the words and the keep area.
+                        let preview = |note, mapping: &Mapping| {
+                            (open_note.is_none())
+                                .then(|| note_preview(note, mapping, viewport.size()))
+                                .flatten()
+                        };
                         let under = viewer.layout.hit(x, y).and_then(|(page, point)| {
                             let note = viewer
                                 .markup
                                 .get(&page)?
                                 .hit(point, markup::HIT_SLOP / points_to_pixels)?;
-                            (note.kind == Kind::Note).then_some((page, note, mapping_for(page)?))
+                            let mapping =
+                                (note.kind == Kind::Note).then(|| mapping_for(page))??;
+                            let preview = preview(note, &mapping);
+                            Some((page, note, mapping, preview))
                         });
                         // Once shown, the hover stays while the pointer is
                         // within the note's keep area.
@@ -731,27 +740,25 @@ impl<Message> PageCanvas<'_, Message> {
                                 .iter()
                                 .find(|note| note.kind == Kind::Note && note.id == *id)?;
                             let mapping = mapping_for(*page)?;
-                            NoteKeep::new(note, &mapping, viewport.size(), previews)
+                            let preview = preview(note, &mapping);
+                            NoteKeep::new(note, &mapping, preview.as_ref().map(|p| p.1))
                                 .contains(at)
-                                .then_some((*page, note, mapping))
+                                .then_some((*page, note, mapping, preview))
                         });
                         *state.note_keep.borrow_mut() =
-                            shown.as_ref().map(|(page, note, mapping)| {
+                            shown.as_ref().map(|(page, note, mapping, preview)| {
                                 (
                                     (*page, note.id.clone()),
-                                    NoteKeep::new(note, mapping, viewport.size(), previews),
+                                    NoteKeep::new(note, mapping, preview.as_ref().map(|p| p.1)),
                                 )
                             });
-                        if let Some((page, note, mapping)) = shown {
+                        if let Some((page, note, mapping, preview)) = shown {
                             if !selected.is_some_and(|(at, annotation)| {
                                 at == page && annotation.id == note.id
                             }) {
                                 overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
                             }
-                            if previews
-                                && let Some((snippet, pill)) =
-                                    note_preview(note, &mapping, viewport.size())
-                            {
+                            if let Some((words, pill)) = preview {
                                 let scheme = crate::ui::Scheme::of(theme);
                                 let pill_path = iced::widget::canvas::Path::rounded_rectangle(
                                     pill.position(),
@@ -765,18 +772,7 @@ impl<Message> PageCanvas<'_, Message> {
                                         .with_color(scheme.outline_variant)
                                         .with_width(1.0),
                                 );
-                                frame.fill_text(iced::widget::canvas::Text {
-                                    content: snippet,
-                                    position: iced::Point::new(pill.x + 8.0, pill.y + 6.0),
-                                    max_width: (pill.width - 16.0).max(40.0),
-                                    color: scheme.on_surface,
-                                    size: iced::Pixels(11.5),
-                                    line_height: iced::widget::text::LineHeight::Absolute(
-                                        iced::Pixels(15.0),
-                                    ),
-                                    font: crate::ui::font::TEXT,
-                                    ..Default::default()
-                                });
+                                note_words = Some((words, pill.position() + PREVIEW_PAD));
                             }
                         }
                     }
@@ -796,6 +792,14 @@ impl<Message> PageCanvas<'_, Message> {
                 );
             }
             draw_viewport_geometry(renderer, *viewport, frame.into_geometry());
+            if let Some((words, at)) = note_words {
+                let ink = crate::ui::Scheme::of(theme).on_surface;
+                let at = at + (viewport.position() - iced::Point::ORIGIN);
+                renderer.with_layer(*viewport, |renderer| {
+                    use iced::advanced::text::Renderer as _;
+                    renderer.fill_text(words, at, ink, *viewport);
+                });
+            }
         } else {
             *tree.state.downcast_ref::<State>().ink.borrow_mut() = None;
         }

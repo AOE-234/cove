@@ -21,12 +21,13 @@ prev-app.workspace = true
 prev-frame-timing = { path = "../prev-frame-timing" }
 prev-store.workspace = true
 iced = { workspace = true, features = ["markdown"] }
-i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
 i18n-embed-fl = "0.10"
 winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
+prev-pdf.workspace = true
 prev-test-kit.workspace = true
+tempfile = "3"
 toml = "1"
 prev-chrome = { workspace = true, features = ["test-support"] }
 # Tests keep every file prev makes in a folder of their own, never in the
@@ -65,7 +66,12 @@ harness = false
 name = "text_insertion"
 harness = false
 
-# Each crash ends a disposable copy of the test program itself.
+# AppKit prints on the process main thread, here into a file.
+[[test]]
+name = "printing"
+harness = false
+
+# Each panic ends a disposable copy of the test program itself.
 [[test]]
 name = "crash_note"
 harness = false

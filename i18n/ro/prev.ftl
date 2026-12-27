@@ -27,28 +27,22 @@ settings-appearance = Aspect
 settings-colors = Culori
 settings-windows = Ferestre
 settings-default-app = Aplicație implicită
-settings-default-app-label = Deschide fișierele cu prev
+settings-default-app-label = Deschide fișierele cu Cove
 settings-default-app-note-macos = macOS îți cere să confirmi fiecare tip: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP și AVIF.
-settings-default-app-status = Tipuri de fișiere deschise cu prev: { $set } din { $total }.
+settings-default-app-status = Tipuri de fișiere deschise cu Cove: { $set } din { $total }.
 settings-default-app-button = Setează ca implicită
-settings-default-app-no-bundle = Deschide prev din prev.app pentru a-l face implicit.
-settings-default-app-failed = prev nu a putut fi setat ca implicit: { $error }
+settings-default-app-no-bundle = Deschide Cove din Cove.app pentru a-l face implicit.
+settings-default-app-failed = Cove nu a putut fi setat ca implicit: { $error }
 settings-storage = Stocare
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Selectează
 markup-tool-area = Selecție dreptunghiulară
-markup-tool-sketch = Schiță
-markup-tool-draw = Desenează
-markup-tool-shapes = Forme
-markup-tool-text-box = Casetă de text
 markup-tool-highlight = Evidențiază
 markup-tool-note = Notă
 markup-tool-sign = Semnează
 markup-tool-redact = Înnegrește
-markup-apply = Aplică
 markup-apply-redactions = Aplică înnegririle
 markup-shape-style = Stil formă
 markup-border-color = Culoare contur
@@ -56,7 +50,6 @@ markup-fill-color = Culoare umplere
 markup-text-style = Stil text
 markup-text-bold = Aldin
 markup-text-italic = Cursiv
-markup-text-box-color = Culoarea casetei
 markup-delete = Șterge
 markup-undo = Anulează
 markup-redo = Refă
@@ -129,14 +122,14 @@ signature-no-data-folder = niciun dosar de date: HOME nu este setat
 signature-removing-stopped = eliminarea s-a oprit
 signature-saving-stopped = salvarea s-a oprit
 signature-reading-stopped = citirea s-a oprit
-signature-not-an-image = fișierul nu este o imagine pe care prev o poate citi
+signature-not-an-image = fișierul nu este o imagine pe care Cove o poate citi
 signature-no-frames = imaginea nu are cadre
 signature-not-found = nu s-a găsit nicio semnătură în imagine
 
 ## Dragging
 
 drag-pages-need-document = Paginile pot fi plasate pe un document.
-drag-image-unsupported = prev nu poate deschide această imagine.
+drag-image-unsupported = Cove nu poate deschide această imagine.
 drag-area-failed = Zona nu a putut fi trasă: { $error }
 drag-pages-failed = Paginile nu au putut fi trase: { $error }
 drag-start-failed = Tragerea nu a putut începe.
@@ -144,12 +137,11 @@ drag-file-pages = Pagini
 drag-file-one-page = { $name } (pagina { $page })
 drag-file-page-range = { $name } (paginile { $first }–{ $last })
 drag-file-image = Imagine
-}
 
 ## PDF window
 
 pdf-opening = Se deschide…
-pdf-open-failed = prev nu poate deschide acest document
+pdf-open-failed = Cove nu poate deschide acest document
 pdf-no-pages = Documentul nu are pagini.
 pdf-document-closed = documentul s-a închis
 pdf-keep-original-failed = versiunea originală nu a putut fi păstrată: { $error }
@@ -259,9 +251,9 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Versiunile anterioare nu au putut fi șterse: { $error }
 pages-redact-title = Aplici înnegririle?
 pages-redact-body = { $count ->
-    [one] Textul, imaginile și desenele de sub marcaj sunt eliminate definitiv din document, iar marcajul devine o casetă neagră. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de prev sunt șterse.
-    [few] Textul, imaginile și desenele de sub cele { $count } marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de prev sunt șterse.
-   *[other] Textul, imaginile și desenele de sub cele { $count } de marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de prev sunt șterse.
+    [one] Textul, imaginile și desenele de sub marcaj sunt eliminate definitiv din document, iar marcajul devine o casetă neagră. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
+    [few] Textul, imaginile și desenele de sub cele { $count } marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
+   *[other] Textul, imaginile și desenele de sub cele { $count } de marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
 }
 pages-redact-apply = Aplică
 
@@ -309,8 +301,8 @@ pages-export-stopped = exportul s-a oprit
 
 app-start-open = Deschide…
 app-viewer-missing = { $kind }: acest vizualizator nu este încă gata.
-app-cannot-open = prev nu poate deschide acest tip de fișier.
-app-cannot-read = prev nu poate citi acest fișier: { $error }
+app-cannot-open = Cove nu poate deschide acest tip de fișier.
+app-cannot-read = Cove nu poate citi acest fișier: { $error }
 app-kind-pdf = Document PDF
 app-kind-image = Imagine { $format }
 app-kind-svg = Desen SVG
@@ -364,7 +356,6 @@ dialog-filter-svg = Desene SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Alege dosarul de semnături
 dialog-choose-versions = Alege dosarul istoricului de versiuni
-dialog-choose-bookmarks = Alege fișierul de semne de carte
 
 ## Command line
 
@@ -393,7 +384,6 @@ settings-appearance-system = Sistem
 settings-appearance-light = Luminos
 settings-appearance-dark = Întunecat
 settings-system-accent-note = Culorile sunt create din culoarea de accent a sistemului.
-settings-system-accent-none = Sistemul nu are o culoare de accent, așa că prev o folosește pe cea aleasă mai jos.
 settings-accent-chosen-note = Culorile sunt create din culoarea aleasă mai jos.
 settings-animations = Animații
 settings-animations-note = Bare, panouri și pagini care glisează, meniuri și dialoguri care apar și dispar treptat.
@@ -406,14 +396,14 @@ settings-storage-versions = Dosarul istoricului de versiuni
 settings-storage-bookmarks = Fișierul de semne de carte
 settings-storage-apply = Aplică
 settings-storage-choose = Alege…
-settings-storage-note = Fișierele păstrate deja într-un loc vechi rămân acolo; mută-le ca să le folosești în continuare. Configurările aplicației prev sunt salvate în { $file }.
+settings-storage-note = Fișierele păstrate deja într-un loc vechi rămân acolo; mută-le ca să le folosești în continuare. Configurările aplicației Cove sunt salvate în { $file }.
 settings-save-failed = Configurările nu au putut fi salvate: { $error }
 settings-no-location = Niciun loc pentru configurări: HOME nu este setat
-settings-full-path = Folosește o cale completă, de exemplu ~/Documents/prev.
+settings-full-path = Folosește o cale completă, de exemplu ~/Documents/Cove.
 settings-path-is-folder = { $path } este un dosar, nu un fișier.
 settings-folder-missing = Dosarul { $path } nu există. Creează-l mai întâi sau alege altul.
 settings-path-is-file = { $path } este un fișier, nu un dosar.
-settings-cannot-write = prev nu poate scrie în { $path }: { $error }.
+settings-cannot-write = Cove nu poate scrie în { $path }: { $error }.
 
 ## Export dialog
 
@@ -422,8 +412,6 @@ export-format = Format
 export-quality = Calitate
 export-size = Dimensiune
 export-choose = Exportă…
-export-menu-export = Exportă…
-export-menu-print = Tipărește…
 export-format-webp = WebP (fără pierderi)
 export-format-unknown = imagine
 export-quality-low = Scăzută
@@ -440,8 +428,6 @@ export-stopped = exportul s-a oprit
 
 ## Image window
 
-image-marked-no-edit = Imaginile cu marcaje nu pot fi editate. Exportă imaginea ca să păstrezi marcajele sau șterge-le și închide bara de marcaje.
-
 image-loading-stopped = încărcarea s-a oprit
 image-reverting-stopped = revenirea s-a oprit
 image-rendering-stopped = randarea s-a oprit
@@ -454,7 +440,6 @@ image-keep-original-failed = Versiunea originală nu a putut fi păstrată: { $e
 image-save-failed = { $path } nu a putut fi salvat: { $error }
 image-markup-start-failed = Marcarea nu a putut porni: { $error }
 image-cannot-edit = Animațiile și desenele SVG nu pot fi editate.
-image-cannot-mark-up = Animațiile și desenele SVG nu pot fi marcate.
 image-mark-up-wait = Așteaptă să se termine editarea, apoi adaugă marcaje.
 image-crop-needs-selection = Trage mai întâi o selecție (instrumentul Selectează), apoi decupează.
 image-size-needed = Introdu o lățime și o înălțime în pixeli.
@@ -464,7 +449,7 @@ image-cannot-export-animation = Animațiile nu pot fi exportate încă.
 image-drop-pages = Paginile pot fi plasate pe un document.
 image-drag-failed = Tragerea nu a putut începe.
 image-picture-save-failed = Imaginea nu a putut fi salvată în dosarul Descărcări.
-image-open-failed = prev nu poate deschide această imagine
+image-open-failed = Cove nu poate deschide această imagine
 image-opening = Se deschide…
 image-name-mismatch-title = Numele nu se potrivește cu formatul
 image-name-mismatch = „{ $name }” va fi salvat ca fișier { $format }, dar numele se termină în .{ $extension }. Este posibil ca alte aplicații să nu îl deschidă.
@@ -525,7 +510,7 @@ image-close-anyway = Închide oricum
 ## Markdown
 
 markdown-reading-stopped = citirea s-a oprit
-markdown-read-failed = prev nu poate citi acest fișier
+markdown-read-failed = Cove nu poate citi acest fișier
 markdown-draw-failed = Documentul nu a putut fi desenat
 markdown-export-size = Întregul document, { $width } × { $height } pixeli
 markdown-match = { $current } din { $total }
@@ -607,7 +592,7 @@ error-exif-malformed = datele EXIF sunt incorecte
 error-settings-read = configurările nu pot fi citite: { $detail }
 error-settings-invalid = configurări nevalide: { $detail }
 error-remove-location = locația nu a putut fi eliminată: { $error }
-error-location-unsupported = informațiile de locație pot fi eliminate din fișiere JPEG, PNG, WebP și TIFF
+error-location-unsupported = informațiile de locație pot fi eliminate din fișiere JPEG, PNG, HEIC, WebP și TIFF
 error-xmp-unsupported = cuvintele cheie și descrierile pot fi salvate doar în fișiere JPEG, PNG și WebP
 
 ## Formats
@@ -615,13 +600,13 @@ error-xmp-unsupported = cuvintele cheie și descrierile pot fi salvate doar în 
 format-camera-raw = RAW de cameră
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = Despre prev
+menu-about = Despre Cove
 menu-settings = Configurări…
 menu-services = Servicii
-menu-hide = Ascunde prev
+menu-hide = Ascunde Cove
 menu-hide-others = Ascunde-le pe celelalte
 menu-show-all = Afișează-le pe toate
-menu-quit = Ieși din prev
+menu-quit = Ieși din Cove
 menu-file = Fișier
 menu-open = Deschide…
 menu-clear-recent = Degajați meniul
@@ -641,8 +626,6 @@ menu-find-next = Caută următorul
 menu-find-previous = Caută anteriorul
 menu-view = Vizualizare
 menu-hide-sidebar = Ascunde bara laterală
-menu-thumbnails = Miniaturi
-menu-contents = Cuprins
 menu-notes = Evidențieri și note
 menu-bookmarks = Semne de carte
 menu-zoom-in = Mărește
@@ -652,7 +635,6 @@ menu-zoom-to-fit = Potrivește în fereastră
 menu-inspector = Afișează inspectorul
 menu-slideshow = Prezentare
 menu-full-screen = Intră în modul ecran complet
-menu-exit-full-screen = Ieși din modul ecran complet
 menu-go = Mergi
 menu-next-page = Pagina următoare
 menu-previous-page = Pagina anterioară
@@ -676,40 +658,28 @@ menu-bring-all-to-front = Adu-le pe toate în față
 settings-tab-general = General
 settings-tab-agents = Agenți
 settings-allow-outside-control = Permite controlul extern
-settings-allow-outside-control-note = Agenții AI pot citi și modifica fișierele tale din prev, prin prev --mcp. prev întreabă înaintea fiecărui agent nou.
+settings-allow-outside-control-note = Agenții AI pot citi și modifica fișierele tale din Cove, prin prev --mcp. Cove întreabă înaintea fiecărui agent nou.
 # $agents is a list of agent names.
 settings-allowed-agents = Permiși: { $agents }
 settings-forget-agents = Uită
 # $agent is the agent's name.
-agent-prompt-title = Permiți ca { $agent } să controleze prev?
-agent-prompt-body = { $agent } cere să folosească controlul extern al prev, pentru a citi fișierele tale deschise și a le modifica. Poți dezactiva controlul extern în Configurări.
+agent-prompt-title = Permiți ca { $agent } să controleze Cove?
+agent-prompt-body = { $agent } cere să folosească controlul extern al Cove, pentru a citi fișierele tale deschise și a le modifica. Poți dezactiva controlul extern în Configurări.
 agent-prompt-allow = Permite
 agent-prompt-deny = Nu permite
 settings-ask-before-note = Întreabă înainte ca un agent să:
 settings-ask-reading = Citească un fișier
 settings-ask-viewing = Schimbe vizualizarea sau o fereastră
 settings-ask-marking-up = Adauge marcaje într-un fișier
-settings-ask-editing = Editeze un fișier
-settings-ask-signing = Semneze un fișier
-settings-ask-redacting = Aplice înnegriri
-settings-ask-exporting = Exporte un fișier
-settings-ask-printing = Tipărească un fișier
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Permiți ca { $agent } să citească acest fișier?
 agent-ask-view = Permiți ca { $agent } să schimbe vizualizarea?
 agent-ask-markup = Permiți ca { $agent } să adauge marcaje în acest fișier?
-agent-ask-edit = Permiți ca { $agent } să editeze acest fișier?
-agent-ask-sign = Permiți ca { $agent } să semneze acest fișier?
-agent-ask-redact = Permiți ca { $agent } să aplice înnegriri?
-agent-ask-export = Permiți ca { $agent } să exporte acest fișier?
-agent-ask-print = Permiți ca { $agent } să tipărească acest fișier?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } cere să folosească „{ $tool }”. În Configurări alegi despre ce întreabă prev.
-agent-ask-final = Acest lucru nu poate fi anulat.
+agent-ask-body = { $agent } cere să folosească „{ $tool }”. În Configurări alegi despre ce întreabă Cove.
 
 ## The assistant
 settings-tab-assistant = Asistent
-settings-assistant-note = Modelele cu care poate vorbi panoul asistentului. Cheile sunt păstrate în depozitul de chei al sistemului.
 settings-assistant-none = Încă nu există modele. Adaugă unul mai jos: un model local, precum cel din Ollama, rămâne pe acest computer; un model în cloud are nevoie de o cheie API de la furnizorul său.
 settings-assistant-in-use = În uz
 settings-assistant-use = Folosește
@@ -737,7 +707,7 @@ settings-assistant-change-key = Schimbă cheia
 settings-assistant-key-refused = { $provider } a respins această cheie. Verifică dacă a fost copiată întreagă, din contul potrivit.
 # $provider is a local server, such as Ollama; $address is where it answered.
 settings-assistant-found-at = { $provider } rulează la { $address }.
-settings-assistant-no-server = prev nu a găsit { $provider } pornit pe acest computer. Pornește-l sau introdu mai jos adresa lui.
+settings-assistant-no-server = Cove nu a găsit { $provider } pornit pe acest computer. Pornește-l sau introdu mai jos adresa lui.
 settings-assistant-get-server = Obține { $provider }
 settings-assistant-look-again = Caută din nou
 # Shows the address field, to use a server on another computer.
@@ -793,7 +763,7 @@ assistant-problem-rate-said = { $provider } cere să încetinești: { $message }
 assistant-problem-credit = { $provider } spune că acest cont nu are credit. Un cont nou are nevoie de credit cumpărat pe site-ul { $provider } înainte ca cheia sa să funcționeze; apoi încearcă din nou.
 assistant-problem-model = { $provider } nu are niciun model numit { $model }. Verifică-i numele în Configurări.
 assistant-problem-unavailable = { $provider } este ocupat sau are probleme. Încearcă din nou peste câteva momente.
-assistant-problem-unreachable = prev nu a putut contacta { $provider }. Verifică-ți conexiunea sau dacă serverul rulează.
+assistant-problem-unreachable = Cove nu a putut contacta { $provider }. Verifică-ți conexiunea sau dacă serverul rulează.
 assistant-problem-refused = { $model } a refuzat să răspundă.
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model } nu a răspuns: { $message }

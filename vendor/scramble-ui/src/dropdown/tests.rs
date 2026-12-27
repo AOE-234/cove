@@ -266,3 +266,39 @@ fn the_menu_fits_its_widest_entry() {
     );
     assert_eq!(natural_width::<()>(&[Entry::divider()]), 0.0);
 }
+
+#[test]
+fn a_press_another_widget_took_leaves_the_menu_closed() {
+    use iced::advanced::{clipboard, renderer::Headless};
+
+    let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+        font::TEXT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    for taken in [true, false] {
+        let mut button: Element<'_, bool> = menu("Style", vec![Entry::item("Thin", true)])
+            .open(false, |open| open)
+            .into();
+        let mut tree = Tree::new(&button);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 60.0));
+        let node = button.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        if taken {
+            shell.capture_event();
+        }
+        button.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            Cursor::Available(Point::new(10.0, 10.0)),
+            &renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &node.bounds(),
+        );
+        assert_eq!(messages.is_empty(), taken);
+    }
+}

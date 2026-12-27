@@ -28,23 +28,18 @@ settings-appearance = 外観
 settings-colors = カラー
 settings-windows = ウインドウ
 settings-default-app = デフォルトのアプリ
-settings-default-app-label = prevでファイルを開く
+settings-default-app-label = Coveでファイルを開く
 settings-default-app-note-macos = macOSは種類ごとに確認を求めます: PDF、PNG、JPEG、HEIC、GIF、TIFF、WebP、AVIF。
-settings-default-app-status = { $total }種類のうち{ $set }種類のファイルがprevで開きます。
+settings-default-app-status = { $total }種類のうち{ $set }種類のファイルがCoveで開きます。
 settings-default-app-button = デフォルトにする
-settings-default-app-no-bundle = prevをデフォルトにするには、prev.appから開いてください。
-settings-default-app-failed = prevをデフォルトにできませんでした: { $error }
+settings-default-app-no-bundle = Coveをデフォルトにするには、Cove.appから開いてください。
+settings-default-app-failed = Coveをデフォルトにできませんでした: { $error }
 settings-storage = 保存場所
-settings-version = prev { $version }（{ $build }）
+settings-version = Cove { $version }（{ $build }）
 
 ## Markup toolbar
 
-markup-tool-select = 選択
 markup-tool-area = 長方形で選択
-markup-tool-sketch = スケッチ
-markup-tool-draw = 描画
-markup-tool-shapes = 図形
-markup-tool-text-box = テキストボックス
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = ハイライト
 markup-tool-note = メモ
@@ -52,8 +47,6 @@ markup-tool-note = メモ
 markup-tool-sign = 署名
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = 墨消し
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = 適用
 markup-apply-redactions = 墨消しを適用
 markup-shape-style = 図形のスタイル
 markup-border-color = 枠線の色
@@ -61,7 +54,6 @@ markup-fill-color = 塗りつぶしの色
 markup-text-style = テキストのスタイル
 markup-text-bold = 太字
 markup-text-italic = 斜体
-markup-text-box-color = ボックスの色
 markup-delete = 削除
 markup-undo = 取り消す
 markup-redo = やり直す
@@ -155,14 +147,14 @@ signature-no-data-folder = データフォルダがありません：HOMEが設�
 signature-removing-stopped = 削除が中断されました
 signature-saving-stopped = 保存が中断されました
 signature-reading-stopped = 読み込みが中断されました
-signature-not-an-image = このファイルはprevで読み込める画像ではありません
+signature-not-an-image = このファイルはCoveで読み込める画像ではありません
 signature-no-frames = 画像にフレームがありません
 signature-not-found = 画像に署名が見つかりません
 
 ## Dragging
 
 drag-pages-need-document = ページは書類にドロップできます。
-drag-image-unsupported = prevではこの画像を開けません。
+drag-image-unsupported = Coveではこの画像を開けません。
 # $error is a lowercase reason or a technical message.
 drag-area-failed = 領域をドラッグできませんでした：{ $error }
 drag-pages-failed = ページをドラッグできませんでした：{ $error }
@@ -182,7 +174,7 @@ drag-file-image = 画像
 ## PDF window
 
 pdf-opening = 開いています…
-pdf-open-failed = prevではこの書類を開けません
+pdf-open-failed = Coveではこの書類を開けません
 pdf-no-pages = この書類にはページがありません。
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = 書類が閉じられました
@@ -288,7 +280,7 @@ pages-no-redactions = 適用する墨消しはありませんでした。
 pages-redactions-applied = { $count }か所の墨消しを適用しました。
 pages-forget-versions-failed = 以前のバージョンを削除できませんでした：{ $error }
 pages-redact-title = 墨消しを適用しますか？
-pages-redact-body = { $count }か所のマークの下にあるテキスト、画像、描画は書類から完全に削除され、マークは黒い四角になります。この操作は取り消せません。また、prevが保持しているこのファイルの以前のバージョンも削除されます。
+pages-redact-body = { $count }か所のマークの下にあるテキスト、画像、描画は書類から完全に削除され、マークは黒い四角になります。この操作は取り消せません。また、Coveが保持しているこのファイルの以前のバージョンも削除されます。
 # Button that applies redactions.
 pages-redact-apply = 適用
 
@@ -337,8 +329,8 @@ pages-export-stopped = 書き出しが中断されました
 app-start-open = 開く…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }：このビューアはまだ作成されていません。
-app-cannot-open = prevではこの種類のファイルを開けません。
-app-cannot-read = prevではこのファイルを読み込めません：{ $error }
+app-cannot-open = Coveではこの種類のファイルを開けません。
+app-cannot-read = Coveではこのファイルを読み込めません：{ $error }
 app-kind-pdf = PDF書類
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = { $format }画像
@@ -393,7 +385,6 @@ dialog-filter-svg = SVGドローイング
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = 署名フォルダを選択
 dialog-choose-versions = バージョン履歴フォルダを選択
-dialog-choose-bookmarks = ブックマークファイルを選択
 
 ## Command line
 
@@ -428,7 +419,6 @@ settings-appearance-system = システム
 settings-appearance-light = ライト
 settings-appearance-dark = ダーク
 settings-system-accent-note = システムのアクセントカラーからカラーを作成しています。
-settings-system-accent-none = システムにアクセントカラーがないため、prevは下で選択したカラーを使用しています。
 settings-accent-chosen-note = 下で選択したカラーからカラーを作成しています。
 settings-animations = アニメーション
 settings-animations-note = バー、パネル、ページのスライドと、メニューやダイアログのやわらかなフェード。
@@ -442,14 +432,14 @@ settings-storage-bookmarks = ブックマークファイル
 settings-storage-apply = 適用
 settings-storage-choose = 選択…
 # $file is where the settings file is.
-settings-storage-note = 以前の場所に保存されているファイルはそのまま残ります。引き続き使うには移動してください。prevのアプリ設定は{ $file }に保存されます。
+settings-storage-note = 以前の場所に保存されているファイルはそのまま残ります。引き続き使うには移動してください。Coveのアプリ設定は{ $file }に保存されます。
 settings-save-failed = 設定を保存できませんでした：{ $error }
 settings-no-location = 設定の保存場所がありません：HOMEが設定されていません
-settings-full-path = ~/Documents/prevのようなフルパスを使用してください。
+settings-full-path = ~/Documents/Coveのようなフルパスを使用してください。
 settings-path-is-folder = { $path }はフォルダです。ファイルではありません。
 settings-folder-missing = { $path }というフォルダはありません。先に作成するか、フォルダを選択してください。
 settings-path-is-file = { $path }はファイルです。フォルダではありません。
-settings-cannot-write = prevは{ $path }に書き込めません：{ $error }。
+settings-cannot-write = Coveは{ $path }に書き込めません：{ $error }。
 
 ## Export dialog
 
@@ -461,8 +451,6 @@ export-quality = 画質
 export-size = サイズ
 # Button that goes on to choose where to save the export.
 export-choose = 書き出す…
-export-menu-export = 書き出す…
-export-menu-print = 印刷…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP（ロスレス）
 # Stands in for a format name in a sentence when the format is unknown.
@@ -488,9 +476,6 @@ export-stopped = 書き出しが中断されました
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = マークアップのある画像は編集できません。マークアップを残す場合は書き出してください。残さない場合はマークアップを削除して、マークアップバーを閉じてください。
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = 読み込みが中断されました
 image-reverting-stopped = 復元が中断されました
@@ -504,7 +489,6 @@ image-keep-original-failed = 元のバージョンを保持できませんでし
 image-save-failed = { $path }を保存できませんでした：{ $error }
 image-markup-start-failed = マークアップを開始できませんでした：{ $error }
 image-cannot-edit = アニメーションとSVGドローイングは編集できません。
-image-cannot-mark-up = アニメーションとSVGドローイングにはマークアップできません。
 image-mark-up-wait = 編集が終わってからマークアップしてください。
 image-crop-needs-selection = 先に（選択ツールで）選択範囲をドラッグしてから切り取ってください。
 image-size-needed = 幅と高さをピクセルで入力してください。
@@ -515,7 +499,7 @@ image-cannot-export-animation = アニメーションはまだ書き出せませ
 image-drop-pages = ページは書類にドロップできます。
 image-drag-failed = ドラッグを開始できませんでした。
 image-picture-save-failed = ダウンロードフォルダに画像を保存できませんでした。
-image-open-failed = prevではこの画像を開けません
+image-open-failed = Coveではこの画像を開けません
 image-opening = 開いています…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = 名前がフォーマットと一致しません
@@ -591,7 +575,7 @@ image-close-anyway = このまま閉じる
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = 読み込みが中断されました
-markdown-read-failed = prevではこのファイルを読み込めません
+markdown-read-failed = Coveではこのファイルを読み込めません
 markdown-draw-failed = 書類を描画できませんでした
 # Under the export's size choices.
 markdown-export-size = 書類全体、{ $width } × { $height }ピクセル
@@ -692,7 +676,7 @@ error-exif-malformed = EXIFデータの形式が正しくありません
 error-settings-read = 設定を読み込めません：{ $detail }
 error-settings-invalid = 設定が無効です：{ $detail }
 error-remove-location = 位置情報を削除できませんでした：{ $error }
-error-location-unsupported = 位置情報を削除できるのはJPEG、PNG、WebP、TIFFファイルです
+error-location-unsupported = 位置情報を削除できるのはJPEG、PNG、HEIC、WebP、TIFFファイルです
 error-xmp-unsupported = キーワードと説明はJPEG、PNG、WebPファイルにのみ保存できます
 
 ## Formats
@@ -701,13 +685,13 @@ error-xmp-unsupported = キーワードと説明はJPEG、PNG、WebPファイル
 format-camera-raw = カメラRAW
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = prevについて
+menu-about = Coveについて
 menu-settings = 設定…
 menu-services = サービス
-menu-hide = prevを非表示
+menu-hide = Coveを非表示
 menu-hide-others = ほかを非表示
 menu-show-all = すべてを表示
-menu-quit = prevを終了
+menu-quit = Coveを終了
 menu-file = ファイル
 menu-open = 開く…
 menu-clear-recent = メニューを消去
@@ -727,8 +711,6 @@ menu-find-next = 次を検索
 menu-find-previous = 前を検索
 menu-view = 表示
 menu-hide-sidebar = サイドバーを非表示
-menu-thumbnails = サムネール
-menu-contents = 目次
 menu-notes = ハイライトとメモ
 menu-bookmarks = ブックマーク
 menu-zoom-in = 拡大
@@ -738,7 +720,6 @@ menu-zoom-to-fit = ウインドウサイズに合わせる
 menu-inspector = インスペクタを表示
 menu-slideshow = スライドショー
 menu-full-screen = フルスクリーンにする
-menu-exit-full-screen = フルスクリーンを解除
 menu-go = 移動
 menu-next-page = 次のページ
 menu-previous-page = 前のページ
@@ -762,40 +743,28 @@ menu-bring-all-to-front = すべてを手前に移動
 settings-tab-general = 一般
 settings-tab-agents = エージェント
 settings-allow-outside-control = 外部からの操作を許可
-settings-allow-outside-control-note = AIエージェントが、prev --mcpを通じてprevでファイルを読み取り、変更できるようになります。新しいエージェントごとにprevが確認します。
+settings-allow-outside-control-note = AIエージェントが、prev --mcpを通じてCoveでファイルを読み取り、変更できるようになります。新しいエージェントごとにCoveが確認します。
 # $agents is a list of agent names.
 settings-allowed-agents = 許可済み：{ $agents }
 settings-forget-agents = 削除
 # $agent is the agent's name.
-agent-prompt-title = { $agent }にprevの操作を許可しますか？
-agent-prompt-body = { $agent }が、開いているファイルの読み取りと変更のために、prevの外部からの操作を使おうとしています。外部からの操作は「設定」でオフにできます。
+agent-prompt-title = { $agent }にCoveの操作を許可しますか？
+agent-prompt-body = { $agent }が、開いているファイルの読み取りと変更のために、Coveの外部からの操作を使おうとしています。外部からの操作は「設定」でオフにできます。
 agent-prompt-allow = 許可
 agent-prompt-deny = 許可しない
 settings-ask-before-note = エージェントが次の操作を行う前に確認：
 settings-ask-reading = ファイルの読み取り
 settings-ask-viewing = 表示やウインドウの変更
 settings-ask-marking-up = ファイルへのマークアップ
-settings-ask-editing = ファイルの編集
-settings-ask-signing = ファイルへの署名
-settings-ask-redacting = 墨消しの適用
-settings-ask-exporting = ファイルの書き出し
-settings-ask-printing = ファイルのプリント
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent }にこのファイルの読み取りを許可しますか？
 agent-ask-view = { $agent }に表示の変更を許可しますか？
 agent-ask-markup = { $agent }にこのファイルへのマークアップを許可しますか？
-agent-ask-edit = { $agent }にこのファイルの編集を許可しますか？
-agent-ask-sign = { $agent }にこのファイルへの署名を許可しますか？
-agent-ask-redact = { $agent }に墨消しの適用を許可しますか？
-agent-ask-export = { $agent }にこのファイルの書き出しを許可しますか？
-agent-ask-print = { $agent }にこのファイルのプリントを許可しますか？
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent }が「{ $tool }」を使おうとしています。prevが確認する操作は「設定」で選べます。
-agent-ask-final = この操作は取り消せません。
+agent-ask-body = { $agent }が「{ $tool }」を使おうとしています。Coveが確認する操作は「設定」で選べます。
 
 ## The assistant
 settings-tab-assistant = アシスタント
-settings-assistant-note = アシスタントパネルが使えるモデルです。キーはシステムのキーチェーンに保管されます。
 settings-assistant-none = モデルはまだありません。下で追加してください。Ollamaなどのローカルモデルはこのコンピュータ内で動作し、クラウドモデルにはプロバイダのAPIキーが必要です。
 settings-assistant-in-use = 使用中
 settings-assistant-use = 使用
@@ -879,7 +848,7 @@ assistant-problem-rate-said = { $provider }から、リクエストのペース�
 assistant-problem-credit = { $provider }によると、アカウントにクレジットがありません。新しいアカウントのキーを使うには、先に{ $provider }のサイトでクレジットを購入する必要があります。購入後にもう一度お試しください。
 assistant-problem-model = { $provider }に「{ $model }」という名前のモデルはありません。「設定」で名前を確認してください。
 assistant-problem-unavailable = { $provider }が混雑しているか、問題が発生しています。しばらくしてからもう一度お試しください。
-assistant-problem-unreachable = prevは{ $provider }に接続できませんでした。ネットワーク接続を確認するか、サーバが動作しているか確認してください。
+assistant-problem-unreachable = Coveは{ $provider }に接続できませんでした。ネットワーク接続を確認するか、サーバが動作しているか確認してください。
 assistant-problem-refused = { $model }は回答を断りました。
 # $message is what the provider said, untranslated.
 assistant-problem-other = { $model }から応答がありませんでした：{ $message }

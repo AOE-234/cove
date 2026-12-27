@@ -1,6 +1,7 @@
 //! Headless speed measurements on made-up files. Never installed.
 //!
 //! ```text
+//! prev-speed startup [ROUNDS]         fresh process to first headless Start draw
 //! prev-speed open-sample FILE         macOS open ms, sampled peak and retained heap MiB
 //! prev-speed fixtures DIR             make the test files
 //! prev-speed tiles DIR [ROUNDS]       time to all visible tiles sharp, by render threads
@@ -46,6 +47,7 @@ mod media_bench;
 mod open_sample;
 mod photo_bench;
 mod scroll;
+mod startup;
 mod stats;
 mod viewer_bench;
 
@@ -120,6 +122,8 @@ fn main() {
             }
         }
         Some("metal-memory") => scroll::memory::run(&dir(), rounds(2, 384), rounds(3, 8)),
+        Some("startup") => startup::run(rounds(1, 5)),
+        Some("startup-sample") => startup::sample(),
         Some("open-sample") => open_sample::run(dir()),
         Some("tiles") => tiles(&dir(), rounds(2, 7)),
         Some("laser") => laser_bench(),

@@ -3,6 +3,8 @@
 use super::*;
 use prev_store::versions::{Version, VersionStore};
 
+mod markdown_files;
+
 fn shown(driver: &Driver, id: window::Id) -> Option<Vec<Version>> {
     let versions = match driver.pdf(id) {
         Some(pdf) => pdf.versions_shown(),

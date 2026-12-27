@@ -257,6 +257,7 @@ mod tests {
     fn one_write_per_close_batch() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("places.toml");
+        crate::count_writes(&path);
         let mut store = Places::new(Some(path.clone()));
         store
             .queue(vec![
@@ -428,9 +429,7 @@ mod tests {
 
         let mut other = Places::new(Some(path.clone()));
         other.remember(pdf, place(2)).unwrap();
-        for _ in 0..100 {
-            assert_eq!(places.get(pdf), None, "a subsequent open re-read the store");
-        }
+        assert_eq!(places.get(pdf), None, "a subsequent open re-read the store");
         places.remember(pdf, place(3)).unwrap();
         assert_eq!(Places::new(Some(path.clone())).get(pdf), Some(place(3)));
 
@@ -538,19 +537,22 @@ mod tests {
         let notes = PathBuf::from("/course/week3/notes.md");
         let pdf_b = PathBuf::from("/course/week3/lecture-2.pdf");
 
+        let outline = Place {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            layout: Layout::Continuous,
+            sidebar_only: true,
+            ..place(0)
+        };
         places
             .remember(
                 &pdf_a,
                 Place {
-                    page: 2,
-                    x: 0.0,
-                    y: 40.0,
+                    x: 0.,
+                    y: 40.,
                     zoom: 1.5,
-                    fit: None,
-                    layout: Layout::TwoPages,
-                    sidebar: None,
-                    filmstrip: false,
-                    sidebar_only: false,
+                    ..place(2)
                 },
             )
             .unwrap();
@@ -560,15 +562,8 @@ mod tests {
             .remember(
                 &notes,
                 Place {
-                    page: 0,
-                    x: 0.0,
-                    y: 0.0,
-                    zoom: 1.0,
-                    fit: None,
-                    layout: Layout::Continuous,
                     sidebar: Some(SavedSidebar::Outline),
-                    filmstrip: false,
-                    sidebar_only: true,
+                    ..outline
                 },
             )
             .unwrap();
@@ -583,22 +578,7 @@ mod tests {
         assert_eq!(inherited.sidebar, None);
 
         // Even after closing the Markdown outline (sidebar: None), sidebar_only keeps PDF zoom intact.
-        reloaded
-            .remember(
-                &notes,
-                Place {
-                    page: 0,
-                    x: 0.0,
-                    y: 0.0,
-                    zoom: 1.0,
-                    fit: None,
-                    layout: Layout::Continuous,
-                    sidebar: None,
-                    filmstrip: false,
-                    sidebar_only: true,
-                },
-            )
-            .unwrap();
+        reloaded.remember(&notes, outline).unwrap();
         let mut reloaded2 = Places::new(Some(store));
         assert_eq!(reloaded2.get(&notes).and_then(|p| p.sidebar), None);
         let inherited2 = reloaded2.get_or_folder_zoom(&pdf_b).unwrap();

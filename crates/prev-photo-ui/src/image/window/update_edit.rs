@@ -157,10 +157,10 @@ impl ImageWindow {
             if let Some(file) = self.shared_files.get_mut(&index) {
                 file.publish(());
             }
-            item.state = ItemState::Waiting;
-            item.reloading_after_revert = true;
-            item.early = None;
+            item.reload_after_revert();
             if index == self.current {
+                self.last_shown = None;
+                self.color = ColorAdjust::default();
                 self.cancel_crop();
             }
         }
@@ -275,6 +275,7 @@ impl ImageWindow {
         if is_current {
             self.last_shown = None;
         }
+        let finer = self.finer();
         let selection = if is_current { self.selection } else { None };
         let center = is_current.then(|| self.zoomed_center()).flatten();
         let size_input = self.size_input.clone();
@@ -327,7 +328,7 @@ impl ImageWindow {
             }
             Edit::Undo => editor.change(|stack| stack.undo()),
             Edit::Redo => editor.change(|stack| stack.redo()),
-            Edit::Sharpen => editor.change(|stack| stack.sharpen()),
+            Edit::Sharpen(settings) => editor.change(|stack| stack.sharpen(settings)),
             Edit::ColorCommitted => true,
             Edit::Color(adjust) | Edit::Apply(Operation::Color(adjust)) => {
                 set_color(editor, adjust)
@@ -357,6 +358,12 @@ impl ImageWindow {
         if !changed {
             return Task::none();
         }
+        // Show what was chosen, not the picture as it was.
+        if let Some(open) = &mut self.chrome.sharpen {
+            open.state.before = false;
+        }
+        let shown = self.shown_mut(index).expect("just edited");
+        let editor = shown.editor.as_mut().expect("just edited");
         if !matches!(edit, Edit::Undo | Edit::Redo | Edit::ColorCommitted) {
             let ops = editor.stack.operations();
             let name = match ops.last().expect("changed image operation") {
@@ -364,7 +371,7 @@ impl ImageWindow {
                 Operation::FlipHorizontal | Operation::FlipVertical => "flip",
                 Operation::Crop(_) => "crop",
                 Operation::Resize { .. } => "resize",
-                Operation::Color(_) if matches!(edit, Edit::Sharpen) => "sharpen",
+                Operation::Sharpen(_) => "sharpen",
                 Operation::Color(_) => "adjust-color",
             };
             editor.labels.truncate(ops.len() - 1);
@@ -383,8 +390,19 @@ impl ImageWindow {
             _ => 0,
         };
         let output = editor.output_size();
+        let wants_preview = editor.wants_preview();
         shown.turn_by(turns);
         self.items[index].size = Some(output);
+        if is_current {
+            // Finer pixels, the same photo: it stays as large as it was.
+            let grown = self.finer() / finer;
+            let split = self.split_pane.as_mut().map(|pane| &mut pane.fit);
+            for fit in std::iter::once(&mut self.fit).chain(split) {
+                if let Fit::Zoom(zoom) = fit {
+                    *zoom /= grown;
+                }
+            }
+        }
         if is_current
             && matches!(
                 edit,
@@ -402,7 +420,7 @@ impl ImageWindow {
         if is_current
             && matches!(
                 edit,
-                Edit::Undo | Edit::Redo | Edit::Sharpen | Edit::Apply(Operation::Color(_))
+                Edit::Undo | Edit::Redo | Edit::Apply(Operation::Color(_))
             )
         {
             self.color = self
@@ -416,7 +434,7 @@ impl ImageWindow {
             self.after_turn(turns, center)
         };
         // A turn can draw the resident pixels directly, without a smaller preview.
-        let preview = if turns == 0 {
+        let preview = if turns == 0 && wants_preview {
             self.render_preview(index)
         } else {
             Task::none()
@@ -461,10 +479,12 @@ impl ImageWindow {
         let profile = shown.image.profile.clone();
         Task::perform(
             spawn(move || {
-                let frame = job();
-                into_frame_handle(profile.and_then(|p| p.convert(&frame)).unwrap_or(frame))
+                let frame = job()?;
+                Some(into_frame_handle(
+                    profile.and_then(|p| p.convert(&frame)).unwrap_or(frame),
+                ))
             }),
-            move |result| Message::PreviewRendered(index, load, generation, result.ok()),
+            move |result| Message::PreviewRendered(index, load, generation, result.ok().flatten()),
         )
     }
 
@@ -485,12 +505,12 @@ impl ImageWindow {
             shown.full_wanted = drawing != generation;
             return Task::none();
         }
-        let job = editor.render_full();
+        let job = editor.render_latest();
         let profile = shown.image.profile.clone();
         shown.full_rendering = Some(generation);
         Task::perform(
             spawn(move || {
-                let frame = Arc::new(job());
+                let frame = Arc::new(job()?);
                 let display = profile.and_then(|p| p.convert(&frame));
                 let thumbnail = thumbnail_of(display.as_ref().unwrap_or(&frame));
                 let handle = display.map_or_else(
@@ -503,12 +523,13 @@ impl ImageWindow {
                     },
                     into_frame_handle,
                 );
-                (frame, thumbnail, handle)
+                Some((frame, thumbnail, handle))
             }),
             move |result| match result {
-                Ok((frame, thumbnail, handle)) => {
+                Ok(Some((frame, thumbnail, handle))) => {
                     Message::FullRendered(index, load, generation, frame, thumbnail, handle)
                 }
+                Ok(None) => Message::FullStopped(index, load, generation),
                 Err(_) => Message::Saved(
                     index,
                     generation,
@@ -520,7 +541,7 @@ impl ImageWindow {
 
     /// A full-size drawing ended, finished or not. Edits that waited for it
     /// are drawn next, so none is ever left out of the file.
-    fn full_ended(&mut self, index: usize, generation: u64) -> Task<Message> {
+    pub(super) fn full_ended(&mut self, index: usize, generation: u64) -> Task<Message> {
         let Some(shown) = self.shown_mut(index) else {
             return Task::none();
         };

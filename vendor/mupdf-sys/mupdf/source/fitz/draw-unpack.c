@@ -66,9 +66,9 @@ init_get1_tables(void)
 	unsigned char bits[1];
 	int i, k, x;
 
-	/* TODO: mutex lock here */
-
-	if (once)
+	/* Cove: no thread sees the flag before the tables. Two threads may both
+	 * fill them, with the same bytes. */
+	if (__atomic_load_n(&once, __ATOMIC_ACQUIRE))
 		return;
 
 	for (i = 0; i < 256; i++)
@@ -88,7 +88,7 @@ init_get1_tables(void)
 		}
 	}
 
-	once = 1;
+	__atomic_store_n(&once, 1, __ATOMIC_RELEASE);
 }
 
 static void
@@ -158,7 +158,7 @@ fz_unpack_mono_line_scaled_with_padding(unsigned char *dp, unsigned char *sp, in
 static void
 fz_unpack_line(unsigned char *dp, unsigned char *sp, int w, int n, int depth, int scale, int pad, int skip)
 {
-	int len = w * n;
+	size_t len = (size_t)w * n;
 	while (len--)
 		*dp++ = *sp++;
 }
@@ -180,7 +180,7 @@ static void
 fz_unpack_any_l2depth(unsigned char *dp, unsigned char *sp, int w, int n, int depth, int scale, int pad, int skip)
 {
 	unsigned char *p = dp;
-	int b = 0;
+	size_t b = 0;
 	int x, k;
 
 	for (x = 0; x < w; x++)
@@ -393,8 +393,8 @@ typedef struct
 	int skip;
 	int pad;
 	int scale;
-	int src_stride;
-	int dst_stride;
+	size_t src_stride;
+	size_t dst_stride;
 	fz_unpack_line_fn unpack;
 	unsigned char buf[1];
 } unpack_state;
@@ -437,11 +437,23 @@ unpack_drop(fz_context *ctx, void *state)
 fz_stream *
 fz_unpack_stream(fz_context *ctx, fz_stream *src, int depth, int w, int h, int n, int indexed, int pad, int skip)
 {
-	int src_stride = (w*depth*n+7)>>3;
-	int dst_stride;
+	uint64_t src_bytes;
+	size_t src_stride, dst_stride;
 	unpack_state *state;
 	fz_unpack_line_fn unpack_line = NULL;
 	int scale = 1;
+
+	if (n < 1 || n > FZ_MAX_COLORS || depth < 1 || depth > 32 || w < 0 || h < 0 || pad < 0 || pad > 1 || skip < 0)
+		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Invalid image size in fz_unpack_stream");
+
+	/* 31 bits of width, 6 of depth and 6 of components fit in 64. */
+	src_bytes = ((uint64_t)w * depth * n + 7) >> 3;
+	if (src_bytes > SIZE_MAX || (size_t)w > SIZE_MAX / (n + pad))
+		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Image is too wide to unpack");
+	src_stride = (size_t)src_bytes;
+	dst_stride = (size_t)w * (n + pad);
+	if (dst_stride > SIZE_MAX - sizeof(unpack_state) || src_stride > SIZE_MAX - sizeof(unpack_state) - dst_stride)
+		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Image is too wide to unpack");
 
 	if (depth == 1)
 		init_get1_tables();
@@ -453,8 +465,6 @@ fz_unpack_stream(fz_context *ctx, fz_stream *src, int depth, int w, int h, int n
 		case 2: scale = 85; break;
 		case 4: scale = 17; break;
 		}
-
-	dst_stride = w * (n + !!pad);
 
 	if (n == 1 && depth == 1 && scale == 1 && !pad && !skip)
 		unpack_line = fz_unpack_mono_line_unscaled;

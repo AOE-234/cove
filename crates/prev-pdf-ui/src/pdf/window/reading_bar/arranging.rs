@@ -66,9 +66,7 @@ impl PdfWindow {
             .iter()
             .map(|f| Item::Markup(MarkupItem::Favorite(f.id)))
             .chain(MarkupItem::TOOLS.into_iter().map(Item::Markup))
-            .chain(Item::ALL.into_iter().filter(|i| {
-                target == TargetBar::Window || !matches!(i, Item::OnePage | Item::TwoPages)
-            }))
+            .chain(customize::reading_items(target))
             .chain(MarkupItem::SETTINGS.into_iter().map(Item::Markup))
             .collect()
     }

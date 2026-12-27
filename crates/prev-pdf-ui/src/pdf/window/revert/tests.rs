@@ -21,3 +21,27 @@ fn a_repaired_version_cannot_replace_the_current_pdf() {
     assert!(put_back(&path, &version, current).is_err());
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn revert_without_a_stamp_closes_the_sheet_and_explains_why() {
+    crate::pdf::window::save_tests::isolate_stores();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("report.pdf");
+    let original = crate::pdf::test_fixtures::form_fixture();
+    std::fs::write(&path, &original).unwrap();
+    let version = VersionStore::default_location()
+        .unwrap()
+        .keep(&path)
+        .unwrap();
+    let (mut pdf, open) = PdfWindow::open(path.clone());
+    let _ = pdf.update(crate::pdf::window::tests::test_output(open));
+    pdf.revert = Some(Sheet::Choosing(vec![version.clone()]));
+    let _ = pdf.revert_update(RevertMessage::Ask(version));
+    pdf.last_known_stamp = None;
+    assert_eq!(pdf.save_state(), SaveState::Saved);
+    let task = pdf.revert_update(RevertMessage::Confirm);
+    assert!(iced_runtime::task::into_stream(task).is_none());
+    assert!(pdf.revert.is_none() && pdf.revert_to.is_none());
+    assert!(pdf.notice.is_some() && pdf.can_revert());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

@@ -455,8 +455,8 @@ impl Prev {
                 u.state = State::Downloading(v)
             }
             Event::Answered(restart) => {
-                u.asking = false;
-                if restart
+                if std::mem::take(&mut u.asking)
+                    && restart
                     && u.enabled
                     && matches!(u.state, State::Ready(..))
                     && !self.quit_in_progress()

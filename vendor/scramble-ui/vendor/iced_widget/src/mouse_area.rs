@@ -76,20 +76,6 @@ impl<'a, Message, Theme, Renderer> MouseArea<'a, Message, Theme, Renderer> {
         self
     }
 
-    /// The message to emit on a middle button press.
-    #[must_use]
-    pub fn on_middle_press(mut self, message: Message) -> Self {
-        self.on_middle_press = Some(message);
-        self
-    }
-
-    /// The message to emit on a middle button release.
-    #[must_use]
-    pub fn on_middle_release(mut self, message: Message) -> Self {
-        self.on_middle_release = Some(message);
-        self
-    }
-
     /// The message to emit when scroll wheel is used
     #[must_use]
     pub fn on_scroll(

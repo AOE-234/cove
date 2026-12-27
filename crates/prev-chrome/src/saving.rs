@@ -264,7 +264,11 @@ pub mod picture {
         }
         let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
         revision.write(path, keep_original, None, |original| {
-            Ok(encode::carry_metadata(&original, encoded))
+            let bytes = encode::carry_metadata(&original, encoded);
+            #[cfg(test)]
+            let bytes = tests::written(bytes);
+            check_picture(&bytes, format, frame)?;
+            Ok(bytes)
         })
     }
 
@@ -362,5 +366,52 @@ pub mod picture {
             ));
         }
         Ok(())
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        thread_local! {
+            static CUT_SHORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+
+        pub(super) fn written(mut bytes: Vec<u8>) -> Vec<u8> {
+            if CUT_SHORT.get() {
+                bytes.truncate(bytes.len() / 3);
+            }
+            bytes
+        }
+
+        /// A picture that came out damaged never takes the place of the photo.
+        #[test]
+        fn a_photo_written_badly_leaves_the_original_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            let frame = |shade| Frame {
+                width: 40,
+                height: 30,
+                pixels: (0..40 * 30)
+                    .flat_map(|at: u32| [shade, at as u8, (at / 7) as u8, 255])
+                    .collect(),
+                delay: std::time::Duration::ZERO,
+            };
+            for (name, format) in [
+                ("a.png", SaveFormat::Png),
+                ("b.jpg", SaveFormat::Jpeg { quality: 90 }),
+                ("c.webp", SaveFormat::WebP),
+                ("d.tiff", SaveFormat::Tiff),
+                ("e.bmp", SaveFormat::Bmp),
+            ] {
+                let path = dir.path().join(name);
+                std::fs::write(&path, encode::encode(&frame(20), format).unwrap()).unwrap();
+                let original = std::fs::read(&path).unwrap();
+                CUT_SHORT.set(true);
+                let refused = save_in_place(&path, &frame(200), format, false);
+                CUT_SHORT.set(false);
+                assert!(refused.is_err(), "{name}");
+                assert_eq!(std::fs::read(&path).unwrap(), original, "{name}");
+                save_in_place(&path, &frame(200), format, false).unwrap();
+                assert_ne!(std::fs::read(&path).unwrap(), original, "{name}");
+            }
+        }
     }
 }

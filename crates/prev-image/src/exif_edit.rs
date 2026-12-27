@@ -73,11 +73,19 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    fn find(&self, ifd: usize, tag: u16) -> Option<usize> {
-        self.entries(ifd)?
-            .1
-            .into_iter()
-            .find(|entry| self.u16(*entry) == Some(tag))
+    /// The first directory and all that follow it: further pages, and the
+    /// small preview.
+    fn directories(&self) -> Option<Vec<usize>> {
+        let mut found = Vec::new();
+        let mut ifd = self.first_ifd()?;
+        while ifd != 0 {
+            if found.contains(&ifd) {
+                return None;
+            }
+            found.push(ifd);
+            ifd = self.u32(ifd + 2 + usize::from(self.u16(ifd)?) * ENTRY)? as usize;
+        }
+        Some(found)
     }
 
     /// Bytes of an entry's value when it does not fit in the entry itself.
@@ -99,12 +107,19 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// The XMP packet inside a TIFF file.
-pub(crate) fn xmp_packet(tiff: &mut [u8]) -> Option<&mut [u8]> {
-    let tiff = Tiff::new(tiff)?;
-    let entry = tiff.find(tiff.first_ifd()?, XMP)?;
-    let (offset, length) = tiff.external_value(entry)?;
-    tiff.data.get_mut(offset..offset + length)
+/// Where the XMP packets of a TIFF file are, in any of its directories.
+pub(crate) fn xmp_packets(tiff: &mut [u8]) -> Vec<std::ops::Range<usize>> {
+    let Some(tiff) = Tiff::new(tiff) else {
+        return Vec::new();
+    };
+    let directories = tiff.directories().unwrap_or_default();
+    let entries = directories.iter().filter_map(|ifd| tiff.entries(*ifd));
+    entries
+        .flat_map(|(_, entries)| entries)
+        .filter(|entry| tiff.u16(*entry) == Some(XMP))
+        .filter_map(|entry| tiff.external_value(entry))
+        .map(|(offset, length)| offset..offset + length)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,14 +133,23 @@ impl std::fmt::Display for ExifError {
 
 impl std::error::Error for ExifError {}
 
-/// Removes the GPS directory: its entry in the first directory, and its
-/// data overwritten with zeros. Returns whether there was any.
+/// Remove GPS entries and wipe their values, including in thumbnail directories.
 pub fn remove_gps(tiff: &mut [u8]) -> Result<bool, ExifError> {
     let malformed = ExifError;
     let Some(mut tiff) = Tiff::new(tiff) else {
         return Err(malformed);
     };
-    let ifd = tiff.first_ifd().ok_or(malformed.clone())?;
+    let mut removed = false;
+    for ifd in tiff.directories().ok_or(ExifError)? {
+        while remove_directory_gps(&mut tiff, ifd)? {
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+fn remove_directory_gps(tiff: &mut Tiff<'_>, ifd: usize) -> Result<bool, ExifError> {
+    let malformed = ExifError;
     let (count, entries) = tiff.entries(ifd).ok_or(malformed.clone())?;
     let Some(position) = entries
         .iter()
@@ -275,4 +299,16 @@ mod tests {
             let _ = crate::tiff_meta::edited_exif(&cut);
         }
     }
+}
+
+#[test]
+fn a_second_directory_cannot_keep_a_location() {
+    let mut bytes = fixture::exif(1);
+    // Move the original directory behind a new empty primary directory.
+    let next = bytes.len() as u32;
+    bytes[4..8].copy_from_slice(&next.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 8, 0, 0, 0]);
+    assert_eq!(remove_gps(&mut bytes), Ok(true));
+    assert_eq!(remove_gps(&mut bytes), Ok(false));
+    assert!(bytes[58..next as usize].iter().all(|b| *b == 0));
 }

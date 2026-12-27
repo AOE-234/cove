@@ -37,7 +37,7 @@ struct info
 	unsigned char *samples;
 	unsigned char palette[256*4];
 	int transparency;
-	int trns[3];
+	int trns[4]; /* Cove: one for each of n */
 	int xres, yres;
 	fz_colorspace *cs;
 };
@@ -47,7 +47,9 @@ static inline unsigned int getuint(const unsigned char *p)
 	return p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
 }
 
-static inline int getcomp(const unsigned char *line, int x, int bpc)
+/* Cove: rows are measured in size_t. Their sizes in bits, and in bytes at 16
+ * bits a sample, pass 32 bits. */
+static inline int getcomp(const unsigned char *line, size_t x, int bpc)
 {
 	switch (bpc)
 	{
@@ -60,7 +62,7 @@ static inline int getcomp(const unsigned char *line, int x, int bpc)
 	return 0;
 }
 
-static inline void putcomp(unsigned char *line, int x, int bpc, int value)
+static inline void putcomp(unsigned char *line, size_t x, int bpc, int value)
 {
 	int maxval = (1 << bpc) - 1;
 
@@ -99,14 +101,15 @@ static inline int paeth(int a, int b, int c)
 static void
 png_predict(unsigned char *samples, unsigned int width, unsigned int height, unsigned int n, unsigned int depth)
 {
-	unsigned int stride = (width * n * depth + 7) / 8;
+	size_t stride = ((size_t)width * n * depth + 7) / 8;
 	unsigned int bpp = (n * depth + 7) / 8;
-	unsigned int i, row;
+	size_t i;
+	unsigned int row;
 
 	for (row = 0; row < height; row ++)
 	{
-		unsigned char *src = samples + (unsigned int)((stride + 1) * row);
-		unsigned char *dst = samples + (unsigned int)(stride * row);
+		unsigned char *src = samples + (stride + 1) * row;
+		unsigned char *dst = samples + stride * row;
 
 		unsigned char *a = dst;
 		unsigned char *b = dst - stride;
@@ -182,6 +185,7 @@ static void
 png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsigned int *h, unsigned int *ofs)
 {
 	int p, bpp = info->depth * info->n;
+	size_t total = 0;
 	ofs[0] = 0;
 	for (p = 0; p < 7; p++)
 	{
@@ -190,9 +194,10 @@ png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsi
 		if (w[p] == 0) h[p] = 0;
 		if (h[p] == 0) w[p] = 0;
 		if (w[p] && h[p])
-			ofs[p + 1] = ofs[p] + h[p] * (1 + (w[p] * bpp + 7) / 8);
-		else
-			ofs[p + 1] = ofs[p];
+			total += h[p] * (1 + ((size_t)w[p] * bpp + 7) / 8);
+		if (total > UINT_MAX)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+		ofs[p + 1] = (unsigned int)total;
 	}
 }
 
@@ -229,7 +234,7 @@ png_deinterlace(fz_context *ctx, struct info *info, unsigned int *passw, unsigne
 					putcomp(dp, outx * n + k, depth, v);
 				}
 			}
-			sp += (w * depth * n + 7) / 8;
+			sp += ((size_t)w * depth * n + 7) / 8;
 		}
 	}
 
@@ -296,6 +301,9 @@ png_read_ihdr(fz_context *ctx, struct info *info, const unsigned char *p, unsign
 	if (info->interlace != 0 && info->interlace != 1)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "interlace method not supported");
 	if (info->height > UINT_MAX / info->width / info->n / (info->depth / 8 + 1))
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image dimensions might overflow");
+	/* zlib counts the rows and their filter bytes in 32 bits. */
+	if (info->height > UINT_MAX / (1 + ((size_t)info->width * info->n * info->depth + 7) / 8))
 		fz_throw(ctx, FZ_ERROR_LIMIT, "image dimensions might overflow");
 }
 
@@ -614,15 +622,15 @@ png_expand_palette(fz_context *ctx, struct info *info, fz_pixmap *src)
 static void
 png_mask_transparency(struct info *info, fz_pixmap *dst)
 {
-	unsigned int stride = (info->width * info->n * info->depth + 7) / 8;
+	size_t stride = ((size_t)info->width * info->n * info->depth + 7) / 8;
 	unsigned int depth = info->depth;
 	unsigned int n = info->n;
 	unsigned int x, y, k, t;
 
 	for (y = 0; y < info->height; y++)
 	{
-		unsigned char *sp = info->samples + (unsigned int)(y * stride);
-		unsigned char *dp = dst->samples + (unsigned int)(y * dst->stride);
+		unsigned char *sp = info->samples + y * stride;
+		unsigned char *dp = dst->samples + y * dst->stride;
 		for (x = 0; x < info->width; x++)
 		{
 			t = 1;

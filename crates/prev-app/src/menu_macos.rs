@@ -23,7 +23,7 @@ use muda::{AboutMetadata, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuI
 use crate::image::window::CanvasBackdrop;
 use crate::pdf::PaperMode;
 use crate::pdf::window::PageAction;
-use crate::shortcuts::{self, Action};
+use crate::shortcuts::{self, Action, Format};
 use crate::ui::reading::controls::{
     Control, LOCKS, Layout, MODES, Panel, Reading, SPEED_HEADING, SPEEDS,
 };
@@ -55,6 +55,7 @@ struct FormatMenus {
     split: SplitMenu,
     actions: [Submenu; 3],
     zoom: [MenuItem; 2],
+    inspector: [MenuItem; 2],
     current: usize,
 }
 
@@ -214,9 +215,12 @@ fn menu_action(id: &str) -> Option<Action> {
             .iter()
             .find_map(|&(a, n)| (key == n && matches!(a, Action::Tool(_))).then_some(a));
     }
+    let formats = shortcuts::NAMES.iter().map(|(a, name)| (name, a));
     ACTIONS
         .iter()
-        .find(|(name, _)| *name == id)
+        .map(|(name, a)| (name, a))
+        .chain(formats.filter(|(_, a)| matches!(a, Action::Format(_))))
+        .find(|(name, _)| **name == id)
         .map(|(_, a)| *a)
         .or_else(|| {
             [Pane::First, Pane::Second]
@@ -261,6 +265,7 @@ const ACTIONS: &[(&str, Action)] = &[
         "export-flattened",
         Action::Page(PageAction::ExportFlattened),
     ),
+    ("export-clean", Action::Page(PageAction::ExportClean)),
     ("print", Action::Print),
     ("undo", Action::Undo),
     ("redo", Action::Redo),
@@ -388,6 +393,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("crop", Action::Crop),
     ("recognize-text", Action::RecognizeText),
     ("adjust-color", Action::AdjustColor),
+    ("sharpen", Action::Sharpen),
     ("tips", Action::Tips),
 ];
 

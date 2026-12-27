@@ -131,6 +131,7 @@ typedef struct
 	tag_record *pending_tags;
 	pdf_resource_stack *new_rstack;
 	pdf_obj *image_calls; /* source and generated names for each Do */
+	pdf_obj *mask_calls; /* the same for each gs that sets a soft mask group */
 	pdf_cycle_list *image_ancestors;
 	pdf_sanitize_filter_options *options;
 	fz_matrix transform;
@@ -337,7 +338,7 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 		}
 		if (gstate->pending.cs.cs == fz_device_rgb(ctx) && !gstate->pending.sc.pat && !gstate->pending.sc.shd && gstate->pending.sc.n == 3 &&
 			(gstate->sent.cs.cs != fz_device_rgb(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->sent.sc.n != 3 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
-				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[1] != gstate->sent.sc.c[1]))
+				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[2] != gstate->sent.sc.c[2]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_rg)
@@ -345,7 +346,7 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 			goto done_sc;
 		}
 		if (gstate->pending.cs.cs == fz_device_cmyk(ctx) && !gstate->pending.sc.pat && !gstate->pending.sc.shd && gstate->pending.sc.n == 4 &&
-			(gstate->sent.cs.cs != fz_device_cmyk(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->pending.sc.n != 4 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
+			(gstate->sent.cs.cs != fz_device_cmyk(ctx) || gstate->sent.sc.pat || gstate->sent.sc.shd || gstate->sent.sc.n != 4 || gstate->pending.sc.c[0] != gstate->sent.sc.c[0] ||
 				gstate->pending.sc.c[1] != gstate->sent.sc.c[1] || gstate->pending.sc.c[2] != gstate->sent.sc.c[2] || gstate->pending.sc.c[3] != gstate->sent.sc.c[3]))
 		{
 			gstate = ensure_pushed(ctx, p);
@@ -411,7 +412,7 @@ done_sc:
 	if (flush & FLUSH_COLOR_S)
 	{
 		if (gstate->pending.CS.cs == fz_device_gray(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 1 &&
-			(gstate->sent.CS.cs != fz_device_gray(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 0 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0]))
+			(gstate->sent.CS.cs != fz_device_gray(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 1 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_G)
@@ -420,7 +421,7 @@ done_sc:
 		}
 		if (gstate->pending.CS.cs == fz_device_rgb(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 3 &&
 			(gstate->sent.CS.cs != fz_device_rgb(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 3 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
-				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[1] != gstate->sent.SC.c[1]))
+				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[2] != gstate->sent.SC.c[2]))
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_RG)
@@ -428,7 +429,7 @@ done_sc:
 			goto done_SC;
 		}
 		if (gstate->pending.CS.cs == fz_device_cmyk(ctx) && !gstate->pending.SC.pat && !gstate->pending.SC.shd && gstate->pending.SC.n == 4 &&
-			(gstate->sent.CS.cs != fz_device_cmyk(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->pending.SC.n != 4 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
+			(gstate->sent.CS.cs != fz_device_cmyk(ctx) || gstate->sent.SC.pat || gstate->sent.SC.shd || gstate->sent.SC.n != 4 || gstate->pending.SC.c[0] != gstate->sent.SC.c[0] ||
 				gstate->pending.SC.c[1] != gstate->sent.SC.c[1] || gstate->pending.SC.c[2] != gstate->sent.SC.c[2] || gstate->pending.SC.c[3] != gstate->sent.SC.c[3]))
 		{
 			gstate = ensure_pushed(ctx, p);
@@ -667,6 +668,7 @@ filter_show_char(fz_context *ctx, pdf_sanitize_processor *p, int cid, int *unico
 	}
 
 	pdf_tos_move_after_char(ctx, &p->tos);
+	p->options->removed += !!remove;
 
 	return remove;
 }
@@ -734,6 +736,50 @@ walk_string(fz_context *ctx, int uni, int remove, editable_str *str)
 	while (rune != uni);
 }
 
+/* Cove: forget every description a structure element and those around it give
+ * of their content, since each can repeat words that were removed. */
+static void
+forget_struct_text(fz_context *ctx, pdf_obj *obj)
+{
+	int depth;
+
+	for (depth = 0; obj && depth < 100; ++depth)
+	{
+		pdf_dict_del(ctx, obj, PDF_NAME(E));
+		pdf_dict_del(ctx, obj, PDF_NAME(T));
+		pdf_dict_del(ctx, obj, PDF_NAME(Alt));
+		pdf_dict_del(ctx, obj, PDF_NAME(ActualText));
+		obj = pdf_dict_get(ctx, obj, PDF_NAME(P));
+	}
+}
+
+static void
+forget_tag_text(fz_context *ctx, tag_record *tr)
+{
+	forget_struct_text(ctx, tr->mcid_obj);
+	pdf_drop_obj(ctx, tr->mcid_obj);
+	tr->mcid_obj = NULL;
+	fz_free(ctx, tr->alt.utf8);
+	tr->alt.utf8 = NULL;
+	fz_free(ctx, tr->actualtext.utf8);
+	tr->actualtext.utf8 = NULL;
+}
+
+/* Cove: a picture or form that lost something cannot be matched letter by
+ * letter with the words its tags give for it. */
+static void
+forget_tags_if_removed(fz_context *ctx, pdf_sanitize_processor *p, int removed_before)
+{
+	tag_record *tr;
+
+	if (p->options->removed == removed_before)
+		return;
+	for (tr = p->pending_tags; tr != NULL; tr = tr->prev)
+		forget_tag_text(ctx, tr);
+	for (tr = p->current_tags; tr != NULL; tr = tr->prev)
+		forget_tag_text(ctx, tr);
+}
+
 /* For a given character we've processed (removed or not)
  * consider it in the tag_record. Try and step over it in
  * the Alt or ActualText strings, removing if possible.
@@ -753,6 +799,7 @@ mcid_char_imp(fz_context *ctx, pdf_sanitize_processor *p, tag_record *tr, int un
 		pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(E));
 		/* Remove the structure title, if there is one. */
 		pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(T));
+		forget_struct_text(ctx, pdf_dict_get(ctx, tr->mcid_obj, PDF_NAME(P)));
 	}
 
 	/* Edit the Alt string */
@@ -775,17 +822,9 @@ mcid_char_imp(fz_context *ctx, pdf_sanitize_processor *p, tag_record *tr, int un
 	if (remove)
 	{
 		/* Anything else we have to err on the side of caution and
-		 * delete everything that might leak info. */
-		if (tr->actualtext.pos == -1)
-			pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(ActualText));
-		if (tr->alt.pos == -1)
-			pdf_dict_del(ctx, tr->mcid_obj, PDF_NAME(Alt));
-		pdf_drop_obj(ctx, tr->mcid_obj);
-		tr->mcid_obj = NULL;
-		fz_free(ctx, tr->alt.utf8);
-		tr->alt.utf8 = NULL;
-		fz_free(ctx, tr->actualtext.utf8);
-		tr->actualtext.utf8 = NULL;
+		 * delete everything that might leak info. Cove: both strings,
+		 * as an edit to the one that did match is not written yet. */
+		forget_tag_text(ctx, tr);
 	}
 }
 
@@ -803,18 +842,25 @@ mcid_char(fz_context *ctx, pdf_sanitize_processor *p, int uni, int remove)
 }
 
 static void
-update_mcid(fz_context *ctx, pdf_sanitize_processor *p)
+update_struct_text(fz_context *ctx, pdf_obj *obj, pdf_obj *key, editable_str *str)
 {
-	tag_record *tag = p->current_tags;
+	if (!str->edited)
+		return;
+	/* Cove: words left over after the last letter may belong to the
+	 * removed ones, so an unfinished string goes altogether. */
+	if (str->pos == -1 || str->utf8[str->pos])
+		pdf_dict_del(ctx, obj, key);
+	else
+		pdf_dict_put_text_string(ctx, obj, key, str->utf8);
+}
 
-	if (tag == NULL)
+static void
+update_mcid(fz_context *ctx, tag_record *tag)
+{
+	if (tag == NULL || tag->mcid_obj == NULL)
 		return;
-	if (tag->mcid_obj == NULL)
-		return;
-	if (tag->alt.edited)
-		pdf_dict_put_text_string(ctx, tag->mcid_obj, PDF_NAME(Alt), tag->alt.utf8 ? tag->alt.utf8 : "");
-	if (tag->actualtext.edited)
-		pdf_dict_put_text_string(ctx, tag->mcid_obj, PDF_NAME(Alt), tag->actualtext.utf8 ? tag->actualtext.utf8 : "");
+	update_struct_text(ctx, tag->mcid_obj, PDF_NAME(Alt), &tag->alt);
+	update_struct_text(ctx, tag->mcid_obj, PDF_NAME(ActualText), &tag->actualtext);
 }
 
 /* Process a string (from buf, of length len), from position *pos onwards.
@@ -1183,15 +1229,73 @@ pdf_filter_i(fz_context *ctx, pdf_processor *proc, float flatness)
 		p->super.chain->op_i(ctx, p->super.chain, flatness);
 }
 
+static pdf_obj *
+soft_mask_group(fz_context *ctx, pdf_obj *extgstate)
+{
+	pdf_obj *group = pdf_dict_get(ctx, pdf_dict_get(ctx, extgstate, PDF_NAME(SMask)), PDF_NAME(G));
+	return pdf_is_stream(ctx, group) ? group : NULL;
+}
+
+/* A soft mask group is shared by name, like a form. Give this use its own
+ * copy, so an image inside can change without changing any other use. */
+static void
+filter_mask_instance(fz_context *ctx, pdf_sanitize_processor *p, const char *name, pdf_obj *extgstate, pdf_obj *group)
+{
+	fz_matrix transform = fz_concat(p->gstate->sent.ctm, p->transform);
+	pdf_obj *res = p->super.rstack ? p->super.rstack->resources : p->new_rstack->resources;
+	pdf_obj *copy = NULL, *mask = NULL, *state = NULL;
+	char buf[40];
+	int i = 0;
+
+	fz_var(copy);
+	fz_var(mask);
+	fz_var(state);
+	/* The new state joins the original ones, so avoid their names too. */
+	do
+		fz_snprintf(buf, sizeof buf, "Gm%d", ++i);
+	while (pdf_dict_gets(ctx, pdf_dict_get(ctx, res, PDF_NAME(ExtGState)), buf) ||
+		pdf_dict_gets(ctx, pdf_dict_get(ctx, p->new_rstack->resources, PDF_NAME(ExtGState)), buf));
+	p->options->mask_group(ctx, p->options->opaque, 1);
+	fz_try(ctx)
+	{
+		copy = pdf_filter_xobject_instance(ctx, group, res, transform,
+			p->global_options, p->image_ancestors);
+		mask = pdf_copy_dict(ctx, pdf_dict_get(ctx, extgstate, PDF_NAME(SMask)));
+		pdf_dict_put(ctx, mask, PDF_NAME(G), copy);
+		state = pdf_copy_dict(ctx, extgstate);
+		pdf_dict_put(ctx, state, PDF_NAME(SMask), mask);
+		add_resource(ctx, p, PDF_NAME(ExtGState), buf, state);
+		pdf_array_push_name(ctx, p->mask_calls, name);
+		pdf_array_push_name(ctx, p->mask_calls, buf);
+		if (p->super.chain->op_gs_begin)
+			p->super.chain->op_gs_begin(ctx, p->super.chain, buf, state);
+	}
+	fz_always(ctx)
+	{
+		p->options->mask_group(ctx, p->options->opaque, 0);
+		pdf_drop_obj(ctx, state);
+		pdf_drop_obj(ctx, mask);
+		pdf_drop_obj(ctx, copy);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
 static void
 pdf_filter_gs_begin(fz_context *ctx, pdf_processor *proc, const char *name, pdf_obj *extgstate)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
+	pdf_obj *group;
 
 	if (fz_is_empty_rect(p->gstate->clip_rect))
 		return;
 
 	filter_flush(ctx, p, FLUSH_ALL | FLUSH_OP);
+	if (p->mask_calls && (group = soft_mask_group(ctx, extgstate)) != NULL)
+	{
+		filter_mask_instance(ctx, p, name, extgstate, group);
+		return;
+	}
 	if (p->super.chain->op_gs_begin)
 		p->super.chain->op_gs_begin(ctx, p->super.chain, name, extgstate);
 	copy_resource(ctx, p, PDF_NAME(ExtGState), name);
@@ -2449,7 +2553,11 @@ pdf_filter_BI(fz_context *ctx, pdf_processor *proc, fz_image *image, const char 
 		if (p->options->image_filter)
 		{
 			fz_matrix ctm = fz_concat(p->gstate->sent.ctm, p->transform);
+			fz_image *original = image;
+			int removed = p->options->removed;
 			image = p->options->image_filter(ctx, p->options->opaque, ctm, "<inline>", image, p->gstate->clip_rect);
+			p->options->removed += image != original;
+			forget_tags_if_removed(ctx, p, removed);
 			if (image)
 			{
 				fz_try(ctx)
@@ -2533,7 +2641,10 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 		if (p->options->image_filter)
 		{
 			fz_matrix ctm = fz_concat(p->gstate->sent.ctm, p->transform);
+			int removed = p->options->removed;
 			new_image = p->options->image_filter(ctx, p->options->opaque, ctm, name, image, p->gstate->clip_rect);
+			p->options->removed += new_image != image;
+			forget_tags_if_removed(ctx, p, removed);
 		}
 		else
 		{
@@ -2542,6 +2653,10 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 
 		if (new_image == image)
 		{
+			/* As for an inline image, an unchanged one comes back kept. We
+			 * still have the caller's own, so let the filter's go. */
+			if (p->options->image_filter)
+				fz_drop_image(ctx, new_image);
 			if (p->global_options->instance_forms)
 			{
 				/* Make up a unique name when instancing forms so we don't accidentally clash. */
@@ -2607,6 +2722,7 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 		/* Copy an instance of the form with a new unique name. */
 		pdf_obj *new_xobj;
 		char buf[40];
+		int removed = p->options->removed;
 		create_resource_name(ctx, p, PDF_NAME(XObject), "Fm", buf, sizeof buf);
 		transform = fz_concat(p->gstate->sent.ctm, p->transform);
 		/* A form with no Resources reads its parent's original names. The
@@ -2616,6 +2732,7 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 			transform, p->global_options, p->image_ancestors);
 		fz_try(ctx)
 		{
+			forget_tags_if_removed(ctx, p, removed);
 			add_resource(ctx, p, PDF_NAME(XObject), buf, new_xobj);
 			record_image_call(ctx, p, name, buf);
 			if (p->super.chain->op_Do_form)
@@ -2697,8 +2814,20 @@ pdf_filter_BDC(fz_context *ctx, pdf_processor *proc, const char *tag, pdf_obj *r
 	{
 		bdc->bdc = 1;
 		bdc->tag = fz_strdup(ctx, tag);
-		bdc->raw = pdf_keep_obj(ctx, raw);
-		bdc->cooked = pdf_keep_obj(ctx, raw);
+		/* Cove: this goes out with the first letter kept, before we know
+		 * whether a later one is removed. While letters are being removed
+		 * it cannot carry its own copy of the words. */
+		if (p->options->text_filter && (pdf_dict_get(ctx, cooked, PDF_NAME(ActualText)) ||
+			pdf_dict_get(ctx, cooked, PDF_NAME(Alt)) || pdf_dict_get(ctx, cooked, PDF_NAME(E))))
+		{
+			bdc->raw = pdf_copy_dict(ctx, cooked);
+			pdf_dict_del(ctx, bdc->raw, PDF_NAME(ActualText));
+			pdf_dict_del(ctx, bdc->raw, PDF_NAME(Alt));
+			pdf_dict_del(ctx, bdc->raw, PDF_NAME(E));
+		}
+		else
+			bdc->raw = pdf_keep_obj(ctx, raw);
+		bdc->cooked = pdf_keep_obj(ctx, bdc->raw);
 	}
 	fz_catch(ctx)
 	{
@@ -2754,10 +2883,14 @@ pdf_filter_EMC(fz_context *ctx, pdf_processor *proc)
 	/* If we have any pending tags, pop one of those. If not,
 	 * pop one of the current ones, and pass the EMC on. */
 	if (p->pending_tags != NULL)
+	{
+		/* Cove: a tag still pending here may have lost all its words. */
+		update_mcid(ctx, p->pending_tags);
 		pop_tag(ctx, p, &p->pending_tags);
+	}
 	else if (p->current_tags)
 	{
-		update_mcid(ctx, p);
+		update_mcid(ctx, p->current_tags);
 		copy_resource(ctx, p, PDF_NAME(Properties), pdf_to_name(ctx, p->current_tags->raw));
 		pop_tag(ctx, p, &p->current_tags);
 		if (p->super.chain->op_EMC)
@@ -2800,6 +2933,13 @@ static void
 pdf_close_sanitize_processor(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
+	tag_record *tr;
+
+	/* Cove: tags the content never closed. */
+	for (tr = p->pending_tags; tr != NULL; tr = tr->prev)
+		update_mcid(ctx, tr);
+	for (tr = p->current_tags; tr != NULL; tr = tr->prev)
+		update_mcid(ctx, tr);
 	while (!filter_pop(ctx, p))
 	{
 		/* Nothing to do in the loop, all work done above */
@@ -2839,6 +2979,7 @@ pdf_drop_sanitize_processor(fz_context *ctx, pdf_processor *proc)
 
 	fz_drop_path(ctx, p->path);
 	pdf_drop_obj(ctx, p->image_calls);
+	pdf_drop_obj(ctx, p->mask_calls);
 	pdf_drop_obj(ctx, p->structarray);
 	pdf_drop_document(ctx, p->doc);
 }
@@ -3145,7 +3286,11 @@ pdf_new_image_instance_filter(fz_context *ctx, pdf_document *doc, pdf_processor 
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "expected image substitutions only");
 	proc = pdf_new_sanitize_filter(ctx, doc, chain, structparents, transform, options, s);
 	fz_try(ctx)
+	{
 		((pdf_sanitize_processor *)proc)->image_calls = pdf_new_array(ctx, doc, 8);
+		if (s->mask_group)
+			((pdf_sanitize_processor *)proc)->mask_calls = pdf_new_array(ctx, doc, 8);
+	}
 	fz_catch(ctx)
 	{
 		pdf_drop_processor(ctx, proc);
@@ -3154,14 +3299,42 @@ pdf_new_image_instance_filter(fz_context *ctx, pdf_document *doc, pdf_processor 
 	return proc;
 }
 
-/* Change only the operand of an actual Do. MuPDF's lexer skips comments and
- * reads strings as one token. Require every invocation to agree with the
- * interpreter, in order, including unselected uses of a shared resource. */
+/* The next recorded call must be this one, in order. Point its name at the
+ * private copy. */
+static int
+copy_renamed_operand(fz_context *ctx, fz_buffer *src, size_t *pos, size_t end,
+	pdf_obj *calls, int *i, fz_buffer *dst)
+{
+	const char *name, *replacement;
+	size_t len, start;
+	if (!end || *i + 1 >= pdf_array_len(ctx, calls))
+		return 0;
+	name = pdf_array_get_name(ctx, calls, (*i)++);
+	replacement = pdf_array_get_name(ctx, calls, (*i)++);
+	len = strlen(name);
+	if (end > src->len || end <= len)
+		return 0;
+	start = end - len - 1;
+	if (start < *pos || src->data[start] != '/' || memcmp(src->data + start + 1, name, len))
+		return 0;
+	fz_append_data(ctx, dst, src->data + *pos, start - *pos);
+	fz_append_byte(ctx, dst, '/');
+	fz_append_string(ctx, dst, replacement);
+	*pos = end;
+	return 1;
+}
+
+/* Change only the operand of an actual Do, and of a gs that sets a soft mask
+ * group. MuPDF's lexer skips comments and reads strings as one token. Require
+ * every invocation to agree with the interpreter, in order, including
+ * unselected uses of a shared resource. */
 static int
 copy_image_instructions(fz_context *ctx, fz_stream *stm, pdf_lexbuf *lex,
-	fz_buffer *src, pdf_obj *calls, fz_buffer *dst)
+	fz_buffer *src, pdf_obj *res, pdf_obj *images, pdf_obj *masks, fz_buffer *dst)
 {
-	int i = 0, count = pdf_array_len(ctx, calls);
+	pdf_obj *states = pdf_dict_get(ctx, res, PDF_NAME(ExtGState));
+	pdf_obj *state = NULL;
+	int image = 0, mask = 0;
 	size_t pos = 0, end = 0;
 	for (;;)
 	{
@@ -3174,33 +3347,43 @@ copy_image_instructions(fz_context *ctx, fz_stream *stm, pdf_lexbuf *lex,
 		{
 			if (!strcmp(lex->scratch, "BI"))
 				return 0;
-			if (!strcmp(lex->scratch, "Do"))
-			{
-				const char *name, *replacement;
-				size_t len, start;
-				if (!end || i + 1 >= count)
-					return 0;
-				name = pdf_array_get_name(ctx, calls, i++);
-				replacement = pdf_array_get_name(ctx, calls, i++);
-				len = strlen(name);
-				if (end > src->len || end <= len)
-					return 0;
-				start = end - len - 1;
-				if (start < pos || src->data[start] != '/' || memcmp(src->data + start + 1, name, len))
-					return 0;
-				fz_append_data(ctx, dst, src->data + pos, start - pos);
-				fz_append_byte(ctx, dst, '/');
-				fz_append_string(ctx, dst, replacement);
-				pos = end;
-			}
+			if (!strcmp(lex->scratch, "Do") &&
+				!copy_renamed_operand(ctx, src, &pos, end, images, &image, dst))
+				return 0;
+			if (masks && !strcmp(lex->scratch, "gs") && soft_mask_group(ctx, state) &&
+				!copy_renamed_operand(ctx, src, &pos, end, masks, &mask, dst))
+				return 0;
 		}
 		end = tok == PDF_TOK_NAME ? (size_t)fz_tell(ctx, stm) : 0;
+		state = end && masks ? pdf_dict_gets(ctx, states, lex->scratch) : NULL;
 	}
-	if (i != count)
+	if (image != pdf_array_len(ctx, images) || mask != pdf_array_len(ctx, masks))
 		return 0;
 	if (pos < src->len)
 		fz_append_data(ctx, dst, src->data + pos, src->len - pos);
 	return 1;
+}
+
+/* The private soft masks join the page's other graphics states. */
+static void
+copy_mask_states(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *res, pdf_obj *made)
+{
+	pdf_obj *from = pdf_dict_get(ctx, made, PDF_NAME(ExtGState));
+	pdf_obj *states = pdf_copy_dict(ctx, pdf_dict_get(ctx, res, PDF_NAME(ExtGState)));
+	int i, count = pdf_array_len(ctx, p->mask_calls);
+	fz_try(ctx)
+	{
+		for (i = 1; i < count; i += 2)
+		{
+			const char *name = pdf_array_get_name(ctx, p->mask_calls, i);
+			pdf_dict_puts(ctx, states, name, pdf_dict_gets(ctx, from, name));
+		}
+		pdf_dict_put(ctx, res, PDF_NAME(ExtGState), states);
+	}
+	fz_always(ctx)
+		pdf_drop_obj(ctx, states);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
 }
 
 void
@@ -3241,13 +3424,15 @@ pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *conte
 		{
 			stm = fz_open_buffer(ctx, src);
 			dst = fz_new_buffer(ctx, src->len);
-			if (copy_image_instructions(ctx, stm, &lex, src, p->image_calls, dst))
+			if (copy_image_instructions(ctx, stm, &lex, src, res, p->image_calls, p->mask_calls, dst))
 			{
 				/* Keep the original non-image resources. Use the interpreter's
 				 * private XObject dictionary, so unused originals can be freed. */
 				copy = pdf_copy_dict(ctx, res);
 				if (pdf_array_len(ctx, p->image_calls))
 					pdf_dict_put(ctx, copy, PDF_NAME(XObject), pdf_dict_get(ctx, *out_res, PDF_NAME(XObject)));
+				if (pdf_array_len(ctx, p->mask_calls))
+					copy_mask_states(ctx, p, copy, *out_res);
 				fz_drop_buffer(ctx, *out_buf);
 				*out_buf = fz_keep_buffer(ctx, dst);
 				pdf_drop_obj(ctx, *out_res);

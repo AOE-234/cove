@@ -1,9 +1,11 @@
 //! One single-line Rename card for every reader. The PDF document worker
-//! supplies its own file identity after saving; direct moves use the stamp from open.
+//! supplies its own file identity after saving; the other readers give theirs
+//! when the name is submitted.
 use super::{self as bar, document as doc};
 use iced::widget::{Id, column, container, row, text, text_input};
 use iced::{Color, Element, Fill, Task, Theme};
 use prev_pdf::worker::{FileStamp, RenameMove};
+use prev_store::atomic::FileIdentity;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +17,6 @@ pub enum RenamePhase {
 
 pub struct RenameController {
     draft: String,
-    stamp: Option<FileStamp>,
     pub phase: RenamePhase,
     pub error: Option<String>,
 }
@@ -60,20 +61,14 @@ impl RenameController {
             *slot = None;
             return Task::none();
         }
-        let path = path();
-        let name = filename(path);
-        *slot = Some(Self {
-            stamp: FileStamp::of_path(path).ok(),
-            ..Self::named(name)
-        });
+        let name = filename(path());
+        *slot = Some(Self::named(name));
         doc::focus_name_stem(id, name)
     }
 
-    /// A name the PDF worker renames, so it carries no stamp from open.
     pub fn named(text: &str) -> Self {
         Self {
             draft: text.to_owned(),
-            stamp: None,
             phase: RenamePhase::Editing,
             error: None,
         }
@@ -200,9 +195,12 @@ impl RenameController {
 
     /// Called only after the owning window has checked sharing and pending edits.
     /// Only a started move reserves a target or increments a window's task count.
+    /// `opened` is the file as this window read or last wrote it: whatever else
+    /// has its name by now is not renamed.
     pub fn submit<M: Send + 'static>(
         slot: &mut Option<Self>,
         path: &Path,
+        opened: Option<FileIdentity>,
         done: impl FnOnce(PathBuf, RenameMove) -> M + Send + 'static,
     ) -> Result<Option<Task<M>>, String> {
         let Some(name) = slot.as_mut().filter(|n| n.phase == RenamePhase::Editing) else {
@@ -215,7 +213,13 @@ impl RenameController {
         name.transition(RenamePhase::Renaming {
             target: target.clone(),
         });
-        let stamp = name.stamp;
+        let stamp = opened.map(|file| FileStamp {
+            len: file.len,
+            dev: file.dev,
+            ino: file.ino,
+            mtime_sec: file.mtime_sec,
+            mtime_nsec: file.mtime_nsec,
+        });
         let from = path.to_owned();
         let requested = from.clone();
         Ok(Some(Task::perform(

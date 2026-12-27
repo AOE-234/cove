@@ -16,7 +16,9 @@ impl Prev {
         companion: Option<ui::reading::split::Companion<'a>>,
     ) -> Element<'a, Message> {
         let doc = tab.id;
-        let width = self.windows[&id].size.width;
+        let window = &self.windows[&id];
+        let width = window.size.width;
+        document.set_peer_zoom(window.zoom_peer(doc).and_then(Tab::zoom_state));
         let side = move || {
             self.panel_view(doc)
                 .map(|panel| panel.map(prev::ui::Outside::new))

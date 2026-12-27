@@ -143,12 +143,6 @@ mod tests {
         compare_quarter(96, 64);
     }
 
-    #[test]
-    #[ignore = "large photo memory check"]
-    fn quarter_size_on_a_48mp_photo() {
-        compare_quarter(8064, 6048);
-    }
-
     fn compare_quarter(w: u32, h: u32) {
         let image = image::RgbaImage::from_fn(w, h, |x, y| {
             image::Rgba([(x % 256) as u8, (y % 256) as u8, 63, 255])

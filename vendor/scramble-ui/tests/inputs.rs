@@ -40,6 +40,16 @@ fn send<M: Clone>(
     local: &mut Local,
     events: Vec<Event>,
 ) -> Vec<M> {
+    send_at(widget, tree, local, events, Point::new(5., 5.))
+}
+
+fn send_at<M: Clone>(
+    widget: &mut dyn Widget<M, Theme, Renderer>,
+    tree: &mut Tree,
+    local: &mut Local,
+    events: Vec<Event>,
+    pointer: Point,
+) -> Vec<M> {
     let renderer = iced::futures::executor::block_on(Renderer::new(
         Font::DEFAULT,
         16.into(),
@@ -57,7 +67,7 @@ fn send<M: Clone>(
             tree,
             &event,
             Layout::new(&node),
-            mouse::Cursor::Available(Point::new(5., 5.)),
+            mouse::Cursor::Available(pointer),
             &renderer,
             local,
             &mut Shell::new(&mut messages),
@@ -163,6 +173,80 @@ fn a_right_to_left_line_can_begin_with_a_number() {
 }
 
 #[test]
+fn a_selection_in_mixed_text_shades_only_its_own_letters() {
+    // Drawn as "abc גבא": the aleph, chosen last, is at the far right.
+    let mut editor = Editor::with_text("abc \u{5d0}\u{5d1}\u{5d2}");
+    editor.update(
+        Size::new(300.0, 100.0),
+        Font::DEFAULT,
+        Pixels(16.0),
+        LineHeight::default(),
+        Wrapping::Word,
+        &mut PlainText,
+    );
+    let mut spans = |letters| {
+        editor.perform(Action::Move(Motion::DocumentStart));
+        for _ in 0..letters {
+            editor.perform(Action::Select(Motion::Right));
+        }
+        match editor.selection() {
+            Selection::Range(spans) => spans,
+            Selection::Caret(_) => panic!("nothing is selected"),
+        }
+    };
+
+    let latin = spans(4);
+    assert_eq!(latin.len(), 1, "{latin:?}");
+    let all = spans(7);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let mixed = spans(5);
+    let [first, aleph] = mixed.as_slice() else {
+        panic!("one span for the Latin letters and one for the aleph: {mixed:?}")
+    };
+    assert_eq!(first, &latin[0]);
+    assert_eq!(aleph.y, first.y);
+    assert!(aleph.x > first.x + first.width + 1.0, "{mixed:?}");
+    assert!((aleph.x + aleph.width - (all[0].x + all[0].width)).abs() < 0.5);
+}
+
+#[test]
+fn typing_in_a_secure_field_keeps_the_caret_on_its_dots() {
+    // Five narrow letters are drawn as five wide dots. A click past the third
+    // dot lands there, before the next layout as well as after it.
+    let typed_after_click = |value: &str, typed: Vec<Event>| {
+        let mut input = TextInput::new("", value).secure(true).on_input(|s| s);
+        let mut tree = Tree::new(&input as &dyn Widget<String, Theme, Renderer>);
+        let state: &mut text_input::State<Paragraph> = tree.state.downcast_mut();
+        state.focus();
+        let mut events = typed;
+        events.push(Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        )));
+        events.push(press(
+            Key::Character("X".into()),
+            Modifiers::empty(),
+            Some("X"),
+        ));
+        send_at(
+            &mut input,
+            &mut tree,
+            &mut Local::default(),
+            events,
+            Point::new(24., 5.),
+        )
+        .pop()
+        .unwrap()
+    };
+    let letter = || press(Key::Character("i".into()), Modifiers::empty(), Some("i"));
+    let laid_out = typed_after_click("iiiii", vec![]);
+    assert!(!laid_out.ends_with('X'), "{laid_out}");
+    assert_eq!(
+        typed_after_click("", std::iter::repeat_with(letter).take(5).collect()),
+        laid_out
+    );
+}
+
+#[test]
 fn a_place_in_a_later_line_counts_what_comes_before() {
     for (content, second) in [("one\ntwo", 4), ("one\r\ntwo", 5)] {
         let paragraph = Paragraph::with_text(Text {
@@ -198,4 +282,98 @@ fn a_multiline_editor_takes_both_characters_of_an_accent_key() {
     assert!(
         matches!(binding, Some(Binding::Sequence(keys)) if matches!(keys.as_slice(), [Binding::Insert('´'), Binding::Insert('z')]))
     );
+}
+
+#[test]
+fn paste_after_switching_windows_reads_the_new_clipboard() {
+    let mut input = TextInput::new("", "").on_input(|s| s);
+    let mut tree = Tree::new(&input as &dyn Widget<String, Theme, Renderer>);
+    tree.state
+        .downcast_mut::<text_input::State<Paragraph>>()
+        .focus();
+    let paste = || press(Key::Character("v".into()), Modifiers::COMMAND, None);
+    let mut local = Local(Some("first".into()));
+    let first = send(
+        &mut input,
+        &mut tree,
+        &mut local,
+        vec![paste(), Event::Window(iced::window::Event::Unfocused)],
+    );
+    assert_eq!(first, ["first"]);
+    local.0 = Some("second".into());
+    let next = send(
+        &mut input,
+        &mut tree,
+        &mut local,
+        vec![Event::Window(iced::window::Event::Focused), paste()],
+    );
+    assert_eq!(next, ["firstsecond"]);
+}
+
+#[test]
+fn rich_text_selects_without_a_link_click_handler() {
+    use iced::widget::text::{Rich, Span};
+    let mut rich = Rich::<(), _, Theme, Renderer>::with_spans([Span::new("Select these words")])
+        .on_selection(|range| range);
+    let mut tree = Tree::new(&rich as &dyn Widget<std::ops::Range<usize>, Theme, Renderer>);
+    let mut local = Local::default();
+    let mouse = |event| vec![Event::Mouse(event)];
+    send(
+        &mut rich,
+        &mut tree,
+        &mut local,
+        mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+    );
+    let position = Point::new(70., 5.);
+    let ranges = send_at(
+        &mut rich,
+        &mut tree,
+        &mut local,
+        mouse(mouse::Event::CursorMoved { position }),
+        position,
+    );
+    assert!(matches!(&ranges[..], [range] if !range.is_empty()));
+    // Dragged on past the end, it takes in the last letter too.
+    let position = Point::new(500., 90.);
+    let ranges = send_at(
+        &mut rich,
+        &mut tree,
+        &mut local,
+        mouse(mouse::Event::CursorMoved { position }),
+        position,
+    );
+    assert!(matches!(&ranges[..], [range] if range.end == "Select these words".len()));
+}
+
+#[test]
+fn right_click_after_a_link_disappears_has_no_target() {
+    use iced::widget::text::{Rich, Span};
+    let mut rich = Rich::<_, _, Theme, Renderer>::with_spans([Span::new("Link").link(1)])
+        .on_link_context(|link| link);
+    let mut tree = Tree::new(&rich as &dyn Widget<i32, Theme, Renderer>);
+    let mut local = Local::default();
+    let click = || {
+        vec![Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))]
+    };
+    assert_eq!(send(&mut rich, &mut tree, &mut local, click()), [1]);
+    let mut empty = Rich::<i32, _, Theme, Renderer>::new().on_link_context(|link| link);
+    assert!(send(&mut empty, &mut tree, &mut local, click()).is_empty());
+}
+
+#[test]
+fn a_table_without_columns_resolves_its_width_and_has_no_rows() {
+    let mut table = iced::widget::table::Table::<(), Theme, Renderer>::new([], [()]).width(80);
+    let mut tree = Tree::new(&table as &dyn Widget<(), Theme, Renderer>);
+    let renderer = iced::futures::executor::block_on(Renderer::new(
+        Font::DEFAULT,
+        16.into(),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(220., 40.));
+    let node = table.layout(&mut tree, &renderer, &limits);
+    assert_eq!(node.size(), Size::new(80., 0.));
+    assert!(node.children().is_empty());
 }

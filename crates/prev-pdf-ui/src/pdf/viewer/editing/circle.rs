@@ -103,12 +103,7 @@ impl PdfViewer {
             && let Some((a, b)) = markup::clip_segment(visible, previous, point)
         {
             for page in self.layout.visible_pages(&self.view) {
-                let size = self.info.page_sizes[page];
-                let Some((a, b)) = markup::clip_segment(
-                    Rect::new(0.0, 0.0, size.width, size.height),
-                    self.page_point(page, a.x, a.y),
-                    self.page_point(page, b.x, b.y),
-                ) else {
+                let Some((a, b)) = self.page_segment(page, a, b) else {
                     continue;
                 };
                 let make_cut = |annotation: &Annotation| trim(annotation, a, b, swipe.radius);

@@ -48,28 +48,27 @@ fn verify_trim(original: &Annotation, trimmed: &Annotation) {
 
 fn verify_external_readers(path: &Path) {
     qpdf_check(path);
-    if let Some(page) = pdftoppm_rgb(path) {
-        for (x, y) in [
-            (100, 125),
-            (220, 125),
-            (85, 75),
-            (85, 180),
-            (48, 73),
-            (48, 177),
-        ] {
-            let [red, green, blue] = page.get_pixel(2 * x, 2 * y).0;
-            assert!(red > 220 && green > 175 && blue < 120);
-        }
-        for (x, y) in [(44, 73), (44, 177)] {
-            assert_eq!(page.get_pixel(2 * x, 2 * y).0, [255; 3], "end at {x}, {y}");
-        }
-        for x in 177..205 {
-            assert_eq!(
-                page.get_pixel(2 * x, 250).0,
-                [255; 3],
-                "surviving ink at {x}"
-            );
-        }
+    let page = pdftoppm_rgb(path);
+    for (x, y) in [
+        (100, 125),
+        (220, 125),
+        (85, 75),
+        (85, 180),
+        (48, 73),
+        (48, 177),
+    ] {
+        let [red, green, blue] = page.get_pixel(2 * x, 2 * y).0;
+        assert!(red > 220 && green > 175 && blue < 120);
+    }
+    for (x, y) in [(44, 73), (44, 177)] {
+        assert_eq!(page.get_pixel(2 * x, 2 * y).0, [255; 3], "end at {x}, {y}");
+    }
+    for x in 177..205 {
+        assert_eq!(
+            page.get_pixel(2 * x, 250).0,
+            [255; 3],
+            "surviving ink at {x}"
+        );
     }
 }
 

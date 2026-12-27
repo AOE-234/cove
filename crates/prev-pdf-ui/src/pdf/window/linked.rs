@@ -7,34 +7,17 @@ use prev_store::settings::LinkedScrollMode;
 
 impl PdfViewer {
     pub fn can_link(&self) -> bool {
-        self.mode == ViewMode::Continuous && self.view.height > 1. && self.page_count() > 0
+        self.mode != ViewMode::SinglePage && self.view.height > 1. && self.page_count() > 0
     }
 
-    /// The centre's page and fraction. Include the gap up to the next page
-    /// in the interval so the mapping stays continuous between pages.
+    /// The centre's place in the document: 3.5 is halfway down the fourth
+    /// page. The gap below a row belongs to it, so that nothing jumps
+    /// between pages, and a row of two pages counts through both.
     fn page_fraction(&self, y: f32) -> Option<f64> {
         let mid = y + self.view.height / 2.;
-        let mut start = 0;
-        let mut end = self.page_count();
-        while start + 1 < end {
-            let index = (start + end) / 2;
-            if self.layout.page_area(index)?.y <= mid {
-                start = index;
-            } else {
-                end = index;
-            }
-        }
-        let (top, height) = self.page_span(start)?;
-        Some(start as f64 + f64::from(mid - top) / f64::from(height))
-    }
-
-    fn page_span(&self, index: usize) -> Option<(f32, f32)> {
-        let page = self.layout.page_area(index)?;
-        let height = self
-            .layout
-            .page_area(index + 1)
-            .map_or(page.height, |next| next.y - page.y);
-        (height > 0.).then_some((page.y, height))
+        let (pages, top, height) = self.layout.row_at(mid)?;
+        let down = f64::from(mid - top) / f64::from(height);
+        Some(pages.start as f64 + pages.len() as f64 * down)
     }
 
     /// `before` is measured on the source before it handled real input.
@@ -63,8 +46,9 @@ impl PdfViewer {
                 let change = self.page_fraction(self.view.y)? - self.page_fraction(before)?;
                 let position = follower.page_fraction(follower.view.y)? + change * f64::from(ratio);
                 let page = (position.floor() as usize).min(follower.page_count() - 1);
-                let (top, span) = follower.page_span(page)?;
-                top + span * (position - page as f64) as f32 - follower.view.height / 2.
+                let (pages, top, height) = follower.layout.row_of(page)?;
+                let down = (position - pages.start as f64) / pages.len() as f64;
+                top + height * down as f32 - follower.view.height / 2.
             }
         };
         let limit = (follower.layout.content.height - follower.view.height).max(0.);
@@ -86,9 +70,9 @@ impl PdfWindow {
             _ => return None,
         };
         match input {
-            PdfMessage::UserViewChanged(_)
-            | PdfMessage::ScrollBy { .. }
-            | PdfMessage::Pan { .. } => Some((source, self.reference_pane(source)?.view.y)),
+            PdfMessage::UserViewChanged(_) | PdfMessage::ScrollBy { .. } => {
+                Some((source, self.reference_pane(source)?.view.y))
+            }
             _ => None,
         }
     }

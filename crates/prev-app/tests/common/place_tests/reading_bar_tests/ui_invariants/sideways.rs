@@ -245,6 +245,7 @@ fn ui_invariant_all_more_flyouts_seam_and_minimum_width_across_readers() {
 
 #[test]
 fn ui_invariant_delayed_menu_help_command_help_laser_and_reading_defaults() {
+    let _file = prev_test_kit::bookmark_file_lock();
     use prev::pdf::window::laser::Event as Laser;
     use prev_store::settings::WidthMargins;
 
@@ -334,8 +335,8 @@ fn ui_invariant_delayed_menu_help_command_help_laser_and_reading_defaults() {
     laser.send_pdf(P::Laser(Laser::Button));
     rest(
         &mut laser,
-        "Off",
-        "Hide the laser dot when the pointer leaves the window.",
+        "Edge Bounce",
+        "Let the laser dot bounce and settle at the window edge. Off hides it there.",
     );
     laser.send_pdf(P::Laser(Laser::CloseOptions));
     laser.prev.windows.get_mut(&laser.id).unwrap().settings_open = true;

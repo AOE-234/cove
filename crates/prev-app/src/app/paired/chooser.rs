@@ -260,7 +260,7 @@ impl Prev {
                     (c.drag_start, self.windows[&id].companion_length())
                     && delta.is_finite()
                 {
-                    let min = (160. / length).clamp(0.25, 0.5);
+                    let min = (MIN_PANE / length).clamp(0.25, 0.5);
                     c.ratio = (start + delta / length).clamp(min, 1. - min);
                 }
             }
@@ -451,7 +451,7 @@ impl Prev {
         let win = &self.windows[&id];
         let active = win.active_tab().id;
         let state = win.comparison_state?;
-        let bounds = &win.companion_bounds;
+        let (bounds, pointed) = (&win.companion_bounds, &win.pointed);
         let orientation = state.orientation();
         if let ComparisonState::Choosing(c) = state {
             let ticket = c.ticket;
@@ -462,6 +462,7 @@ impl Prev {
                 ratio: c.ratio,
                 orientation,
                 bounds,
+                pointed,
                 resize: Box::new(move |drag| {
                     ui::Outside::new(Message::Choose(ticket, Choice::Resize(drag)))
                 }),
@@ -497,24 +498,15 @@ impl Prev {
         } else {
             container(text("Opening…")).center(Fill).into()
         };
-        let page = ui::bound::Bound::new(other, page);
-        let page = if d.pdf.is_some() {
-            page.viewport_only()
-        } else {
-            page.block_keyboard(true)
-        };
-        let page = page.observe(move |event, cursor, bounds| {
-            (cursor.is_over(bounds)
-                && match event {
-                    // Only a secondary press may reach the inactive PDF canvas.
-                    Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
-                        d.pdf.is_none() || !bar::context_menu::secondary(*button, self.modifiers)
-                    }
-                    Event::Touch(iced::touch::Event::FingerPressed { .. }) => true,
-                    _ => false,
-                })
-            .then(|| (send(PaneAction::Activate), true))
-        });
+        // Every format hears Command, so a pinch or Command-scroll zooms here
+        // before this page is the one in use.
+        let page = ui::bound::Bound::new(other, page).viewport_only().observe(
+            move |event, cursor, bounds| {
+                let at = cursor.position_over(bounds)?;
+                let action = win.peer_press(d, event, self.modifiers, at)?;
+                Some((send(action), true))
+            },
+        );
         Some(Companion {
             link: pair.scroll.enabled.then_some(bar::split::ScrollLink {
                 scroll: pair.scroll,
@@ -525,6 +517,7 @@ impl Prev {
             ratio: pair.ratio,
             orientation,
             bounds,
+            pointed,
             resize: Box::new(move |drag| ui::Outside::new(send(PaneAction::Resize(drag)))),
         })
     }
@@ -616,7 +609,6 @@ impl Prev {
             // Hovering a recent file shows its name and folder,
             // read like Finder, as in the ⋯ Open File lists.
             for (name, path) in recents {
-                let (location, missing) = bar::open_menu::recent_detail(&path);
                 let file = path
                     .file_name()
                     .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
@@ -626,10 +618,8 @@ impl Prev {
                     None,
                     send(Choice::Files(Ok(vec![path.clone()]))),
                 );
-                list = list.push(ui::bound::Bound::new(
-                    path,
-                    bar::recent_reveal(row, file, location, missing, bar::FilePlacement::Menu),
-                ));
+                let row = bar::recent_reveal(row, file, &path, bar::FilePlacement::Menu);
+                list = list.push(ui::bound::Bound::new(path, row));
             }
             let card = column![
                 bar::reading_scroll::decorate(

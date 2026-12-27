@@ -4,35 +4,32 @@ mod cache;
 mod detail;
 mod diagram;
 mod replay;
+mod restored;
 pub(crate) use cache::Cache;
 pub use cache::{cached_bytes, release_idle};
+pub use prev_sharpen::{Choice, Mode, Settings, Strength, Upscale};
 
 use crate::engine::{Error, Result};
-use mupdf::{Image, Matrix};
+use mupdf::{Image, Matrix, pdf::ImageUse};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Strength {
-    Normal,
-    Strong,
-}
+use std::sync::atomic::AtomicBool;
 
 /// Ordinal among the page's raster draws, guarded by the full transform
 /// and native size. An xref alone would also select every other use.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageId {
-    /// Stencils and soft-mask content are drawable but are not rewrite
-    /// slots. Their separate numbering cannot shift a later PDF edit.
-    copy_only: bool,
+    /// Stencils and soft mask content are counted apart from pictures. Their
+    /// separate numbering cannot shift an edit of a picture.
+    kind: ImageUse,
     ordinal: usize,
     size: (u32, u32),
     transform: [f32; 6],
 }
 
 impl ImageId {
-    fn new(ordinal: usize, image: &Image, m: &Matrix) -> Self {
+    fn new(kind: ImageUse, ordinal: usize, image: &Image, m: &Matrix) -> Self {
         Self {
-            copy_only: false,
+            kind,
             ordinal,
             size: (image.width(), image.height()),
             transform: [m.a, m.b, m.c, m.d, m.e, m.f],
@@ -43,12 +40,14 @@ impl ImageId {
         self.ordinal
     }
 
-    pub fn can_sharpen(self) -> bool {
-        !self.copy_only
+    /// How much of the page it covers, in square points.
+    pub fn area(self) -> f32 {
+        let [a, b, c, d, ..] = self.transform;
+        (a * d - b * c).abs()
     }
 
     fn same_draw(self, other: Self) -> bool {
-        self.copy_only == other.copy_only && self.ordinal == other.ordinal
+        self.kind == other.kind && self.ordinal == other.ordinal
     }
 
     pub(crate) fn rotate(&mut self, size: crate::geometry::Size, turns: i32) {
@@ -60,8 +59,11 @@ impl ImageId {
         }
     }
 
+    /// The page draws a soft mask again for everything seen through it, so
+    /// its images are told apart by their place and size, not by counting.
     fn matches(self, other: Self) -> bool {
-        self.same_draw(other)
+        self.kind == other.kind
+            && (self.kind != ImageUse::Picture || self.ordinal == other.ordinal)
             && self.size == other.size
             && self
                 .transform
@@ -74,7 +76,7 @@ impl ImageId {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Enhancement {
     pub image: ImageId,
-    pub strength: Strength,
+    pub settings: Settings,
 }
 
 pub type Enhancements = BTreeMap<usize, Vec<Enhancement>>;
@@ -83,7 +85,19 @@ fn mismatch() -> Error {
     Error::Engine("Could not safely identify the same image in the copy.".into())
 }
 
-pub(crate) use replay::{FigureIndex, diagram_pixels, enhanced, figure_at, page_list, pixels};
+/// What an edit of the page leaves an image to be known by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follow {
+    /// Its turn among the page's images. It may have moved, not turned.
+    Order,
+    /// Its place and size.
+    Place,
+}
+
+pub(crate) use replay::{
+    ANNOTATIONS, FigureIndex, diagram_pixels, enhanced, figure_at, follow, page_list, pixels,
+    whole_figure,
+};
 
 /// Called only on a private, whole-document copy. MuPDF assigns a fresh
 /// resource name to each invocation and recursively instances shared forms.
@@ -97,29 +111,40 @@ pub(crate) fn apply(
     let mut expected = Vec::new();
     for (&index, edits) in changes {
         let mut page = doc.load_pdf_page(index as i32)?;
-        let mut before = replay::images(&page.to_display_list(false)?)?;
+        let list = page.to_display_list(false)?;
+        let mut before = replay::images(&list)?;
+        // The very pictures the screen shows, not a second attempt at them.
+        let mut made = replay::replacements(&list, edits, &AtomicBool::new(false))?;
+        for r in &mut made {
+            r.image = r.image.repacked()?;
+        }
         let page_ctm = page.ctm()?;
         let mut seen = 0;
-        let mut replaced = 0;
+        let mut used = vec![false; made.len()];
         let mut matched = true;
-        page.filter_image_instances(|ctm, image| {
+        let masks = edits.iter().any(|e| e.image.kind == ImageUse::Mask);
+        page.filter_image_instances(masks, |ctm, image, kind| {
             // PDF image coordinates have their origin at the bottom left.
             let m = Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * page_ctm.clone();
-            let id = ImageId::new(seen, image, &m);
-            matched &= before
-                .get(seen)
-                .is_some_and(|expected| expected.matches(id));
-            seen += 1;
-            if matched && let Some(edit) = edits.iter().find(|e| e.image.matches(id)) {
-                replaced += 1;
-                let result = detail::restore(image, id, edit.strength)?;
-                before[id.ordinal].size = (result.width(), result.height());
-                return Ok(Some(result));
+            let id = ImageId::new(kind, seen, image, &m);
+            if kind == ImageUse::Picture {
+                matched &= before
+                    .pictures
+                    .get(seen)
+                    .is_some_and(|expected| expected.matches(id));
+                seen += 1;
             }
-            Ok(None)
+            let found = made.iter().position(|r| r.id.matches(id));
+            Ok(found.filter(|_| matched).map(|i| {
+                used[i] = true;
+                made[i].image.clone()
+            }))
         })?;
-        if !matched || seen != before.len() || replaced != edits.len() {
+        if !matched || seen != before.pictures.len() || used.contains(&false) {
             return Err(mismatch());
+        }
+        for r in &made {
+            before.resized(r.id, (r.image.width(), r.image.height()));
         }
         expected.push((index, before));
     }
@@ -143,7 +168,7 @@ pub(crate) fn apply(
     for (index, wanted) in expected {
         let page = reopened.load_pdf_page(index as i32)?;
         let actual = replay::images(&page.to_display_list(false)?)?;
-        if actual.len() != wanted.len() || actual.iter().zip(wanted).any(|(a, b)| !a.matches(b)) {
+        if !actual.matches(&wanted) {
             return Err(mismatch());
         }
     }

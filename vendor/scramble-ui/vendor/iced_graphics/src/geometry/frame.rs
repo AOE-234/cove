@@ -39,11 +39,6 @@ where
         self.raw.height()
     }
 
-    /// Returns the dimensions of the [`Frame`].
-    pub fn size(&self) -> Size {
-        self.raw.size()
-    }
-
     /// Returns the coordinate of the center of the [`Frame`].
     pub fn center(&self) -> Point {
         self.raw.center()
@@ -72,17 +67,6 @@ where
         self.raw.stroke(path, stroke);
     }
 
-    /// Draws the stroke of an axis-aligned rectangle with the provided style
-    /// given its top-left corner coordinate and its `Size` on the [`Frame`] .
-    pub fn stroke_rectangle<'a>(
-        &mut self,
-        top_left: Point,
-        size: Size,
-        stroke: impl Into<Stroke<'a>>,
-    ) {
-        self.raw.stroke_rectangle(top_left, size, stroke);
-    }
-
     /// Draws the characters of the given [`Text`] on the [`Frame`], filling
     /// them with the given color.
     ///
@@ -99,12 +83,6 @@ where
         self.raw.draw_image(bounds, image);
     }
 
-    /// Draws the given [`Svg`] on the [`Frame`] inside the given bounds.
-    #[cfg(feature = "svg")]
-    pub fn draw_svg(&mut self, bounds: Rectangle, svg: impl Into<Svg>) {
-        self.raw.draw_svg(bounds, svg);
-    }
-
     /// Applies a translation to the current transform of the [`Frame`].
     pub fn translate(&mut self, translation: Vector) {
         self.raw.translate(translation);
@@ -118,11 +96,6 @@ where
     /// Applies a uniform scaling to the current transform of the [`Frame`].
     pub fn scale(&mut self, scale: impl Into<f32>) {
         self.raw.scale(scale);
-    }
-
-    /// Applies a non-uniform scaling to the current transform of the [`Frame`].
-    pub fn scale_nonuniform(&mut self, scale: impl Into<Vector>) {
-        self.raw.scale_nonuniform(scale);
     }
 
     /// Turns the [`Frame`] into its underlying geometry.

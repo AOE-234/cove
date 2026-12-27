@@ -391,3 +391,93 @@ fn ui_invariant_share_settings_rows_and_arrows() {
     click(&mut app, "Mail", up);
     assert_eq!(saved(&mut app), ["mail", "airdrop", "messages"]);
 }
+
+#[test]
+fn ui_invariant_share_rows_drag_into_another_order() {
+    use iced::keyboard::key::Named;
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+    let mut app = fixture(1000.);
+    app.prev.focused = Some(app.id);
+    app.send(Message::External(crate::External::Share(
+        prev::share_macos::Event::Customize,
+    )));
+    app.settle(vec![]);
+    let order = |app: &App| -> Vec<String> {
+        let rows = &app.prev.share_customizer_entries;
+        rows.iter().map(|row| row.id.clone()).collect()
+    };
+    let icon = |app: &mut App, name| {
+        let label = label_bounds(app, name).unwrap();
+        iced::Point::new(label.x - 18., label.center_y())
+    };
+    let (top, last) = (icon(&mut app, "AirDrop"), icon(&mut app, "Messages"));
+    toolbar_click(&mut app, top);
+    assert_eq!(order(&app), ["airdrop", "mail", "messages"], "a click");
+    assert!(app.prev.settings.share_order.is_empty());
+
+    begin_toolbar_drag(&mut app, top, last);
+    assert_eq!(order(&app), ["airdrop", "mail", "messages"], "still held");
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    app.settle(vec![]);
+    assert_eq!(
+        app.prev.settings.share_order,
+        ["mail", "messages", "airdrop"]
+    );
+    assert_eq!(
+        icon(&mut app, "AirDrop"),
+        last,
+        "the row lands in its place"
+    );
+
+    let name = label_bounds(&mut app, "AirDrop").unwrap().center();
+    drag_mouse(&mut app, name, iced::Point::new(name.x, top.y));
+    app.settle(vec![]);
+    assert_eq!(
+        app.prev.settings.share_order,
+        ["airdrop", "mail", "messages"]
+    );
+
+    begin_toolbar_drag(&mut app, top, last);
+    app.settle(vec![named_key(Named::Escape)]);
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    assert_eq!(
+        app.prev.settings.share_order,
+        ["airdrop", "mail", "messages"]
+    );
+    assert!(app.window().share_customizer_open);
+
+    for i in 0..14 {
+        app.prev
+            .share_customizer_entries
+            .push(prev::share_macos::ShareEntry {
+                id: format!("app-{i}"),
+                label: format!("App {i}"),
+                sf_symbol: None,
+                app_path: None,
+                kind: None,
+                present: true,
+            });
+    }
+    app.settle(vec![]);
+    let done = label_bounds(&mut app, "Done").unwrap();
+    assert!(done.height > 10. && done.y + done.height < 630., "{done:?}");
+    let bottom = done.y - 30.;
+    let start = icon(&mut app, "AirDrop");
+    begin_toolbar_drag(&mut app, start, start + iced::Vector::new(0., 60.));
+    let position = iced::Point::new(start.x, bottom);
+    app.pointer = mouse::Cursor::Available(position);
+    let began = Instant::now();
+    for frame in 0..120 {
+        let messages = app.pass(&[
+            Event::Mouse(mouse::Event::CursorMoved { position }),
+            Event::Window(window::Event::RedrawRequested(
+                began + Duration::from_millis(16 * frame),
+            )),
+        ]);
+        app.deliver(messages);
+    }
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    app.settle(vec![]);
+    assert_eq!(app.prev.settings.share_order.last().unwrap(), "airdrop");
+}

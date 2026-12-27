@@ -45,6 +45,7 @@ pub use chrome::tips_sheet;
 mod dnd;
 mod early;
 mod folder;
+mod gap;
 pub(super) mod half;
 mod marked;
 mod markup;
@@ -52,6 +53,7 @@ mod siblings;
 
 pub use crate::ui::reading::actions::CanvasBackdrop;
 pub use folder::{compare_names, image_source_by_extension};
+pub use gap::Gap;
 
 mod cache;
 mod commands;
@@ -62,6 +64,7 @@ mod saving;
 mod schedule;
 mod search;
 mod session;
+mod sharpen;
 mod split;
 mod types;
 mod update_edit;
@@ -466,10 +469,6 @@ struct SplitImagePane {
 }
 
 impl SplitImagePane {
-    fn placement(&self, size: (f32, f32), svg: bool) -> Placement {
-        view::placement(size, (self.view.2, self.view.3), self.fit, svg, 0.)
-    }
-
     fn new(width: f32, height: f32) -> Self {
         Self {
             fit: Fit::Fit,
@@ -623,6 +622,8 @@ pub struct ImageWindow {
     export_picker_open: usize,
     /// Number of in-flight raster/SVG exports writing from this window.
     exports_running: usize,
+    /// The photo to show once this one's description and keywords are saved.
+    select_after_save: Option<usize>,
 }
 
 crate::ui::reading::shell::reader_shell!(ImageWindow, bool, split_view_active);

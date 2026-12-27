@@ -4,6 +4,7 @@ use super::{column, *};
 pub(super) const INSET: f32 = doc::MENU_INSET;
 const PAIR_GAP: f32 = 2.;
 const TILE_HEIGHT: f32 = 44.;
+const TILE_PAD: f32 = 2. * 6.;
 const SWATCH: f32 = 18.;
 const SWATCH_CELL: f32 = 26.;
 
@@ -13,7 +14,7 @@ fn tiles_fit(tiles: &[Choice], inner: f32) -> bool {
     let tile = (inner - 4. - PAIR_GAP * (n - 1.)) / n;
     tiles
         .iter()
-        .all(|c| measure(&c.label, bar::MENU_SHORTCUT_SIZE) + 8. <= tile)
+        .all(|c| measure(&c.label, bar::MENU_SHORTCUT_SIZE) + TILE_PAD <= tile)
 }
 
 /// The room the widest of `entries` needs.
@@ -32,7 +33,7 @@ pub(super) fn need(entries: &[MenuEntry]) -> f32 {
                     .iter()
                     .map(|c| measure(&c.label, bar::MENU_SHORTCUT_SIZE))
                     .fold(0., f32::max);
-                (widest + 8.) * tiles.len() as f32
+                (widest + TILE_PAD) * tiles.len() as f32
                     + PAIR_GAP * (tiles.len().saturating_sub(1)) as f32
                     + 4.
             }

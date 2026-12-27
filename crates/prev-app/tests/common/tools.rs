@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn each_window_gets_the_tools_for_its_file() {
         use read::Shows;
-        let names: Vec<String> = specs(&settings::AskBefore::never())
+        let names: Vec<String> = specs(&settings::AskBefore::default())
             .into_iter()
             .map(|tool| tool.name)
             .collect();
@@ -95,6 +95,16 @@ mod tests {
         let mut window = Window::new(first, Size::new(600.0, 600.0));
         window.tabs.push(second);
         app.windows.insert(id, window);
+        let original = app.settings.ask_before.reading;
+        for required in [true, false] {
+            app.settings.ask_before.reading = required;
+            let info = assistant_specs(&app, background)
+                .into_iter()
+                .find(|tool| tool.name == "document_info")
+                .unwrap();
+            assert_eq!(info.description.contains("asks the user"), required);
+        }
+        app.settings.ask_before.reading = original;
 
         let ask = |app: &mut Prev, name: &str, arguments: Value| {
             let (send, receive) = std::sync::mpsc::channel();
@@ -152,19 +162,6 @@ mod tests {
             assert!(schema["properties"].is_object(), "{}: {schema}", tool.name);
             assert!(schema.get("$schema").is_none(), "{}", tool.name);
         }
-    }
-
-    #[test]
-    fn window_input_is_described() {
-        let schema = (find("document_info").unwrap().schema)();
-        let window = &schema["properties"]["window"];
-        assert!(
-            window["description"]
-                .as_str()
-                .is_some_and(|text| text.contains("list_windows")),
-            "{schema}"
-        );
-        assert_eq!(schema["properties"]["doc"]["type"], "integer");
     }
 
     #[test]

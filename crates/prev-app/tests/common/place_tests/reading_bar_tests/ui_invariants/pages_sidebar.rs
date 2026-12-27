@@ -6,9 +6,11 @@ use prev::dnd::DragEvent;
 const SURFACE: usize = 23377;
 
 fn sidebar() -> App {
-    let mut app = pdf_fixture_with(1000., "Field notes.pdf", |p| {
-        numbered_packet(p, &[(612, 792); 16])
-    });
+    sidebar_of(|p| numbered_packet(p, &[(612, 792); 16]))
+}
+
+fn sidebar_of(write: impl FnOnce(&Path)) -> App {
+    let mut app = pdf_fixture_with(1000., "Field notes.pdf", write);
     let id = app.id;
     app.prev.windows.get_mut(&id).unwrap().surface = Some(SURFACE);
     if app.pdf().sidebar() != Some(pdf_window::Sidebar::Thumbnails) {
@@ -28,7 +30,7 @@ fn sidebar() -> App {
             .collect(),
     );
     let theme = app.prev.theme.clone();
-    let _ = render_app_rgba(&mut app, theme);
+    draw_only(&mut app, &theme);
     app
 }
 
@@ -320,9 +322,38 @@ fn ui_invariant_the_selected_thumbnail_ring_keeps_one_even_gap_all_round() {
                 (above + below).abs_diff(8) <= 2 && (left + right).abs_diff(8) <= 2,
                 "uneven: {report}"
             );
+            assert!(
+                above.abs_diff(below) <= 1 && left.abs_diff(right) <= 1,
+                "shifted: {report}"
+            );
             for gap in [above, below, left, right] {
                 assert!(gap.abs_diff(4) <= 2, "{report}");
             }
         }
+    }
+}
+
+#[test]
+fn the_drop_cue_names_the_first_and_last_pages_as_their_thumbnails_do() {
+    let mut app = sidebar_of(|path| {
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >>] >> >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".to_vec(),
+        ];
+        objects.extend(
+            [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 200] >>"; 3]
+                .map(|page| page.to_vec()),
+        );
+        std::fs::write(path, prev_test_kit::PdfBuilder::V1_7.assemble(&objects)).unwrap();
+    });
+    let area = rail(&mut app).0;
+    for (y, gap, cue) in [
+        (area.y + 4., 0, "Before page i"),
+        (area.y + area.height - 4., 3, "After page iii"),
+    ] {
+        hover(&mut app, f64::from(y));
+        app.settle(vec![]);
+        assert_eq!(app.pdf().sidebar_drop_gap(), Some(gap));
+        assert!(label_bounds(&mut app, cue).is_some(), "{cue}");
     }
 }

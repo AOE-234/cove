@@ -93,6 +93,11 @@ fn export_with(
     ))))))
 }
 
+/// Reading a task to its end waits out the autosave pause, so shorten it.
+fn saving_soon<T>(run: impl FnOnce() -> T) -> T {
+    crate::with_autosave_delay(std::time::Duration::from_millis(15), run)
+}
+
 fn deliver(pdf: &mut PdfWindow, messages: Vec<Message>) {
     for message in messages {
         let _ = pdf.update(message);
@@ -156,6 +161,7 @@ fn whole_export_keeps_print_and_share_available() {
         vec![],
         password.to_vec(),
         vec![ExportMessage::Flatten(true)],
+        vec![ExportMessage::Clean(true)],
         vec![ExportMessage::Reduce(true)],
         vec![ExportMessage::SelectedOnly(true)],
     ] {
@@ -259,6 +265,42 @@ fn pdf_live_reload_protects_unsaved_edits_when_file_replaced_on_disk() {
         "expected non-destructive dirty notice, got {:?}",
         pdf.shown_notice()
     );
+}
+
+/// Checking again twice a second for as long as the file stays damaged would
+/// read the whole of it each time.
+#[test]
+fn a_damaged_replacement_is_opened_once_and_a_good_one_after_it_is_shown() {
+    let (dir, path, mut pdf) = open_pages("damaged.pdf", 2);
+    std::fs::write(&path, b"%PDF-1.7 half a file").unwrap();
+    let first = pdf.update(Message::FileChangedOnDisk);
+    assert!(pdf.live_reload_pending.is_some());
+    let opened = test_output(first);
+    let _ = pdf.update(opened);
+    assert_eq!(pdf.viewer().unwrap().page_count(), 2);
+    let _ = pdf.update(Message::FileChangedOnDisk);
+    assert!(pdf.live_reload_pending.is_none());
+
+    replace_pages(&dir, &path, "whole.pdf", 4);
+    let task = pdf.update(Message::FileChangedOnDisk);
+    let opened = test_output(task);
+    let _ = pdf.update(opened);
+    assert_eq!(pdf.viewer().unwrap().page_count(), 4);
+}
+
+#[test]
+fn other_windows_can_change_bookmarks_while_clear_bookmarks_asks() {
+    let (_dir, _, mut pdf) = open_pages("marked.pdf", 2);
+    let _ = pdf.update(Message::ToggleBookmark(0));
+    assert_eq!(pdf.bookmarks().len(), 1);
+    let store = prev_store::bookmarks::default_path().unwrap();
+    for agreed in [false, true] {
+        let _ = pdf.clear_bookmarks_if(|_, _, _| {
+            assert!(prev_store::catalog_lock(&store).is_ok());
+            agreed
+        });
+        assert_eq!(pdf.bookmarks().is_empty(), agreed);
+    }
 }
 
 // --- Consolidated non-saving window, bar, sidebar, and overlay tests ---
@@ -431,7 +473,7 @@ fn sidebar_search_page_move_hidden_thumbnails_and_note_filters() {
     }));
     pdf.thumbnails_view = view;
     let undo = test_output(pdf.shortcut(Action::Undo).unwrap());
-    let thumbs = all_outputs(pdf.update(undo));
+    let thumbs = all_outputs(saving_soon(|| pdf.update(undo)));
     assert!(
         pdf.viewer().unwrap().current == 0
             && pdf.viewer().unwrap().info.page_sizes == original
@@ -604,7 +646,10 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
         };
         let _ = pdf.update(Message::Edit(typing));
         assert!(pdf.blocks_shortcut_input());
-        assert_eq!(pdf.undo_state(), Default::default());
+        // A note's typing can be undone; the document's own history waits.
+        let typing = (!form).then_some(crate::undo::Label::Step("typing"));
+        assert_eq!(pdf.undo_state().undo, typing);
+        assert_eq!(pdf.undo_state().redo, None);
         let before = pdf.viewer().unwrap().edit.tool;
         let _ = pdf.shortcut(Action::Tool(ToolKey::Pen)).unwrap();
         assert_eq!(pdf.viewer().unwrap().edit.tool, before);
@@ -625,11 +670,7 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
                     && pdf.viewer().unwrap().edit.text.is_some() == !form
             );
         }
-        let direct = pdf.update(Message::Edit(if form {
-            EditMessage::Redo
-        } else {
-            EditMessage::Undo
-        }));
+        let direct = saving_soon(|| pdf.update(Message::Edit(EditMessage::Redo)));
         deliver(&mut pdf, all_outputs(direct));
         assert!(
             all_outputs(pdf.save_everything())
@@ -902,7 +943,6 @@ fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
     assert!(pdf.outline_loaded && pdf.notes_current_at == Some(0));
 
     let (dir, _, mut pdf) = open_pages("split.pdf", 3);
-    assert!(!pdf.split_view_active());
     let _ = pdf.shortcut(Action::ToggleSplitView);
     assert!(pdf.split_view_active() && pdf.split_viewer.as_ref().unwrap().read_only);
     let _ = pdf.update(Message::SplitViewer(PdfMessage::GoTo {
@@ -921,13 +961,13 @@ fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
             && pdf.viewer().unwrap().page_count() == 3
             && pdf.viewer().unwrap().selected_pages.contains(&1)
     );
+    // The file was swapped: only Cove may take it, as the document shown.
+    crate::dnd::TEST_DRAGS.set(Some(Vec::new()));
     let _ = pdf.update(Message::DragDocumentTitle);
-    assert!(
-        !pdf.take_drag_started()
-            && pdf
-                .shown_notice()
-                .is_some_and(|n| n.contains("Finish saving edits"))
-    );
+    let drags = crate::dnd::TEST_DRAGS.take().unwrap();
+    assert!(drags[0].cove_only && pdf.take_drag_started());
+    assert_eq!(pdf.file_gap(), Some(crate::fl!("drag-changed-outside")));
+    pdf.export_dialog = None;
     let _ = pdf.shortcut(Action::ToggleSplitView);
     assert!(!pdf.split_view_active());
 }
@@ -1094,8 +1134,7 @@ fn sequential_mark_changes_patch_only_their_pages_in_the_redaction_count() {
     // Send `edit`, hand back its reply, and collect what that asks for.
     let step = |pdf: &mut PdfWindow, edit| {
         let reply = test_output(pdf.update(Message::Viewer(PdfMessage::Editing(edit))));
-        let delay = std::time::Duration::from_millis(15);
-        all_outputs(crate::with_autosave_delay(delay, || pdf.update(reply)))
+        all_outputs(saving_soon(|| pdf.update(reply)))
     };
     for (edit, pages) in [
         (mark(2), vec![2]),
@@ -1405,7 +1444,7 @@ fn text_box_shortcuts_stay_in_the_editor_until_commit() {
     let mark = pdf.viewer().unwrap().markup[&0].annotations[0].clone();
     assert!(pdf.viewer_mut().unwrap().open_text(0, &mark));
     assert_eq!(pdf.undo_state(), Default::default());
-    let task = pdf.shortcut(undo).unwrap();
+    let task = saving_soon(|| pdf.shortcut(undo).unwrap());
     deliver(&mut pdf, all_outputs(task));
     assert_eq!(draft(&pdf).contents, "Good");
     assert_eq!(pdf.viewer().unwrap().markup[&0].annotations.len(), 1);
@@ -1429,4 +1468,168 @@ fn text_box_shortcuts_stay_in_the_editor_until_commit() {
         pdf.viewer().unwrap().markup[&0].annotations[0].contents,
         "Good"
     );
+}
+
+#[test]
+fn export_onto_the_open_file_keeps_the_dialog_and_its_choices() {
+    let (dir, path, mut pdf) = open_pages("Essay.pdf", 2);
+    let link = dir.path().join("Same essay.pdf");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let _ = pdf.update(Message::PageAction(PageAction::Export));
+    let target = |to: &Path| Message::Export(ExportMessage::Target(Ok(Some(to.to_owned()))));
+    for choice in [
+        ExportMessage::Encrypt(true),
+        ExportMessage::Password("pass".into()),
+        ExportMessage::Confirm("pass".into()),
+    ] {
+        let _ = pdf.update(Message::Export(choice));
+    }
+    for same in [&path, &link] {
+        let _ = pdf.update(target(same));
+        let dialog = pdf.export_dialog.as_ref().unwrap();
+        assert_eq!(dialog.error, Some(crate::fl!("pages-export-same-file")));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    // Retyped while the Save panel was open, the two no longer agree.
+    let copy = dir.path().join("Copy.pdf");
+    let _ = pdf.update(Message::Export(ExportMessage::Confirm("past".into())));
+    let _ = pdf.update(target(&copy));
+    assert!(pdf.export_dialog.is_some() && !copy.exists());
+    let _ = pdf.update(Message::Export(ExportMessage::Confirm("pass".into())));
+    let done = all_outputs(pdf.update(target(&copy)));
+    deliver(&mut pdf, done);
+    assert!(pdf.export_dialog.is_none() && copy.exists());
+}
+
+#[test]
+fn the_second_page_and_the_space_beside_a_page_have_a_full_menu() {
+    use crate::ask::Destination;
+    use crate::pdf::context_macos::{Command, MenuPick};
+    use prev_pdf::geometry::Point;
+    let (_dir, mut pdf) = open_fixture(fixture::form_fixture());
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    let display = {
+        let viewer = pdf.viewer().unwrap();
+        flatten(iced::futures::executor::block_on(viewer.handle.display(0))).unwrap()
+    };
+    let text = Arc::new(display.text().unwrap());
+    let first = text.lines[0].chars[0].quad.bounds().center();
+    let picks = |pdf: &PdfWindow| -> Vec<_> {
+        let menu = pdf.context.as_ref().expect("a menu");
+        menu.entries.iter().flat_map(|row| row.picks()).collect()
+    };
+    for viewer in [true, false] {
+        let viewer = if viewer {
+            pdf.split_viewer.as_deref_mut().unwrap()
+        } else {
+            pdf.viewer_mut().unwrap()
+        };
+        let shown = crate::pdf::viewer::SharedDisplay(display.clone());
+        let _ = viewer.update(PdfMessage::DisplayReady(0, Some(shown)));
+        viewer.texts.insert(0, text.clone());
+    }
+    let split = pdf.split_viewer.as_deref().unwrap();
+    let (x, y) = split.layout.to_document(0, first).unwrap();
+    let _ = pdf.split_image_context(x, y, Destination::Panel);
+    let word = pdf
+        .split_viewer
+        .as_deref()
+        .unwrap()
+        .selected_text()
+        .unwrap();
+    for command in [Command::LookUp, Command::SearchWeb, Command::Copy] {
+        assert!(
+            picks(&pdf).contains(&MenuPick::Page(command)),
+            "{command:?}"
+        );
+    }
+    let copied = pdf.context_pick(MenuPick::Page(Command::Copy));
+    let mut actions = iced_runtime::task::into_stream(copied).unwrap();
+    let action = iced::futures::executor::block_on(iced::futures::StreamExt::next(&mut actions));
+    assert!(
+        format!("{action:?}").contains(word.trim()),
+        "{action:?} {word:?}"
+    );
+
+    let viewer = pdf.viewer().unwrap();
+    let (x, y) = viewer.layout.to_document(0, Point::new(-4., 90.)).unwrap();
+    assert!(viewer.layout.hit(x, y).is_none());
+    let _ = pdf.context_menu(x, y, Destination::Panel);
+    assert_eq!(pdf.context_target().unwrap().0, 0);
+}
+
+#[test]
+fn linked_scrolling_keeps_pages_level_with_two_side_by_side() {
+    use crate::pdf::layout::ViewMode;
+    use crate::ui::reading::controls::Pane;
+    use prev_store::settings::LinkedScrollMode;
+    for scrolled in [true, false] {
+        let (_dir, _, mut pdf) = open_pages("linked.pdf", 14);
+        let _ = pdf.shortcut(Action::ToggleSplitView);
+        pdf.reading.linked.enabled = true;
+        pdf.reading.mode = LinkedScrollMode::MatchPagePosition;
+        pdf.reading.pane = Pane::First;
+        let area = crate::pdf::layout::Area {
+            x: 0.,
+            y: 0.,
+            width: 420.,
+            height: 300.,
+        };
+        let both = |pdf: &mut PdfWindow, message: PdfMessage| {
+            let _ = pdf.update(Message::Viewer(message.clone()));
+            let _ = pdf.update(Message::SplitViewer(message));
+        };
+        both(&mut pdf, PdfMessage::ViewChanged(area));
+        let _ = pdf.update(Message::Viewer(PdfMessage::SetMode(ViewMode::TwoPages)));
+        both(
+            &mut pdf,
+            PdfMessage::GoTo {
+                page: 2,
+                point: None,
+            },
+        );
+        let top = |pdf: &PdfWindow, page| {
+            let of =
+                |v: &crate::pdf::viewer::PdfViewer| v.layout.page_area(page).unwrap().y - v.view.y;
+            (
+                of(pdf.viewer().unwrap()),
+                of(pdf.split_viewer.as_deref().unwrap()),
+            )
+        };
+        let before = (top(&pdf, 2), top(&pdf, 4));
+        // From the third page to the fifth, one row on in one view and two
+        // pages on in the other.
+        let row = before.1.0 - before.0.0;
+        let pages = before.1.1 - before.0.1;
+        assert!(pages > 1.5 * row);
+        let (message, dy) = if scrolled {
+            (Message::Viewer as fn(PdfMessage) -> Message, row)
+        } else {
+            (Message::SplitViewer as fn(PdfMessage) -> Message, pages)
+        };
+        for _ in 0..4 {
+            let _ = pdf.update(message(PdfMessage::ScrollBy {
+                dx: 0.,
+                dy: dy / 4.,
+            }));
+        }
+        let after = top(&pdf, 4);
+        assert!((after.0 - before.0.0).abs() < 1.5, "{after:?} {before:?}");
+        assert!((after.1 - before.0.1).abs() < 1.5, "{after:?} {before:?}");
+    }
+}
+
+#[test]
+fn a_page_edit_asks_for_no_scroll_of_its_own() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (_dir, _, mut pdf) = open_pages("edited.pdf", 3);
+    let _ = pdf.update(Message::Viewer(PdfMessage::GoTo {
+        page: 2,
+        point: None,
+    }));
+    // A scroll here would call off a jump or zoom still on its way.
+    let handed_over = pdf.viewer_task(Task::none());
+    let mut actions = iced_runtime::task::into_stream(handed_over).unwrap();
+    assert!(block_on(actions.next()).is_none());
 }

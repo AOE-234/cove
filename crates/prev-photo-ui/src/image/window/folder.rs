@@ -39,16 +39,9 @@ fn is_hidden(entry: &std::fs::DirEntry) -> bool {
     if entry.file_name().to_string_lossy().starts_with('.') {
         return true;
     }
-    {
-        use std::os::macos::fs::MetadataExt;
-        const UF_HIDDEN: u32 = 0x8000;
-        if let Ok(meta) = std::fs::symlink_metadata(entry.path())
-            && (meta.st_flags() & UF_HIDDEN) != 0
-        {
-            return true;
-        }
-    }
-    false
+    use std::os::macos::fs::MetadataExt;
+    const UF_HIDDEN: u32 = 0x8000;
+    std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.st_flags() & UF_HIDDEN != 0)
 }
 
 /// Use Finder's order and a deterministic tie-breaker for equivalent names.
@@ -91,6 +84,12 @@ pub fn discover_siblings(
             continue;
         };
         let path = entry.path();
+        // Skip folders, packages, links and other files without a disk read.
+        let source = image_source_by_extension(&path)
+            .filter(|_| entry.file_type().is_ok_and(|kind| kind.is_file()));
+        if source.is_none() && path != opened_path {
+            continue;
+        }
         let is_opened = path == opened_path
             || opened_canonical
                 .as_deref()
@@ -111,17 +110,7 @@ pub fn discover_siblings(
         if is_hidden(&entry) {
             continue;
         }
-        // Only regular files: skip directories, packages, and unrequested symlinks.
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_file() {
-            continue;
-        }
-        let Some(source) = image_source_by_extension(&path) else {
-            continue;
-        };
-        entries.push((path, source));
+        entries.extend(source.map(|source| (path, source)));
     }
 
     if !found_opened {
@@ -184,16 +173,6 @@ mod tests {
         std::fs::write(&only, b"stub").unwrap();
         std::fs::write(dir.path().join("doc.pdf"), b"stub").unwrap();
         assert!(discover_siblings(&only, Source::Raster(ImageFormat::Png)).is_none());
-    }
-
-    #[test]
-    fn finder_compares_numeric_and_mixed_case_names() {
-        assert_eq!(compare_names("IMG_2.jpg", "IMG_10.jpg"), Ordering::Less);
-        assert_eq!(
-            compare_names("photo_02.png", "photo_10.png"),
-            Ordering::Less
-        );
-        assert_eq!(compare_names("apple.png", "Banana.png"), Ordering::Less);
     }
 
     fn write_png(path: &Path, width: u32, height: u32, color: [u8; 4]) {
@@ -554,21 +533,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("IMG_1.png");
         let b = dir.path().join("IMG_2.png");
-        write_png(&a, 120, 60, [200, 50, 50, 255]);
+        let mut original =
+            ::image::RgbaImage::from_pixel(120, 60, ::image::Rgba([200, 50, 50, 255]));
+        original.put_pixel(7, 11, ::image::Rgba([10, 220, 80, 255]));
+        original.save(&a).unwrap();
         write_png(&b, 80, 60, [50, 50, 200, 255]);
         let b_before = std::fs::read(&b).unwrap();
 
         let mut window = open_folder(&a);
 
         let rotate = window.update(super::super::Message::Edit(super::super::Edit::RotateRight));
-        let flip = window
+        let flip = window.update(super::super::Message::Edit(
+            super::super::Edit::FlipHorizontal,
+        ));
+        let next = window
             .key(&Key::Named(Named::ArrowRight), Modifiers::empty())
             .unwrap();
         let flush = window.flush();
-        drain_window(&mut window, iced::Task::batch([rotate, flip, flush]));
+        drain_window(&mut window, iced::Task::batch([rotate, flip, next, flush]));
 
         assert_eq!(window.current_path(), b);
-        assert_eq!(::image::image_dimensions(&a).unwrap(), (60, 120));
+        let saved = ::image::open(&a).unwrap().into_rgba8();
+        assert_eq!(saved.dimensions(), (60, 120));
+        assert_eq!(saved.get_pixel(11, 7), original.get_pixel(7, 11));
+        assert_eq!(saved.get_pixel(48, 7), original.get_pixel(0, 0));
         assert_eq!(std::fs::read(&b).unwrap(), b_before);
     }
 }

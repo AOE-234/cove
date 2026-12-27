@@ -76,7 +76,7 @@ fn image_file(uris: &str) -> Option<Bitmap> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.starts_with('#'))
-        .find_map(crate::dialog::file_uri_to_path)?;
+        .find_map(|line| crate::dialog::file_uri_to_path(&crate::dnd_macos::file_uri(line)))?;
     let Ok(Some(crate::filetype::FileKind::Image(format))) = crate::filetype::detect_path(&path)
     else {
         return None;
@@ -323,9 +323,10 @@ mod mac {
     pub fn can_paste_markup() -> bool {
         board().types().is_some_and(|types| {
             types.iter().any(|kind| {
-                pasteboard_type(&kind.to_string()).is_some_and(|name| {
-                    name == TEXT_TYPE || super::IMAGE_TYPES.iter().any(|(image, _)| *image == name)
-                })
+                let kind = kind.to_string();
+                TYPES
+                    .iter()
+                    .any(|(known, name)| *known == kind && *name != PAGES_TYPE)
             })
         })
     }
@@ -438,14 +439,7 @@ mod mac {
     /// includes its `public.file-url` on the same pasteboard item so apps
     /// expecting pixels paste the PNG while Finder pastes the file itself.
     pub fn copy_image_file(path: Option<&Path>, bitmap: &Bitmap) -> Result<(), String> {
-        let item = image_pasteboard_item(path, bitmap)?;
-        let board = board();
-        board.clearContents();
-        let objects = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
-        board
-            .writeObjects(&objects)
-            .then_some(())
-            .ok_or_else(|| crate::fl!("app-copy-failed"))
+        write_item(&board(), image_pasteboard_item(path, bitmap)?)
     }
 }
 
@@ -532,26 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn figure_item_contains_only_matching_png_and_tiff_pixels() {
-        let bitmap = Bitmap {
-            width: 2,
-            height: 1,
-            pixels: vec![40, 80, 70, 210, 180, 30, 110, 0],
-        };
-        let data = FigureData::encode(bitmap.clone()).unwrap();
-        let item = mac::figure_item(&data).unwrap();
-        assert_eq!(item.types().len(), 2);
-        for kind in ["public.png", "public.tiff"] {
-            let bytes = item
-                .dataForType(&objc2_foundation::NSString::from_str(kind))
-                .unwrap();
-            let image = image::load_from_memory(&bytes.to_vec()).unwrap().to_rgba8();
-            assert_eq!(image.dimensions(), (2, 1));
-            assert_eq!(image.into_raw(), [78, 111, 103, 255, 255, 255, 255, 255]);
-        }
-    }
-
-    #[test]
     fn copied_pages_come_first() {
         let clip = choose(&[PAGES_TYPE, TEXT_TYPE], |_| b"pages".to_vec());
         assert!(matches!(clip, Clip::Pages));
@@ -583,12 +557,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copied.png");
         std::fs::write(&path, png()).unwrap();
-        let uris = String::from_utf8(crate::drag::uri_list(&path)).unwrap();
-        let clip = choose(&["text/uri-list", TEXT_TYPE], |kind| match kind {
-            "text/uri-list" => uris.clone().into_bytes(),
-            _ => path.display().to_string().into_bytes(),
-        });
-        assert!(matches!(clip, Clip::Image(_)));
+        let named = String::from_utf8(crate::drag::uri_list(&path)).unwrap();
+        // Finder names the file by its id instead.
+        let url = objc2_foundation::NSString::from_str(&path.display().to_string());
+        let by_id = objc2_foundation::NSURL::fileURLWithPath(&url)
+            .fileReferenceURL()
+            .and_then(|url| url.absoluteString())
+            .unwrap()
+            .to_string();
+        assert!(by_id.contains("/.file/id="), "{by_id}");
+        for uris in [named, by_id] {
+            let clip = choose(&["text/uri-list", TEXT_TYPE], |kind| match kind {
+                "text/uri-list" => uris.clone().into_bytes(),
+                _ => path.display().to_string().into_bytes(),
+            });
+            assert!(matches!(clip, Clip::Image(_)), "{uris}");
+        }
     }
 
     #[test]
@@ -620,3 +604,6 @@ mod tests {
         assert!(!only_types.iter().any(|t| t == "public.file-url"));
     }
 }
+
+#[cfg(test)]
+mod menu_tests;

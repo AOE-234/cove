@@ -39,7 +39,7 @@ impl PdfWindow {
         let overlay_hover = self.canvas_drop_hover;
         let control_add = crate::dnd::sidebar_shortcut(self.modifiers)
             && overlay_hover.is_some_and(|hover| hover.card == Some(CanvasDropCard::AddToThisPdf));
-        if (to_panel || control_add) && self.is_over_pages(x, y) {
+        if (to_panel || control_add) && self.drop_refused.is_none() && self.is_over_pages(x, y) {
             return DropTarget::AddToThisPdf;
         }
         if let Some(hover) = overlay_hover {
@@ -57,6 +57,21 @@ impl PdfWindow {
             };
         }
         DropTarget::Default
+    }
+
+    /// Files dragged over can only open in tabs, `why` saying why the first
+    /// card is not for them.
+    pub fn refuse_file(&mut self, why: Option<&'static str>) {
+        self.drop_refused = why;
+    }
+
+    /// The cards for `count` files dragged over.
+    pub(in crate::pdf::window) fn file_cards(&self, count: usize) -> WindowCards {
+        WindowCards {
+            add: self.drop_refused.is_none(),
+            blocked: self.drop_refused,
+            tabs: count,
+        }
     }
 
     /// Whether the cards step aside, as a split spot at the
@@ -135,7 +150,7 @@ impl PdfWindow {
             WindowCards::ADD_ONLY
         } else {
             self.drop_cards
-                .unwrap_or(WindowCards::files(info.file_count))
+                .unwrap_or_else(|| self.file_cards(info.file_count))
         };
         let point = iced::Point::new(x, y);
         let control = self.drop_cards.is_none() && control;

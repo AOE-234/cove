@@ -280,7 +280,7 @@ fn tab_button_down() -> bool {
 }
 
 /// Where the pointer is on the screen now.
-fn pointer_now() -> Option<Point> {
+pub(super) fn pointer_now() -> Option<Point> {
     #[cfg(headless)]
     {
         TEST_POINTER.get()

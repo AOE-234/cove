@@ -187,17 +187,26 @@ impl MarkdownWindow {
                     .style(|t| bar::search_drop_surface(t, doc::SCALE))
                     .into()
                 }),
-                // Under the tab row when one shows, so the
-                // shown tab's name and close button stay in sight.
+                // Under the rows below the bar, so the shown
+                // tab's name and close button and the edit bar stay in sight.
                 popover::Placement::Search {
-                    top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
+                    top: 58.
+                        + if tabs { bar::TAB_ROW_HEIGHT } else { 0. }
+                        + if self.edit.active {
+                            self.edit_strip_height(width)
+                        } else {
+                            0.
+                        },
                 },
                 true,
                 Message::FoldFind,
                 Message::EscapeDismiss(Box::new(Message::DismissSearch)),
             )
         } else {
-            self.search_pill(layout.search_width, StatusAttach::inline(tabs))
+            self.search_pill(
+                layout.search_width,
+                StatusAttach::inline(tabs || self.edit.active),
+            )
         };
         let more = self.shell.more_button(
             Message::More(!self.overflow),
@@ -432,6 +441,10 @@ impl MarkdownWindow {
             && self.chrome.context.is_none()
             && !self.tips
             && !self.export_open()
+            && self.edit_sheet_id().is_none()
+            && self.chrome.history_menu.is_none()
+            && !self.laser.options_open
+            && !self.reading.split_options
     }
 
     fn search_pill(&self, width: f32, attach: StatusAttach) -> Element<'_, Message> {
@@ -563,22 +576,7 @@ impl MarkdownWindow {
             crate::fl!("reading-text-size-tip"),
         );
         let step = |higher| {
-            let message = if higher {
-                Message::ZoomIn
-            } else {
-                Message::ZoomOut
-            };
-            let tip = if higher {
-                doc::zoom_hint(
-                    crate::fl!("reading-larger-text"),
-                    crate::shortcuts::Action::ZoomIn,
-                )
-            } else {
-                doc::zoom_hint(
-                    crate::fl!("reading-smaller-text"),
-                    crate::shortcuts::Action::ZoomOut,
-                )
-            };
+            let (message, tip) = self.zoom_step(higher);
             let face = container(text(if higher { "+" } else { "−" }).size(13))
                 .center_x(Fill)
                 .center_y(Fill);
@@ -586,9 +584,7 @@ impl MarkdownWindow {
                 button(face)
                     .width(if menu { 28 } else { 24 })
                     .height(if menu { 26 } else { 24 })
-                    .on_press_maybe(
-                        (step_size(self.font_size, higher) != self.font_size).then_some(message),
-                    )
+                    .on_press_maybe(message)
                     .padding(0)
                     .style(|t, status| bar::menu_row_style(t, status, false)),
                 tip,
@@ -651,7 +647,7 @@ impl MarkdownWindow {
                     Icon::ChevronLeft,
                     crate::fl!("reading-back"),
                     "",
-                    self.can_go_back().then_some(Message::Back),
+                    (self.results.open || self.can_go_back()).then_some(Message::Back),
                     "Return to the previous reading position.",
                 ))
                 .push(commands.row(
@@ -665,23 +661,21 @@ impl MarkdownWindow {
         }
         if !layout.assistant_inline || !layout.share_inline {
             if !layout.assistant_inline {
-                let assistant_msg = Message::OpenReadingAssistant;
                 // `SmartToy` draws the bar's Assistant symbol in a menu row.
                 items = items.push(commands.row(
                     Icon::SmartToy,
                     crate::fl!("assistant-title"),
                     "",
-                    Some(assistant_msg),
+                    Some(Message::OpenReadingAssistant),
                     "Open or choose your reading assistant.",
                 ));
             }
             if !layout.share_inline {
-                let share_msg = Some(Message::Share);
                 items = items.push(commands.row(
                     Icon::Upload,
                     crate::fl!("reading-share"),
                     "",
-                    share_msg,
+                    Some(Message::Share),
                     "Choose how to share this document.",
                 ));
             }
@@ -697,7 +691,6 @@ impl MarkdownWindow {
             ))
             .push(more.divider());
         let has_text = self.has_content();
-        let inspector_key = crate::shortcuts::label(Action::Inspector).unwrap_or_default();
         let width = if self.full_width {
             crate::fl!("reading-width-full")
         } else {
@@ -726,7 +719,7 @@ impl MarkdownWindow {
                 .push(commands.row(
                     Icon::Info,
                     crate::fl!("markdown-inspector"),
-                    &inspector_key,
+                    &self.inspector_key(),
                     Some(Message::ToggleInspector),
                     "Show or hide information about this document.",
                 ))
@@ -768,8 +761,12 @@ impl MarkdownWindow {
         let stay = Message::Reading(Control::Show(panel));
         let rows = match panel {
             Group::Layout => {
+                // Like the zoom buttons, these mean the page pointed at.
+                let wide = self.peer_zoom.get().map_or(self.full_width, |peer| {
+                    peer.selected == Some(crate::shortcuts::Action::FitWidth)
+                });
                 let width_option = |full, name: String, help| {
-                    let selected = self.full_width == full;
+                    let selected = wide == full;
                     let action = if selected {
                         stay.clone()
                     } else {

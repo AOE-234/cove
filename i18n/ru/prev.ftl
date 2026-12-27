@@ -28,23 +28,18 @@ settings-appearance = Оформление
 settings-colors = Цвета
 settings-windows = Окна
 settings-default-app = Приложение по умолчанию
-settings-default-app-label = Открывать файлы в prev
+settings-default-app-label = Открывать файлы в Cove
 settings-default-app-note-macos = macOS просит подтвердить каждый тип: PDF, PNG, JPEG, HEIC, GIF, TIFF, WebP и AVIF.
-settings-default-app-status = Типы файлов, открываемые в prev: { $set } из { $total }.
+settings-default-app-status = Типы файлов, открываемые в Cove: { $set } из { $total }.
 settings-default-app-button = Сделать по умолчанию
-settings-default-app-no-bundle = Откройте prev из prev.app, чтобы сделать его приложением по умолчанию.
-settings-default-app-failed = Не удалось сделать prev приложением по умолчанию: { $error }
+settings-default-app-no-bundle = Откройте Cove из Cove.app, чтобы сделать его приложением по умолчанию.
+settings-default-app-failed = Не удалось сделать Cove приложением по умолчанию: { $error }
 settings-storage = Хранение
-settings-version = prev { $version } ({ $build })
+settings-version = Cove { $version } ({ $build })
 
 ## Markup toolbar
 
-markup-tool-select = Выделение
 markup-tool-area = Прямоугольное выделение
-markup-tool-sketch = Набросок
-markup-tool-draw = Рисование
-markup-tool-shapes = Фигуры
-markup-tool-text-box = Текстовое поле
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = Маркер
 markup-tool-note = Заметка
@@ -52,8 +47,6 @@ markup-tool-note = Заметка
 markup-tool-sign = Подписать
 # A verb: the tool that marks areas to black out.
 markup-tool-redact = Зачернить
-# A short button next to the Redact tool; its tooltip is markup-apply-redactions.
-markup-apply = Применить
 markup-apply-redactions = Применить зачернение
 markup-shape-style = Стиль фигуры
 markup-border-color = Цвет границы
@@ -61,7 +54,6 @@ markup-fill-color = Цвет заливки
 markup-text-style = Стиль текста
 markup-text-bold = Жирный
 markup-text-italic = Курсив
-markup-text-box-color = Цвет поля
 markup-delete = Удалить
 markup-undo = Отменить
 markup-redo = Повторить
@@ -155,14 +147,14 @@ signature-no-data-folder = нет папки данных: HOME не задан
 signature-removing-stopped = удаление прервано
 signature-saving-stopped = сохранение прервано
 signature-reading-stopped = чтение прервано
-signature-not-an-image = prev не может прочитать этот файл как изображение
+signature-not-an-image = Cove не может прочитать этот файл как изображение
 signature-no-frames = в изображении нет кадров
 signature-not-found = в изображении не найдена подпись
 
 ## Dragging
 
 drag-pages-need-document = Страницы можно перетащить в документ.
-drag-image-unsupported = prev не может открыть это изображение.
+drag-image-unsupported = Cove не может открыть это изображение.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = Не удалось перетащить область: { $error }
 drag-pages-failed = Не удалось перетащить страницы: { $error }
@@ -176,14 +168,11 @@ drag-file-page-range = { $name } (стр. { $first }–{ $last })
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = Изображение
-# Asked when PDF files are dropped on a document's page. $name is a
-# file name; $count is 2 or more.
-}
 
 ## PDF window
 
 pdf-opening = Открытие…
-pdf-open-failed = prev не может открыть этот документ
+pdf-open-failed = Cove не может открыть этот документ
 pdf-no-pages = В документе нет страниц.
 # Shown after "Could not save:" and similar when the window closed first.
 pdf-document-closed = документ закрыт
@@ -323,11 +312,11 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Не удалось удалить прежние версии: { $error }
 pages-redact-title = Применить зачернение?
 pages-redact-body = { $count ->
-    [1] Текст, изображения и рисунки под отметкой будут навсегда удалены из документа, а отметка станет чёрным прямоугольником. Это действие нельзя отменить. Прежние версии этого файла, которые хранит prev, тоже будут удалены.
-    [one] Текст, изображения и рисунки под { $count } отметкой будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит prev, тоже будут удалены.
-    [few] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит prev, тоже будут удалены.
-    [many] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит prev, тоже будут удалены.
-   *[other] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит prev, тоже будут удалены.
+    [1] Текст, изображения и рисунки под отметкой будут навсегда удалены из документа, а отметка станет чёрным прямоугольником. Это действие нельзя отменить. Прежние версии этого файла, которые хранит Cove, тоже будут удалены.
+    [one] Текст, изображения и рисунки под { $count } отметкой будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит Cove, тоже будут удалены.
+    [few] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит Cove, тоже будут удалены.
+    [many] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит Cove, тоже будут удалены.
+   *[other] Текст, изображения и рисунки под { $count } отметками будут навсегда удалены из документа, а отметки станут чёрными прямоугольниками. Это действие нельзя отменить. Прежние версии этого файла, которые хранит Cove, тоже будут удалены.
 }
 # Button that applies redactions.
 pages-redact-apply = Применить
@@ -383,8 +372,8 @@ pages-export-stopped = экспорт прерван
 app-start-open = Открыть…
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: этот просмотрщик ещё не готов.
-app-cannot-open = prev не может открывать файлы этого типа.
-app-cannot-read = prev не может прочитать этот файл: { $error }
+app-cannot-open = Cove не может открывать файлы этого типа.
+app-cannot-read = Cove не может прочитать этот файл: { $error }
 app-kind-pdf = Документ PDF
 # $format is an image format's name, such as Png or Jpeg.
 app-kind-image = Изображение { $format }
@@ -444,7 +433,6 @@ dialog-filter-svg = Рисунки SVG
 dialog-filter-markdown = Markdown
 dialog-choose-signatures = Выберите папку для подписей
 dialog-choose-versions = Выберите папку для истории версий
-dialog-choose-bookmarks = Выберите файл закладок
 
 ## Command line
 
@@ -479,7 +467,6 @@ settings-appearance-system = Как в системе
 settings-appearance-light = Светлое
 settings-appearance-dark = Тёмное
 settings-system-accent-note = Цвета строятся на основе акцентного цвета системы.
-settings-system-accent-none = В системе нет акцентного цвета, поэтому prev использует цвет, выбранный ниже.
 settings-accent-chosen-note = Цвета строятся на основе цвета, выбранного ниже.
 settings-animations = Анимация
 settings-animations-note = Выдвижные панели, плавное движение страниц и мягко появляющиеся меню и окна.
@@ -493,14 +480,14 @@ settings-storage-bookmarks = Файл закладок
 settings-storage-apply = Применить
 settings-storage-choose = Выбрать…
 # $file is where the settings file is.
-settings-storage-note = Файлы, уже хранящиеся в старом месте, остаются там; перенесите их, чтобы и дальше ими пользоваться. Настройки prev сохраняются в { $file }.
+settings-storage-note = Файлы, уже хранящиеся в старом месте, остаются там; перенесите их, чтобы и дальше ими пользоваться. Настройки Cove сохраняются в { $file }.
 settings-save-failed = Не удалось сохранить настройки: { $error }
 settings-no-location = Некуда сохранить настройки: HOME не задан
-settings-full-path = Укажите полный путь, например ~/Documents/prev.
+settings-full-path = Укажите полный путь, например ~/Documents/Cove.
 settings-path-is-folder = { $path } — это папка, а не файл.
 settings-folder-missing = Папки { $path } нет. Сначала создайте её или выберите другую.
 settings-path-is-file = { $path } — это файл, а не папка.
-settings-cannot-write = prev не может записывать в { $path }: { $error }.
+settings-cannot-write = Cove не может записывать в { $path }: { $error }.
 
 ## Export dialog
 
@@ -512,8 +499,6 @@ export-quality = Качество
 export-size = Размер
 # Button that goes on to choose where to save the export.
 export-choose = Экспортировать…
-export-menu-export = Экспортировать…
-export-menu-print = Напечатать…
 # Format choice; the format name stays as it is.
 export-format-webp = WebP (без потерь)
 # Stands in for a format name in a sentence when the format is unknown.
@@ -539,9 +524,6 @@ export-stopped = экспорт прерван
 
 ## Image window
 
-# Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = Изображения с разметкой нельзя редактировать. Экспортируйте изображение, чтобы сохранить разметку, или удалите её и закройте панель разметки.
-
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = загрузка прервана
 image-reverting-stopped = возврат версии прерван
@@ -555,7 +537,6 @@ image-keep-original-failed = Не удалось сохранить исходн
 image-save-failed = Не удалось сохранить { $path }: { $error }
 image-markup-start-failed = Не удалось запустить разметку: { $error }
 image-cannot-edit = Анимации и рисунки SVG нельзя редактировать.
-image-cannot-mark-up = Анимации и рисунки SVG нельзя размечать.
 image-mark-up-wait = Дождитесь окончания правки, затем размечайте.
 image-crop-needs-selection = Сначала выделите область (инструмент «Выделение»), затем обрежьте.
 image-size-needed = Введите ширину и высоту в пикселях.
@@ -566,7 +547,7 @@ image-cannot-export-animation = Анимации пока нельзя эксп�
 image-drop-pages = Страницы можно перетащить в документ.
 image-drag-failed = Не удалось начать перетаскивание.
 image-picture-save-failed = Не удалось сохранить изображение в папку «Загрузки».
-image-open-failed = prev не может открыть это изображение
+image-open-failed = Cove не может открыть это изображение
 image-opening = Открытие…
 # Asked when an export's file name has another format's extension.
 image-name-mismatch-title = Имя не соответствует формату
@@ -648,7 +629,7 @@ image-close-anyway = Всё равно закрыть
 
 # Shown if reading the file ends unexpectedly.
 markdown-reading-stopped = чтение прервано
-markdown-read-failed = prev не может прочитать этот файл
+markdown-read-failed = Cove не может прочитать этот файл
 markdown-draw-failed = Не удалось отрисовать документ
 # Under the export's size choices.
 markdown-export-size = Весь документ, { $width } × { $height } пикс.
@@ -749,7 +730,7 @@ error-exif-malformed = данные EXIF повреждены
 error-settings-read = не удаётся прочитать настройки: { $detail }
 error-settings-invalid = недопустимые настройки: { $detail }
 error-remove-location = не удалось удалить местоположение: { $error }
-error-location-unsupported = данные о местоположении можно удалить из файлов JPEG, PNG, WebP и TIFF
+error-location-unsupported = данные о местоположении можно удалить из файлов JPEG, PNG, HEIC, WebP и TIFF
 error-xmp-unsupported = ключевые слова и описания можно сохранить только в файлах JPEG, PNG и WebP
 
 ## Formats
@@ -758,13 +739,13 @@ error-xmp-unsupported = ключевые слова и описания можн
 format-camera-raw = RAW камеры
 
 ## The macOS menu bar, named as in macOS's own apps.
-menu-about = О программе prev
+menu-about = О программе Cove
 menu-settings = Настройки…
 menu-services = Службы
-menu-hide = Скрыть prev
+menu-hide = Скрыть Cove
 menu-hide-others = Скрыть остальные
 menu-show-all = Показать все
-menu-quit = Завершить prev
+menu-quit = Завершить Cove
 menu-file = Файл
 menu-open = Открыть…
 menu-clear-recent = Очистить меню
@@ -784,8 +765,6 @@ menu-find-next = Найти далее
 menu-find-previous = Найти ранее
 menu-view = Вид
 menu-hide-sidebar = Скрыть боковую панель
-menu-thumbnails = Миниатюры
-menu-contents = Оглавление
 menu-notes = Выделения и заметки
 menu-bookmarks = Закладки
 menu-zoom-in = Увеличить
@@ -795,7 +774,6 @@ menu-zoom-to-fit = По размеру окна
 menu-inspector = Показать инспектор
 menu-slideshow = Слайд-шоу
 menu-full-screen = Перейти в полноэкранный режим
-menu-exit-full-screen = Выйти из полноэкранного режима
 menu-go = Переход
 menu-next-page = Следующая страница
 menu-previous-page = Предыдущая страница
@@ -819,40 +797,28 @@ menu-bring-all-to-front = Все окна — на передний план
 settings-tab-general = Общие
 settings-tab-agents = Агенты
 settings-allow-outside-control = Разрешить внешнее управление
-settings-allow-outside-control-note = ИИ-агенты могут читать и изменять ваши файлы в prev через prev --mcp. prev спрашивает перед каждым новым агентом.
+settings-allow-outside-control-note = ИИ-агенты могут читать и изменять ваши файлы в Cove через prev --mcp. Cove спрашивает перед каждым новым агентом.
 # $agents is a list of agent names.
 settings-allowed-agents = Разрешено: { $agents }
 settings-forget-agents = Забыть
 # $agent is the agent's name.
-agent-prompt-title = Разрешить агенту { $agent } управлять prev?
-agent-prompt-body = { $agent } просит доступ к внешнему управлению prev, чтобы читать ваши открытые файлы и изменять их. Внешнее управление можно отключить в настройках.
+agent-prompt-title = Разрешить агенту { $agent } управлять Cove?
+agent-prompt-body = { $agent } просит доступ к внешнему управлению Cove, чтобы читать ваши открытые файлы и изменять их. Внешнее управление можно отключить в настройках.
 agent-prompt-allow = Разрешить
 agent-prompt-deny = Не разрешать
 settings-ask-before-note = Спрашивать, прежде чем агент:
 settings-ask-reading = Прочитает файл
 settings-ask-viewing = Изменит вид или окно
 settings-ask-marking-up = Добавит разметку в файл
-settings-ask-editing = Отредактирует файл
-settings-ask-signing = Подпишет файл
-settings-ask-redacting = Применит зачернение
-settings-ask-exporting = Экспортирует файл
-settings-ask-printing = Напечатает файл
 # The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Разрешить агенту { $agent } прочитать этот файл?
 agent-ask-view = Разрешить агенту { $agent } изменить вид?
 agent-ask-markup = Разрешить агенту { $agent } добавить разметку в этот файл?
-agent-ask-edit = Разрешить агенту { $agent } отредактировать этот файл?
-agent-ask-sign = Разрешить агенту { $agent } подписать этот файл?
-agent-ask-redact = Разрешить агенту { $agent } применить зачернение?
-agent-ask-export = Разрешить агенту { $agent } экспортировать этот файл?
-agent-ask-print = Разрешить агенту { $agent } напечатать этот файл?
 # $tool is the name of what the agent asks to do, such as Highlight text.
-agent-ask-body = { $agent } просит использовать «{ $tool }». В настройках можно выбрать, о чём спрашивает prev.
-agent-ask-final = Это действие нельзя отменить.
+agent-ask-body = { $agent } просит использовать «{ $tool }». В настройках можно выбрать, о чём спрашивает Cove.
 
 ## The assistant
 settings-tab-assistant = Ассистент
-settings-assistant-note = Модели, с которыми может общаться панель ассистента. Ключи хранятся в системной связке ключей.
 settings-assistant-none = Моделей пока нет. Добавьте модель ниже: локальная модель, например в Ollama, остаётся на этом компьютере; облачной модели нужен ключ API от её поставщика.
 settings-assistant-in-use = Используется
 settings-assistant-use = Использовать
@@ -936,7 +902,7 @@ assistant-problem-rate-said = Поставщик { $provider } просит сн
 assistant-problem-credit = Поставщик { $provider } сообщает, что на балансе учётной записи нет средств. Для новой учётной записи сначала нужно пополнить баланс на сайте поставщика { $provider }, только тогда ключ заработает; затем повторите попытку.
 assistant-problem-model = У поставщика { $provider } нет модели с именем { $model }. Проверьте её имя в настройках.
 assistant-problem-unavailable = Поставщик { $provider } перегружен или испытывает проблемы. Повторите попытку чуть позже.
-assistant-problem-unreachable = prev не удалось связаться с поставщиком { $provider }. Проверьте подключение или работает ли сервер.
+assistant-problem-unreachable = Cove не удалось связаться с поставщиком { $provider }. Проверьте подключение или работает ли сервер.
 assistant-problem-refused = Модель { $model } отказалась отвечать.
 # $message is what the provider said, untranslated.
 assistant-problem-other = Модель { $model } не ответила: { $message }

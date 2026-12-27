@@ -203,30 +203,20 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
         ));
     }
 
-    panel = panel.push(section(
-        crate::fl!("laser-edge-bounce"),
-        container(bar::pill::track(
-            iced::widget::row![
-                segment_button(
-                    "On".into(),
-                    "Let the laser dot bounce and settle at the window edge.".into(),
-                    state.gravity,
-                    Event::SetGravity(true)
-                ),
-                segment_button(
-                    "Off".into(),
-                    "Hide the laser dot when the pointer leaves the window.".into(),
-                    !state.gravity,
-                    Event::SetGravity(false)
-                ),
-            ]
-            .spacing(2),
-            2,
-            Some(usize::from(!state.gravity)),
-        ))
-        .width(Fill)
-        .padding(2)
-        .style(well_style),
+    let bounce = Row::new()
+        .align_y(Center)
+        .push(section_heading(crate::fl!("laser-edge-bounce")))
+        .push(space::horizontal())
+        .push(
+            iced::widget::toggler(state.gravity)
+                .size(18)
+                .style(ui::style::switch)
+                .on_toggle(Event::SetGravity),
+        );
+    panel = panel.push(bar::popover::explanation(
+        bounce,
+        "Let the laser dot bounce and settle at the window edge. Off hides it there.".to_owned(),
+        bar::FilePlacement::Menu,
     ));
 
     let hint = text(crate::fl!("laser-hint"))

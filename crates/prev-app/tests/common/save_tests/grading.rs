@@ -175,7 +175,20 @@ fn photo_and_svg_marks_reach_the_pixels() {
         d.export_photo_png(w, &out);
         d.quit_and_wait(w, LIMIT);
         let pic = ::image::open(&out).unwrap().to_rgb8();
-        assert!(pic.pixels().any(|p| p != pic.get_pixel(0, 0)), "svg={svg}");
+        // The grade was put at 150, 150; an SVG goes out at twice its size.
+        let scale = if svg { 2 } else { 1 };
+        let marked = pic
+            .enumerate_pixels()
+            .filter(|(_, _, p)| *p != pic.get_pixel(0, 0))
+            .map(|(x, y, _)| (x / scale, y / scale));
+        let count = marked.clone().count() as u32;
+        assert!(count > 60 * scale, "svg={svg}: {count} pixels");
+        for (x, y) in marked {
+            assert!(
+                (150..180).contains(&x) && (150..170).contains(&y),
+                "svg={svg}: {x}, {y}"
+            );
+        }
     }
 }
 #[test]
@@ -212,7 +225,14 @@ fn text_pasted_as_a_new_box_is_saved_and_warns_like_typed_text() {
             let (mut d, w) = Driver::timed(45).with_file(&p);
             let doc = d.prev.doc(w);
             d.send_edit(doc, paste);
-            assert_eq!(d.pdf(w).unwrap().notice.is_some(), warns, "{pasted}");
+            assert_eq!(
+                d.pdf(w)
+                    .unwrap()
+                    .notice()
+                    .is_some_and(|n| n.contains("characters")),
+                warns,
+                "{pasted}"
+            );
             assert!(d.run_until(LIMIT, |_| qpdf_whole_file(&p).contains("FreeText")));
         }
     }
@@ -292,6 +312,10 @@ fn changed_source_does_not_supply_another_students_caption() {
     d.quit_and_wait(w, LIMIT);
     assert!(fs::read(&p).unwrap() == replacement);
     let copied = fs::read(&out).unwrap();
+    assert_ne!(
+        prev_image::metadata::read(&copied).description.as_deref(),
+        Some("Other student")
+    );
     assert!(!copied.windows(13).any(|s| s == b"Other student"));
     assert!(
         ::image::open(&out)
@@ -392,7 +416,7 @@ fn independent_reader_draws_distinct_grades_on_blank_paper() {
         let (mut d, w) = Driver::new().with_file(&p);
         put_grade(&mut d, w, &symbol.to_string(), false, false);
         d.close_and_wait(w, LIMIT);
-        let page = pdftoppm_rgb(&p).unwrap();
+        let page = pdftoppm_rgb(&p);
         let ink: Vec<_> = page
             .enumerate_pixels()
             .filter(|(_, _, p)| p.0 != [255; 3])
@@ -471,4 +495,18 @@ fn missing_photo_folder_is_named() {
         fs::read(dir.path().join("away/scan.png")).unwrap(),
         original
     );
+}
+
+#[test]
+fn applying_redactions_closes_the_markup_menu() {
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    let doc = driver.prev.doc(id);
+    driver.send_pdf(
+        doc,
+        pdf_window::Message::Overflow(Some(pdf_window::Bar::Markup)),
+    );
+    assert!(driver.pdf(id).unwrap().overflow_shown());
+    driver.send_pdf(doc, pdf_window::Message::ConfirmRedactions(true));
+    assert!(!driver.pdf(id).unwrap().overflow_shown());
 }

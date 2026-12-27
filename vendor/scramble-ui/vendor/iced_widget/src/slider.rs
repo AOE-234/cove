@@ -38,9 +38,10 @@ use crate::core::widget::tree::{self, Tree};
 use crate::core::window;
 use crate::core::{
     self, Background, Clipboard, Color, Element, Event, Layout, Length, Pixels,
-    Point, Rectangle, Shell, Size, Theme, Widget,
+    Rectangle, Shell, Size, Theme, Widget,
 };
 
+use std::cell::Cell;
 use std::ops::RangeInclusive;
 
 /// An horizontal bar and a handle that selects a single value from a range of
@@ -181,14 +182,6 @@ where
         self
     }
 
-    /// Sets the optional "shift" step for the [`Slider`].
-    ///
-    /// If set, this value is used as the step while the shift key is pressed.
-    pub fn shift_step(mut self, shift_step: impl Into<T>) -> Self {
-        self.shift_step = Some(shift_step.into());
-        self
-    }
-
     /// Sets the style of the [`Slider`].
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme, Status) -> Style + 'a) -> Self
@@ -196,14 +189,6 @@ where
         Theme::Class<'a>: From<StyleFn<'a, Theme>>,
     {
         self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
-        self
-    }
-
-    /// Sets the style class of the [`Slider`].
-    #[cfg(feature = "advanced")]
-    #[must_use]
-    pub fn class(mut self, class: impl Into<Theme::Class<'a>>) -> Self {
-        self.class = class.into();
         self
     }
 }
@@ -256,12 +241,17 @@ where
         let mut update = || {
             let current_value = self.value;
 
-            let locate = |cursor_position: Point| -> Option<T> {
-                let bounds = layout.bounds();
+            // The middle of the handle, which stops half its width from
+            // either end, goes from `left` over `travel`.
+            let bounds = layout.bounds();
+            let handle_width = state.handle_width.get();
+            let left = bounds.x + handle_width / 2.0;
+            let travel = bounds.width - handle_width;
 
-                if cursor_position.x <= bounds.x {
+            let locate = |x: f32| -> Option<T> {
+                if x <= left {
                     Some(*self.range.start())
-                } else if cursor_position.x >= bounds.x + bounds.width {
+                } else if x >= left + travel {
                     Some(*self.range.end())
                 } else {
                     let step = if state.keyboard_modifiers.shift() {
@@ -274,8 +264,7 @@ where
                     let start = (*self.range.start()).into();
                     let end = (*self.range.end()).into();
 
-                    let percent = f64::from(cursor_position.x - bounds.x)
-                        / f64::from(bounds.width);
+                    let percent = f64::from(x - left) / f64::from(travel);
 
                     let steps = (percent * (end - start) / step).round();
                     let value = steps * step + start;
@@ -351,8 +340,23 @@ where
                             let _ = self.default.map(change);
                             state.is_dragging = false;
                         } else {
-                            let _ = locate(cursor_position).map(change);
+                            let start = (*self.range.start()).into();
+                            let end = (*self.range.end()).into();
+                            let portion = if start < end {
+                                (current_value.into() - start) / (end - start)
+                            } else {
+                                0.0
+                            };
+                            let handle = left + travel * portion as f32;
+                            let off = cursor_position.x - handle;
+
+                            let on_handle = off.abs() <= handle_width / 2.0;
+
+                            if !on_handle {
+                                let _ = locate(cursor_position.x).map(change);
+                            }
                             state.is_dragging = true;
+                            state.grabbed_at = if on_handle { off } else { 0.0 };
                         }
 
                         shell.capture_event();
@@ -373,7 +377,7 @@ where
                         let _ = cursor
                             .land()
                             .position()
-                            .and_then(locate)
+                            .and_then(|at| locate(at.x - state.grabbed_at))
                             .map(change);
 
                         shell.capture_event();
@@ -442,7 +446,7 @@ where
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         theme: &Theme,
         _style: &renderer::Style,
@@ -465,6 +469,13 @@ where
                     border_radius,
                 } => (f32::from(width), bounds.height, border_radius),
             };
+
+        if self.status != Some(Status::Dragged) {
+            tree.state
+                .downcast_ref::<State>()
+                .handle_width
+                .set(handle_width);
+        }
 
         let value = self.value.into() as f32;
         let (range_start, range_end) = {
@@ -564,9 +575,13 @@ where
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Default)]
 struct State {
     is_dragging: bool,
+    /// How far from the middle of the handle the drag took hold of it.
+    grabbed_at: f32,
+    /// The handle's width as last drawn at rest. A drag may thin it.
+    handle_width: Cell<f32>,
     keyboard_modifiers: keyboard::Modifiers,
 }
 

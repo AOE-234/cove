@@ -100,7 +100,7 @@ pub fn page_path(target: &Path, index: usize, count: usize) -> PathBuf {
 fn render(display: &Arc<dyn PageDisplay>, dpi: f32) -> Result<Bitmap, String> {
     let scale = dpi / 72.0;
     let (width, height) = page_pixels(display.size(), scale);
-    display
+    let bitmap = display
         .render(
             scale,
             PixelRect {
@@ -110,7 +110,11 @@ fn render(display: &Arc<dyn PageDisplay>, dpi: f32) -> Result<Bitmap, String> {
                 height,
             },
         )
-        .map_err(|error| error.describe())
+        .map_err(|error| error.describe())?;
+    if bitmap.width == 0 || bitmap.height == 0 {
+        return Err("A page came out empty.".into());
+    }
+    Ok(bitmap)
 }
 
 fn rgb(bitmap: &Bitmap) -> Vec<u8> {
@@ -286,6 +290,7 @@ pub fn write_images(
             }
         }
     }
+    let made = std::sync::Mutex::new(Vec::new());
     let write = |page: usize, bitmap: Bitmap| {
         let frame = Frame {
             width: bitmap.width,
@@ -300,10 +305,18 @@ pub fn write_images(
             return target.write(&bytes).map_err(|error| error.to_string());
         }
         let path = &paths[page];
-        atomic::write_one_of_several(path, &bytes)
-            .map_err(|error| format!("{}: {error}", path.display()))
+        let file = atomic::write_one_of_several(path, &bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        made.lock().unwrap().push((path, file));
+        Ok(())
     };
     let written = each_page(pages, dpi, write, Ok);
+    if written.is_err() {
+        // Pages after the one that failed may be written by now too.
+        for (path, file) in made.lock().unwrap().iter() {
+            let _ = atomic::take_back(path, file);
+        }
+    }
     if paths.len() > 1 {
         atomic::sync_parent(target);
     }
@@ -323,6 +336,50 @@ mod tests {
         assert_eq!(page_path(target, 0, 3), Path::new("/tmp/report-1.png"));
     }
 
+    /// A page that draws this many pixels across, or fails to draw.
+    struct Drawn(Option<u32>);
+
+    impl PageDisplay for Drawn {
+        fn size(&self) -> prev_pdf::geometry::Size {
+            prev_pdf::geometry::Size::new(4., 4.)
+        }
+        fn render(&self, _: f32, _: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
+            let width = self
+                .0
+                .ok_or_else(|| prev_pdf::engine::Error::Engine("damaged".into()))?;
+            Ok(Bitmap {
+                width,
+                height: 4,
+                pixels: vec![255; width as usize * 16],
+            })
+        }
+        fn shared_text(&self) -> prev_pdf::engine::Result<Arc<prev_pdf::text::TextLayout>> {
+            Ok(Arc::default())
+        }
+    }
+
+    #[test]
+    fn a_page_that_fails_leaves_no_part_of_the_export_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("scan.txt");
+        std::fs::write(&mine, "keep").unwrap();
+        for bad in [None, Some(0)] {
+            for format in [Format::Png, Format::Jpeg, Format::WebP, Format::Tiff] {
+                let pages: Vec<Arc<dyn PageDisplay>> = [Some(4), Some(4), bad, Some(4)]
+                    .map(|width| Arc::new(Drawn(width)) as _)
+                    .into();
+                let file = dir.path().join("scan").with_extension(format.extension());
+                let target = atomic::ExportTarget::capture(file);
+                write_images(&target, &pages, format, 72., 90).unwrap_err();
+                let left: Vec<_> = std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .collect();
+                assert_eq!(left, [mine.as_path()], "{format:?} {bad:?}");
+            }
+        }
+    }
+
     /// Every page has its own width and grey, so one out of place shows.
     #[test]
     fn pages_drawn_side_by_side_come_out_whole_and_in_order() {
@@ -338,7 +395,7 @@ mod tests {
                     height: 1,
                     pixels: vec![grey(page), grey(page), grey(page), 255],
                 };
-                let size = prev_pdf::geometry::Size::new(30. + page as f32, 700.);
+                let size = prev_pdf::geometry::Size::new(30. + page as f32, 100.);
                 let page = prev_pdf::image_page_document(&bitmap, size).unwrap();
                 let document = prev_pdf::mupdf_engine::MupdfEngine
                     .open_bytes(&page)
@@ -356,8 +413,8 @@ mod tests {
         for (page, path) in export("scan.png", Format::Png).unwrap().iter().enumerate() {
             assert_eq!(*path, page_path(&dir.path().join("scan.png"), page, count));
             let picture = image::open(path).unwrap().into_rgb8();
-            assert_eq!(picture.dimensions(), (60 + 2 * page as u32, 1400));
-            let middle = picture.get_pixel(30 + page as u32, 700).0[0];
+            assert_eq!(picture.dimensions(), (60 + 2 * page as u32, 200));
+            let middle = picture.get_pixel(30 + page as u32, 100).0[0];
             assert!(middle.abs_diff(grey(page)) <= 2, "page {page}: {middle}");
             pictures.push(picture);
         }

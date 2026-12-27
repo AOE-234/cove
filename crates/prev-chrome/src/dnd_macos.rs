@@ -14,7 +14,7 @@ mod outgoing;
 pub use incoming::*;
 pub use outgoing::*;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

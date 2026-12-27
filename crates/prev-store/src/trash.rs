@@ -55,6 +55,27 @@ pub fn move_to_trash(
     system_trash(path)
 }
 
+// A killed test can leave files only in its own temporary home. The next
+// test process reclaims that home along with its settings and versions.
+#[cfg(any(test, feature = "isolated-test-folders"))]
+pub fn isolated_destination(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
+    paths::test_root()
+        .join(".Trash")
+        .join(folder)
+        .join(path.file_name().unwrap())
+}
+
+#[cfg(any(test, feature = "isolated-test-folders"))]
+fn system_trash(path: &Path) -> Result<Option<PathBuf>, Refusal> {
+    let landed = isolated_destination(path);
+    std::fs::create_dir_all(landed.parent().unwrap())
+        .and_then(|()| crate::atomic::move_test_file(path, &landed))
+        .map_err(|error| Refusal::Failed(error.to_string()))?;
+    Ok(Some(landed))
+}
+
+#[cfg(not(any(test, feature = "isolated-test-folders")))]
 fn system_trash(path: &Path) -> Result<Option<PathBuf>, Refusal> {
     use objc2::rc::Retained;
     use objc2_foundation::{NSFileManager, NSString, NSURL};
@@ -72,18 +93,6 @@ fn system_trash(path: &Path) -> Result<Option<PathBuf>, Refusal> {
 mod tests {
     use super::*;
 
-    /// A file in the Trash this test put there, removed again at the end
-    /// even when the test fails, so the person's Trash is left as it was.
-    struct Trashed(Option<PathBuf>);
-
-    impl Drop for Trashed {
-        fn drop(&mut self) {
-            if let Some(path) = self.0.take() {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-    }
-
     fn probe(folder: &Path, name: &str, text: &str) -> PathBuf {
         let path = folder.join(format!("cove-trash-probe-{}-{name}", std::process::id()));
         std::fs::write(&path, text).unwrap();
@@ -96,17 +105,9 @@ mod tests {
         let path = probe(folder.path(), "kept.txt", "grade: A");
         let expected = identity(&path);
         let landed = move_to_trash(&path, expected.as_ref()).expect("moved to the Trash");
-        let landed = Trashed(landed);
-        let in_trash = landed.0.clone().expect("the system names where it went");
+        let in_trash = landed.expect("the test Trash names where it went");
         assert!(!path.exists(), "the file left its folder");
-        assert!(
-            in_trash
-                .components()
-                .any(|part| part.as_os_str() == ".Trash")
-                || in_trash.to_string_lossy().contains("/.Trashes/"),
-            "it went to the Trash, not elsewhere: {}",
-            in_trash.display()
-        );
+        assert!(in_trash.starts_with(paths::test_root().join(".Trash")));
         assert_eq!(std::fs::read_to_string(&in_trash).unwrap(), "grade: A");
         // Put Back is a move from the Trash to where it was: the file is
         // whole and can return.

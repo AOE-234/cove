@@ -43,12 +43,6 @@ where
         }
     }
 
-    /// Sets the default text [`Color`] of the [`Themer`].
-    pub fn text_color(mut self, f: fn(&Theme) -> Color) -> Self {
-        self.text_color = Some(f);
-        self
-    }
-
     /// Sets the [`Background`] of the [`Themer`].
     pub fn background(mut self, f: fn(&Theme) -> Background) -> Self {
         self.background = Some(f);

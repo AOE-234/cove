@@ -2,7 +2,7 @@
 //! each control. Never dispatch a probe: Share, Print and Open stay local.
 use super::*;
 
-fn commands(app: &mut App) -> Vec<String> {
+pub(super) fn commands(app: &mut App) -> Vec<String> {
     let mut result = Vec::new();
     for x in (4..app.size.width as usize).step_by(8) {
         app.pointer = mouse::Cursor::Available(iced::Point::new(x as f32, 27.));
@@ -59,8 +59,8 @@ fn ui_invariant_default_bar_actions_match_in_wide_windows_and_full_screen() {
                         "ToggleNamePopover",
                         "SearchFocusChanged",
                         "OpenReadingAssistant",
-                        "Viewer Zoom FitWidth",
-                        "Viewer Zoom FitPage",
+                        "ReadingShortcut FitWidth",
+                        "ReadingShortcut ZoomToFit",
                         "PageAction RotateLeft",
                         "PageAction RotateRight",
                         "ToggleMarkupBar",
@@ -135,12 +135,18 @@ fn photo_and_svg_fit_width_obeys_zoom_lock_and_moves_to_more() {
     for mut app in [photo_app(1280.), svg_app(1280.)] {
         app.shortcut(Action::Reading(Control::Zoom));
         app.settle(vec![]);
-        assert!(!commands(&mut app).iter().any(|cmd| cmd == "FitWidth"));
-        app.shortcut(Action::Reading(Control::Zoom));
+        // Locked, the button still answers, and offers the unlock.
+        assert!(commands(&mut app).iter().any(|cmd| cmd == "FitWidth"));
+        let doc = app.doc();
+        let fit = image_fit(&mut app);
+        app.deliver(vec![Message::Image(doc, I::FitWidth)]);
+        app.settle(vec![]);
+        assert_eq!(image_fit(&mut app), fit);
+        toolbar_click_label(&mut app, "Unlock Zoom");
+        assert!(!app.prev.menu_state().reading.locks.zoom);
         app.frame(TITLE_BAR, Size::new(340., 820.), false);
         app.settle(vec![]);
         assert!(!commands(&mut app).iter().any(|cmd| cmd == "FitWidth"));
-        let doc = app.doc();
         app.deliver(vec![Message::Image(doc, I::ToggleOverflow)]);
         app.settle(vec![]);
         let label = label_bounds(&mut app, "Tools").unwrap();
@@ -173,7 +179,7 @@ fn ui_invariant_tab_plus_keeps_pointer_and_pin_until_recent_file_is_chosen() {
     numbered_packet(&third, &[(612, 792); 2]);
     app.recent(std::slice::from_ref(&third));
     let theme = app.prev.theme.clone();
-    let _ = render_app_rgba(&mut app, theme);
+    draw_only(&mut app, &theme);
     let strip = app.window().strip.bounds.get().unwrap();
     let plus = iced::Point::new(strip.x + strip.width - 20., strip.y + 16.);
     toolbar_click(&mut app, plus);
@@ -389,4 +395,55 @@ fn ui_invariant_complete_default_bars_keep_their_icons() {
             );
         }
     }
+}
+
+/// In a narrow window ⋯ holds Save. A typed description is an edit like any
+/// other, so it can be saved from there.
+#[test]
+fn more_saves_a_photo_description() {
+    let mut app = photo_app(340.);
+    let doc = app.doc();
+    let details =
+        prev::image::window::Message::InspectorLoaded(0, Default::default(), true, vec![]);
+    app.deliver(vec![Message::Image(doc, details)]);
+    app.deliver(vec![Message::Image(
+        doc,
+        I::DescriptionChanged("Resubmit by Friday".into()),
+    )]);
+    app.deliver(vec![Message::Image(doc, I::ToggleOverflow)]);
+    app.settle(vec![]);
+    let at = label_bounds(&mut app, "Save")
+        .expect("Save in More")
+        .center();
+    let sent = app.mouse_click(at);
+    assert!(
+        sent.iter().any(|m| matches!(m, Message::Image(_, I::Save))),
+        "{sent:?}"
+    );
+}
+
+/// The blank end of a narrow window's Contents is still the list: a click
+/// there must not reach the page under it.
+#[test]
+fn a_click_in_blank_contents_never_reaches_the_page() {
+    let mut app = markdown_app(520.);
+    let doc = app.doc();
+    app.deliver(vec![Message::Markdown(
+        doc,
+        prev::markdown::Message::Outline,
+    )]);
+    app.settle(vec![]);
+    let at = iced::Point::new(120., 640.);
+    let sent = app.mouse_click(at);
+    app.deliver(sent);
+    let pressed = app.probe(|p| {
+        p.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))],
+            &mut vec![],
+        )
+        .1
+    });
+    assert_eq!(pressed, [iced::event::Status::Captured]);
 }

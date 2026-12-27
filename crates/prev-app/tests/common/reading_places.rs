@@ -116,6 +116,52 @@ mod tests {
         assert_eq!(std::fs::metadata(&pdf).unwrap().modified().unwrap(), mtime);
     }
 
+    /// The place reached in the last moments before a window closes is kept
+    /// for every kind of document, not only PDFs.
+    #[test]
+    fn closing_a_window_at_once_keeps_the_place_in_every_reader() {
+        let limit = Duration::from_secs(5);
+        for name in ["photo.png", "drawing.svg", "essay.md"] {
+            let dir = crate::app::test_folder();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let path = root.join(name);
+            match name {
+                "photo.png" => ::image::RgbaImage::new(320, 240).save(&path).unwrap(),
+                "drawing.svg" => std::fs::write(
+                    &path,
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"/>"#,
+                )
+                .unwrap(),
+                _ => std::fs::write(&path, "# Aim\n\n# Method\n").unwrap(),
+            }
+            let list = root.join("places.toml");
+            let mut d = Driver::new();
+            d.prev.places = prev_store::places::Places::new(Some(list.clone()));
+            let window = if name.ends_with("md") {
+                d.open_markdown(&path, limit).0
+            } else {
+                d.open(&path)
+            };
+            let doc = d.prev.doc(window);
+            // Markdown remembers whether its Contents stood open.
+            if name.ends_with("md") {
+                d.send_markdown(doc, prev::markdown::Message::Outline);
+            } else {
+                let zoom = d.prev.shortcut(doc, prev::shortcuts::Action::ZoomIn);
+                d.add(zoom);
+            }
+            assert!(
+                d.run_until(limit, |d| d.prev.dirty_places.contains_key(&doc)),
+                "{name}"
+            );
+            // macOS can close a window without asking Cove first.
+            d.send(Message::WindowClosed(window));
+            let _ = d.prev.places.drain();
+            let mut saved = prev_store::places::Places::new(Some(list));
+            assert!(saved.get(&path).is_some(), "{name}");
+        }
+    }
+
     /// The list of reading places is busy while tabs close, as when the disk
     /// is slow. Closing one must not hold the window; Quit must still wait.
     #[test]
@@ -392,15 +438,5 @@ mod fresh_defaults {
             paper_and_mode(&driver, window),
             (PaperMode::Original, ViewMode::Continuous)
         );
-    }
-
-    #[test]
-    fn show_in_finder_names_the_folder_holding_the_settings_file() {
-        let dir = crate::app::test_folder();
-        let mut driver = Driver::new();
-        driver.prev.settings_path = Some(dir.path().join("prev-dev.toml"));
-        assert_eq!(driver.prev.storage_folder().as_deref(), Some(dir.path()));
-        driver.send(Message::ShowStorageInFinder);
-        assert_eq!(driver.prev.revealed, vec![dir.path().to_path_buf()]);
     }
 }

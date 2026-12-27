@@ -11,7 +11,7 @@ const HEIGHT: f64 = 420.;
 const DPI: f64 = 144.;
 
 fn render(path: &Path) -> RgbImage {
-    pdftoppm_rgb(path).expect("Poppler's pdftoppm is needed to read the saved file back")
+    pdftoppm_rgb(path)
 }
 
 struct Saved {

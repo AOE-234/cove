@@ -17,10 +17,10 @@ prev-pdf-ui = { path = "crates/prev-pdf-ui" }
 prev-photo-ui = { path = "crates/prev-photo-ui" }
 prev-chrome = { path = "crates/prev-chrome", default-features = false }
 prev-markdown = { path = "crates/prev-markdown" }
-prev-image = { path = "crates/prev-image", version = "2.2.2" }
-prev-pdf = { path = "crates/prev-pdf", version = "2.2.2" }
-prev-store = { path = "crates/prev-store", version = "2.2.2" }
-prev-assist = { path = "crates/prev-assist", version = "2.2.2" }
+prev-image = { path = "crates/prev-image" }
+prev-pdf = { path = "crates/prev-pdf" }
+prev-store = { path = "crates/prev-store" }
+prev-assist = { path = "crates/prev-assist" }
 # iced_wgpu selects Metal. Tiny Skia also runs the offscreen checks.
 # web-colors preserves the color space used by the Mac interface.
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "canvas", "image-without-codecs", "lazy"] }
@@ -59,6 +59,14 @@ debug = "line-tables-only"
 [profile.test.package.prev]
 opt-level = 1
 debug = "line-tables-only"
+
+# Undoing blur is arithmetic from end to end. Unoptimized it is a hundred times
+# slower, which would make every test and trial build that sharpens crawl.
+[profile.dev.package.prev-sharpen]
+opt-level = 3
+
+[profile.test.package.prev-sharpen]
+opt-level = 3
 
 [profile.release]
 # The whole program at once: 11% smaller than "thin", and no slower at anything

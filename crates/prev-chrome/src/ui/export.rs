@@ -7,6 +7,7 @@ use iced::widget::{container, space, text_input};
 use iced::{Center, Element, Fill, Shrink};
 
 use super::button::{Kind, Size as ButtonSize};
+use super::reading::reading_scroll::{self, Kind as ScrollKind};
 use super::reading::switch::{self, choice};
 use super::{Icon, Type, component, style};
 use crate::picture_export::{self, SvgBackground};
@@ -119,11 +120,13 @@ pub fn card<'a, Message: Clone + 'a>(
     ]
     .spacing(8)
     .align_y(Center);
-    let options = container(
-        component::scroll(options(compact))
+    let options = container(reading_scroll::on_dialog(
+        component::scroll_beside(options(compact))
             .width(Fill)
             .height(Shrink),
-    )
+        ScrollKind::Sidebar,
+        false,
+    ))
     .max_height(options_h)
     .width(Fill);
     let body = column![super::styled(title, title_style), options, actions]

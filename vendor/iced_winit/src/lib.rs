@@ -809,7 +809,6 @@ async fn run_instance<P>(
                         if pass != Pass::ReportViewport {
                             prev_frame_timing::begin(id);
                         }
-                        let traced_start = Instant::now();
 
                         // Window was resized between redraws
                         if window.surface_version
@@ -1099,10 +1098,6 @@ async fn run_instance<P>(
                             Ok(()) => {
                                 prev_frame_timing::submitted();
                                 present_span.finish();
-                                trace_draw(format_args!(
-                                    "draw {id:?} {:.2} ms",
-                                    traced_start.elapsed().as_secs_f64() * 1000.0
-                                ));
                             }
                             Err(error) => match error {
                                 compositor::SurfaceError::OutOfMemory => {
@@ -1412,20 +1407,14 @@ async fn run_instance<P>(
                                 );
                             }
 
-                            let mut asked = 0;
                             for (id, window) in window_manager.iter_mut() {
                                 if scope.as_ref().is_none_or(|scope| scope.contains(&id)) {
                                     // Drawing now: a waiting redraw time
                                     // is settled by the draw itself.
                                     window.redraw_at = None;
                                     window.raw.request_redraw();
-                                    asked += 1;
                                 }
                             }
-                            trace_draw(format_args!(
-                                "update of {} message(s): {asked} window(s) to redraw",
-                                messages_handled
-                            ));
                         }
 
                         if let Some(redraw_at) = window_manager.redraw_at() {
@@ -2091,22 +2080,6 @@ fn system_information(
         memory_used,
         graphics_adapter: graphics.adapter,
         graphics_backend: graphics.backend,
-    }
-}
-
-/// With `PREV_TRACE_DRAG` set, each window's drawing and the
-/// windows asked to redraw after an update are timed on stderr, on the same
-/// wall-clock time line as Cove's drag trace. Off otherwise.
-fn trace_draw(what: std::fmt::Arguments<'_>) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("PREV_TRACE_DRAG").is_some()) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        eprintln!(
-            "[drag {:>10.1} ms] {what}",
-            (now.as_micros() % 100_000_000) as f64 / 1000.0
-        );
     }
 }
 

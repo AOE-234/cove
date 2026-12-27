@@ -324,10 +324,22 @@ pub struct ExportOptions {
     pub reduce: Option<Reduce>,
     /// Only these pages, in this order; all when `None`.
     pub pages: Option<Vec<usize>>,
+    pub marks: Marks,
+}
+
+/// What an exported copy does with the marks on its pages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Marks {
+    #[default]
+    Keep,
     /// Draws annotations and form fields into the page content, so they
     /// can no longer be edited. Redaction marks not yet applied are left
     /// out: flattening them would cover content without removing it.
-    pub flatten: bool,
+    Flatten,
+    /// A clean copy: no highlight, note, text box, drawing, stamp or
+    /// redaction mark not yet applied, nor any of their words left in the
+    /// file. The pages, links and form fields stay.
+    Remove,
 }
 
 /// Image downsampling and recompression, for a smaller file.
@@ -362,10 +374,7 @@ impl Figure {
         edits: &[crate::sharpen::Enhancement],
     ) -> Result<Bitmap> {
         match self {
-            Self::Image(id) => {
-                let strength = edits.iter().find(|e| e.image == id).map(|e| e.strength);
-                page.figure_pixels(id, strength)
-            }
+            Self::Image(id) => page.figure_pixels(id, edits),
             Self::Diagram(area) => page.diagram_pixels(area),
         }
     }
@@ -391,9 +400,25 @@ pub trait PageDisplay: Send + Sync {
     fn figure_pixels(
         &self,
         _image: crate::sharpen::ImageId,
-        _strength: Option<crate::sharpen::Strength>,
+        _edits: &[crate::sharpen::Enhancement],
     ) -> Result<Bitmap> {
         Err(Error::Engine("This page has no extractable image.".into()))
+    }
+    /// Everything that belongs to one image: the strips a scanner cut it
+    /// into and the masks that shape it. `None` names every picture.
+    fn whole_figure(
+        &self,
+        _image: Option<crate::sharpen::ImageId>,
+    ) -> Result<Vec<crate::sharpen::ImageId>> {
+        Ok(Vec::new())
+    }
+    /// The same image after the page itself changed.
+    fn follow(
+        &self,
+        _image: crate::sharpen::ImageId,
+        _by: crate::sharpen::Follow,
+    ) -> Option<crate::sharpen::ImageId> {
+        None
     }
     /// Read-only display variant. Called off the interface thread.
     fn sharpened(&self, _changes: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {

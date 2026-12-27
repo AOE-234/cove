@@ -3,7 +3,7 @@
 use iced::advanced::{clipboard, renderer::Headless};
 use iced::event::Status::{Captured, Ignored};
 use iced::mouse::{Button, Cursor, Event as Mouse, ScrollDelta};
-use iced::widget::{mouse_area, pick_list, row, space};
+use iced::widget::{mouse_area, row, space};
 use iced::{Element, Event, Point, Size};
 use iced_runtime::user_interface::{Cache, UserInterface};
 use iced_winit::input::Batch;
@@ -90,16 +90,14 @@ fn press_release_and_wheel_keep_their_own_positions_even_after_leaving() {
 
 #[test]
 fn click_opens_a_menu_then_the_overlay_receives_the_next_click() {
-    let view: Element<'_, _> = pick_list(["one", "two"], None::<&str>, |option| option)
-        .width(120)
-        .text_size(16)
-        .padding(5)
-        .on_open("open")
-        .into();
+    let view: Element<'_, _> =
+        prev_chrome::ui::dropdown::pick(["one", "two"], None, |option| option)
+            .width(120)
+            .into();
     let mut renderer = renderer();
     let mut ui = UserInterface::build(view, Size::new(200., 180.), Cache::default(), &mut renderer);
     let mut batch = Batch::default();
-    for position in [Point::new(20., 10.), Point::new(20., 74.)] {
+    for position in [Point::new(20., 10.), Point::new(20., 110.)] {
         for event in [
             Mouse::CursorMoved { position },
             Mouse::ButtonPressed(Button::Left),
@@ -119,7 +117,7 @@ fn click_opens_a_menu_then_the_overlay_receives_the_next_click() {
         &mut clipboard::Null,
         &mut messages,
     );
-    assert_eq!(messages, ["open", "two"]);
+    assert_eq!(messages, ["two"]);
     assert_eq!(statuses[1], Captured);
     assert_eq!(statuses[4], Captured);
 }

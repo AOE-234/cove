@@ -107,7 +107,7 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
                 height: 700.0,
             }),
         );
-        driver.run_for(Duration::from_millis(60));
+        assert!(driver.run_until(WAIT, |d| d.viewer(id).layout.page_area(0).is_some()));
         let area = driver
             .viewer(id)
             .layout
@@ -160,14 +160,8 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
                 8 => driver.send_edit(doc, EditMessage::Undo),
                 _ => driver.send_edit(doc, EditMessage::Redo),
             }
-            driver.run_for(Duration::from_millis(15));
+            wait_edits(&mut driver, id, "an edit did not settle");
         }
-
-        wait_edits(
-            &mut driver,
-            id,
-            &format!("seed {seed:#x}: edits never settled"),
-        );
 
         let check_path = dir.path().join("reloaded.pdf");
         save_to(&driver, id, &check_path);

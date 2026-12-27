@@ -168,7 +168,8 @@ impl Prev {
                 let index = window
                     .strip
                     .landing()
-                    .filter(|_| window.strip.incoming() == Some(drop.doc));
+                    .filter(|_| window.strip.incoming() == Some(drop.doc))
+                    .map(|slot| window.row_place(slot));
                 window.strip.set_incoming(None);
                 let task = self.join_tabs(drop, target, index);
                 // The tabs slide into place from where the tab was shown.
@@ -313,7 +314,7 @@ impl Prev {
 
     /// PDF `doc`'s pages, with every edit accepted in it, go into PDF
     /// `target_doc` where `choice` says.
-    fn copy_pages_in(
+    pub(in super::super) fn copy_pages_in(
         &mut self,
         doc: DocId,
         target_doc: DocId,

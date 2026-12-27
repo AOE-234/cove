@@ -50,10 +50,7 @@ fn reading_motion_defaults_and_round_trip() {
 }
 
 #[test]
-fn migrates_legacy_laser_red_to_notability_red_and_preserves_other_colors() {
-    let legacy: Settings = toml::from_str("laser-color = [255, 45, 32]\n").unwrap();
-    assert_eq!(legacy.laser_color, [0xEA, 0x33, 0x23]);
-
+fn laser_color_accepts_custom_colors_and_has_a_red_default() {
     let green: Settings = toml::from_str("laser-color = [40, 205, 65]\n").unwrap();
     assert_eq!(green.laser_color, [0x28, 0xCD, 0x41]);
 

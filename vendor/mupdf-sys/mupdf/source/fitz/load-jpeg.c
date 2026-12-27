@@ -244,6 +244,32 @@ static int float_can_be_int(float x)
 
 static uint8_t exif_orientation_to_mupdf[9] = { 0, 1, 5, 3, 7, 6, 4, 8, 2 };
 
+/* A profile's own type can disagree with how many samples each pixel has. */
+static void check_components(fz_context *ctx, fz_colorspace *colorspace, int components)
+{
+	int expected = components;
+
+	switch (fz_colorspace_type(ctx, colorspace))
+	{
+	case FZ_COLORSPACE_NONE:
+	case FZ_COLORSPACE_GRAY:
+		expected = 1;
+		break;
+	case FZ_COLORSPACE_RGB:
+	case FZ_COLORSPACE_BGR:
+	case FZ_COLORSPACE_LAB:
+		expected = 3;
+		break;
+	case FZ_COLORSPACE_CMYK:
+		expected = 4;
+		break;
+	default:
+		break;
+	}
+	if (components != expected)
+		fz_throw(ctx, FZ_ERROR_FORMAT, "jpeg colorspace does not match its components");
+}
+
 static int extract_exif_resolution(jpeg_saved_marker_ptr marker,
 	int *xres, int *yres, uint8_t *orientation)
 {
@@ -419,6 +445,7 @@ fz_load_jpeg(fz_context *ctx, const unsigned char *rbuf, size_t rlen)
 		colorspace = extract_icc_profile(ctx, cinfo.marker_list, cinfo.output_components, colorspace);
 		if (!colorspace)
 			fz_throw(ctx, FZ_ERROR_FORMAT, "cannot determine colorspace");
+		check_components(ctx, colorspace, cinfo.output_components);
 
 		image = fz_new_pixmap(ctx, colorspace, cinfo.output_width, cinfo.output_height, NULL, 0);
 
@@ -543,6 +570,7 @@ fz_load_jpeg_info(fz_context *ctx, const unsigned char *rbuf, size_t rlen, int *
 		*cspacep = extract_icc_profile(ctx, cinfo.marker_list, cinfo.num_components, *cspacep);
 		if (!*cspacep)
 			fz_throw(ctx, FZ_ERROR_FORMAT, "cannot determine colorspace");
+		check_components(ctx, *cspacep, cinfo.num_components);
 
 		if (extract_exif_resolution(cinfo.marker_list, xresp, yresp, orientation))
 			/* XPS prefers EXIF resolution to JFIF density */;
