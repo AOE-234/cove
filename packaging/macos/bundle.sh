@@ -182,6 +182,29 @@ cp "$fonts/OFL.txt" "$licenses/OFL-RobotoFlex.txt"
 cp "$fonts/OFL-DancingScript.txt" "$fonts/LICENSE-MaterialSymbols.txt" "$licenses/"
 cp "$root/packaging/licenses/"*.txt "$licenses/"
 cp "$root/vendor/scramble-ui/vendor/iced_graphics/LICENSE" "$licenses/LICENSE-iced-MIT.txt"
+# The notices and terms of the libraries in vendor/, as they stand there.
+while read -r file text; do
+    cp "$root/vendor/$file" "$licenses/$text.txt"
+done <<'EOF'
+mupdf-sys/mupdf/COPYING LICENSE-MuPDF-AGPL-3.0
+mupdf-sys/mupdf/thirdparty/freetype/LICENSE.TXT LICENSE-FreeType
+mupdf-sys/mupdf/thirdparty/freetype/docs/FTL.TXT LICENSE-FreeType-FTL
+mupdf-sys/mupdf/thirdparty/gumbo-parser/COPYING LICENSE-gumbo-parser-Apache-2.0
+mupdf-sys/mupdf/thirdparty/harfbuzz/COPYING LICENSE-HarfBuzz
+mupdf-sys/mupdf/thirdparty/harfbuzz/src/ms-use/COPYING LICENSE-HarfBuzz-Microsoft-MIT
+mupdf-sys/mupdf/thirdparty/jbig2dec/LICENSE LICENSE-jbig2dec
+mupdf-sys/mupdf/thirdparty/lcms2/LICENSE LICENSE-LittleCMS-MIT
+mupdf-sys/mupdf/thirdparty/libjpeg-turbo/LICENSE.md LICENSE-libjpeg-turbo
+mupdf-sys/mupdf/thirdparty/libjpeg-turbo/README.ijg README-IJG
+mupdf-sys/mupdf/thirdparty/mujs/COPYING LICENSE-MuJS-ISC
+mupdf-sys/mupdf/thirdparty/openjpeg/LICENSE LICENSE-OpenJPEG-BSD-2-Clause
+mupdf-sys/mupdf/thirdparty/zlib/LICENSE LICENSE-zlib
+cosmic-text/LICENSE-MIT LICENSE-cosmic-text-MIT
+resvg/LICENSE-MIT LICENSE-resvg-usvg-MIT
+scramble-ui/LICENSE-MIT LICENSE-scramble-ui-MIT
+simplecss/LICENSE-MIT LICENSE-simplecss-MIT
+winit/LICENSE LICENSE-winit-Apache-2.0
+EOF
 
 # Extended attributes would break the signature's seal.
 xattr -cr "$app"

@@ -293,8 +293,9 @@ before these patches.
 ### libjpeg-turbo for JPEG pictures (26 Dec 2026)
 
 `thirdparty/libjpeg-turbo` replaces the IJG library and the changes Cove had
-made to it. It holds the parts Cove needs of libjpeg-turbo 3.2.0, unchanged,
-from https://github.com/libjpeg-turbo/libjpeg-turbo/releases (the archive's
+made to it. It holds the parts Cove needs of libjpeg-turbo 3.2.0, with one
+change of ours, in `src/jdhuff.c` (its quick way also works with restart
+markers), from https://github.com/libjpeg-turbo/libjpeg-turbo/releases (the archive's
 SHA-256 is `6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e`):
 no tools, tests, TurboJPEG interface or code for other processors.
 `scripts/libjpeg-turbo` holds the four headers its own build would write.
@@ -476,7 +477,8 @@ codes still pass through as native Mac values.
   monotonic left-press sequence `(windowNumber, seq, clickCount)` for reliable
   title-bar double-click actions.
   It also says whether the press brought its window forward
-  (`scroll_touch::press_raised_window`), so a pen tap then leaves no dot.
+  (`scroll_touch::press_raised_window`), so that a pen tap then is meant to
+  leave no dot; on a real Mac it still can.
 - `src/platform_impl/macos/view.rs` and `window_delegate.rs`: an always-active
   tracking area delivers movement over an exposed unfocused window. Both
   movement and direct cursor updates check that AppKit reports this window
