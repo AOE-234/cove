@@ -1133,7 +1133,9 @@ fn round_three_search_insert_assistant_and_destinations() {
         app.doc(),
         pdf_window::Message::InsertChosen(Ok(vec![path])),
     ));
-    app.load(task);
+    app.wait_for_load(task, "the pages never came", &|app| {
+        app.viewer().page_count() == 6 && app.prev.save_state(app.doc()) == SaveState::Saved
+    });
     app.settle(vec![]);
     assert_eq!(
         (app.viewer().page_count(), app.viewer().target_pages()),

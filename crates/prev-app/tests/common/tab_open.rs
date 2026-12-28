@@ -710,7 +710,7 @@ mod tests {
                 Some(OpenSeveral::SplitView),
             ));
             settle(&mut driver);
-            assert_eq!(driver.prev.windows.len(), 1);
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.windows.len() == 1));
             let window = driver.prev.windows.values().next().unwrap();
             assert_eq!(window.tabs.len(), 3);
             assert!(window.pair().is_none());
