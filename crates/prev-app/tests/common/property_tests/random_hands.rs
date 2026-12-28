@@ -267,8 +267,6 @@ struct Hands {
     _dir: tempfile::TempDir,
 }
 
-const QUICK: Duration = Duration::from_millis(2);
-
 impl Hands {
     fn new(pause: u64) -> Self {
         isolate_stores();
@@ -611,7 +609,7 @@ impl Hands {
         assert!(self.paper().seen.contains(&kept), "never his: {kept:?}");
         self.send(P::Revert(RevertMessage::Ask(version)));
         self.send(P::Revert(RevertMessage::Confirm));
-        if self.d.pause > QUICK {
+        if self.d.pause.as_millis() > 2 {
             // The save after the last edit comes due only now.
             let due = self.d.pdf(window).unwrap().edits();
             self.send(P::AutosaveDue(due));
