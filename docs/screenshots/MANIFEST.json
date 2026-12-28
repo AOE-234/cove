@@ -1,7 +1,7 @@
 {
-  "source_commit": "36fee911dcd0b68d89dc6bf46d71c72844e2c3e4",
+  "source_commit": "22d44e5006708e5191b271e7f27c63eda8494f30",
   "ui_commit": "76a4a193b19d55147a589b6f4ee13bf88b62000e",
-  "generated_at": "2026-12-28T16:14:59.452698+00:00",
+  "generated_at": "2026-12-28T20:52:04.887096+00:00",
   "screenshots": {
     "cove-icon-dark.png": {
       "sha256": "49dbfd7654c4254a3c4bc53b5ee9d149a67d91cb060a33866e6ca733e300343b",
