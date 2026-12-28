@@ -1049,9 +1049,19 @@ fn the_page_beside_a_short_note_is_free() {
     assert_eq!(mark.contents, "Hi");
 }
 
+/// Waits until a box being dragged follows the pointer, which it does once
+/// the page without it is drawn.
+fn follow(app: &mut AppHarness) {
+    wait_for(app, |app| {
+        let lift = app.viewer().edit.lift.as_ref();
+        lift.is_none_or(|lift| lift.images.is_some())
+    });
+}
+
 /// The first and last rows of the words in the window, in its pixels. The
 /// caret is too thin to count.
 fn word_rows(app: &mut AppHarness) -> (usize, usize) {
+    follow(app);
     finish_sharp(app);
     let frame = outline(app);
     let (w, _, pixels) = render_app_rgba(app, cove_theme(false));
@@ -1296,6 +1306,7 @@ fn drag_out_and_back(on: Sheet, words: &str, edge: (i8, i8), typed: bool, let_go
     leave(&mut app);
     move_pointer(&mut app, outside);
     let out = on_page(&mut app, outside);
+    follow(&mut app);
     follows(&was, &shown(&app), held, out, "out of the window");
     let mut last = outside;
     if let_go {
@@ -1312,6 +1323,7 @@ fn drag_out_and_back(on: Sheet, words: &str, edge: (i8, i8), typed: bool, let_go
     }
     glide(&mut app, last, back);
     let to = on_page(&mut app, back);
+    follow(&mut app);
     follows(&was, &shown(&app), held, to, "pulled back");
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     finish_sharp(&mut app);

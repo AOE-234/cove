@@ -910,11 +910,14 @@ pub fn check_full_screen_round_trip(case: &str) {
             app.wait_for_load(
                 task,
                 "image being marked up: the markup never opened",
+                // The photo stays beside its markup until that is drawn.
                 &|a| {
                     matches!(
                         &a.window().active_tab().content,
                         Content::Document(Document { images: Some(img), .. })
-                            if img.agent_markup().is_some_and(|(_, v, _)| v.is_some())
+                            if img
+                                .agent_markup()
+                                .is_some_and(|(_, v, _)| v.is_some_and(|v| v.pictured()))
                     )
                 },
             );

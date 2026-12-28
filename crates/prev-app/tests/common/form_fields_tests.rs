@@ -242,8 +242,9 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
         let task = driver.prev.shortcut(doc, Action::Redo);
         driver.add(task);
         driver.run_for(Duration::from_millis(100));
+        // Redo is on offer again only when the pages are back.
+        assert!(driver.run_until(LIMIT, |d| settled(d, id, 4)));
     }
-    assert!(driver.run_until(LIMIT, |d| settled(d, id, 4)));
     assert!(driver.run_until(LIMIT, |d| {
         page_fields(d, id)
             .iter()
